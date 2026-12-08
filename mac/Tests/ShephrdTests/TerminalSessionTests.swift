@@ -15,8 +15,10 @@ final class TerminalSessionTests: XCTestCase {
         var failList: Error?
         var events: [TerminalEvent] = []
 
-        func list() async throws -> [TerminalInfo] { if let failList { throw failList }; return existing }
-        func create(cwd: String?) async throws -> TerminalInfo { created += 1; return Fake.info("new\(created)") }
+        var listed: [String?] = []
+        var createdFor: [String?] = []
+        func list(workspaceId: String?) async throws -> [TerminalInfo] { listed.append(workspaceId); if let failList { throw failList }; return existing }
+        func create(workspaceId: String?) async throws -> TerminalInfo { created += 1; createdFor.append(workspaceId); return Fake.info("new\(created)") }
         func run(id: String, command: String) async throws { if let failRun { throw failRun }; ran.append(command) }
         func interrupt(id: String) async throws { interrupts += 1 }
         func close(id: String) async throws { closed.append(id) }
@@ -29,7 +31,7 @@ final class TerminalSessionTests: XCTestCase {
         }
 
         static func info(_ id: String, created: Double = 1, cwd: String = "/Users/dev/work/shephrd") -> TerminalInfo {
-            TerminalInfo(id: id, cwd: cwd, shell: "/bin/bash", home: "/Users/dev", running: false, exit: nil, createdAt: created, seq: 0)
+            TerminalInfo(id: id, cwd: cwd, shell: "/bin/bash", home: "/Users/dev", running: false, exit: nil, createdAt: created, seq: 0, workspaceId: "w1")
         }
     }
 
@@ -69,6 +71,36 @@ final class TerminalSessionTests: XCTestCase {
         let fresh = TerminalSession(transport: empty)
         await fresh.open()
         XCTAssertEqual(empty.created, 1)
+    }
+
+    func testATabForAWorkspaceAsksForThatWorkspacesShells() async {
+        let fake = Fake()
+        fake.events = [.hello(Fake.info("new1"), truncated: false)]
+        let s = TerminalSession(transport: fake, workspaceId: "w1")
+        await s.open()
+        XCTAssertEqual(fake.listed, ["w1"])
+        XCTAssertEqual(fake.createdFor, ["w1"])
+    }
+
+    func testAPlusAlwaysStartsANewShellAndAFoundTabAttachesWithoutCreating() async {
+        let fake = Fake()
+        fake.existing = [Fake.info("a")]
+        fake.events = [.hello(Fake.info("new1"), truncated: false)]
+        let fresh = TerminalSession(transport: fake, workspaceId: "w1")
+        await fresh.open(startNew: true)
+        XCTAssertEqual(fake.created, 1, "the + opens another shell even though one exists")
+        XCTAssertEqual(fresh.shellId, "new1")
+
+        let found = TerminalSession(transport: fake, workspaceId: "w1")
+        await found.open(attaching: Fake.info("a"))
+        XCTAssertEqual(fake.created, 1)
+        XCTAssertEqual(found.shellId, "a")
+    }
+
+    func testEndingATabClosesItsShellOnTheServer() async {
+        let (s, fake) = await ready()
+        await s.end()
+        XCTAssertEqual(fake.closed, ["a"])
     }
 
     func testAMissingOrRefusedTokenSaysSoPlainly() async {
@@ -216,6 +248,30 @@ final class TerminalSessionTests: XCTestCase {
         XCTAssertLessThanOrEqual(u.output.utf8.count, TerminalSession.maxChars)
         XCTAssertTrue(u.output.hasPrefix("[earlier output dropped]\nline "))
         XCTAssertTrue(u.output.hasSuffix("line 199999\n"))
+    }
+
+    // MARK: The tab strip
+
+    func testTerminalsAreTabsOfTheirWorkspaceInOrderAndClosingMovesOn() throws {
+        let store = AppStore(demo: true)
+        let ws = try XCTUnwrap(store.selectedWorkspace)
+        store.openTerminal(in: ws)
+        store.openTerminal(in: ws)
+        let ids = try XCTUnwrap(store.terminalOrder[ws.id])
+        XCTAssertEqual(ids.count, 2)
+        XCTAssertEqual(store.selectedTab, .terminal(ids[1]), "a new terminal opens selected")
+        XCTAssertEqual(store.terminalTitle(ids[0], in: ws.id), "Terminal")
+        XCTAssertEqual(store.terminalTitle(ids[1], in: ws.id), "Terminal 2")
+        XCTAssertEqual(store.navigableTabs.suffix(2), [.terminal(ids[0]), .terminal(ids[1])])
+        XCTAssertNil(store.selectedTabOrchestratorId)
+        XCTAssertNil(store.closableSelectedTab, "⌘W on a terminal goes through closeTerminal, not an orchestrator close")
+
+        store.closeTerminal(ids[1])
+        XCTAssertEqual(store.terminalOrder[ws.id], [ids[0]])
+        XCTAssertEqual(store.selectedTab, .terminal(ids[0]))
+        store.closeTerminal(ids[0])
+        XCTAssertEqual(store.selectedTab, .workspaceAgent)
+        XCTAssertTrue(store.terminalSessions.isEmpty)
     }
 
     func testTheTextViewIsToldAboutEachChange() {

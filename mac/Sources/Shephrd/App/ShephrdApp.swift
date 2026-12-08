@@ -32,7 +32,7 @@ import SwiftUI
 /// `--render-machines <dir>` renders the Machines page from fixtures to machines.png, then exits.
 /// `--render-mac-mode <dir>` renders onboarding's "How should this Mac run Shephrd?" and Settings' mode row (fixtures), then exits.
 /// `--render-updates <dir>` renders Settings → Updates in each state (fixtures), then exits.
-/// `--render-terminal <dir>` renders the Terminal window (a session, a running command, stopped, worst-case output, no token, shell ended) from fixtures, then exits.
+/// `--render-terminal <dir>` renders a Workspace tab strip with a Terminal tab (a session, a running command, stopped, worst-case output, no token, shell ended) from fixtures, then exits.
 /// `--render-dev <dir>` renders the Developer Tools tabs (App logs, Requests, Server logs, a worst-case burst) and a failed-then-retried send (fixtures), then exits.
 /// `--render-supervisor-settings <dir>` renders Settings → Supervisor (mode, caps, the phone's write switch) in two states (fixtures), then exits.
 /// `--render-prodwatch-settings <dir>` renders Settings → Prod watch (detect-only, empty, on) from fixtures, then exits.
@@ -221,9 +221,6 @@ struct ShephrdApp: App {
         // Dev mode (Settings → General): this app's log, its requests and the server's log. Opened from the View menu.
         Window("Developer Tools", id: "dev") { DevRoot().environment(registry) }
             .defaultSize(width: 980, height: 620)
-        // A shell on the machine running the server (View → Terminal): its own window, so it sits beside any page.
-        Window("Terminal", id: "terminal") { TerminalRoot().environment(registry) }
-            .defaultSize(width: 860, height: 520)
     }
 }
 
@@ -258,17 +255,22 @@ struct ShephrdCommands: Commands {
         }
         // ⌘W closes the selected Session or Project tab (the × path), not the window.
         CommandGroup(replacing: .saveItem) {
-            Button("Close Tab") { if let store, let id = store.closableSelectedTab { store.requestClose(id) } }
-                .shortcut(.closeTab)
-                .disabled(store?.closableSelectedTab == nil || store?.tabClose != nil)
+            Button("Close Tab") {
+                if case .terminal(let id)? = store?.selectedTab { store?.closeTerminal(id) }
+                else if let store, let id = store.closableSelectedTab { store.requestClose(id) }
+            }
+            .shortcut(.closeTab)
+            .disabled(!(store?.selectedTab.isTerminal ?? false) && (store?.closableSelectedTab == nil || store?.tabClose != nil))
         }
         CommandGroup(after: .toolbar) {
             // Only while Developer mode is on (Settings → General).
             Button("Developer Tools") { openWindow(id: "dev") }
                 .shortcut(.devTools)
                 .disabled(!devMode)
-            Button("Terminal") { openWindow(id: "terminal") }
+            // A shell on the server's machine as a tab of this Workspace (also in the tab strip's +).
+            Button("New Terminal") { if let ws = store?.selectedWorkspace { store?.openTerminal(in: ws) } }
                 .shortcut(.terminal)
+                .disabled(store?.selectedWorkspace == nil)
             // The floating shell (`LayoutPrefs`): ⌃⌘S is macOS's sidebar shortcut (⌘S stays Save's).
             Button("Toggle Sidebar") { layout?.toggleSidebar() }
                 .shortcut(.toggleSidebar)

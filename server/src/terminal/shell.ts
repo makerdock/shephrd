@@ -61,14 +61,17 @@ export class Shell extends EventEmitter<{ event: [TerminalEvent] }> {
   private command = '';
   private killTimer: NodeJS.Timeout | null = null;
 
-  constructor(cwd: string) {
+  readonly workspaceId: string | null;
+
+  constructor(cwd: string, workspaceId: string | null = null) {
     super();
     this.cwd = cwd;
+    this.workspaceId = workspaceId;
     this.start();
   }
 
   info(): TerminalInfo {
-    return { id: this.id, cwd: this.cwd, shell: this.shell, home: os.homedir(), running: this.running, exit: this.exit, createdAt: this.createdAt, seq: this.seq };
+    return { id: this.id, cwd: this.cwd, shell: this.shell, home: os.homedir(), running: this.running, exit: this.exit, createdAt: this.createdAt, seq: this.seq, workspaceId: this.workspaceId };
   }
 
   /** Output after `since`, and whether some of it already fell off the scrollback. */

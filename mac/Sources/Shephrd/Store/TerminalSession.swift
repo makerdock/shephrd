@@ -3,8 +3,8 @@ import Observation
 
 /// What a terminal needs from the server (`/api/terminals`); the app uses `APITerminalTransport`, tests a fake.
 protocol TerminalTransport {
-    func list() async throws -> [TerminalInfo]
-    func create(cwd: String?) async throws -> TerminalInfo
+    func list(workspaceId: String?) async throws -> [TerminalInfo]
+    func create(workspaceId: String?) async throws -> TerminalInfo
     func stream(id: String, since: Int) -> AsyncThrowingStream<TerminalEvent, Error>
     func run(id: String, command: String) async throws
     func interrupt(id: String) async throws
@@ -17,8 +17,12 @@ final class APITerminalTransport: TerminalTransport, @unchecked Sendable {
     private let api: APIClient
     init(api: APIClient) { self.api = api }
 
-    func list() async throws -> [TerminalInfo] { try await api.send([TerminalInfo].self, "GET", "terminals") }
-    func create(cwd: String?) async throws -> TerminalInfo { try await api.send(TerminalInfo.self, "POST", "terminals", body: TerminalCreateRequest(cwd: cwd)) }
+    func list(workspaceId: String?) async throws -> [TerminalInfo] {
+        try await api.send([TerminalInfo].self, "GET", "terminals", query: workspaceId.map { [URLQueryItem(name: "workspaceId", value: $0)] } ?? [])
+    }
+    func create(workspaceId: String?) async throws -> TerminalInfo {
+        try await api.send(TerminalInfo.self, "POST", "terminals", body: TerminalCreateRequest(cwd: nil, workspaceId: workspaceId))
+    }
     func run(id: String, command: String) async throws { try await api.raw("POST", "terminals/\(id)/run", body: TerminalRunRequest(command: command)) }
     func interrupt(id: String) async throws { try await api.raw("POST", "terminals/\(id)/interrupt") }
     func close(id: String) async throws { try await api.raw("DELETE", "terminals/\(id)") }
@@ -57,11 +61,12 @@ final class APITerminalTransport: TerminalTransport, @unchecked Sendable {
     }
 }
 
-/// One shell as the Terminal window sees it: the scrollback, the folder, whether a command runs, and the command history.
+/// One shell as a Terminal tab sees it: the scrollback, the folder, whether a command runs, and the command history.
 ///
 /// A command runner over a persistent shell on the server (cwd and exports persist between commands), not a terminal
-/// emulator. Closing the window keeps the shell on the server; reopening reconnects to it and replays what it kept.
-/// History lives here, in memory, for this window only: it is never written anywhere, and a command typed with a
+/// emulator. It is a Workspace tab (`AppStore.terminalOrder`): leaving the app keeps the shell on the server, and the tab
+/// comes back from `GET /terminals?workspaceId=` and replays what the server kept.
+/// History lives here, in memory, for this tab only: it is never written anywhere, and a command typed with a
 /// leading space is not remembered (a shell's `ignorespace`), so a pasted secret can be kept out of it.
 @MainActor
 @Observable
@@ -96,6 +101,8 @@ final class TerminalSession {
 
     @ObservationIgnored var onChange: ((Change) -> Void)?
     @ObservationIgnored private let transport: TerminalTransport
+    /// The Workspace this is a tab of: its shell starts in that Workspace's root.
+    @ObservationIgnored let workspaceId: String?
     @ObservationIgnored private var id: String?
     @ObservationIgnored private var lastSeq = 0
     @ObservationIgnored private var streamTask: Task<Void, Never>?
@@ -104,11 +111,18 @@ final class TerminalSession {
     @ObservationIgnored private var lineLength = 0
     @ObservationIgnored private var lineCut = false
 
-    init(transport: TerminalTransport) { self.transport = transport }
+    init(transport: TerminalTransport, workspaceId: String? = nil) {
+        self.transport = transport
+        self.workspaceId = workspaceId
+    }
+
+    /// The server's id of this shell, once attached.
+    var shellId: String? { id }
 
     /// Fixture state for snapshots: no server.
     init(preview: Phase = .ready, cwd: String, home: String, output: String, running: Bool = false, input: String = "") {
         self.transport = NoTransport()
+        self.workspaceId = nil
         self.phase = preview
         self.cwd = cwd
         self.home = home
@@ -119,12 +133,17 @@ final class TerminalSession {
 
     // MARK: Opening
 
-    /// Reconnects to the newest shell the server still has, else starts one in the server's home folder.
-    func open() async {
+    /// Attaches to `shell` (a tab found on the server) and replays what it kept; with none: the Workspace's newest shell, else
+    /// a new one in the Workspace's root. `startNew`: always a new one (the + menu).
+    func open(attaching shell: TerminalInfo? = nil, startNew: Bool = false) async {
         phase = .connecting
         do {
-            let existing = try await transport.list().max { $0.createdAt < $1.createdAt }
-            if let existing { attach(existing) } else { attach(try await transport.create(cwd: nil)) }
+            if let shell { attach(shell); return }
+            if !startNew, let existing = try await transport.list(workspaceId: workspaceId).max(by: { $0.createdAt < $1.createdAt }) {
+                attach(existing)
+            } else {
+                attach(try await transport.create(workspaceId: workspaceId))
+            }
         } catch {
             phase = .failed(Self.message(error))
         }
@@ -139,10 +158,17 @@ final class TerminalSession {
         lastSeq = 0
         running = false
         lastExit = nil
-        await open()
+        await open(startNew: true)
     }
 
-    /// The window went away: stop listening. The shell stays on the server, so reopening reconnects.
+    /// The tab was closed: ends the shell on the server.
+    func end() async {
+        stop()
+        if let id { try? await transport.close(id: id) }
+        id = nil
+    }
+
+    /// The tab went away from the screen: stop listening. The shell stays on the server, so coming back reconnects.
     func stop() {
         streamTask?.cancel()
         streamTask = nil
@@ -324,8 +350,8 @@ final class TerminalSession {
 }
 
 private struct NoTransport: TerminalTransport {
-    func list() async throws -> [TerminalInfo] { [] }
-    func create(cwd: String?) async throws -> TerminalInfo { throw URLError(.cannotConnectToHost) }
+    func list(workspaceId: String?) async throws -> [TerminalInfo] { [] }
+    func create(workspaceId: String?) async throws -> TerminalInfo { throw URLError(.cannotConnectToHost) }
     func stream(id: String, since: Int) -> AsyncThrowingStream<TerminalEvent, Error> { AsyncThrowingStream { $0.finish() } }
     func run(id: String, command: String) async throws {}
     func interrupt(id: String) async throws {}

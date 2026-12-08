@@ -5,7 +5,7 @@ import path from 'node:path';
 import type { TerminalEvent } from '@shephrd/shared';
 import { Shell, TerminalError } from './shell.ts';
 
-const MAX_TERMINALS = 4;
+const MAX_TERMINALS = 8;
 /** A shell nobody is watching and nothing is running in goes after this. */
 const IDLE_MS = 60 * 60 * 1000;
 
@@ -15,7 +15,7 @@ const IDLE_MS = 60 * 60 * 1000;
  * on the app's listener; on the LAN listener a paired device's token, and only a full-scope device: it is not on
  * `LAN_ALLOWLIST`, so a phone gets 404). A shell can do whatever the server's user can.
  */
-export function terminalRouter() {
+export function terminalRouter(fleet: { state: { workspaces: { id: string; root: string | null }[] } }) {
   const r = express.Router();
   const shells = new Map<string, Shell>();
 
@@ -38,22 +38,22 @@ export function terminalRouter() {
     }
   };
 
-  r.get('/terminals', (_req, res) => {
-    res.json([...shells.values()].filter((s) => !s.closed).map((s) => s.info()));
+  r.get('/terminals', (req, res) => {
+    const ws = typeof req.query.workspaceId === 'string' ? req.query.workspaceId : null;
+    res.json([...shells.values()].filter((s) => !s.closed && (!ws || s.workspaceId === ws)).map((s) => s.info()));
   });
 
   r.post('/terminals', guarded((req, res) => {
-    const want = typeof req.body?.cwd === 'string' && req.body.cwd ? req.body.cwd : os.homedir();
+    const workspaceId = typeof req.body?.workspaceId === 'string' ? req.body.workspaceId : null;
+    const workspace = workspaceId ? fleet.state.workspaces.find((w) => w.id === workspaceId) : null;
+    if (workspaceId && !workspace) throw new TerminalError(404, 'Workspace not found');
+    const want = typeof req.body?.cwd === 'string' && req.body.cwd ? req.body.cwd : (workspace?.root ?? os.homedir());
     const cwd = want.startsWith('~') ? path.join(os.homedir(), want.slice(1)) : want;
     if (!path.isAbsolute(cwd) || !fs.existsSync(cwd) || !fs.statSync(cwd).isDirectory()) throw new TerminalError(400, `not a folder on this machine: ${want}`);
     for (const [id, s] of shells) if (s.closed) shells.delete(id);
-    if (shells.size >= MAX_TERMINALS) {
-      const idle = [...shells.values()].filter((s) => !s.running).sort((a, b) => a.lastUsed - b.lastUsed)[0];
-      if (!idle) throw new TerminalError(429, `${MAX_TERMINALS} terminals are already running commands`);
-      idle.close('closed: replaced by a new terminal');
-      shells.delete(idle.id);
-    }
-    const s = new Shell(cwd);
+    // A terminal is a tab the user opened: never close one behind their back to make room.
+    if (shells.size >= MAX_TERMINALS) throw new TerminalError(429, `${MAX_TERMINALS} terminals are open: close one first`);
+    const s = new Shell(cwd, workspaceId);
     shells.set(s.id, s);
     res.status(201).json(s.info());
   }));
