@@ -321,7 +321,7 @@ enum NewProjectKind: Identifiable {
     }
 }
 
-private struct NewProjectSheet: View {
+struct NewProjectSheet: View {
     @Environment(AppStore.self) private var store
     @Environment(\.dismiss) private var dismiss
     var workspace: Workspace

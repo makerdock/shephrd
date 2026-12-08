@@ -57,7 +57,20 @@ enum TerminalSnapshot {
         shot("4-worst-case", TerminalSession(cwd: cwd, home: home, output: worst()))
         shot("5-no-token", TerminalSession(preview: .failed("This server didn't accept the app's token. Pair this Mac with it again."), cwd: "", home: "", output: ""))
         shot("6-shell-ended", TerminalSession(preview: .closed("Shell exited (code 0)"), cwd: cwd, home: home, output: session + "~/work/shephrd $ exit\n"))
+        drawSheet("7-instabox-session-sheet", out, store, ws)
         exit(0)
+    }
+
+    /// The sheet the + menu's "Instabox Session…" opens (an NSMenu itself can't be drawn off screen).
+    private static func drawSheet(_ name: String, _ out: URL, _ store: AppStore, _ ws: Workspace) {
+        let host = NSHostingView(rootView: NewProjectSheet(workspace: ws, kind: .instabox).environment(store).environment(\.renderingSnapshot, true).environment(\.colorScheme, .dark).background(Theme.canvas))
+        host.appearance = NSAppearance(named: .darkAqua)
+        host.frame = NSRect(x: 0, y: 0, width: 420, height: host.fittingSize.height)
+        host.layoutSubtreeIfNeeded()
+        guard let rep = host.bitmapImageRepForCachingDisplay(in: host.bounds) else { exit(1) }
+        host.cacheDisplay(in: host.bounds, to: rep)
+        try? rep.representation(using: .png, properties: [:])?.write(to: out.appendingPathComponent("\(name).png"))
+        print(name)
     }
 
     private static func draw(_ name: String, _ out: URL, _ store: AppStore, _ session: TerminalSession) {
