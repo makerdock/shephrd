@@ -183,12 +183,12 @@ Who can read it: the localhost listener (the guard), and over the LAN only a **f
 
 ## Terminal (a shell on the server's machine)
 
-`/api/terminals` gives the Mac app's Terminal window (View → Terminal, ⌥⌘T) a persistent shell on the machine running the server. It is a command runner, not a terminal emulator: `bash` on pipes (no PTY), so `cd` and exports persist between commands but vim, top and password prompts do not work. Wire types: `TerminalInfo`, `TerminalEvent` (`packages/shared/src/terminal.ts`).
+`/api/terminals` gives a Workspace's **Terminal tab** in the Mac app (the tab strip's +, or View → New Terminal, ⌥⌘T) a persistent shell on the machine running the server. It is a command runner, not a terminal emulator: `bash` on pipes (no PTY), so `cd` and exports persist between commands but vim, top and password prompts do not work. Wire types: `TerminalInfo`, `TerminalEvent` (`packages/shared/src/terminal.ts`).
 
 | Route | |
 |---|---|
-| `GET /terminals` | `TerminalInfo[]`: the open shells (`id`, `cwd`, `home`, `running`, `exit`, `seq`). |
-| `POST /terminals` `{cwd?}` | 201 `TerminalInfo`. `cwd` must be an existing folder (400 otherwise); default the home folder. At most 4 shells: a new one replaces the least recently used idle one (429 when all 4 are running something). |
+| `GET /terminals?workspaceId=` | `TerminalInfo[]`: the open shells (`id`, `cwd`, `home`, `running`, `exit`, `seq`, `workspaceId`), only that Workspace's with the query. The app asks when a Workspace opens, to bring its Terminal tabs back. |
+| `POST /terminals` `{workspaceId?, cwd?}` | 201 `TerminalInfo`. `workspaceId` makes it that Workspace's tab: it starts in the Workspace's root (404 for an unknown Workspace). `cwd` must be an existing folder (400 otherwise); default the Workspace's root, else the home folder. At most 8 shells (429 `close one first`): one is never closed behind the user's back. |
 | `GET /terminals/:id/stream?since=<seq>` | Server-Sent Events of `TerminalEvent`: `hello` (the shell, and `truncated` when `since` is older than the kept scrollback), then the output after `since`, then live `output {seq, text}` (stdout and stderr merged in order, escape sequences and control bytes removed, a lone `\r` becomes a line break, batched about every 40 ms), `state {running, cwd, exit, command?}` when a command starts or ends, `closed {reason}`. The server keeps the last ~1 MB per shell, so a reconnect (`since` = last `seq`) or a reopened window replays what it missed. 404 once the shell is gone. |
 | `POST /terminals/:id/run` `{command}` | 202. One command at a time (409 while one runs), ≤ 32,000 characters (413), not blank (400), 404/410 for a closed shell. The command is `eval`ed in the shell with its stdin on `/dev/null`, so a command that reads input ends instead of hanging. A command that prints over 16 MB is stopped. |
 | `POST /terminals/:id/interrupt` | Ctrl-C: SIGINT to every process under the shell. A shell that ignores it for 3 s (a builtin loop) is killed and replaced in the same folder (`[did not stop; the shell was restarted]`, exit 130). |

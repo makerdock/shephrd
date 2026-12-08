@@ -83,7 +83,7 @@ enum ShortcutCatalog {
         Shortcut(action: .bookTime, key: "b", modifiers: [.command, .shift], title: "Book Time with an Agent…", platform: .mac),
         Shortcut(action: .playbook, key: "p", modifiers: [.command, .shift], title: "Playbook…", platform: .mac),
         Shortcut(action: .machines, key: "m", modifiers: [.command, .shift], title: "Machines", platform: .mac),
-        Shortcut(action: .terminal, key: "t", modifiers: [.option, .command], title: "Terminal", platform: .mac),
+        Shortcut(action: .terminal, key: "t", modifiers: [.option, .command], title: "New Terminal", platform: .mac),
         Shortcut(action: .devTools, key: "l", modifiers: [.option, .command], title: "Developer Tools", platform: .mac),
 
         Shortcut(action: .search, key: "f", modifiers: .command, title: "Search Workspaces", platform: .phone),

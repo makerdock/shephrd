@@ -1,7 +1,7 @@
 import AppKit
 import SwiftUI
 
-/// `--render-terminal <dir>`: the Terminal window off screen from fixtures (no server, no shell), then exits.
+/// `--render-terminal <dir>`: a Workspace's tab strip with a Terminal tab and its page, off screen from fixtures (no server, no shell), then exits.
 /// 1-session (pwd, ls, cd, git status), 2-running (a `sleep 100` waiting for ⌃C), 3-stopped, 4-worst-case (a long line,
 /// binary junk, CJK and 5,000 lines), 5-no-token (the error a missing or wrong token shows), 6-shell-ended.
 @MainActor
@@ -38,21 +38,32 @@ enum TerminalSnapshot {
         let out = URL(fileURLWithPath: dir, isDirectory: true)
         try? FileManager.default.createDirectory(at: out, withIntermediateDirectories: true)
         let cwd = home + "/work/shephrd"
-        draw("1-session", out, TerminalSession(cwd: cwd, home: home, output: session))
-        draw("2-running", out, TerminalSession(cwd: cwd, home: home, output: session + "~/work/shephrd $ sleep 100\n", running: true, input: ""))
+        // The demo store's first Workspace gets the Terminal tab; the strip draws it next to its Projects.
+        let store = AppStore(demo: true)
+        guard let ws = store.selectedWorkspace else { exit(1) }
+        store.terminalOrder[ws.id] = ["t1", "t2"]
+        store.terminalSessions["t2"] = TerminalSession(cwd: home, home: home, output: "~ $ htop\n")
+        func shot(_ name: String, _ session: TerminalSession) {
+            store.terminalSessions["t1"] = session
+            store.select(tab: .terminal("t1"))
+            draw(name, out, store, session)
+        }
+        shot("1-session", TerminalSession(cwd: cwd, home: home, output: session))
+        shot("2-running", TerminalSession(cwd: cwd, home: home, output: session + "~/work/shephrd $ sleep 100\n", running: true, input: ""))
         let stopped = TerminalSession(cwd: cwd, home: home, output: session + "~/work/shephrd $ sleep 100\n", input: "git log --oneline -5")
         stopped.apply(.state(running: false, cwd: cwd, exit: 130, command: nil))
-        draw("3-stopped", out, stopped)
-        draw("4-worst-case", out, TerminalSession(cwd: cwd, home: home, output: worst()))
-        draw("5-no-token", out, TerminalSession(preview: .failed("This server didn't accept the app's token. Pair this Mac with it again."), cwd: "", home: "", output: ""))
-        draw("6-shell-ended", out, TerminalSession(preview: .closed("Shell exited (code 0)"), cwd: cwd, home: home, output: session + "~/work/shephrd $ exit\n"))
+        shot("3-stopped", stopped)
+        shot("4-worst-case", TerminalSession(cwd: cwd, home: home, output: worst()))
+        shot("5-no-token", TerminalSession(preview: .failed("This server didn't accept the app's token. Pair this Mac with it again."), cwd: "", home: "", output: ""))
+        shot("6-shell-ended", TerminalSession(preview: .closed("Shell exited (code 0)"), cwd: cwd, home: home, output: session + "~/work/shephrd $ exit\n"))
         exit(0)
     }
 
-    private static func draw(_ name: String, _ out: URL, _ session: TerminalSession) {
-        let host = NSHostingView(rootView: TerminalScreen(session: session).environment(\.renderingSnapshot, true).environment(\.colorScheme, .dark))
+    private static func draw(_ name: String, _ out: URL, _ store: AppStore, _ session: TerminalSession) {
+        let page = VStack(spacing: 0) { TabStripView().environment(store); TerminalScreen(session: session) }
+        let host = NSHostingView(rootView: page.environment(\.renderingSnapshot, true).environment(\.colorScheme, .dark))
         host.appearance = NSAppearance(named: .darkAqua)
-        host.frame = NSRect(x: 0, y: 0, width: 820, height: 460)
+        host.frame = NSRect(x: 0, y: 0, width: 900, height: 500)
         let window = NSWindow(contentRect: host.frame, styleMask: [.borderless], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
         window.contentView = host

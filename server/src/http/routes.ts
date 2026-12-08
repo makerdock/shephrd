@@ -510,8 +510,8 @@ export function apiRouter(fleet: Fleet, skills: Pick<SkillsRouterOptions, 'servi
   r.use(playbookRouter(fleet));
   r.use(shephrdRouter(fleet, interviews, scheduler));
   r.use(artifactRouter(fleet));
-  // Shells on this machine: the Mac app's Terminal (terminal/routes.ts). Full-scope devices only over the LAN.
-  r.use(terminalRouter());
+  // Shells on this machine: a Workspace's Terminal tab in the Mac app (terminal/routes.ts). Full-scope devices only over the LAN.
+  r.use(terminalRouter(fleet));
   r.use('/mcp', mcpRouter(fleet, interviews, scheduler));
 
   r.post('/pa/cancel', async (_req, res) => {
