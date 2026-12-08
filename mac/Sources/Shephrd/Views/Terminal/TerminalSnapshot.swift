@@ -64,7 +64,7 @@ enum TerminalSnapshot {
         let page = VStack(spacing: 0) { TabStripView().environment(store); TerminalScreen(session: session) }
         let host = NSHostingView(rootView: page.environment(\.renderingSnapshot, true).environment(\.colorScheme, .dark))
         host.appearance = NSAppearance(named: .darkAqua)
-        host.frame = NSRect(x: 0, y: 0, width: 900, height: 500)
+        host.frame = NSRect(x: 0, y: 0, width: 1700, height: 500)
         let window = NSWindow(contentRect: host.frame, styleMask: [.borderless], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
         window.contentView = host
