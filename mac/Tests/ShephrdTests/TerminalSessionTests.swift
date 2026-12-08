@@ -254,6 +254,7 @@ final class TerminalSessionTests: XCTestCase {
 
     func testTerminalsAreTabsOfTheirWorkspaceInOrderAndClosingMovesOn() throws {
         let store = AppStore(demo: true)
+        DemoData.load(into: store)
         let ws = try XCTUnwrap(store.selectedWorkspace)
         store.openTerminal(in: ws)
         store.openTerminal(in: ws)
