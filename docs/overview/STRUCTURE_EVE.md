@@ -13,7 +13,8 @@ Mac / iPhone / any client ──shephrd routes (guard.ts)──▶ WorkspaceAgen
    instructions.ts / sandbox.ts ──GET /api/workspaces/:id/agent/eve/context (X-Shephrd-Eve)──▶ shephrd
    tools/shephrd.ts ──GET …/agent/tools, POST …/agent/tools/call──▶ shephrd (the same catalog every driver gets)
    agent.ts ──AI SDK OpenAI-compatible──▶ https://api.subq.ai/v1 (subq-savant-1.4), no AI Gateway
-   memory.ts ──fileMemory(diskMemory)──▶ ~/.shephrd/eve/memory/<sha256>.json (0600)
+   memory.ts ──fileMemory(serverMemory)──GET/PUT /api/eve/memory/:workspace/:slot (X-Shephrd-Eve)──▶ shephrd.db `eve_memory`
+                         └─ fallback: diskMemory ~/.shephrd/eve/memory/<sha256>.json (0600)
 eve's session events ──readEveSession──▶ transcripts/eve.ts (EveTracker) ──▶ the same ChatMessages as Claude
 ```
 
@@ -27,8 +28,9 @@ It is a separate npm workspace, run as its own Node process: eve builds the `age
 | `agent/channels/eve.ts` | Route auth: only `Authorization: Bearer $SHEPHRD_EVE_SECRET` (constant time), never a browser (`Origin` → 403), `X-Shephrd-Workspace` required and recorded as the session's principal (`workspace:<id>`, attribute `workspaceId`). No `localDev()`, no `none()`. |
 | `agent/instructions.ts` | Dynamic instructions: the server's system prompt for the Workspace, read once per turn. |
 | `agent/sandbox.ts` | `HostSandbox` in the Workspace folder (from the server), env not inherited (HOME, PATH only). |
-| `agent/memory.ts` | One file-memory slot per Workspace (`byPrincipal`), on disk under `SHEPHRD_EVE_MEMORY_DIR`. |
-| `agent/lib/disk-memory.ts` | `MemoryDocumentBackend` on disk: SHA-256 file names, compare-and-set on a version, serialized per key, atomic rename, 0600. Tests: `test/disk-memory.test.ts`. |
+| `agent/memory.ts` | One file-memory slot per Workspace (`byPrincipal`), kept by the server (`serverMemory`); the disk backend when there is no run secret (`eve dev`) or the server can't be reached. |
+| `agent/lib/server-memory.ts` | `MemoryDocumentBackend` over `/api/eve/memory`: the Workspace is parsed from eve's principal scope key (never model input), 404 → no document, 409 → `MemoryDocumentConflictError`, transport error/5xx/no-Workspace key → the fallback backend. Tests: `test/server-memory.test.ts`. |
+| `agent/lib/disk-memory.ts` | The fallback `MemoryDocumentBackend` on disk: SHA-256 file names, compare-and-set on a version, serialized per key, atomic rename, 0600. Tests: `test/disk-memory.test.ts`. |
 | `agent/lib/shephrd.ts` | The contract with the server: env names, `workspaceOf(session)`, `shephrd()` (loopback, `X-Shephrd: 1`, `X-Shephrd-Eve`). |
 | `agent/tools/shephrd.ts` | Dynamic tools: shephrd's catalog per turn (memoized), each call forwarded to `/agent/tools/call`; an `isError` result is thrown so the model reads and corrects it. |
 | `agent/tools/{bash,write_file,edit_file}.ts` | Disabled: no edits, and the shell is shephrd's `run_command` (server-side shell rules), as on every driver. `read_file` and `web_fetch` stay. |
@@ -50,3 +52,5 @@ process per directory — don't run `eve dev` here while the server runs eve. Lo
 `SHEPHRD_EVE_API_KEY` in `~/.shephrd/.env`; the next turn restarts eve on it and resumes the same session.
 
 `npm test -w @shephrd/eve-agent`, `npm run typecheck -w @shephrd/eve-agent`, `npm run build -w @shephrd/eve-agent`.
+
+Server side: `server/src/eve/memory-store.ts` (table `eve_memory (workspace_id, slot)`, compare-and-set on a version, 64k chars) and `memory-routes.ts` (eve process only, `X-Shephrd-Eve`; tests `memory.test.ts`).

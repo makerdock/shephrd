@@ -35,6 +35,7 @@ import { shephrdRouter } from './shephrd-routes.ts';
 import { mcpRouter } from './mcp-routes.ts';
 import { artifactRouter } from '../artifacts/routes.ts';
 import { workspaceAgentRouter } from '../workspace-agent/routes.ts';
+import { eveMemoryRouter } from '../eve/memory-routes.ts';
 import { mountProdwatchConnect } from '../prodwatch/connect-route.ts';
 import { prodwatchSettingsRouter } from '../prodwatch/settings-route.ts';
 import { supervisorRouter } from '../supervisor/routes.ts';
@@ -487,6 +488,8 @@ export function apiRouter(fleet: Fleet, skills: Pick<SkillsRouterOptions, 'servi
   r.use(systemRouter(loadGuard, localSlots, userLimit));
   // The Machines page (machines/): this server, paired devices, cloud boxes and NoMac in one read-only list.
   r.use(machinesRouter(fleet));
+  // The eve app's file memory, in shephrd.db (eve/memory-routes.ts): eve process only (X-Shephrd-Eve), `/api` only.
+  r.use(eveMemoryRouter());
   const workspaceAgents = workspaceAgentRouter(fleet, prompts);
   r.use(workspaceAgents);
   // A secret answered after its agent stopped waiting: tell the agent (secrets/notify.ts), and write into a cloud box when its call handler is gone.
