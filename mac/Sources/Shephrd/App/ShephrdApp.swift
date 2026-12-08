@@ -12,6 +12,7 @@ import SwiftUI
 /// `--render-attachments <dir>` renders the composer's attachment strip (mixed images and files, worst-case names and counts) off screen, then exits.
 /// `--render-sent-attachments <dir>` renders sent bubbles with thumbnails and file chips, before and after, plus a worst case, off screen, then exits.
 /// `--render-project-header <dir>` renders the Session/Project tab header at a normal and a narrow width, plus the execution indicator in each state (own fixture), then exits.
+/// `--render-queued <dir>` renders the chat's "Working… · N queued" row (count only, collapsed, open, worst case) from fixtures, then exits.
 /// `--render-workspace-header <dir>` renders the Workspace agent tab header at 840, 600 and 420 pt (demo fixtures), then exits.
 /// `--test-notification` posts one sample Needs-you notification locally, with Shephrd's sound (bundled app only).
 /// `--render-notification-open <dir>` renders where clicking a Needs-you notification lands (demo fixtures).
@@ -117,6 +118,7 @@ struct ShephrdApp: App {
         if let i = args.firstIndex(of: "--render-workspace-standup"), i + 1 < args.count { WorkspaceStandupSnapshot.renderAndExit(to: args[i + 1]) }
         if let i = args.firstIndex(of: "--render-outcome-cards"), i + 1 < args.count { OutcomeCardsSnapshot.renderAndExit(to: args[i + 1]) }
         if let i = args.firstIndex(of: "--render-load"), i + 1 < args.count { LoadSnapshot.renderAndExit(to: args[i + 1]) }
+        if let i = args.firstIndex(of: "--render-queued"), i + 1 < args.count { QueuedInputsSnapshot.renderAndExit(to: args[i + 1]) }
         if let i = args.firstIndex(of: "--render-card-fixtures"), i + 1 < args.count { OutcomeCardsSnapshot.renderFixturesAndExit(to: args[i + 1]) }
         if let i = args.firstIndex(of: "--render-card-json"), i + 2 < args.count { OutcomeCardsSnapshot.renderJSONAndExit(json: args[i + 1], to: args[i + 2]) }
         if let i = args.firstIndex(of: "--render-card-media"), i + 2 < args.count { CardMediaSnapshot.renderAndExit(json: args[i + 1], to: args[i + 2]) }

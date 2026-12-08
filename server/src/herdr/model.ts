@@ -465,7 +465,7 @@ export function buildWorkspaces(
         workspaceAgentId: wsAgentIdx >= 0 ? orchestrators[0]!.id : null,
         unattributed: unattributed.get(unattributedKey(ws)) ?? emptyUnattributedCount(),
         // Filled by Fleet from the server-run Workspace agent.
-        workspaceAgent: { workspaceId: ws.workspace_id, harness: 'claude', sessionId: null, status: 'off', approval: null, queued: 0, error: null, lastActivityAt: 0 },
+        workspaceAgent: { workspaceId: ws.workspace_id, harness: 'claude', sessionId: null, status: 'off', approval: null, queued: 0, queue: [], error: null, lastActivityAt: 0 },
         closedSessions: [],
         // Filled by Fleet's `scheduled` hook (reminders and routines).
         scheduled: { reminders: [], routines: [] },

@@ -6,6 +6,7 @@
 export { REVIVE_REQUEST } from './revive.ts';
 export { OPS_STEP_DECISIONS, OUTCOME_DECISION_KINDS, OUTCOME_DECISIONS, SESSION_OUTCOMES, sessionOutcome } from './outcomes.ts';
 export { OUTBOX_PROTOCOL_VERSION } from './cloud.ts';
+export { QUEUED_TEXT_MAX, QUEUE_LIST_MAX } from './shephrd.ts';
 export type { CloudCall, CloudReply, SpawnWorkerResult } from './cloud.ts';
 export type * from './shephrd.ts';
 export type * from './devlog.ts';

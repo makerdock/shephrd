@@ -243,6 +243,18 @@ export interface AgentApproval {
   options: { key: string; label: string; description: string | null }[];
 }
 
+export const QUEUED_TEXT_MAX = 400;
+export const QUEUE_LIST_MAX = 50;
+
+/** One input waiting in the Workspace agent's inbox. */
+export interface QueuedInput {
+  id: string;
+  kind: 'message' | 'report' | 'reminder' | 'supervisor' | 'prodwatch';
+  /** Redacted, cut to `QUEUED_TEXT_MAX`. */
+  text: string;
+  at: number;
+}
+
 /** The Workspace agent of one Workspace: a headless Claude Code session the Shephrd server runs. */
 export interface WorkspaceAgentState {
   workspaceId: string;
@@ -255,8 +267,13 @@ export interface WorkspaceAgentState {
   sessionId: string | null;
   status: 'off' | 'starting' | 'idle' | 'working' | 'waiting' | 'error';
   approval: AgentApproval | null;
-  /** Reports from sessions queued for its next turn. */
+  /** Inputs (your messages and Session reports) queued for its turns, the one in flight included. */
   queued: number;
+  /**
+   * What `queued` counts, oldest first: a label and a short preview each (text capped at `QUEUED_TEXT_MAX`, the list at
+   * `QUEUE_LIST_MAX`, so `queued` may be larger). Read-only: the agent's inbox has no way to take one back out.
+   */
+  queue: QueuedInput[];
   error: string | null;
   lastActivityAt: number;
 }

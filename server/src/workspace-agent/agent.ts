@@ -1,3 +1,4 @@
+import { QUEUED_TEXT_MAX, QUEUE_LIST_MAX } from '@shephrd/shared';
 import { randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import { getTracker, locateTranscript } from '../transcripts/claude.ts';
@@ -11,6 +12,7 @@ import type {
   CapabilityInventory,
   CapabilityScope,
   Orchestrator,
+  QueuedInput,
   ServerEvent,
   Workspace,
   WorkspaceAgentState,
@@ -373,6 +375,7 @@ export class WorkspaceAgent {
   private liveMessage: { key: string; ts: number } | null = null;
   private liveTimer: NodeJS.Timeout | null = null;
   private unsentInputs = 0;
+  private queueSeq = 0;
   /**
    * What began each turn still to come, oldest first: the Supervisor instruction's request id, or null for anything else
    * (a user message, a report). One entry per input at the moment it reaches the backend, shifted at each `turnEnded`. The SDK
@@ -402,6 +405,7 @@ export class WorkspaceAgent {
 
   private finishConfigurationDrain() {
     this.state.queued = this.unsentInputs;
+    this.state.queue = this.state.queue.slice(Math.max(0, this.state.queue.length - this.unsentInputs));
     this.applyConfiguration();
     this.configurationWait = null;
     this.releaseConfiguration?.();
@@ -433,7 +437,7 @@ export class WorkspaceAgent {
     this.fleet = fleet;
     this.emit = emit;
     const saved = agentSession(workspaceId);
-    this.state = { workspaceId, harness: orchestratorHarnessStatus().harness, sessionId: saved?.sessionId ?? null, status: 'off', approval: null, queued: 0, error: null, lastActivityAt: 0 };
+    this.state = { workspaceId, harness: orchestratorHarnessStatus().harness, sessionId: saved?.sessionId ?? null, status: 'off', approval: null, queued: 0, queue: [], error: null, lastActivityAt: 0 };
   }
 
   /** The working directory its transcript lives under (Claude Code keys transcripts by cwd). */
@@ -445,6 +449,21 @@ export class WorkspaceAgent {
     const ws = this.fleet.state.workspaces.find((w) => w.id === this.workspaceId);
     if (!ws) throw new Error(`Workspace ${this.workspaceId} is gone`);
     return ws;
+  }
+
+  /** Counts one input in and lists it (text redacted and cut); returns its id. */
+  private enqueue(kind: QueuedInput['kind'], text: string): string {
+    const id = `q${++this.queueSeq}`;
+    this.state.queued++;
+    const entry = { id, kind, text: redact(text).trim().slice(0, QUEUED_TEXT_MAX), at: Date.now() };
+    this.state.queue = [...this.state.queue, entry].slice(-QUEUE_LIST_MAX);
+    return id;
+  }
+
+  /** Counts one input that never reached the inbox back out. */
+  private dequeue(id: string) {
+    this.state.queued = Math.max(0, this.state.queued - 1);
+    this.state.queue = this.state.queue.filter((q) => q.id !== id);
   }
 
   private set(patch: Partial<WorkspaceAgentState>) {
@@ -564,6 +583,7 @@ export class WorkspaceAgent {
     partialText: (sessionId, update) => this.onPartialText(sessionId, update),
     turnEnded: (errorDetail) => {
       this.state.queued = Math.max(0, this.state.queued - 1);
+      this.state.queue = this.state.queue.slice(1);
       const origin = this.turnOrigins.shift() ?? null;
       if (origin) void this.forwardReply(origin, errorDetail);
       this.armIdle();
@@ -670,12 +690,12 @@ export class WorkspaceAgent {
     message = stripSupervisorTag(message);
     if (this.idleTimer) clearTimeout(this.idleTimer);
     if (!this.backend && !this.ws().root) throw new Error(`${this.ws().name} has no folder`);
-    this.state.queued++;
+    const queuedId = this.enqueue('message', message);
     this.unsentInputs++;
     this.set({ status: 'working' });
     this.pushes = this.pushes.then(() => this.pushUser(message)).catch((err) => {
       // A message that never reached the inbox also never gets a result: count it down here.
-      this.state.queued = Math.max(0, this.state.queued - 1);
+      this.dequeue(queuedId);
       this.set({ error: (err as Error).message });
       // Accepted by the route, never handed to the agent (it failed to start, say): say so, so the send can be retried.
       onFail?.(err as Error);
@@ -716,8 +736,9 @@ export class WorkspaceAgent {
     if (this.idleTimer) clearTimeout(this.idleTimer);
     const turn = systemTurn(tag, redact(message));
     const origin = tag === 'from the Supervisor' ? requestId : null;
+    const kind = tag === 'from the Supervisor' ? 'supervisor' : tag === 'report' ? 'report' : tag;
     if (this.configurationWait) {
-      this.state.queued++;
+      const queuedId = this.enqueue(kind, message);
       this.unsentInputs++;
       this.pushes = this.pushes.then(async () => {
         if (this.configurationWait) await this.configurationWait;
@@ -725,7 +746,7 @@ export class WorkspaceAgent {
         this.turnOrigins.push(origin);
         this.backend!.pushSystem(turn);
       }).catch((err) => {
-        this.state.queued = Math.max(0, this.state.queued - 1);
+        this.dequeue(queuedId);
         this.set({ error: (err as Error).message });
       }).finally(() => { this.unsentInputs--; });
       return;
@@ -735,7 +756,7 @@ export class WorkspaceAgent {
     } catch {
       return; // a Workspace with no folder has no agent
     }
-    this.state.queued++;
+    this.enqueue(kind, message);
     this.turnOrigins.push(origin);
     this.backend!.pushSystem(turn);
     this.set({});

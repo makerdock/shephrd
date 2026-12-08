@@ -5,7 +5,7 @@ import type { ChatNotice, ShephrdEvent, SupervisorResponse } from '@shephrd/shar
 
 // The same JSON the Swift decode tests use (mac/Tests/ShephrdTests/SupervisorDecodingTests.swift).
 const RESPONSE: SupervisorResponse = {
-  agent: { workspaceId: SUPERVISOR_ID, harness: 'claude', sessionId: 's1', status: 'idle', approval: null, queued: 0, error: null, lastActivityAt: 1 },
+  agent: { workspaceId: SUPERVISOR_ID, harness: 'claude', sessionId: 's1', status: 'idle', approval: null, queued: 0, queue: [], error: null, lastActivityAt: 1 },
   paneId: SUPERVISOR_PANE_ID,
   content: { mode: 'transcript', sessionId: 's1', messages: [], page: { cursor: null, hasMore: false } },
   state: { turnsToday: 3, dayStartedAt: 1000, unanswered: { w1: 1 }, lastTurnAt: 2000 },
