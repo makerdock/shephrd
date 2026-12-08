@@ -6,6 +6,8 @@ export interface TerminalInfo {
   /** Where the shell is now (after the last command). */
   cwd: string;
   shell: string;
+  /** The server user's home folder, so the app can show `~`. */
+  home: string;
   /** A command is running. */
   running: boolean;
   /** Exit code of the last finished command; null before the first. */

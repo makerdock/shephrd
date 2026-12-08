@@ -68,7 +68,7 @@ export class Shell extends EventEmitter<{ event: [TerminalEvent] }> {
   }
 
   info(): TerminalInfo {
-    return { id: this.id, cwd: this.cwd, shell: this.shell, running: this.running, exit: this.exit, createdAt: this.createdAt, seq: this.seq };
+    return { id: this.id, cwd: this.cwd, shell: this.shell, home: os.homedir(), running: this.running, exit: this.exit, createdAt: this.createdAt, seq: this.seq };
   }
 
   /** Output after `since`, and whether some of it already fell off the scrollback. */
