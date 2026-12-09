@@ -79,6 +79,8 @@ export const LAN_ALLOWLIST: readonly AllowedRoute[] = [
   route('GET', '/api/state'),
   route('GET', '/api/events'),
   route('GET', '/api/workspaces/:id/agent'),
+  // A reminder's or routine's run log (read-only); snoozing and cancelling them stay on the Mac.
+  route('GET', '/api/workspaces/:id/scheduler/:kind/:itemId/runs'),
   route('POST', '/api/workspaces/:id/agent/messages'),
   // An image for the next message: raw bytes, png/jpeg/heic/webp only, 15 MB, rate-limited, stored under the data dir
   // with its metadata removed (uploads/uploads.ts); or UTF-8 text/plain under the same limits, stored as a .txt. It writes one new file there and nothing else.

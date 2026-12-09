@@ -617,6 +617,14 @@ extension APIClient {
     func cancelRoutine(id: String) async throws {
         try await raw("POST", "routines/\(id)/cancel")
     }
+
+    /// `GET /workspaces/:id/scheduler/:kind/:itemId/runs`: one reminder's or routine's run log, newest first. `before` is
+    /// the previous page's `nextBefore`.
+    func schedulerRuns(workspaceId: String, kind: SchedulerKind, itemId: String, before: Int? = nil, limit: Int = 20) async throws -> SchedulerRunPage {
+        var query = [URLQueryItem(name: "limit", value: String(limit))]
+        if let before { query.append(URLQueryItem(name: "before", value: String(before))) }
+        return try await send(SchedulerRunPage.self, "GET", "workspaces/\(workspaceId)/scheduler/\(kind.rawValue)/\(itemId)/runs", query: query)
+    }
 }
 
 extension AppStore {

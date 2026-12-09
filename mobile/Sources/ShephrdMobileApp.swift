@@ -47,6 +47,9 @@ struct RootView: View {
         } else if ProcessInfo.processInfo.arguments.contains("-cloudLinkFixture") {
             // `-cloudLinkFixture [before|cached|reconnecting|paused|none|old|huge]`: a dropped cloud Session's chat (CloudLinkChatView.swift).
             CloudLinkFixtureScreen()
+        } else if ProcessInfo.processInfo.arguments.contains("-schedulerLogsFixture") {
+            // `-schedulerLogsFixture [list|empty|worst]`: a reminder's run log on made-up runs, no server (SchedulerLogsView.swift).
+            SchedulerLogsFixtureScreen()
         } else if ProcessInfo.processInfo.arguments.contains("-slackFixture") {
             SlackFixtureScreen()
         } else if ProcessInfo.processInfo.arguments.contains("-prodWatchFixture") {
