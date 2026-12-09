@@ -32,6 +32,7 @@ import { instanceId } from './instance-id.ts';
 import { type CloseBoxOutcome, CloudBoxes, CloudError } from './lifecycle.ts';
 import { ATTACH_COMMAND } from './prework.ts';
 import type { BoxProvider } from './provider.ts';
+import { LastScreens } from './last-screen.ts';
 import { type MirrorPane, MirrorReattach, ReattachError } from './reattach.ts';
 import { originRepo } from './repo.ts';
 import { redact } from './secrets.ts';
@@ -343,12 +344,15 @@ export const RESET_TERMINAL_MODES = String.raw`printf '\033[?1000l\033[?1002l\03
 export const attachLine = (provider: Pick<BoxProvider, 'attachArgv'>, boxId: string) => `${RESET_TERMINAL_MODES}; ${shellLine(provider.attachArgv(boxId, ATTACH_COMMAND))}`;
 
 let watch: MirrorReattach | null = null;
+/** The last attached screen of every mirror pane, by box (`last-screen.ts`). */
+export const lastScreens = new LastScreens();
 
 /** What the watcher needs from the fleet: the last herdr snapshot, and a way to republish when a link changes. */
 export interface MirrorFleet {
   snapshot?: Pick<HerdrSnapshot, 'panes'> | null;
   refreshNow?(): void;
   cloudLink?: ((paneId: string) => CloudLink | null) | null;
+  cloudLastScreen?: ((paneId: string) => { text: string; at: number } | null) | null;
 }
 
 /**
@@ -364,6 +368,7 @@ export function mirrorWatch(fleet: MirrorFleet, provider: BoxProvider = instance
     panes: () => (fleet.snapshot ? mirrorPanes(fleet.snapshot) : null),
     attachLine: (boxId) => attachLine(provider, boxId),
     onChange: () => fleet.refreshNow?.(),
+    onScreen: (boxId, text) => lastScreens.note(boxId, text, Date.now()),
     // herdr can't see the agent inside the ssh session: say again what the bridge last knew, so the tab's status is current.
     onAttached: (paneId) => {
       const state = instance?.bridge.stateOf(paneId);
@@ -390,7 +395,10 @@ export async function closeCloud(o: Orchestrator, opts: { discard: boolean }): P
   const { boxes, bridge } = cloud();
   if (!repo && !opts.discard) return { closed: false, reason: "the cloud Session's repo couldn't be worked out, so its unpushed work can't be checked. Close with discard: true to delete the box anyway." };
   const out = await boxes.close(box, repo || 'unknown/unknown', opts);
-  if (out.closed) bridge.untrack(box);
+  if (out.closed) {
+    bridge.untrack(box);
+    if (out.deleted) lastScreens.forget(box);
+  }
   return out;
 }
 
@@ -417,6 +425,10 @@ export function startCloud(fleet: { orchestrators(): Orchestrator[]; on?(event: 
   // Dropped mirror tabs are put back from the first snapshot on, whether or not this server spawned them.
   const mirrors = mirrorWatch(fleet);
   fleet.cloudLink = (paneId) => mirrors.link(paneId);
+  fleet.cloudLastScreen = (paneId) => {
+    const box = mirrorPanes(fleet.snapshot ?? null).find((p) => p.paneId === paneId)?.boxId;
+    return box ? lastScreens.get(box) : null;
+  };
   mirrors.start();
   const run = async () => {
     const os = fleet.orchestrators().filter((o) => o.session?.cloud);

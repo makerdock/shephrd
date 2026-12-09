@@ -143,6 +143,8 @@ export class Fleet extends EventEmitter implements CheckSource {
   pendingPrompt: ((paneIds: string[]) => Orchestrator['pendingPrompt']) | null = null;
   /** Set by `cloud/session.ts` `startCloud`: a cloud Session's mirror pane that is not attached to its box (`cloud/reattach.ts`). */
   cloudLink: ((paneId: string) => CloudLink | null) | null = null;
+  /** Set by `cloud/session.ts`: a mirror pane's last attached screen (`cloud/last-screen.ts`), by pane id. */
+  cloudLastScreen: ((paneId: string) => { text: string; at: number } | null) | null = null;
 
   /** The agents of the hidden `Ideas` herdr workspace (idea planning agents), from the last snapshot. Not in `state`. */
   ideaAgents: Agent[] = [];
@@ -253,6 +255,7 @@ export class Fleet extends EventEmitter implements CheckSource {
    * read through the screen cache, keyed on herdr's view of the pane, so an unchanged screen isn't read again.
    */
   private async screenOf(paneId: string, lines: number, ch?: { kind: string; sessionId: string | null; cwd: string }): Promise<string> {
+    if (this.cloudLink?.(paneId)) return this.cloudLastScreen?.(paneId)?.text ?? '';
     if (await this.agentExited(paneId)) return AGENT_EXITED;
     const h = this.herdrAgent(paneId);
     const kind = ch?.kind ?? h?.agent;
@@ -818,6 +821,9 @@ export class Fleet extends EventEmitter implements CheckSource {
    * agents and for Workers (stamped panes), which aren't channels but which supervisors and the app read.
    */
   async content(paneId: string): Promise<ChannelContent | null> {
+    // A cloud Session whose tab lost its box: the pane now shows this machine's shell, so serve the last screen it had
+    // while attached (read-only; the Session's `cloud.link` says it is stale). Empty text when none was kept.
+    if (this.cloudLink?.(paneId)) return { mode: 'terminal', text: this.cloudLastScreen?.(paneId)?.text ?? '' };
     let ch: { kind: string; sessionId: string | null; cwd: string; paneId: string } | undefined = this.channel(paneId);
     if (!ch) {
       const h = this.herdrAgent(paneId);

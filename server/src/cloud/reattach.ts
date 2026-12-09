@@ -182,10 +182,14 @@ export interface ReattachDeps {
   attachLine(boxId: string): string;
   /** A pane's link changed (dropped, paused, reconnected, …): republish the state. */
   onChange?(paneId: string): void;
+  /** The pane's screen while it is attached, at most every `screenMs`: kept as the last thing the tab can still show after a drop. */
+  onScreen?(boxId: string, text: string): void;
   /** A dropped pane is attached again: herdr's agent state for it can be reported afresh. */
   onAttached?(paneId: string): void;
   now?: () => number;
   tickMs?: number;
+  /** The least time between two reads of an attached pane's screen for `onScreen` (20 s). */
+  screenMs?: number;
   /** The wait after each Ctrl+C for the shell to redraw its prompt (250 ms). */
   cancelGapMs?: number;
   /** How often a pane that used up its attempts is tried once more (30 min). */
@@ -227,6 +231,8 @@ interface Watch {
   /** When this pane was first looked at, and whether it has been seen attached since. */
   firstSeenAt: number;
   everAttached: boolean;
+  /** When an attached screen was last handed to `onScreen`. */
+  screenAt: number;
   /** When the attach line was last typed. */
   typedAt: number;
 }
@@ -279,7 +285,7 @@ export class MirrorReattach {
   private watch(p: MirrorPane): Watch {
     let w = this.watches.get(p.paneId);
     if (!w || w.boxId !== p.boxId) {
-      w = { boxId: p.boxId, link: null, attempts: 0, nextAt: 0, tail: null, tailAt: 0, attachedSince: null, firstSeenAt: this.now(), everAttached: false, typedAt: Number.NEGATIVE_INFINITY };
+      w = { boxId: p.boxId, link: null, attempts: 0, nextAt: 0, tail: null, tailAt: 0, attachedSince: null, firstSeenAt: this.now(), everAttached: false, typedAt: Number.NEGATIVE_INFINITY, screenAt: Number.NEGATIVE_INFINITY };
       this.watches.set(p.paneId, w);
     }
     return w;
@@ -332,6 +338,12 @@ export class MirrorReattach {
       w.attachedSince ??= now;
       w.everAttached = true;
       w.tail = null;
+      if (this.deps.onScreen && !w.link && now - w.screenAt >= (this.deps.screenMs ?? 20_000)) {
+        w.screenAt = now;
+        const screen = await this.deps.herdr.readScreen(p.paneId).catch(() => '');
+        // Only a screen read while still attached: one read after a drop would be the Mac's shell.
+        if (screen.trim() && foreground(await this.deps.herdr.processInfo(p.paneId).catch(() => null), p.boxId) === 'attached') this.deps.onScreen(p.boxId, screen);
+      }
       if (w.attempts && now - w.attachedSince >= (this.deps.resetMs ?? 600_000)) w.attempts = 0;
       if (w.link) {
         this.set(p.paneId, w, null);

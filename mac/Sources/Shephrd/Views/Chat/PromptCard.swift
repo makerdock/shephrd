@@ -162,12 +162,16 @@ struct NoTranscriptView: View {
     @Environment(AppStore.self) private var store
     var paneId: String
     var agent: Agent?
+    /// Set while a cloud Session's tab is not attached to its box: the chat shows the last update instead of "waiting".
+    var cloudLink: CloudLink?
 
     static let transcriptKinds: Set<String> = Set(TabAgentKind.allCases.map(\.rawValue))
 
     var body: some View {
         let kind = agent?.kind ?? ""
-        if Self.transcriptKinds.contains(kind) {
+        if let cloudLink {
+            CloudLinkChat(link: cloudLink, screen: store.terminals[paneId])
+        } else if Self.transcriptKinds.contains(kind) {
             VStack(alignment: .leading, spacing: 10) {
                 HStack(spacing: 8) {
                     if agent?.status == .working { Spinner(size: 11, color: Theme.text) }
