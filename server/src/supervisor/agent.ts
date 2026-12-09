@@ -98,7 +98,7 @@ export class SupervisorAgent {
     this.agents = agents;
     this.emit = emit;
     const saved = supervisorSession();
-    this.state = { workspaceId: SUPERVISOR_ID, harness: orchestratorHarnessStatus().harness, sessionId: saved?.sessionId ?? null, status: 'off', approval: null, queued: 0, error: null, lastActivityAt: 0 };
+    this.state = { workspaceId: SUPERVISOR_ID, harness: orchestratorHarnessStatus().harness, sessionId: saved?.sessionId ?? null, status: 'off', approval: null, queued: 0, queue: [], error: null, lastActivityAt: 0 };
   }
 
   get root(): string {

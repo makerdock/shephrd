@@ -58,7 +58,7 @@ class FakeBackend implements AgentBackend {
   }
 }
 
-const workspace = (id: string, over: Partial<Workspace> = {}): Workspace => ({ id, name: id, root: `/r/${id}`, orchestrators: [], workspaceAgentId: null, workspaceAgent: { workspaceId: id, harness: 'claude', sessionId: null, status: 'off', approval: null, queued: 0, error: null, lastActivityAt: 0 }, closedSessions: [], scheduled: { reminders: [], routines: [] }, unattributed: { count: 0 }, ...over }) as unknown as Workspace;
+const workspace = (id: string, over: Partial<Workspace> = {}): Workspace => ({ id, name: id, root: `/r/${id}`, orchestrators: [], workspaceAgentId: null, workspaceAgent: { workspaceId: id, harness: 'claude', sessionId: null, status: 'off', approval: null, queued: 0, queue: [], error: null, lastActivityAt: 0 }, closedSessions: [], scheduled: { reminders: [], routines: [] }, unattributed: { count: 0 }, ...over }) as unknown as Workspace;
 
 type Reply = { status: number; body: any };
 function call(port: number, method: string, p: string, opts: { headers?: Record<string, string>; body?: unknown; host?: string } = {}): Promise<Reply> {
@@ -255,7 +255,7 @@ describe('Supervisor hard rules and context', () => {
   });
 
   it('the context lists the top 12 active Workspaces, needs-you first, and counts the rest', () => {
-    const many = Array.from({ length: 15 }, (_, i) => workspace(`w${i}`, { workspaceAgent: { workspaceId: `w${i}`, harness: 'claude', sessionId: null, status: 'off', approval: null, queued: 0, error: null, lastActivityAt: i } }));
+    const many = Array.from({ length: 15 }, (_, i) => workspace(`w${i}`, { workspaceAgent: { workspaceId: `w${i}`, harness: 'claude', sessionId: null, status: 'off', approval: null, queued: 0, queue: [], error: null, lastActivityAt: i } }));
     many[14] = workspace('quiet-but-needy', { orchestrators: [{ id: 'o', level: 'project', needsYou: true, status: 'working', lastActivityAt: 0 } as never] });
     const ctx = buildSupervisorContext({ workspaces: many }, 1_000_000);
     assert.equal(ctx.split('\n').filter((l) => l.startsWith('- ')).length, CONTEXT_WORKSPACES);

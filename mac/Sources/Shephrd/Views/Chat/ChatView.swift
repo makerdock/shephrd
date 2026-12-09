@@ -522,32 +522,51 @@ struct WorkspaceAgentEmptyChat: View {
     }
 }
 
-/// "Working…" with Stop while the agent runs; its error when it failed.
+/// "Working…" with Stop while the agent runs; its error when it failed. "· N queued" opens the list of what is queued.
 struct AgentActivityRow: View {
     @Environment(AppStore.self) private var store
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     var workspaceId: String
     var state: WorkspaceAgentState
+    @State private var open: Bool
+
+    init(workspaceId: String, state: WorkspaceAgentState, open: Bool = false) {
+        self.workspaceId = workspaceId
+        self.state = state
+        _open = State(initialValue: open)
+    }
 
     var body: some View {
         switch state.status {
         case .working, .starting:
-            HStack(spacing: 8) {
-                Spinner(size: 11, color: Theme.text)
-                Text(state.status == .starting ? "Starting…" : "Working…").font(Theme.font(13)).foregroundStyle(Theme.text)
-                    .contentTransition(.opacity)
-                if let q = state.queued, q > 0 {
-                    Text("· \(q) queued").font(Theme.font(12.5)).foregroundStyle(Theme.text)
-                        .contentTransition(.numericText())
-                }
-                Button { store.interruptAgent(workspaceId: workspaceId) } label: {
-                    HStack(spacing: 4) {
-                        Image(systemName: "stop.fill").font(Theme.font(8))
-                        Text("Stop").font(Theme.font(12, .medium))
+            let queue = state.queue ?? []
+            let q = state.queued ?? 0
+            VStack(alignment: .leading, spacing: 8) {
+                HStack(spacing: 8) {
+                    Spinner(size: 11, color: Theme.text)
+                    Text(state.status == .starting ? "Starting…" : "Working…").font(Theme.font(13)).foregroundStyle(Theme.text)
+                        .contentTransition(.opacity)
+                    if q > 0 {
+                        QueuedToggle(count: q, expandable: !queue.isEmpty, open: open) {
+                            withAnimation(reduceMotion ? nil : Motion.quick) { open.toggle() }
+                        }
                     }
+                    Button { store.interruptAgent(workspaceId: workspaceId) } label: {
+                        HStack(spacing: 4) {
+                            Image(systemName: "stop.fill").font(Theme.font(8))
+                            Text("Stop").font(Theme.font(12, .medium))
+                        }
+                    }
+                    .buttonStyle(ChatButtonStyle(kind: .outline, size: 12, horizontal: 10, vertical: 3))
+                    .help("Interrupt the Workspace agent")
                 }
-                .buttonStyle(ChatButtonStyle(kind: .outline, size: 12, horizontal: 10, vertical: 3))
-                .help("Interrupt the Workspace agent")
+                if open, !queue.isEmpty {
+                    QueuedInputsList(queue: queue, total: q)
+                        .transition(reduceMotion ? .identity : .opacity.combined(with: .offset(y: -4)))
+                }
             }
+            // The queue drained while the list was open: it starts closed the next time.
+            .onChange(of: q) { _, now in if now == 0 { open = false } }
             .motionTransition(Motion.item)
         case .error:
             HStack(spacing: 8) {
