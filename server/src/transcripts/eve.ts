@@ -4,6 +4,7 @@ import { withChatMedia } from '../media/chat-media.ts';
 import { withRich } from '../rich-ui/attach.ts';
 import { withReply } from './reply.ts';
 import { withNotice } from './notice.ts';
+import { isOpaqueReasoning } from './opaque.ts';
 import { toolDetail, trimOutput } from './tool-detail.ts';
 import { SESSION_TARGET_TOOLS, sessionTargetOf, toolHint } from './claude.ts';
 
@@ -106,6 +107,8 @@ export class EveFold {
   onTurnUsage?: (turnId: string, usage: TurnUsage) => void;
   /** A text part's kind, from its announcing delta; reasoning parts are skipped. */
   private readonly partKinds = new Map<string, string>();
+  /** Reasoning parts found opaque: dropped, and their later deltas ignored. */
+  private readonly opaqueParts = new Set<string>();
   private readonly calls = new Map<string, { msg: ChatMessage; call: ToolCall }>();
 
   /** Apply one event; the messages it added or changed. */
@@ -243,7 +246,10 @@ export class EveFold {
     }
   }
 
-  /** A reasoning part as a message of its own (`reasoning`, text empty): it grows while streaming and is dropped when blank. */
+  /**
+   * A reasoning part as a message of its own (`reasoning`, text empty): it grows while streaming and is dropped when blank
+   * or opaque (an encrypted payload, see `opaque.ts`). An opaque one already sent goes out once more with the fold emptied.
+   */
   private reasoning(partId: string, text: string | null, done: boolean, ts: number): ChatMessage[] {
     const id = `eve:${partId}`;
     const existing = this.messages.find((m) => m.id === id);
@@ -251,14 +257,25 @@ export class EveFold {
       existing.reasoning = done && text !== null ? text : (existing.reasoning ?? '') + (done ? '' : (text ?? ''));
       if (done) delete existing.streaming;
       else existing.streaming = true;
+      if (isOpaqueReasoning(existing.reasoning)) {
+        this.messages = this.messages.filter((m) => m !== existing);
+        existing.reasoning = '';
+        delete existing.streaming;
+        return this.opaqueParts.has(partId) ? [] : (this.opaqueParts.add(partId), [existing]);
+      }
       if (done && !existing.reasoning.trim()) {
         this.messages = this.messages.filter((m) => m !== existing);
         return [];
       }
       return [existing];
     }
+    if (this.opaqueParts.has(partId)) return [];
     const body = text ?? '';
     if (done && !body.trim()) return [];
+    if (isOpaqueReasoning(body)) {
+      this.opaqueParts.add(partId);
+      return [];
+    }
     return [this.push({ id, role: 'assistant', text: '', reasoning: body, ts, ...(done ? {} : { streaming: true }) })];
   }
 

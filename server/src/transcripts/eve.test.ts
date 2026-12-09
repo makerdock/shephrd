@@ -176,5 +176,16 @@ describe('eve chat fold: a retried reply', () => {
     f.apply(ev(1, 'content.completed', { partId: 'r.0', kind: 'text', value: `Let me che${R}` }));
     assert.equal(f.messages.length, 0);
   });
-});
 
+  it('drops opaque (encrypted) reasoning, streamed or completed, and keeps readable reasoning', () => {
+    const blob = 'gAAAAABo' + 'Zk3qX9vT1mP0aLw7Yc2R5sNb8UeHj4Dg6FiOtKzVxQ+/'.repeat(8) + '==';
+    const f = new EveFold();
+    f.apply(ev(0, 'content.completed', { partId: 'r1', kind: 'reasoning', value: blob }));
+    f.apply(ev(1, 'content.delta', { partId: 'r2', kind: 'reasoning', delta: blob.slice(0, 20) }));
+    const sent = f.apply(ev(2, 'content.delta', { partId: 'r2', delta: blob.slice(20) }));
+    assert.deepEqual(sent.map((m) => m.reasoning), [''], 'a streamed fold already sent is emptied so the apps hide it');
+    assert.deepEqual(f.apply(ev(3, 'content.completed', { partId: 'r2', kind: 'reasoning', value: blob })), []);
+    f.apply(ev(4, 'content.completed', { partId: 'r3', kind: 'reasoning', value: 'Checking the build log for the failing job.' }));
+    assert.deepEqual(f.messages.map((m) => [m.id, m.reasoning]), [['eve:r3', 'Checking the build log for the failing job.']]);
+  });
+});
