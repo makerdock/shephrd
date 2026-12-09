@@ -193,14 +193,14 @@ struct MediaText: View {
     var body: some View {
         let segments = Self.segments(text, remote: store?.isRemote == true)
         if segments.count == 1, case .text(let t) = segments[0] {
-            MarkdownText(text: t, workspaceId: workspaceId).frame(maxWidth: textMaxWidth, alignment: .leading)
+            ReplyText(text: t, workspaceId: workspaceId).frame(maxWidth: textMaxWidth, alignment: .leading)
         } else {
             let images = segments.flatMap { s -> [ChatMedia] in if case .media(let m) = s { return m.filter { $0.kind == .image } } else { return [] } }
             VStack(alignment: .leading, spacing: 12) {
                 ForEach(Array(segments.enumerated()), id: \.offset) { _, segment in
                     switch segment {
                     case .text(let t):
-                        MarkdownText(text: t.trimmingCharacters(in: .newlines), workspaceId: workspaceId)
+                        ReplyText(text: t.trimmingCharacters(in: .newlines), workspaceId: workspaceId)
                             .frame(maxWidth: textMaxWidth, alignment: .leading)
                     case .media(let items):
                         MediaGroupView(items: items, siblings: images)

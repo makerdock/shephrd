@@ -125,11 +125,8 @@ struct OrchestratorSettingsView: View {
     }
 
     var body: some View {
-        Group {
-            if snapshot { content } else { ScrollView { content } }
-        }
-        .frame(width: 520)
-        .frame(minHeight: 200)
+        SettingsPage(lead: "Which model the Workspace agents run on, and the harness that drives it.") { content }
+        .environment(\.renderingSnapshot, snapshot)
         .task(id: store.serverId) {
             guard !snapshot else { return }
             status = nil
@@ -137,72 +134,75 @@ struct OrchestratorSettingsView: View {
         }
     }
 
-    private var content: some View {
-        VStack(alignment: .leading, spacing: 18) {
-            if driver == .sdk { section("Claude endpoint") {
-                Picker("Provider", selection: $provider) {
-                    ForEach(Provider.allCases) { p in Text(p.label).tag(p) }
+    @ViewBuilder private var content: some View {
+        let loading = status == nil && harnessStatus == nil && error == nil && !snapshot
+        if loading {
+            SettingsSection(title: "Harness") { SettingsSkeleton(rows: 2) }
+        } else {
+            SettingsSection(title: "Harness", footer: driver.note + (driver != .sdk ? " Switching carries recent conversation, plans and memory into a new harness session. Original transcripts remain saved." : "")) {
+                SettingsRow(icon: "cpu", title: "Driver") {
+                    Picker("Driver", selection: Binding(get: { driver }, set: { choice in
+                        driver = choice
+                        harnessModel = ""
+                    })) {
+                        ForEach(DriverChoice.allCases) { d in Text(d.label).tag(d) }
+                    }
+                    .labelsHidden().frame(width: 240)
                 }
-                .onChange(of: provider) { _, p in
-                    if let url = p.baseUrl { baseUrl = url }
-                    if p != .custom { model = "" }
+                if driver != .sdk {
+                    SettingsRow(icon: "textformat", title: "Model") {
+                        TextField("harness default", text: $harnessModel).textFieldStyle(.roundedBorder).frame(width: 240)
+                    }
                 }
-                if provider != .anthropic {
-                    HStack { Text("Endpoint"); Spacer(); TextField("https://…", text: $baseUrl).textFieldStyle(.roundedBorder).frame(width: 320) }
-                        .disabled(status?.envOverrides?.baseUrl == true)
-                    HStack { Text("Model"); Spacer(); TextField(provider.modelPlaceholder, text: $model).textFieldStyle(.roundedBorder).frame(width: 320) }
-                        .disabled(status?.envOverrides?.model == true)
-                    HStack { Text("Token"); Spacer(); SecureField(tokenHint, text: $token).textFieldStyle(.roundedBorder).frame(width: 320) }
-                        .disabled(status?.envOverrides?.token == true)
-                        .onChange(of: token) { _, _ in tokenEdited = true }
-                    Text("Sent to the agent as ANTHROPIC_BASE_URL, ANTHROPIC_MODEL and ANTHROPIC_AUTH_TOKEN.")
-                        .font(.caption).foregroundStyle(.secondary)
-                } else {
-                    Text("The Workspace agents run on Anthropic with your local Claude login.")
-                        .font(.caption).foregroundStyle(.secondary)
-                }
-            } }
+            }
 
-            section("Harness") {
-                Picker("Driver", selection: Binding(get: { driver }, set: { choice in
-                    driver = choice
-                    harnessModel = ""
-                })) {
-                    ForEach(DriverChoice.allCases) { d in Text(d.label).tag(d) }
-                }
-                if driver != .sdk {
-                    HStack { Text("Model"); Spacer(); TextField("harness default", text: $harnessModel).textFieldStyle(.roundedBorder).frame(width: 320) }
-                }
-                Text(driver.note).font(.caption).foregroundStyle(.secondary)
-                if driver != .sdk {
-                    Text("Switching carries recent conversation, plans and memory into a new harness session. Original transcripts remain saved.")
-                        .font(.caption).foregroundStyle(.secondary)
+            if driver == .sdk {
+                SettingsSection(title: "Claude endpoint", footer: provider == .anthropic
+                    ? "The Workspace agents run on Anthropic with your local Claude login."
+                    : "Sent to the agent as ANTHROPIC_BASE_URL, ANTHROPIC_MODEL and ANTHROPIC_AUTH_TOKEN.") {
+                    SettingsRow(icon: "network", title: "Provider") {
+                        Picker("Provider", selection: $provider) {
+                            ForEach(Provider.allCases) { p in Text(p.label).tag(p) }
+                        }
+                        .labelsHidden().frame(width: 240)
+                        .onChange(of: provider) { _, p in
+                            if let url = p.baseUrl { baseUrl = url }
+                            if p != .custom { model = "" }
+                        }
+                    }
+                    if provider != .anthropic {
+                        SettingsRow(icon: "link", title: "Endpoint") {
+                            TextField("https://…", text: $baseUrl).textFieldStyle(.roundedBorder).frame(width: 300)
+                                .disabled(status?.envOverrides?.baseUrl == true)
+                        }
+                        SettingsRow(icon: "textformat", title: "Model") {
+                            TextField(provider.modelPlaceholder, text: $model).textFieldStyle(.roundedBorder).frame(width: 300)
+                                .disabled(status?.envOverrides?.model == true)
+                        }
+                        SettingsRow(icon: "key", title: "Token") {
+                            SecureField(tokenHint, text: $token).textFieldStyle(.roundedBorder).frame(width: 300)
+                                .disabled(status?.envOverrides?.token == true)
+                                .onChange(of: token) { _, _ in tokenEdited = true }
+                        }
+                    }
                 }
             }
 
             if let s = status, s.envOverrides.map({ $0.baseUrl || $0.model || $0.token }) == true {
-                Label("Some fields are set by SHEPHRD_ORCHESTRATOR_* on the server and can't change here.", systemImage: "lock")
-                    .font(.caption).foregroundStyle(.orange)
+                SettingsNotice(text: "Some fields are set by SHEPHRD_ORCHESTRATOR_* on the server and can't change here.", isError: false)
             }
+            if let error { SettingsNotice(text: error) }
 
+            // The save bar is always here, so the page is the same height before and after an edit.
             HStack {
-                if let error { Text(error).foregroundStyle(.red).font(.caption) }
-                Spacer()
-                if provider != .anthropic, status?.tokenSource != nil, status?.envOverrides?.token != true {
+                Text("Applies to Workspace chats at the end of the current turn, without restarting Shephrd. General → Primary agent also migrates open local sessions when idle.")
+                    .font(Theme.font(12)).foregroundStyle(Theme.textFaint).fixedSize(horizontal: false, vertical: true)
+                Spacer(minLength: 16)
+                if driver == .sdk, provider != .anthropic, status?.tokenSource != nil, status?.envOverrides?.token != true {
                     Button("Clear token") { Task { await save(clearToken: true) } }.disabled(busy)
                 }
-                Button("Save") { Task { await save() } }.disabled(busy || !dirty)
+                Button("Save") { Task { await save() } }.disabled(busy || !dirty).keyboardShortcut(.defaultAction)
             }
-            Text("Saving applies to Workspace chats at the end of the current turn, without restarting Shephrd. General → Primary agent also migrates open local sessions when idle.")
-                .font(.caption).foregroundStyle(.secondary)
-        }
-        .padding(20)
-    }
-
-    private func section(_ title: String?, @ViewBuilder body: () -> some View) -> some View {
-        VStack(alignment: .leading, spacing: 10) {
-            if let title { Text(title).font(.headline) }
-            body()
         }
     }
 

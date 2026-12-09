@@ -59,10 +59,12 @@ struct ProjectView: View {
             } detail: {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 0) {
+                        // The Session's own living list first (its agent keeps it); the plan's waves below.
+                        SessionTodosSection(todos: orchestrator.todos, showsEmpty: orchestrator.session != nil)
                         if let plan {
                             TodosSection(plan: plan)
                             PullRequestsSection(plan: plan)
-                        } else {
+                        } else if orchestrator.session == nil {
                             NoPlanYet()
                         }
                         // The Session's PRs as GitHub has them now (open or merged, ready to merge or not); the plan's own list above is what its agent reported.

@@ -25,6 +25,7 @@ import path from 'node:path';
 import { withWorktrees } from '../worktrees/retire.ts';
 import { acceptOwnWorktreeTrust, briefFor, repoFolder, startWhenShellReady, worktreeDir } from './sessions.ts';
 import { deliverNote } from './outcomes.ts';
+import { carryTodos } from '../store/session-todos.ts';
 
 /**
  * Closed Projects and Sessions, so closing is reversible. `closeSession` records one before it closes anything;
@@ -358,6 +359,8 @@ async function finishReopen(
     if (r.where === 'worktree' && r.cwd) deps.trustOwnWorktree(tab.paneId, r.cwd);
   }
   db.prepare(`UPDATE closed_sessions SET reopened_at = ?, reopened_as = ? WHERE id = ?`).run(Date.now(), tab.tabId, cs.id);
+  // Its todo list is keyed by tab id, and this is a new tab: the list comes with it (store/session-todos.ts).
+  if (cs.orchestratorId) carryTodos(cs.orchestratorId, tab.tabId);
   if (req) {
     if (req.status === 'done') req.status = 'in-progress';
     req.sessions.push({ orchestratorId: tab.tabId, paneId: tab.paneId, label: cs.name });

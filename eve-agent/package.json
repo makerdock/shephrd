@@ -8,7 +8,7 @@
     "build": "eve build",
     "dev": "eve dev",
     "start": "eve start --host 127.0.0.1",
-    "eval": "eve eval",
+    "eval": "SHEPHRD_DATA_DIR=$(mktemp -d) eve eval",
     "typecheck": "tsc -p tsconfig.json",
     "test": "node --test --disable-warning=ExperimentalWarning 'test/*.test.ts'"
   },

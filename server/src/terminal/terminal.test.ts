@@ -68,7 +68,7 @@ function stream(id: string, since = 0) {
 before(async () => {
   const app = express();
   app.use(express.json());
-  router = terminalRouter();
+  router = terminalRouter({ state: { workspaces: [{ id: 'w1', root: fs.realpathSync(os.tmpdir()) }, { id: 'w2', root: null }] } });
   app.use('/api', localOnly, router);
   server = app.listen(0, '127.0.0.1');
   await new Promise((r) => server.once('listening', r));
@@ -168,6 +168,19 @@ describe('terminal', () => {
     await call('POST', `/api/terminals/${json.id}/run`, { command: 'exit 2' });
     await s.until(() => s.events.some((e) => e.type === 'closed'));
     assert.equal((await call('POST', `/api/terminals/${json.id}/run`, { command: 'pwd' })).status, 404);
+  });
+
+  it('a terminal can be a Workspace tab: it starts in the root and is listed by Workspace', async () => {
+    const a = await call('POST', '/api/terminals', { workspaceId: 'w1' });
+    assert.equal(a.status, 201);
+    assert.equal(a.json.cwd, fs.realpathSync(os.tmpdir()));
+    assert.equal(a.json.workspaceId, 'w1');
+    const b = await call('POST', '/api/terminals', { workspaceId: 'w2' });
+    assert.equal(b.json.cwd, os.homedir(), 'no root: the home folder');
+    assert.deepEqual((await call('GET', '/api/terminals?workspaceId=w1')).json.map((t: any) => t.id), [a.json.id]);
+    assert.equal((await call('POST', '/api/terminals', { workspaceId: 'nope' })).status, 404);
+    await call('DELETE', `/api/terminals/${a.json.id}`);
+    await call('DELETE', `/api/terminals/${b.json.id}`);
   });
 
   it('validates input', async () => {

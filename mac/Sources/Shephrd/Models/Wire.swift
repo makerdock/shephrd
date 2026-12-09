@@ -357,6 +357,8 @@ struct Orchestrator: Codable, Hashable, Identifiable, Sendable {
     /// Absent on servers older than Shephrd; treated as `project`.
     var level: AgentLevel?
     var plan: ProjectPlan?
+    /// The Session's living todo list (`todo_*` tools), oldest first. Absent until its first item.
+    @DefaultEmpty var todos: [SessionTodo] = []
     /// Where it and its Workers run (Instabox box, local, NoMac). Absent on older servers.
     var execution: ExecutionInfo?
     /// Set when this Project is a Session the Workspace agent spawned in its own worktree workspace.
@@ -1059,6 +1061,8 @@ enum ChannelContent: Decodable, Hashable, Sendable {
 struct NewTabRequest: Encodable, Sendable {
     var kind: String?
     var prompt: String
+    /// `cloud`: an Instabox Session (Claude Code in its own box) instead of a local tab.
+    var runner: String?
 }
 
 // MARK: - Workspace agent (headless, one per Workspace), Sessions, ledger, Needs you
@@ -2444,6 +2448,52 @@ struct FeedPost: Codable, Hashable, Sendable {
 }
 
 // MARK: - Shephrd (shephrd.ts)
+
+/// A Session's own todo list (shephrd.ts `SessionTodo`), kept by the agent through the `todo_*` MCP tools.
+enum SessionTodoStatus: String, LenientEnum {
+    case pending, inProgress = "in_progress", done, declined, unknown
+    static let unknownCase = SessionTodoStatus.unknown
+}
+
+enum SessionTodoAuthor: String, LenientEnum {
+    case agent, orchestrator, user, unknown
+    static let unknownCase = SessionTodoAuthor.unknown
+}
+
+struct SessionTodoLog: Codable, Hashable, Sendable {
+    var at: Double
+    var by: SessionTodoAuthor
+    var text: String
+    /// The subtask that did the work this line records.
+    var subtaskId: String?
+}
+
+struct SessionTodo: Codable, Hashable, Identifiable, Sendable {
+    var id: String
+    var title: String
+    var status: SessionTodoStatus
+    /// Why it was declined; set exactly when `status` is `.declined`.
+    var declinedReason: String?
+    /// The item this is a subtask of; nil for a top-level item.
+    var parentId: String?
+    var addedBy: SessionTodoAuthor
+    @DefaultEmpty var log: [SessionTodoLog] = []
+    var createdAt: Double
+    var updatedAt: Double
+    var completedAt: Double?
+
+    var isOpen: Bool { status == .pending || status == .inProgress }
+}
+
+extension Array where Element == SessionTodo {
+    /// Top-level items in list order, each with its subtasks.
+    var grouped: [(item: SessionTodo, subtasks: [SessionTodo])] {
+        filter { $0.parentId == nil }.map { top in (top, filter { $0.parentId == top.id }) }
+    }
+    var openCount: Int { filter(\.isOpen).count }
+    /// Done or declined: settled, not open.
+    var settledCount: Int { count - openCount }
+}
 
 enum TodoStatus: String, LenientEnum {
     case queued, running, review, merged, blocked, failed, unknown

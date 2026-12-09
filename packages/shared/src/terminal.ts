@@ -14,6 +14,8 @@ export interface TerminalInfo {
   exit: number | null;
   createdAt: number;
   seq: number;
+  /** The Workspace whose tab this shell is (it started in that Workspace's root); null for one opened without. */
+  workspaceId: string | null;
 }
 
 /** What `GET /api/terminals/:id/stream` sends (Server-Sent Events, one JSON per `data:` line). */
@@ -31,6 +33,8 @@ export interface TerminalRunRequest {
   command: string;
 }
 export interface TerminalCreateRequest {
+  /** The Workspace this terminal is a tab of: it starts in that Workspace's root (unless `cwd` says otherwise). 404 if unknown. */
+  workspaceId?: string;
   /** Start here; default the home folder. Must be an existing folder. */
   cwd?: string;
 }

@@ -231,6 +231,11 @@ const FIXTURES: Record<string, Fixture> = {
   },
   graduate_idea: { caller: 'project', args: () => ({ id: 'parity-idea-1' }), expect: { error: /HTTP 404/ }, note: 'Same as local (pre-existing 404: the plugin calls a route the server does not mount).' },
   report_plan: { caller: 'project', args: () => ({ title: 'Parity plan', waves: [{ title: 'Wave 1', todos: [{ id: 't1', title: 'Parity', status: 'running' }] }] }), expect: 'ok', check: (r) => assert.equal(r.todos, 1), note: '' },
+  todo_list: { caller: 'project', args: () => ({}), expect: 'ok', note: '' },
+  todo_add: { caller: 'project', args: (c) => ({ title: `Parity todo ${++c.n}` }), expect: 'ok', check: (r) => assert.equal((r.added as string[]).length, 1), note: '' },
+  todo_update: { caller: 'project', args: () => ({ id: 's1', status: 'in_progress', note: 'Parity.' }), expect: 'ok', note: '' },
+  todo_decline: { caller: 'project', args: () => ({ id: 's1', reason: 'Parity: not needed.' }), expect: 'ok', note: '' },
+  todo_split: { caller: 'project', args: () => ({ id: 's2', titles: ['Parity a', 'Parity b'] }), expect: 'ok', note: 'Fails if the list has no s2: todo_add runs first.' },
   report_to_workspace: {
     caller: 'project',
     args: () => ({ status: 'started', summary: 'Parity suite running.', media: [boxFile('shots/parity.png', PNG)] }),

@@ -115,7 +115,7 @@ enum WorkspaceDrawerSnapshot {
 
     private static func requests(_ n: Int) -> [RequestRecord] {
         let statuses: [RequestStatus] = [.open, .inProgress, .review, .done, .cancelled]
-        return (0..<n).map { i in
+        return (0..<n).map { (i: Int) -> RequestRecord in
             RequestRecord(
                 id: "rq\(i)", workspaceId: "wA",
                 text: i == 1 ? "Rework the whole onboarding so a brand new person who has never connected a repo sees something useful within ten seconds, including the empty states" : "Request \(i + 1): small tweak",
@@ -134,7 +134,7 @@ enum WorkspaceDrawerSnapshot {
             F.source("s-wA-\(k.rawValue)", "wA", k, statuses[i % statuses.count], evidence: ["package.json"], error: i % 4 == 2 ? "401 from the provider" : nil, scanned: 240_000, now: now)
         }
         let states: [AnomalyState] = [.open, .researching, .fixReady, .issueOpened]
-        let anomalies = (0..<9).map { i in
+        let anomalies = (0..<9).map { (i: Int) in
             F.anomaly("a\(i)", "wA", .errorSpike, i % 2 == 0 ? .high : .medium, states[i % states.count], count: 10 + i * 30, first: Double(i + 2) * F.hour, last: Double(i) * 0.2 * F.hour,
                       summary: i == 0 ? "TypeError: Cannot read properties of undefined (reading 'plan') in /api/checkout while the webhook handler retries the subscription upsert for every customer" : "Error group \(i + 1) in /api/route\(i)", now: now)
         }

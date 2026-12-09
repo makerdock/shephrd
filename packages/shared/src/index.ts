@@ -42,7 +42,7 @@ import type { RichSegment } from './rich-ui.ts';
 import type { Idea } from './ideas.ts';
 import type { CapabilitiesEvent } from './capabilities.ts';
 import type { SkillsEvent } from './skills.ts';
-import type { AgentLevel, ClosedSession, ExecutionInfo, ListItemFields, MessageDecision, PendingPrompt, ProjectPlan, ScheduledItems, SessionInfo, RunnerChosenBy, RunnerPin, SessionPhase, SessionRunner, ShephrdEvent, WorkspaceAgentState } from './shephrd.ts';
+import type { AgentLevel, ClosedSession, ExecutionInfo, ListItemFields, MessageDecision, PendingPrompt, ProjectPlan, ScheduledItems, SessionInfo, RunnerChosenBy, RunnerPin, SessionPhase, SessionRunner, SessionTodo, ShephrdEvent, WorkspaceAgentState } from './shephrd.ts';
 
 export type AgentStatus = 'idle' | 'working' | 'blocked' | 'done' | 'unknown';
 
@@ -150,6 +150,8 @@ export interface Orchestrator extends ListItemFields {
   level: Exclude<AgentLevel, 'worker'>;
   /** The latest plan its Lead agent reported through `report_plan`; null before the first report. */
   plan: ProjectPlan | null;
+  /** The Session's living todo list (`todo_*` tools), oldest first; absent or empty before the first item. */
+  todos?: SessionTodo[];
   /** Where it and its Workers run (Instabox box, local, NoMac): drawn beside the harness mark in the Session tab. */
   execution?: ExecutionInfo;
   /** Set when this Project is a Session the Workspace agent spawned in its own worktree workspace. */
@@ -599,8 +601,10 @@ export interface NewTabImage {
  * labelled from `prompt`, so herdr and the app show the same name.
  */
 export interface NewTabRequest {
-  /** Omitted: the `orchestrator` primary harness (`HarnessSettings`). */
+  /** Omitted: the `orchestrator` primary harness (`HarnessSettings`); `claude` with `runner: 'cloud'`. */
   kind?: TabAgentKind;
+  /** `cloud`: an Instabox Session (its own box and branch, Claude Code only; 409 while Settings → Instabox is off, 422 when the repo can't run in a box) instead of a local tab. */
+  runner?: 'cloud' | 'local';
   /** What needs to be done: sent to the agent as its first Message once it is ready. */
   prompt: string;
   /** Saved on the server; their paths are appended to `prompt` for the agent to read. */

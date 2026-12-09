@@ -46,7 +46,7 @@ struct ComposioSettingsView: View {
         Group {
             if snapshot { content } else { ScrollView { content } }
         }
-        .frame(width: 560)
+        .frame(width: SettingsMetrics.paneWidth)
         .frame(minHeight: 320)
         .task { if !snapshot { await load(); await runSearch() } }
         .onReceive(tick) { _ in

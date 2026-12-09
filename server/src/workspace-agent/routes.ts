@@ -48,6 +48,7 @@ import { UploadError, attachmentPaths, withAttachments } from '../uploads/upload
 import { withReply } from '../transcripts/reply.ts';
 import { listClosed, reopenSession } from './archive.ts';
 import { archiveItem, unarchiveItem } from '../store/list-items.ts';
+import { getTodos, unfinishedMessage } from '../store/session-todos.ts';
 import { closeFromApp, closePreview, readAgentText, sendToSession } from './sessions.ts';
 import { Activity, isTestCommand } from './activity.ts';
 import { Routines, addRoutine, cancelRoutine, getRoutine, listRoutines } from './routines.ts';
@@ -957,6 +958,13 @@ export function workspaceAgentRouter(fleet: Fleet, prompts: PromptParser) {
       const body = (req.body ?? {}) as Record<string, unknown>;
       const { status, summary, needs } = body;
       if (typeof summary !== 'string' || !summary.trim()) throw new ScopeError(400, 'summary is required');
+      // A Session may not report delivered or done with items on its todo list still pending or in progress.
+      // Not a Worker: `o` is its Project's tab, whose list it can't touch (the todo tools are 403 for it), and its own
+      // "done" is one subtask finished, not the Session's.
+      if (caller.level !== 'worker' && (status === 'delivered' || status === 'done')) {
+        const unfinished = unfinishedMessage(getTodos(o.id));
+        if (unfinished) throw new ScopeError(409, unfinished);
+      }
       // Choices for the user (`choices`, with `question`): a decision card, and buttons under this message in the
       // Session's chat. A pick is typed into the Session's own pane, so it goes to the Session, not through the agent.
       // First, so bad `choices` are refused before anything else is saved.

@@ -299,8 +299,9 @@ struct APIClient: Sendable {
     // MARK: Workspaces and Projects
 
     /// `kind` nil: the server's configured `orchestrator` primary harness runs the Project.
-    func newProject(workspaceId: String, kind: TabAgentKind? = nil, prompt: String) async throws -> NewTabResult {
-        try await send(NewTabResult.self, "POST", "workspaces/\(workspaceId)/tabs", body: NewTabRequest(kind: kind?.rawValue, prompt: prompt),
+    /// `cloud`: an Instabox Session (the server refuses it with a plain `{error}` when Instabox is off or the repo can't run in a box).
+    func newProject(workspaceId: String, kind: TabAgentKind? = nil, prompt: String, cloud: Bool = false) async throws -> NewTabResult {
+        try await send(NewTabResult.self, "POST", "workspaces/\(workspaceId)/tabs", body: NewTabRequest(kind: kind?.rawValue, prompt: prompt, runner: cloud ? "cloud" : nil),
                  timeout: APIClient.slowTimeout)
     }
 

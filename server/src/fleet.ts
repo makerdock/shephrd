@@ -41,6 +41,7 @@ import { codexPanes, dropCodexTracker, getCodexTracker, type CodexTracker } from
 import { devinPanes, dropDevinTracker, getDevinTracker, type DevinTracker } from './transcripts/devin.ts';
 import { syncProjectItem } from './store/list-items.ts';
 import { allPlans } from './store/plans.ts';
+import { todosFor } from './store/session-todos.ts';
 import type { TranscriptState } from './audit.ts';
 import type { HerdrAgent } from './herdr/types.ts';
 import { LayaRunner } from './triage/laya.ts';
@@ -365,6 +366,9 @@ export class Fleet extends EventEmitter implements CheckSource {
     // Each Orchestrator carries the latest plan its Lead agent reported (report_plan).
     const plans = allPlans();
     for (const ws of workspaces) for (const o of ws.orchestrators) o.plan = plans.get(o.id) ?? null;
+    // …and its living todo list (the todo_* tools); left off until the first item.
+    const todos = todosFor(workspaces.flatMap((ws) => ws.orchestrators.map((o) => o.id)));
+    for (const ws of workspaces) for (const o of ws.orchestrators) if (todos.has(o.id)) o.todos = todos.get(o.id);
     // Where each one and its Workers run (Instabox box, local, NoMac): the Session tab's indicator.
     for (const ws of workspaces) {
       const nomac = ws.orchestrators.some((o) => o.level === 'project') ? this.nomacOf(ws.root) : null;
