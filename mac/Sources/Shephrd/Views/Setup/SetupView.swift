@@ -459,7 +459,7 @@ struct SetupRow: View {
 struct SetupSettingsView: View {
     var body: some View {
         ScrollView { SetupGroups().padding(20) }
-            .frame(width: 600)
+            .frame(width: SettingsMetrics.paneWidth)
             .frame(minHeight: 420)
     }
 }

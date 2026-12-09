@@ -14,6 +14,8 @@ struct TerminalInfo: Codable, Hashable, Sendable {
     var createdAt: Double
     /// The newest output chunk; a reconnect asks for `since=<seq>`.
     var seq: Int
+    /// The Workspace whose tab this shell is.
+    var workspaceId: String?
 }
 
 /// One frame of `GET /api/terminals/:id/stream`.
@@ -39,5 +41,5 @@ enum TerminalEvent: Decodable, Equatable, Sendable {
     }
 }
 
-struct TerminalCreateRequest: Encodable { var cwd: String? }
+struct TerminalCreateRequest: Encodable { var cwd: String?; var workspaceId: String? }
 struct TerminalRunRequest: Encodable { var command: String }

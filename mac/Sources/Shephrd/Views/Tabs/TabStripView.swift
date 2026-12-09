@@ -28,11 +28,20 @@ struct TabStripView: View {
                                 Button("Close Tab") { store.requestClose(o.id) }
                             }
                         }
+                        ForEach(store.terminalOrder[ws.id] ?? [], id: \.self) { tabId in
+                            if let session = store.terminalSessions[tabId] {
+                                TerminalTab(title: store.terminalTitle(tabId, in: ws.id), session: session, selected: store.selectedTab == .terminal(tabId),
+                                            onClose: { store.closeTerminal(tabId) }) { store.select(tab: .terminal(tabId)) }
+                                    .contextMenu { Button("Close Tab") { store.closeTerminal(tabId) } }
+                            }
+                        }
+                        NewTabMenu(workspace: ws)
                         WindowDragArea().frame(minWidth: 8, maxWidth: .infinity, maxHeight: .infinity)
                     }
                     .frame(maxHeight: .infinity, alignment: .bottom)
                 }
                 .scrollIndicators(.never)
+                .task(id: ws.id) { await store.loadTerminals(in: ws) }
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomLeading)
                 .background(WindowDragArea())
             } else {
@@ -227,5 +236,123 @@ struct AttentionBadge: View {
             Text("\(count)").font(Theme.font(11, .semibold)).foregroundStyle(Theme.warning).monospacedDigit()
         }
         .fixedSize()
+    }
+}
+
+/// A Terminal tab: a shell on the server's machine, next to the Workspace's Projects and Sessions.
+struct TerminalTab: View {
+    var title: String
+    var session: TerminalSession
+    var selected: Bool
+    var onClose: (() -> Void)? = nil
+    var forceHover = false
+    var action: () -> Void
+    @State private var hovering = false
+
+    private var showsClose: Bool { onClose != nil && (selected || hovering || forceHover) }
+
+    var body: some View {
+        Button(action: action) {
+            VStack(spacing: 0) {
+                HStack(spacing: 8) {
+                    Image(systemName: "terminal").font(.system(size: 11.5, weight: .medium)).foregroundStyle(selected ? Theme.textStrong : Theme.icon)
+                    Text(title).font(Theme.font(12, .medium)).foregroundStyle(selected ? Theme.textStrong : Theme.text).lineLimit(1)
+                    Spacer(minLength: 0)
+                    if session.running { Spinner(size: 10) }
+                    if onClose != nil { Color.clear.frame(width: 16, height: 16) }
+                }
+                .padding(.horizontal, 12)
+                .frame(maxHeight: .infinity)
+                Color.clear.frame(height: 2)
+            }
+            .frame(width: 164, height: 36)
+            .background(TabShape().fill(selected ? Theme.surface : .clear))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .focusEffectDisabled()
+        .overlay(alignment: .trailing) {
+            if showsClose, let onClose { TabCloseButton(action: onClose).padding(.trailing, 10).padding(.bottom, 2) }
+        }
+        .onHover { hovering = $0 }
+        .help("A shell on the machine running the Shephrd server\(session.cwd.isEmpty ? "" : ": " + session.cwd)")
+    }
+}
+
+/// The + after the last tab: a Terminal (a shell in this Workspace's root), or a new Project on a harness, which asks for
+/// its first Message (`POST /workspaces/:id/tabs`, the same flow as a PRD's "Start project").
+struct NewTabMenu: View {
+    @Environment(AppStore.self) private var store
+    var workspace: Workspace
+    @State private var agent: NewProjectKind?
+
+    var body: some View {
+        Menu {
+            Button { store.openTerminal(in: workspace) } label: { Label("Terminal", systemImage: "terminal") }
+            Divider()
+            Button { agent = .instabox } label: { Label("Instabox Session…", systemImage: "cloud") }
+            ForEach(TabAgentKind.allCases, id: \.self) { kind in
+                Button("\(kind.displayName) project…") { agent = .local(kind) }
+            }
+        } label: {
+            Image(systemName: "plus").font(.system(size: 11, weight: .medium)).foregroundStyle(Theme.icon)
+                .frame(width: 26, height: 26).contentShape(Rectangle())
+        }
+        .menuStyle(.borderlessButton)
+        .menuIndicator(.hidden)
+        .fixedSize()
+        .padding(.bottom, 5)
+        .help("New tab: a Terminal on the server's machine, an Instabox Session, or a local Project")
+        .sheet(item: $agent) { kind in NewProjectSheet(workspace: workspace, kind: kind).environment(store).preferredColorScheme(.dark) }
+    }
+}
+
+/// What the + menu's agent entries start.
+enum NewProjectKind: Identifiable {
+    case local(TabAgentKind)
+    /// A cloud Session: Claude Code in its own Instabox box, on its own branch, ending in a PR.
+    case instabox
+
+    var id: String { switch self { case .local(let k): k.rawValue; case .instabox: "instabox" } }
+    var title: String { switch self { case .local(let k): "New \(k.displayName) project"; case .instabox: "New Instabox Session" } }
+    var detail: String {
+        switch self {
+        case .local: "It starts as a tab on this machine with this as its first message."
+        case .instabox: "Claude Code in its own Instabox box, on its own branch, ending in a PR. Needs Instabox on in Settings."
+        }
+    }
+}
+
+struct NewProjectSheet: View {
+    @Environment(AppStore.self) private var store
+    @Environment(\.dismiss) private var dismiss
+    var workspace: Workspace
+    var kind: NewProjectKind
+    @State private var prompt = ""
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text(kind.title).font(Theme.font(14, .semibold)).foregroundStyle(Theme.textStrong)
+            Text("In \(workspace.displayName). \(kind.detail)").font(Theme.font(12)).foregroundStyle(Theme.text)
+            TextEditor(text: $prompt)
+                .font(Theme.font(13)).scrollContentBackground(.hidden)
+                .padding(8).frame(height: 120)
+                .background(RoundedRectangle(cornerRadius: Theme.radiusMd).fill(Theme.ink2))
+            HStack {
+                Spacer()
+                Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
+                Button("Start") {
+                    let text = prompt.trimmingCharacters(in: .whitespacesAndNewlines)
+                    switch kind {
+                    case .local(let k): store.startProject(in: workspace, prompt: text, kind: k)
+                    case .instabox: store.startProject(in: workspace, prompt: text, cloud: true)
+                    }
+                    dismiss()
+                }
+                .keyboardShortcut(.defaultAction)
+                .disabled(prompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            }
+        }
+        .padding(18).frame(width: 420)
     }
 }

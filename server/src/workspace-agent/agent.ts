@@ -118,6 +118,11 @@ function role(ws: Pick<Workspace, 'name' | 'root'>): string {
     '- Tell the user in a few words what you set ("I\'ll check the signup errors Thursday").',
     '- When a `[reminder]` arrives: do the task (read the Session, check the PR, the metrics, the data), then tell the user what you found.',
     '',
+    '## Skills the user teaches you',
+    'When the user says "from now on, when I ask for X, do Y" or "save a skill for this Workspace: …", draft the skill with them (a lowercase-dashed `name`, a one-line `description` saying when to use it, a markdown `body`) and `skill_save` it. This is for a repeatable procedure; a lasting preference about how you work is `update_playbook`.',
+    '- The first version is live at once. Saving the same name again adds a version that stays a draft until the user approves it on a "Needs you" card, which `skill_save` raises itself: do not ask in chat. The old version stays in force meanwhile.',
+    '- The skills in force are listed in your context (name and one line). When a request matches one, `skill_get` it and follow its body.',
+    '',
     '## Rich UI in chat',
     'The Shephrd app renders a fenced ```ui block in your reply as native UI. Its body is JSON: one node `{"type", "props", "children"}` or an array of them, from a fixed catalog: Table, BeforeAfter, KeyValue, Stat, StatusList, Callout, Card, Row, Code, Markdown, PRRef, SessionRef. The shephrd-workspace skill lists every type\'s props and has an example; read it before your first block.',
     '- Use it when the user asked for data they will scan: query or API rows (Table), a change to data or config (BeforeAfter), metrics (Stat), checks and open items (StatusList), PRs and Sessions (PRRef, SessionRef).',
@@ -330,7 +335,7 @@ export function eveHandoff(messages: { role: string; text: string }[]): string {
 }
 
 /** The shell rule every driver without its own guarded shell gets: commands go through run_command. */
-const RUN_COMMAND_RULE = 'Shell: the terminal\'s own shell tool is denied. Run every shell command with the run_command tool instead — anything destructive is refused there.';
+export const RUN_COMMAND_RULE = 'Shell: the terminal\'s own shell tool is denied. Run every shell command with the run_command tool instead — anything destructive is refused there.';
 
 /** The handoff a session starts with: the one its predecessor was handed, then the predecessor's own, newest kept. */
 export function chainHandoff(earlier: string | null, latest: string): string {

@@ -169,7 +169,7 @@ enum WorkspaceArtifactsSnapshot {
             art(7, "Old onboarding mockup", ago: 60 * 24 * 40),
         ]
         func extras(_ list: [Artifact], host: Bool) -> WorkspaceArtifacts {
-            WorkspaceArtifacts(publicHostRunning: host, items: list.enumerated().map { i, a in
+            WorkspaceArtifacts(publicHostRunning: host, items: list.enumerated().map { (i: Int, a: Artifact) in
                 WorkspaceArtifactItem(artifact: a, commentCount: host ? [4, 0, 1, 0, 12, 0, 150][i % 7] : 0, missing: a.title.hasPrefix("Billing"),
                                       publicUrl: host ? "http://box.tail1.ts.net:4850/a/\(a.id)" : nil)
             })
@@ -177,7 +177,7 @@ enum WorkspaceArtifactsSnapshot {
         draw("1-mixed", ws, mixed, extras(mixed, host: true), store, out)
         draw("2-no-public-host", ws, mixed, extras(mixed, host: false), store, out)
         draw("3-empty", ws, [], nil, store, out)
-        let many = (0..<200).map { art(100 + $0, "Artifact \($0 + 1) — weekly report", ago: Double($0) * 90, by: $0 % 2 == 0 ? "Session \($0)" : nil) }
+        let many = (0..<200).map { (n: Int) -> Artifact in art(100 + n, "Artifact \(n + 1) — weekly report", ago: Double(n) * 90, by: n % 2 == 0 ? "Session \(n)" : nil) }
         draw("4-two-hundred", ws, many, extras(many, host: true), store, out)
         exit(0)
     }

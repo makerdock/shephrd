@@ -272,8 +272,8 @@ struct SchedulerLogsFixtureScreen: View {
     static let worst: [SchedulerRun] = {
         let bigError = String(("TypeError: " + String(repeating: "Cannot_read_properties_of_undefined_", count: 110)).prefix(4096))
         let wide = "False: " + String(repeating: "PR #412 is still open and its checks are pending, ", count: 6)
-        var runs = [run(60, .failed, 3, 241_000, bigError, truncated: true), run(59, .ok, 13, 90_000_000, wide), run(58, .failed, 23, 0, "")]
-        runs += (0..<17).map { i in
+        var runs: [SchedulerRun] = [run(60, .failed, 3, 241_000, bigError, truncated: true), run(59, .ok, 13, 90_000_000, wide), run(58, .failed, 23, 0, "")]
+        runs += (0..<17).map { (i: Int) -> SchedulerRun in
             run(57 - i, [.ok, .skipped, .failed, .ok, .cancelled][i % 5], 33 + Double(i) * 10, Double(i * 777 % 9000), i % 4 == 0 ? nil : "Run \(i + 1): " + wide)
         }
         return runs

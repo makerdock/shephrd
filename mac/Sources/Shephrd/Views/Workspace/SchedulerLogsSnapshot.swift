@@ -52,7 +52,7 @@ enum SchedulerLogFixtures {
         var runs = [run(60, status: .failed, minutesAgo: 3, durationMs: 241_000, text: String(bigError.prefix(4096)), truncated: true),
                     run(59, status: .ok, minutesAgo: 13, durationMs: 86_400_000 + 3_600_000, text: wide),
                     run(58, status: .failed, minutesAgo: 23, durationMs: 0, text: "")]
-        runs += (0..<47).map { i in
+        runs += (0..<47).map { (i: Int) -> SchedulerRun in
             run(57 - i, status: [.ok, .skipped, .failed, .ok, .cancelled][i % 5], minutesAgo: 33 + Double(i) * 10, durationMs: Double(i * 777 % 9000),
                 text: i % 4 == 0 ? nil : "Run \(i + 1): " + wide)
         }

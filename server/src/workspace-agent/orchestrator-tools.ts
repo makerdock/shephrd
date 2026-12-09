@@ -29,6 +29,7 @@ import { WHEN_HELP, addReminderFromTool, cancelForTool, compactReminder, listFor
 import { agentReadPlaybook, agentUpdatePlaybook } from '../playbook/agent-tools.ts';
 import { writeTodos } from '../hierarchy/todos.ts';
 import { TodoError, getTodos, openTodos } from '../store/session-todos.ts';
+import { SKILL_TOOL_HELP, skillGet, skillList, skillPublish, skillSave } from '../taught-skills/tools.ts';
 import { redact } from '../redact.ts';
 import { runShellCommand } from './shell-rules.ts';
 import type { Activity } from './activity.ts';
@@ -604,6 +605,49 @@ export function orchestratorTools(ctx: OrchestratorToolContext): OrchestratorToo
           'List the HTML artifacts published in this Workspace (reports, plans, mockups, dashboards…), newest first. Mention one by its id (art-…) and the app shows a chip that opens it.',
           {},
           async () => text(JSON.stringify(listArtifacts(ctx.workspaceId, { limit: 50 }).map(compactArtifact))),
+        ),
+        def(
+          'skill_save',
+          `Save a skill the user taught you ("from now on, when I ask for X, do Y"; "save a skill for this Workspace: …"). ${SKILL_TOOL_HELP} Draft name, description and body with the user first; saving an existing name adds a new version (nothing is overwritten). The skill belongs to this Workspace.`,
+          {
+            name: z.string().describe('Lowercase letters, digits and dashes: "weekly-release-notes".'),
+            description: z.string().describe('One line (≤ 160 chars) saying when to use it: "When the user asks for the weekly release notes". It sits in your context every turn.'),
+            body: z.string().describe('The instructions, in markdown: what to do, step by step, in the user\'s terms.'),
+          },
+          async (a) => {
+            try {
+              return text(JSON.stringify(await skillSave(ctx.fleet, ctx.workspaceId, a)));
+            } catch (err) {
+              return text((err as Error).message);
+            }
+          },
+        ),
+        def('skill_list', 'List the skills you can use here (this Workspace\'s and the owner\'s): name, description, the live version and any draft waiting for approval.', {}, async () =>
+          text(JSON.stringify(skillList(ctx.workspaceId))),
+        ),
+        def(
+          'skill_get',
+          'Load a skill\'s full instructions by name (the live version). Pass `version` to read another one, a draft included, e.g. before saving a change.',
+          { name: z.string(), version: z.number().int().optional() },
+          async (a) => {
+            try {
+              return text(JSON.stringify(skillGet(ctx.workspaceId, a.name, a.version)));
+            } catch (err) {
+              return text((err as Error).message);
+            }
+          },
+        ),
+        def(
+          'skill_publish',
+          'Ask for a skill\'s draft to go live: raises (or refreshes) the "Needs you" card where the user approves or rejects it. You cannot approve it yourself; do not ask in chat. skill_save already raises the card, so use this to re-raise one that was dismissed.',
+          { name: z.string(), version: z.number().int().optional().describe('Default: the draft waiting.') },
+          async (a) => {
+            try {
+              return text(JSON.stringify(await skillPublish(ctx.fleet, ctx.workspaceId, a.name, a.version)));
+            } catch (err) {
+              return text((err as Error).message);
+            }
+          },
         ),
         def(
           'read_playbook',
