@@ -9,15 +9,15 @@ import SwiftUI
 /// for colour: the aqua `field` marks what needs you and nothing else. Everything else is paper and ink.
 enum Theme {
     // MARK: Surfaces
-    /// Paper: the page behind content.
-    static let page = Color(light: 0xFFFFFF, dark: 0x090C0D)
+    /// Paper: the page behind content (a calm off-white in light, not pure white).
+    static let page = Color(light: 0xF7F9F9, dark: 0x090C0D)
     /// The window behind the floating panels, and the sidebar's ground.
     static let canvas = Color(light: 0xF0F3F3, dark: 0x101516)
-    static let surface = Color(light: 0xFFFFFF, dark: 0x090C0D)
+    static let surface = Color(light: 0xF7F9F9, dark: 0x090C0D)
     static let raised = Color(light: 0xE2E8E8, dark: 0x1B2324)
     static let chrome = Color(light: 0xF0F3F3, dark: 0x101516)
     /// A sheet or the ⌘K palette: paper in light, one step up from the page in dark so it reads as raised.
-    static let sheet = Color(light: 0xFFFFFF, dark: 0x131A1B)
+    static let sheet = Color(light: 0xFAFBFB, dark: 0x131A1B)
 
     // MARK: Lines and translucent inks (white at increasing opacity)
     // In light mode the same steps are the ink colour at matching opacities.
