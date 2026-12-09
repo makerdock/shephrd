@@ -13,3 +13,15 @@ export function isOpaqueReasoning(text: string): boolean {
   // Words are base64-alphabet too, so tell them apart by length: a wrapped payload is all long lines (the last may be short).
   return tokens.every((tok) => BASE64_TOKEN.test(tok)) && tokens.some((tok) => tok.length >= MIN_OPAQUE_LEN) && tokens.slice(0, -1).every((tok) => tok.length >= 16);
 }
+
+/**
+ * True while streamed reasoning cannot yet be told from an opaque payload: nothing but base64-alphabet tokens so far, all
+ * but the last one long. Prose leaves this state at its second or third word; a payload never does. `EveFold` holds such
+ * a part back instead of sending it, so no base64 reaches the apps and no verdict is taken on partial text.
+ */
+export function mayBeOpaqueReasoning(partial: string): boolean {
+  const t = partial.trim();
+  if (!t) return true;
+  const tokens = t.split(/\s+/);
+  return tokens.every((tok) => BASE64_TOKEN.test(tok)) && tokens.slice(0, -1).every((tok) => tok.length >= 16);
+}

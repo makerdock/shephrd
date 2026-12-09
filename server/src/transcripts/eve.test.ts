@@ -181,11 +181,72 @@ describe('eve chat fold: a retried reply', () => {
     const blob = 'gAAAAABo' + 'Zk3qX9vT1mP0aLw7Yc2R5sNb8UeHj4Dg6FiOtKzVxQ+/'.repeat(8) + '==';
     const f = new EveFold();
     f.apply(ev(0, 'content.completed', { partId: 'r1', kind: 'reasoning', value: blob }));
-    f.apply(ev(1, 'content.delta', { partId: 'r2', kind: 'reasoning', delta: blob.slice(0, 20) }));
-    const sent = f.apply(ev(2, 'content.delta', { partId: 'r2', delta: blob.slice(20) }));
-    assert.deepEqual(sent.map((m) => m.reasoning), [''], 'a streamed fold already sent is emptied so the apps hide it');
+    assert.deepEqual(f.apply(ev(1, 'content.delta', { partId: 'r2', kind: 'reasoning', delta: blob.slice(0, 20) })), [], 'a part that may be a payload is held back, not sent');
+    assert.deepEqual(f.apply(ev(2, 'content.delta', { partId: 'r2', delta: blob.slice(20) })), []);
     assert.deepEqual(f.apply(ev(3, 'content.completed', { partId: 'r2', kind: 'reasoning', value: blob })), []);
     f.apply(ev(4, 'content.completed', { partId: 'r3', kind: 'reasoning', value: 'Checking the build log for the failing job.' }));
     assert.deepEqual(f.messages.map((m) => [m.id, m.reasoning]), [['eve:r3', 'Checking the build log for the failing job.']]);
+  });
+
+  it('readable reasoning that starts with one long token is shown, streamed and completed', () => {
+    const slug = 'fix_hide_opaque_reasoning_blobs_in_the_workspace_chat';
+    const f = new EveFold();
+    assert.deepEqual(f.apply(ev(0, 'content.delta', { partId: 'r1', kind: 'reasoning', delta: slug })), [], 'one long token alone cannot be judged yet');
+    assert.deepEqual(f.apply(ev(1, 'content.delta', { partId: 'r1', delta: ' is' })), []);
+    const [shown] = f.apply(ev(2, 'content.delta', { partId: 'r1', delta: ' the branch' }));
+    assert.deepEqual([shown!.reasoning, shown!.streaming], [`${slug} is the branch`, true]);
+    const [done] = f.apply(ev(3, 'content.completed', { partId: 'r1', kind: 'reasoning', value: `${slug} is the branch to check.` }));
+    assert.deepEqual([done!.reasoning, done!.streaming], [`${slug} is the branch to check.`, undefined]);
+    // Held to the end (a single word never leaves the held state), then shown whole.
+    f.apply(ev(4, 'content.delta', { partId: 'r2', kind: 'reasoning', delta: 'Thinking' }));
+    f.apply(ev(5, 'content.completed', { partId: 'r2', kind: 'reasoning', value: 'Thinking' }));
+    // A completed part with no value of its own keeps what was held.
+    f.apply(ev(6, 'content.delta', { partId: 'r3', kind: 'reasoning', delta: 'Plan' }));
+    f.apply(ev(7, 'content.completed', { partId: 'r3', kind: 'reasoning' }));
+    assert.deepEqual(f.messages.map((m) => m.reasoning), [`${slug} is the branch to check.`, 'Thinking', 'Plan']);
+  });
+
+  it('a payload completing a part already shown as prose does not replace it', () => {
+    const blob = 'Zk3qX9vT1mP0aLw7Yc2R5sNb8UeHj4Dg6FiOtKzVxQ+/'.repeat(4);
+    const f = new EveFold();
+    f.apply(ev(0, 'content.delta', { partId: 'r1', kind: 'reasoning', delta: 'Let me check ' }));
+    const [done] = f.apply(ev(1, 'content.completed', { partId: 'r1', kind: 'reasoning', value: blob }));
+    assert.deepEqual([done!.reasoning, done!.streaming], ['Let me check ', undefined]);
+    assert.deepEqual(f.messages.map((m) => m.id), ['eve:r1']);
+  });
+
+  it('an opaque part split across polls never reaches the apps, and leaves nothing streaming', async () => {
+    const blob = 'gAAAAABo' + 'Zk3qX9vT1mP0aLw7Yc2R5sNb8UeHj4Dg6FiOtKzVxQ+/'.repeat(8) + '==';
+    const lines: EveEvent[] = [];
+    const t = new EveTracker('s-opaque', 'w1', async function* (_s, _w, start) {
+      yield* lines.filter((e) => e.meta!.position!.line >= start);
+    });
+    // What the poll in workspace-agent/routes.ts and supervisor/routes.ts sends: the tracker's messages whose id changed.
+    const sent: { id: string; reasoning?: string; text: string; streaming?: boolean }[] = [];
+    const poll = async () => {
+      const changed = new Set((await t.refresh()).map((m) => m.id));
+      const out = t.messages.filter((m) => changed.has(m.id)).map((m) => ({ id: m.id, reasoning: m.reasoning, text: m.text, streaming: m.streaming }));
+      sent.push(...out);
+      return out;
+    };
+    // The apps' view: the last version of each message sent.
+    const shown = () => [...new Map(sent.map((m) => [m.id, m])).values()];
+
+    lines.push(ev(0, 'content.delta', { partId: 'r1', kind: 'reasoning', delta: blob.slice(0, 20) }));
+    assert.deepEqual(await poll(), [], 'under 32 chars: not judged opaque yet, and not sent either');
+    lines.push(ev(1, 'content.delta', { partId: 'r1', delta: blob.slice(20, 200) }));
+    assert.deepEqual(await poll(), []);
+    lines.push(ev(2, 'content.delta', { partId: 'r1', delta: blob.slice(200) }), ev(3, 'content.delta', { partId: 'r2', kind: 'reasoning', delta: 'Reading the ' }));
+    assert.deepEqual((await poll()).map((m) => [m.id, m.streaming]), [['eve:r2', true]]);
+    lines.push(
+      ev(4, 'content.completed', { partId: 'r1', kind: 'reasoning', value: blob }),
+      ev(5, 'content.completed', { partId: 'r2', kind: 'reasoning', value: 'Reading the build log.' }),
+      ev(6, 'content.completed', { partId: 'p1', kind: 'text', value: 'Done.', phase: 'reply' }),
+      ev(7, 'turn.settled', { turnId: 't1', outcome: 'completed' }),
+    );
+    await poll();
+    assert.ok(sent.every((m) => !(m.reasoning ?? '').includes(blob.slice(0, 12)) && !m.text.includes(blob.slice(0, 12))), 'no base64 in anything sent');
+    assert.deepEqual(shown().map((m) => [m.id, m.reasoning, m.text, m.streaming]), [['eve:r2', 'Reading the build log.', '', undefined], ['eve:p1', undefined, 'Done.', undefined]]);
+    assert.deepEqual(t.messages.map((m) => m.id), ['eve:r2', 'eve:p1'], 'what a reload reads is what the poll sent');
   });
 });

@@ -4,7 +4,7 @@ import { withChatMedia } from '../media/chat-media.ts';
 import { withRich } from '../rich-ui/attach.ts';
 import { withReply } from './reply.ts';
 import { withNotice } from './notice.ts';
-import { isOpaqueReasoning } from './opaque.ts';
+import { isOpaqueReasoning, mayBeOpaqueReasoning } from './opaque.ts';
 import { toolDetail, trimOutput } from './tool-detail.ts';
 import { SESSION_TARGET_TOOLS, sessionTargetOf, toolHint } from './claude.ts';
 
@@ -107,8 +107,11 @@ export class EveFold {
   onTurnUsage?: (turnId: string, usage: TurnUsage) => void;
   /** A text part's kind, from its announcing delta; reasoning parts are skipped. */
   private readonly partKinds = new Map<string, string>();
-  /** Reasoning parts found opaque: dropped, and their later deltas ignored. */
-  private readonly opaqueParts = new Set<string>();
+  /**
+   * Streamed reasoning not shown yet, by part id: text that may still turn out to be an opaque payload (`opaque.ts`). It
+   * becomes a message once it reads as prose, or is judged whole when the part completes.
+   */
+  private readonly heldReasoning = new Map<string, string>();
   private readonly calls = new Map<string, { msg: ChatMessage; call: ToolCall }>();
 
   /** Apply one event; the messages it added or changed. */
@@ -248,35 +251,43 @@ export class EveFold {
 
   /**
    * A reasoning part as a message of its own (`reasoning`, text empty): it grows while streaming and is dropped when blank
-   * or opaque (an encrypted payload, see `opaque.ts`). An opaque one already sent goes out once more with the fold emptied.
+   * or opaque (an encrypted payload, see `opaque.ts`). Nothing opaque is ever sent: a streamed part is held back (no
+   * message) until its text reads as prose, and the opaque verdict is taken only on a completed part's whole value. The
+   * poll sends what is in `messages`, so a message taken out of it could never be corrected in the apps.
    */
   private reasoning(partId: string, text: string | null, done: boolean, ts: number): ChatMessage[] {
     const id = `eve:${partId}`;
     const existing = this.messages.find((m) => m.id === id);
     if (existing) {
-      existing.reasoning = done && text !== null ? text : (existing.reasoning ?? '') + (done ? '' : (text ?? ''));
-      if (done) delete existing.streaming;
-      else existing.streaming = true;
-      if (isOpaqueReasoning(existing.reasoning)) {
-        this.messages = this.messages.filter((m) => m !== existing);
-        existing.reasoning = '';
-        delete existing.streaming;
-        return this.opaqueParts.has(partId) ? [] : (this.opaqueParts.add(partId), [existing]);
+      // Already shown, so its stream read as prose.
+      if (!done) {
+        existing.reasoning = (existing.reasoning ?? '') + (text ?? '');
+        existing.streaming = true;
+        return [existing];
       }
-      if (done && !existing.reasoning.trim()) {
+      delete existing.streaming;
+      // A completed value that is a payload (a retry that differs from the stream) does not replace the prose shown.
+      if (text !== null && !isOpaqueReasoning(text)) existing.reasoning = text;
+      if (!(existing.reasoning ?? '').trim()) {
         this.messages = this.messages.filter((m) => m !== existing);
         return [];
       }
       return [existing];
     }
-    if (this.opaqueParts.has(partId)) return [];
-    const body = text ?? '';
-    if (done && !body.trim()) return [];
-    if (isOpaqueReasoning(body)) {
-      this.opaqueParts.add(partId);
-      return [];
+    const held = this.heldReasoning.get(partId) ?? '';
+    if (!done) {
+      const body = held + (text ?? '');
+      if (mayBeOpaqueReasoning(body)) {
+        this.heldReasoning.set(partId, body);
+        return [];
+      }
+      this.heldReasoning.delete(partId);
+      return [this.push({ id, role: 'assistant', text: '', reasoning: body, ts, streaming: true })];
     }
-    return [this.push({ id, role: 'assistant', text: '', reasoning: body, ts, ...(done ? {} : { streaming: true }) })];
+    this.heldReasoning.delete(partId);
+    const body = text ?? held;
+    if (!body.trim() || isOpaqueReasoning(body)) return [];
+    return [this.push({ id, role: 'assistant', text: '', reasoning: body, ts })];
   }
 
   private push(m: ChatMessage): ChatMessage {
