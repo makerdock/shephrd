@@ -848,6 +848,40 @@ export interface AttentionPr {
   headSha?: string | null;
 }
 
+/**
+ * One pull request a Workspace's Sessions raised, open or merged (`GET /workspaces/:id/pull-requests`, also on the LAN):
+ * the "Pull requests" section in the Mac's right column and the iPhone's Pull requests list. Read from GitHub through the
+ * server's cached `gh pr view` (open PRs ≤ 90 s old, settled ones ≤ 10 min), never by the apps.
+ */
+export interface SessionPr {
+  url: string;
+  number: number | null;
+  repo: string | null;
+  title: string;
+  state: AttentionPr['state'];
+  checks: AttentionPr['checks'];
+  /** Open, not a draft, no conflicts, checks green (none running or failing), approved or no review required, up to date: Merge would go through. */
+  ready: boolean;
+  /** Why an open PR isn't ready, in a few words ("checks failing", "conflicts", "needs review"); null when `ready` or settled. */
+  blocker: string | null;
+  additions: number | null;
+  deletions: number | null;
+  /** The Session that raised it (its tab id is null once the tab is closed) and its name. */
+  session: { orchestratorId: string | null; name: string; requestId: string | null };
+  /** The Worker's topic when one of the Session's Workers raised it; null for the Session's own PRs. */
+  worker: string | null;
+  /** When it merged, ms epoch; null unless merged and known. */
+  mergedAt: number | null;
+  /** Last update on GitHub, ms epoch. */
+  updatedAt: number | null;
+}
+
+export interface WorkspacePrs {
+  workspaceId: string;
+  /** Open ones first (newest update first), then merged and closed. At most 40. */
+  prs: SessionPr[];
+}
+
 // ---- Closed Sessions: closing is reversible ----------------------------------------------
 
 /**

@@ -1,0 +1,156 @@
+import SwiftUI
+
+/// The Todo page's "Pull requests": what the project's Sessions (and their Workers) raised, open ones first with whether
+/// each is ready to merge, then merged and closed. Read-only; a row opens the PR on GitHub. The server reads GitHub through
+/// its own cache (`GET /api/workspaces/:id/pull-requests`), so asking again every minute costs it almost nothing.
+struct PullRequestsSection: View {
+    @Environment(MobileStore.self) private var store
+    @State private var expanded = false
+    let workspaceId: String
+    static let collapsedCount = 5
+
+    var body: some View {
+        // Nothing until the first read: no flash of "No pull requests" on a project that has some.
+        if let list = store.workspacePrs[workspaceId] {
+            let shown = expanded ? list : Array(list.prefix(Self.collapsedCount))
+            let ready = list.filter(\.ready).count
+            VStack(alignment: .leading, spacing: 8) {
+                HStack(alignment: .firstTextBaseline, spacing: 6) {
+                    SectionHeader(title: "Pull requests", count: list.isEmpty ? nil : list.count)
+                    Spacer()
+                    if ready > 0 {
+                        Text("\(ready) ready").font(.caption.weight(.semibold)).foregroundStyle(Theme.done).monospacedDigit()
+                    }
+                }
+                if list.isEmpty {
+                    Text("No pull requests yet. PRs your Sessions open show up here.")
+                        .font(.footnote).foregroundStyle(Theme.text3)
+                        .padding(.horizontal, 4)
+                } else {
+                    VStack(spacing: 0) {
+                        ForEach(Array(shown.enumerated()), id: \.element.id) { i, pr in
+                            if i > 0 { Divider().overlay(Theme.line).padding(.leading, 40) }
+                            PullRequestRow(pr: pr)
+                        }
+                        if list.count > Self.collapsedCount {
+                            Divider().overlay(Theme.line)
+                            Button { withAnimation(.snappy) { expanded.toggle() } } label: {
+                                Text(expanded ? "Show fewer" : "Show all \(list.count)")
+                                    .font(.subheadline.weight(.medium)).foregroundStyle(Theme.accent)
+                                    .frame(maxWidth: .infinity, minHeight: 44)
+                                    .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                    .card(radius: Theme.Radius.group)
+                }
+            }
+        }
+    }
+}
+
+struct PullRequestRow: View {
+    @Environment(\.openURL) private var openURL
+    let pr: SessionPr
+
+    private var tint: Color {
+        switch pr.state {
+        case "merged": return Theme.review
+        case "closed": return Theme.destructive
+        case "draft": return Theme.text3
+        default: return pr.ready ? Theme.done : (pr.blocker == nil ? Theme.working : Theme.needs)
+        }
+    }
+
+    private var symbol: String {
+        switch pr.state {
+        case "merged": return "arrow.triangle.merge"
+        case "closed": return "xmark.circle"
+        default: return "arrow.triangle.pull"
+        }
+    }
+
+    private var status: String {
+        if pr.state == "merged", let at = pr.mergedAt ?? pr.updatedAt {
+            return "Merged " + Date(timeIntervalSince1970: at / 1000).formatted(.relative(presentation: .named, unitsStyle: .abbreviated))
+        }
+        return pr.statusText
+    }
+
+    private var origin: String { pr.worker.map { "\(pr.session.name) › \($0)" } ?? pr.session.name }
+
+    var body: some View {
+        Button { if let url = URL(string: pr.url) { openURL(url) } } label: {
+            HStack(alignment: .top, spacing: Theme.Space.m) {
+                Image(systemName: symbol)
+                    .font(.system(size: 14, weight: .semibold)).foregroundStyle(tint)
+                    .frame(width: 24).padding(.top, 2)
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(pr.displayTitle).font(.callout.weight(.medium)).foregroundStyle(pr.isSettled ? Theme.text2 : Theme.text)
+                        .lineLimit(2).multilineTextAlignment(.leading)
+                    (Text(pr.number.map { "#\($0)" } ?? "PR").foregroundStyle(Theme.text2)
+                        + Text("  ·  ").foregroundStyle(Theme.text3)
+                        + Text(status).foregroundStyle(tint)
+                        + Text(origin.isEmpty ? "" : "  ·  ").foregroundStyle(Theme.text3)
+                        + Text(origin).foregroundStyle(Theme.text2))
+                        .font(.caption).lineLimit(1).truncationMode(.tail)
+                }
+                Spacer(minLength: 0)
+                Image(systemName: "arrow.up.right").font(.caption.weight(.semibold)).foregroundStyle(Theme.text3).padding(.top, 5)
+            }
+            .padding(.horizontal, 14).padding(.vertical, 11)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("\(pr.displayTitle), \(pr.number.map { "number \($0), " } ?? "")\(status)")
+        .accessibilityHint("Opens the pull request on GitHub")
+    }
+}
+
+#if DEBUG
+/// `-prFixture [mixed|ten|worst|empty]`: the section on made-up PRs, no server (for screenshots).
+struct PullRequestsFixtureScreen: View {
+    @Environment(MobileStore.self) private var store
+
+    var body: some View {
+        ScrollView { PullRequestsSection(workspaceId: "wA").padding(16) }
+            .background(Theme.bg)
+            .onAppear {
+                let args = ProcessInfo.processInfo.arguments
+                let i = args.firstIndex(of: "-prFixture") ?? 0
+                store.workspacePrs["wA"] = Self.prs(args.indices.contains(i + 1) ? args[i + 1] : "mixed")
+            }
+    }
+
+    static func prs(_ kind: String, now: Double = Date().timeIntervalSince1970 * 1000) -> [SessionPr] {
+        func pr(_ n: Int, _ title: String, _ state: String = "open", ready: Bool = false, blocker: String? = nil, session: String = "Price alerts",
+                worker: String? = nil, ago: Double = 30) -> SessionPr {
+            SessionPr(url: "https://github.com/acme/app/pull/\(n)", number: n, repo: "acme/app", title: title, state: state, checks: nil, ready: ready, blocker: blocker,
+                      additions: 1, deletions: 1, session: .init(orchestratorId: "t\(n)", name: session, requestId: nil), worker: worker,
+                      mergedAt: state == "merged" ? now - ago * 60_000 : nil, updatedAt: now - ago * 60_000)
+        }
+        switch kind {
+        case "empty": return []
+        case "ten":
+            return (1...10).map { i in pr(500 + i, "PR number \(i): \(["add", "fix", "cut", "move"][i % 4]) the thing", i % 3 == 0 ? "merged" : "open", ready: i % 3 == 1, blocker: i % 3 == 2 ? "conflicts" : nil, ago: Double(i) * 40) }
+        case "worst":
+            return [
+                pr(777, "feat: " + String(repeating: "a really very quite long pull request title that keeps going ", count: 4), ready: true, session: "A Session whose name is also far too long to fit on one line of a phone"),
+                pr(778, "Averyveryveryverylongunbrokenwordwithoutanyspacesatallinthetitleofapullrequest_" + String(repeating: "x", count: 60), blocker: "checks failing"),
+                pr(779, "日本語のタイトル：価格アラートの修正 🚀", "merged", session: "週次レビュー", worker: "ワーカー"),
+                SessionPr(url: "https://github.com/acme/app/pull/780", number: nil, repo: nil, title: "", state: "open", checks: nil, ready: false, blocker: nil, additions: nil, deletions: nil,
+                          session: .init(orchestratorId: nil, name: "", requestId: nil), worker: nil, mergedAt: nil, updatedAt: nil),
+            ]
+        default:
+            return [
+                pr(412, "feat: price alerts for signals", ready: true, ago: 12),
+                pr(409, "fix: retry the webhook when the queue is full", blocker: "checks failing", session: "Webhook retries", ago: 50),
+                pr(405, "feat: Terminal tab", "draft", session: "Terminal", worker: "pty bridge", ago: 90),
+                pr(391, "fix: Mac Artifacts call over the LAN", "merged", ago: 60 * 5),
+                pr(380, "feat: old experiment", "closed", session: "Spike", ago: 60 * 24 * 6),
+            ]
+        }
+    }
+}
+#endif

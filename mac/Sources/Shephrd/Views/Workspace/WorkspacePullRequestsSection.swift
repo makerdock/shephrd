@@ -1,0 +1,228 @@
+import AppKit
+import SwiftUI
+
+/// The colour and glyph of a PR's state, shared by the Mac's rows.
+enum SessionPrStyle {
+    static func color(_ pr: SessionPr) -> Color {
+        switch pr.state {
+        case "merged": return Theme.merged
+        case "closed": return Theme.destructive
+        case "draft": return Theme.textFaint
+        default: return pr.ready ? Theme.ok : (pr.blocker == nil ? Theme.accent : Theme.warning)
+        }
+    }
+
+    static func symbol(_ pr: SessionPr) -> String {
+        switch pr.state {
+        case "merged": return "arrow.triangle.merge"
+        case "closed": return "xmark.circle"
+        default: return "arrow.triangle.pull"
+        }
+    }
+}
+
+/// "Pull requests" in the right column, above Artifacts: every PR the Workspace's Sessions (and their Workers) raised, open
+/// ones first with whether each is ready to merge, then merged and closed. A row opens the PR on GitHub. With `orchestratorId`
+/// it is one Session's PRs only (a Session page's column) and hides when there are none.
+struct WorkspacePullRequestsSection: View {
+    @Environment(AppStore.self) private var store
+    @Environment(\.renderingSnapshot) private var rendering
+    @State private var expanded = false
+    var workspaceId: String
+    var orchestratorId: String? = nil
+    static let collapsedCount = 5
+
+    var body: some View {
+        let all = store.workspacePrs[workspaceId]
+        let list = (all ?? []).filter { orchestratorId == nil || $0.session.orchestratorId == orchestratorId }
+        let shown = expanded ? list : Array(list.prefix(Self.collapsedCount))
+        let ready = list.filter { $0.ready }.count
+        // A Session's column stays quiet until it has a PR; the Workspace's says what lands here once the first read is in.
+        if all != nil, !(orchestratorId != nil && list.isEmpty) {
+            VStack(alignment: .leading, spacing: 0) {
+                HStack(alignment: .firstTextBaseline, spacing: 8) {
+                    Text("Pull requests").font(Theme.font(15, .semibold)).foregroundStyle(Theme.textStrong)
+                    if !list.isEmpty { Text("\(list.count)").font(Theme.font(13)).foregroundStyle(Theme.text).monospacedDigit() }
+                    Spacer()
+                    if ready > 0 {
+                        Text("\(ready) ready").font(Theme.font(12, .medium)).foregroundStyle(Theme.ok).monospacedDigit()
+                    }
+                }
+                .padding(.bottom, 12)
+                Rectangle().fill(Theme.lineFaint).frame(height: 1)
+                if list.isEmpty {
+                    Text("No pull requests yet. PRs your Sessions open, and their state, land here.")
+                        .font(Theme.font(12.5)).foregroundStyle(Theme.textFaint)
+                        .fixedSize(horizontal: false, vertical: true).padding(.vertical, 14)
+                } else {
+                    ForEach(shown) { pr in
+                        SessionPrRow(pr: pr, showSession: orchestratorId == nil)
+                        Rectangle().fill(Theme.lineFaint).frame(height: 1)
+                    }
+                    if list.count > Self.collapsedCount {
+                        Button { expanded.toggle() } label: {
+                            Text(expanded ? "Show fewer" : "Show all \(list.count)")
+                                .font(Theme.font(12.5, .medium)).foregroundStyle(Theme.accent)
+                                .frame(maxWidth: .infinity, alignment: .leading).padding(.vertical, 10).contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+            }
+            .task(id: workspaceId) {
+                guard !rendering else { return }
+                // The server keeps GitHub reads cached, so asking again is cheap: once a minute while this column is in view.
+                while !Task.isCancelled {
+                    await store.loadWorkspacePrs(workspaceId, force: true)
+                    try? await Task.sleep(for: .seconds(60))
+                }
+            }
+            // A card's PR moved (merged, checks done): ask again now rather than at the next minute.
+            .task(id: store.attentionItems(workspaceId).compactMap { $0.pr.map { "\($0.url)|\($0.state ?? "")|\($0.checks ?? "")" } }) {
+                guard !rendering else { return }
+                await store.loadWorkspacePrs(workspaceId)
+            }
+        }
+    }
+}
+
+struct SessionPrRow: View {
+    var pr: SessionPr
+    var showSession = true
+    @Environment(AppStore.self) private var store
+    @State private var hover = false
+
+    private var url: URL? { URL(string: pr.url) }
+
+    var body: some View {
+        Button { if let url { NSWorkspace.shared.open(url) } } label: {
+            HStack(alignment: .top, spacing: 10) {
+                Image(systemName: SessionPrStyle.symbol(pr))
+                    .font(.system(size: 13, weight: .medium)).foregroundStyle(SessionPrStyle.color(pr))
+                    .frame(width: 16).padding(.top, 2)
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(pr.displayTitle).font(Theme.font(13.5, .medium)).foregroundStyle(pr.isSettled ? Theme.text : Theme.textStrong)
+                        .lineLimit(2).multilineTextAlignment(.leading).truncationMode(.tail)
+                    HStack(spacing: 0) {
+                        Text(pr.number.map { "#\($0)" } ?? "PR").monospacedDigit().foregroundStyle(Theme.text)
+                        Text("  ·  ").foregroundStyle(Theme.textFaint)
+                        Text(status).foregroundStyle(SessionPrStyle.color(pr)).fixedSize()
+                        if showSession, !origin.isEmpty {
+                            Text("  ·  ").foregroundStyle(Theme.textFaint)
+                            Text(origin).foregroundStyle(Theme.text).lineLimit(1).truncationMode(.tail)
+                        }
+                    }
+                    .font(Theme.font(12)).lineLimit(1)
+                }
+                Spacer(minLength: 0)
+            }
+            .padding(.vertical, 10)
+            .padding(.horizontal, 6)
+            .background(RoundedRectangle(cornerRadius: 8).fill(hover ? Theme.ink2 : .clear))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .onHover { hover = $0 }
+        .contextMenu {
+            Button { if let url { NSWorkspace.shared.open(url) } } label: { Label("Open on GitHub", systemImage: "arrow.up.right.square") }
+            Button { NSPasteboard.general.clearContents(); NSPasteboard.general.setString(pr.url, forType: .string); store.toast = "Copied PR link" } label: {
+                Label("Copy link", systemImage: "link")
+            }
+        }
+        .help("\(pr.displayTitle)\n\(pr.repo ?? "")\(pr.number.map { "#\($0)" } ?? "") · \(status)")
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("\(pr.displayTitle), \(pr.number.map { "number \($0), " } ?? "")\(status)")
+        .accessibilityHint("Opens the pull request on GitHub")
+    }
+
+    /// "Ready to merge", "Checks failing", "Merged 2h ago".
+    private var status: String {
+        if pr.state == "merged", let at = pr.mergedAt ?? pr.updatedAt { return "Merged \(Fmt.ago(at))" }
+        return pr.statusText
+    }
+
+    /// The Session's name, with the Worker that raised it when it was one.
+    private var origin: String { pr.worker.map { "\(pr.session.name) › \($0)" } ?? pr.session.name }
+}
+
+/// `--render-workspace-prs <dir>`: the section off screen from fixtures (mixed states, none, ten, worst-case text, one
+/// Session's column), then exits. Never an on-screen window.
+@MainActor
+enum WorkspacePullRequestsSnapshot {
+    static let width: CGFloat = 340
+    private static let now = Date().timeIntervalSince1970 * 1000
+
+    private static func pr(_ n: Int, _ title: String, _ state: String = "open", checks: String? = "passing", ready: Bool = false, blocker: String? = nil,
+                           session: String = "Price alerts", worker: String? = nil, ago: Double = 30) -> SessionPr {
+        SessionPr(url: "https://github.com/acme/app/pull/\(n)", number: n, repo: "acme/app", title: title, state: state, checks: checks, ready: ready, blocker: blocker,
+                  additions: 40, deletions: 8, session: .init(orchestratorId: "wA:t1", name: session, requestId: nil), worker: worker,
+                  mergedAt: state == "merged" ? now - ago * 60_000 : nil, updatedAt: now - ago * 60_000)
+    }
+
+    static func renderAndExit(to dir: String) -> Never {
+        let out = URL(fileURLWithPath: dir, isDirectory: true)
+        try? FileManager.default.createDirectory(at: out, withIntermediateDirectories: true)
+        let store = AppStore(demo: true)
+        DemoData.load(into: store)
+        guard let ws = store.workspaces.first(where: { $0.id == "wA" }) else { exit(1) }
+        let mixed = [
+            pr(412, "feat: price alerts for signals", ready: true, ago: 12),
+            pr(409, "fix: retry the webhook when the queue is full", checks: "failing", blocker: "checks failing", session: "Webhook retries", ago: 50),
+            pr(405, "feat: Terminal tab", "draft", checks: nil, session: "Terminal", worker: "pty bridge", ago: 90),
+            pr(398, "feat: billing migration", checks: "pending", blocker: "checks running", session: "Billing", ago: 240),
+            pr(391, "fix: Mac Artifacts call over the LAN", "merged", ago: 60 * 5, ),
+            pr(388, "chore: bump version to 0.2.1", "merged", session: "Release", ago: 60 * 30),
+            pr(380, "feat: old experiment", "closed", session: "Spike", ago: 60 * 24 * 6),
+        ]
+        let ten = (1...10).map { i in
+            pr(500 + i, "PR number \(i) — \(["add", "fix", "cut", "move"][i % 4]) the thing", i % 3 == 0 ? "merged" : "open", ready: i % 3 == 1, blocker: i % 3 == 2 ? "conflicts" : nil, ago: Double(i) * 40)
+        }
+        let long = [
+            pr(777, "feat: " + String(repeating: "a really very quite long pull request title that keeps going ", count: 4), ready: true,
+               session: "A Session whose name is also far too long to fit in one line of a 340 point column"),
+            pr(778, "Averyveryveryverylongunbrokenwordwithoutanyspacesatallinthetitleofapullrequest_" + String(repeating: "x", count: 60), checks: "failing", blocker: "checks failing"),
+            pr(779, "日本語のタイトル：価格アラートの修正 🚀", "merged", session: "週次レビュー", worker: "ワーカー"),
+            SessionPr(url: "https://github.com/acme/app/pull/780", number: nil, repo: nil, title: "", state: "open", checks: nil, ready: false, blocker: nil,
+                      additions: nil, deletions: nil, session: .init(orchestratorId: nil, name: "", requestId: nil), worker: nil, mergedAt: nil, updatedAt: nil),
+            pr(99999, "x", "merged", session: "S", ago: 60 * 24 * 400),
+        ]
+        draw("1-mixed", ws, mixed, nil, store, out)
+        draw("2-empty", ws, [], nil, store, out)
+        draw("3-ten", ws, ten, nil, store, out)
+        draw("4-worst-case", ws, long, nil, store, out)
+        draw("5-one-session", ws, mixed, "wA:t1", store, out)
+        // The whole right column: before (no list read yet) and after.
+        drawColumn("6-column-before", ws, nil, store, out)
+        drawColumn("7-column-after", ws, mixed, store, out)
+        exit(0)
+    }
+
+    private static func draw(_ name: String, _ ws: Workspace, _ list: [SessionPr], _ orchestratorId: String?, _ store: AppStore, _ out: URL) {
+        store.workspacePrs[ws.id] = list
+        shoot(name, WorkspacePullRequestsSection(workspaceId: ws.id, orchestratorId: orchestratorId).padding(14), out, store)
+    }
+
+    private static func drawColumn(_ name: String, _ ws: Workspace, _ list: [SessionPr]?, _ store: AppStore, _ out: URL) {
+        store.workspacePrs[ws.id] = list
+        shoot(name, WorkspaceColumnSnapshot(workspace: ws).padding(12), out, store)
+    }
+
+    private static func shoot<V: View>(_ name: String, _ content: V, _ out: URL, _ store: AppStore) {
+        let view = content
+            .frame(width: width, alignment: .topLeading)
+            .environment(store).environment(\.renderingSnapshot, true)
+            .background(Theme.surface).environment(\.colorScheme, .dark)
+        let host = NSHostingView(rootView: view)
+        host.appearance = NSAppearance(named: .darkAqua)
+        host.frame = NSRect(origin: .zero, size: host.fittingSize)
+        let window = NSWindow(contentRect: host.frame, styleMask: [.borderless], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = host
+        defer { window.contentView = nil; window.close() }
+        host.layoutSubtreeIfNeeded()
+        guard let rep = host.bitmapImageRepForCachingDisplay(in: host.bounds) else { exit(1) }
+        host.cacheDisplay(in: host.bounds, to: rep)
+        try? rep.representation(using: .png, properties: [:])?.write(to: out.appendingPathComponent("\(name).png"))
+        print(name)
+    }
+}

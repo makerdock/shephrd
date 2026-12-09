@@ -571,6 +571,11 @@ final class LanClient: @unchecked Sendable {
         return data
     }
 
+    /// `GET /api/workspaces/:id/pull-requests`: the PRs the Workspace's Sessions raised, open or merged, with state and merge-readiness.
+    func workspacePrs(_ workspaceId: String) async throws -> [SessionPr] {
+        try await send(WorkspacePrs.self, "GET", "api/workspaces/\(workspaceId)/pull-requests", timeout: 30).prs
+    }
+
     /// `GET /api/artifacts?workspace=`: a Workspace's HTML artifacts, newest first.
     func artifacts(_ workspaceId: String) async throws -> [Artifact] {
         var c = URLComponents(url: base.appendingPathComponent("api/artifacts"), resolvingAgainstBaseURL: false)!

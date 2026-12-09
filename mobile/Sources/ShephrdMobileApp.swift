@@ -46,6 +46,9 @@ struct RootView: View {
             StandupFixtureScreen()
         } else if ProcessInfo.processInfo.arguments.contains("-slackFixture") {
             SlackFixtureScreen()
+        } else if ProcessInfo.processInfo.arguments.contains("-prFixture") {
+            // `-prFixture [mixed|ten|worst|empty]`: the Todo page's Pull requests section on made-up PRs (PullRequestsSection.swift).
+            PullRequestsFixtureScreen()
         } else if ProcessInfo.processInfo.arguments.contains("-prodWatchFixture") {
             // `-prodWatchFixture [open|folded]`: the Workspace's Prod watch group on made-up sources and anomalies (ProdWatchSection.swift).
             ProdWatchFixtureScreen()

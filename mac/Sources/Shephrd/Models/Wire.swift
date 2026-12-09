@@ -1426,6 +1426,53 @@ struct AttentionPr: Codable, Hashable, Sendable {
     }
 }
 
+/// One PR a Workspace's Sessions raised, open or merged (`SessionPr` in packages/shared; `GET /workspaces/:id/pull-requests`).
+struct SessionPr: Codable, Hashable, Identifiable, Sendable {
+    struct Source: Codable, Hashable, Sendable {
+        var orchestratorId: String?
+        var name: String
+        var requestId: String?
+    }
+    var url: String
+    var number: Int?
+    var repo: String?
+    var title: String
+    /// `open`, `draft`, `merged`, `closed`.
+    var state: String
+    /// `passing`, `failing`, `pending`, or nil when there are no checks.
+    var checks: String?
+    /// Merge would go through: open, clean, checks green, reviewed, up to date.
+    var ready: Bool
+    /// Why an open PR isn't ready ("checks failing", "conflicts", "needs review"); nil when ready or settled.
+    var blocker: String?
+    var additions: Int?
+    var deletions: Int?
+    var session: Source
+    /// The Worker's topic when a Worker raised it.
+    var worker: String?
+    var mergedAt: Double?
+    var updatedAt: Double?
+    var id: String { url }
+
+    var isSettled: Bool { state == "merged" || state == "closed" }
+    /// The title, or the link when GitHub gave none.
+    var displayTitle: String { title.isEmpty ? url : title }
+    /// "Ready to merge", "Merged", "Draft", "Checks failing" …: the one status word the row shows.
+    var statusText: String {
+        switch state {
+        case "merged": return "Merged"
+        case "closed": return "Closed"
+        case "draft": return "Draft"
+        default: return ready ? "Ready to merge" : (blocker.map { $0.prefix(1).uppercased() + $0.dropFirst() } ?? "Open")
+        }
+    }
+}
+
+struct WorkspacePrs: Codable, Hashable, Sendable {
+    var workspaceId: String
+    var prs: [SessionPr]
+}
+
 /// A closed Project or Session (`ClosedSession` in packages/shared). Closing is reversible.
 struct ClosedSession: Codable, Hashable, Identifiable, Sendable {
     struct PR: Codable, Hashable, Sendable { var url: String; var number: Int?; var state: String? }
