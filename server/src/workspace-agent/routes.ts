@@ -947,7 +947,9 @@ export function workspaceAgentRouter(fleet: Fleet, prompts: PromptParser) {
       const { status, summary, needs } = body;
       if (typeof summary !== 'string' || !summary.trim()) throw new ScopeError(400, 'summary is required');
       // A Session may not report delivered or done with items on its todo list still pending or in progress.
-      if (status === 'delivered' || status === 'done') {
+      // Not a Worker: `o` is its Project's tab, whose list it can't touch (the todo tools are 403 for it), and its own
+      // "done" is one subtask finished, not the Session's.
+      if (caller.level !== 'worker' && (status === 'delivered' || status === 'done')) {
         const unfinished = unfinishedMessage(getTodos(o.id));
         if (unfinished) throw new ScopeError(409, unfinished);
       }

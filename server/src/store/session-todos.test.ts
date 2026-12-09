@@ -74,5 +74,36 @@ test('store: saves and reads a list by tab id', () => {
   t.saveTodos('w1:t1', seed(['a']));
   assert.equal(t.getTodos('w1:t1')[0]!.title, 'a');
   assert.deepEqual(t.getTodos('w1:none'), []);
-  assert.ok(t.allTodos().has('w1:t1'));
+  const live = t.todosFor(['w1:t1', 'w1:none']);
+  assert.deepEqual([...live.keys()], ['w1:t1'], 'only the tabs asked for, and only those with a list');
+});
+
+test('add: an empty `titles` falls back to `title`', () => {
+  const out = t.addTodos([], { title: 'X', titles: [] }, 'agent');
+  assert.deepEqual(out.added.map((x) => x.title), ['X']);
+  assert.throws(() => t.addTodos([], { titles: [] }, 'agent'), /title is required/);
+});
+
+test('an item’s log keeps its latest lines only', () => {
+  let list = seed(['a']);
+  for (let i = 0; i < t.LOG_MAX + 5; i++) list = t.updateTodo(list, { id: 's1', note: `note ${i}` }, 'agent').list;
+  assert.equal(list[0]!.log.length, t.LOG_MAX);
+  assert.equal(list[0]!.log.at(-1)!.text, `note ${t.LOG_MAX + 4}`);
+  assert.equal(list[0]!.log[0]!.text, 'note 5');
+  list = t.declineTodo(list, { id: 's1', reason: 'no' }, 'agent').list;
+  assert.equal(list[0]!.log.length, t.LOG_MAX);
+  assert.equal(list[0]!.log.at(-1)!.text, 'Declined: no');
+});
+
+test('store: a reopened Session’s new tab gets the closed tab’s list, once', () => {
+  t.saveTodos('w2:t1', seed(['a', 'b']));
+  assert.equal(t.carryTodos('w2:t1', 'w2:t9'), true);
+  assert.deepEqual(t.getTodos('w2:t9').map((x) => x.title), ['a', 'b']);
+  assert.equal(t.getTodos('w2:t1').length, 2, 'the closed tab keeps its row');
+  // Never over a list the new tab already has, and nothing to carry from a tab with no list (or onto itself).
+  t.saveTodos('w2:t9', seed(['c']));
+  assert.equal(t.carryTodos('w2:t1', 'w2:t9'), false);
+  assert.equal(t.getTodos('w2:t9')[0]!.title, 'c');
+  assert.equal(t.carryTodos('w2:none', 'w2:t10'), false);
+  assert.equal(t.carryTodos('w2:t1', 'w2:t1'), false);
 });

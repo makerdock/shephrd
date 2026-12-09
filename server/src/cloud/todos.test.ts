@@ -76,3 +76,22 @@ test('delivered and done are refused while an item is pending or in progress', a
   // A progress report is never held back.
   assert.equal((await core.appCall('POST', '/api/mcp/report', { status: 'progress', summary: 'Halfway.' }, PROJECT_PANE)).status, 200);
 });
+
+test('a Worker’s done report is not held back by its Project’s open list', async () => {
+  // A Worker: a pane outside the Project's tab, stamped with its spawner (`fleet_parent`).
+  const WORKER_PANE = 'wP:p90';
+  const real = core.fleet.herdrAgent.bind(core.fleet);
+  core.fleet.herdrAgent = (paneId: string) => (paneId === WORKER_PANE ? ({ agent: 'claude', pane_id: WORKER_PANE, tokens: { fleet_parent: PROJECT_PANE } } as never) : real(paneId));
+  try {
+    assert.equal((await call(PROJECT_PANE, 'list')).body.open > 0, true, 'the Project’s list is still open');
+    // It has no list of its own to finish or decline…
+    assert.equal((await call(WORKER_PANE, 'list')).status, 403);
+    assert.equal((await call(WORKER_PANE, 'update', { id: 's1', status: 'done' })).status, 403);
+    // …so its report goes through, while the Project's own is still refused.
+    const done = await core.appCall('POST', '/api/mcp/report', { status: 'done', summary: 'Subtask finished.' }, WORKER_PANE);
+    assert.equal(done.status, 200, JSON.stringify(done.body));
+    assert.equal((await core.appCall('POST', '/api/mcp/report', { status: 'done', summary: 'All done.' }, PROJECT_PANE)).status, 409);
+  } finally {
+    core.fleet.herdrAgent = real;
+  }
+});
