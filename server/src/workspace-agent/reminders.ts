@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import type { Reminder, ScheduledItems } from '@shephrd/shared';
 import { db } from '../store/db.ts';
 import { remember } from './ledger.ts';
+import { cancelOpenRuns, finishRun, lastRun, startRun } from './scheduler-runs.ts';
 import { listRoutines } from './routines.ts';
 import { ScheduleError, describeSchedule, formatAt, isRecurring, localTimezone, minGap, nextRun, parseDuration, parseSchedule, validTimezone } from './schedule.ts';
 
@@ -139,6 +140,7 @@ export function cancelReminder(id: string): Reminder | null {
   else r.status = 'cancelled';
   r.nextAt = null;
   save(r);
+  cancelOpenRuns('reminder', id);
   return r;
 }
 
@@ -177,6 +179,7 @@ export function updateReminder(id: string, patch: { enabled?: boolean; when?: st
   // Only a new schedule or a pause/resume moves the next run; a no-op PATCH keeps a snooze.
   const reschedule = patch.when !== undefined || (patch.enabled !== undefined && patch.enabled !== r.enabled);
   if (patch.enabled !== undefined) r.enabled = patch.enabled;
+  if (patch.enabled === false) cancelOpenRuns('reminder', id);
   if (reschedule) r.nextAt = r.enabled ? nextRun(r.schedule, now, r.timezone) : null;
   save(r);
   return r;
@@ -184,8 +187,12 @@ export function updateReminder(id: string, patch: { enabled?: boolean; when?: st
 
 /** What the app's "Scheduled" section shows: active reminders soonest first (paused last), active routines soonest first. */
 export function scheduledItems(workspaceId: string): ScheduledItems {
-  const reminders = listReminders(workspaceId, true).sort((a, b) => (a.nextAt ?? Infinity) - (b.nextAt ?? Infinity) || a.createdAt - b.createdAt);
-  const routines = listRoutines(workspaceId, true).sort((a, b) => a.nextAt - b.nextAt);
+  const reminders = listReminders(workspaceId, true)
+    .sort((a, b) => (a.nextAt ?? Infinity) - (b.nextAt ?? Infinity) || a.createdAt - b.createdAt)
+    .map((r) => ({ ...r, lastRun: lastRun('reminder', r.id) }));
+  const routines = listRoutines(workspaceId, true)
+    .sort((a, b) => a.nextAt - b.nextAt)
+    .map((r) => ({ ...r, lastRun: lastRun('routine', r.id) }));
   return { reminders, routines };
 }
 
@@ -279,33 +286,45 @@ export class ReminderScheduler {
     // Saved as fired before delivering: a crash mid-delivery must not fire it again on restart.
     const after = fire(r, now);
     save(after);
-    if (r.builtin) {
-      const handler = handlers.get(r.builtin);
-      if (!handler) {
-        after.lastResult = 'no handler';
-        save(after);
+    const runId = startRun({ kind: 'reminder', itemId: r.id, workspaceId: r.workspaceId }, now);
+    try {
+      if (r.builtin) {
+        const handler = handlers.get(r.builtin);
+        if (!handler) {
+          after.lastResult = 'no handler';
+          save(after);
+          finishRun(runId, 'skipped', `no handler is registered for the ${r.builtin} check`);
+          return;
+        }
+        let out: BuiltinResult;
+        try {
+          out = await handler(after);
+        } catch (err) {
+          const message = (err as Error).message;
+          after.lastResult = `failed: ${message}`.slice(0, 200);
+          save(after);
+          finishRun(runId, 'failed', message);
+          return;
+        }
+        const message = typeof out === 'object' && out !== null ? out.message : out;
+        const summary = typeof out === 'object' && out !== null ? out.summary : (out ?? 'no changes');
+        // Re-read: the handler may have taken a while, and the user may have paused or rescheduled it meanwhile.
+        const current = getReminder(r.id) ?? after;
+        current.lastResult = summary.slice(0, 200);
+        save(current);
+        if (message) this.send(current, `${r.title}: ${message}`);
+        finishRun(runId, 'ok', message && message !== summary ? `${summary}\n\n${message}` : summary);
         return;
       }
-      let out: BuiltinResult;
-      try {
-        out = await handler(after);
-      } catch (err) {
-        after.lastResult = `failed: ${(err as Error).message}`.slice(0, 200);
-        save(after);
-        return;
-      }
-      const message = typeof out === 'object' && out !== null ? out.message : out;
-      const summary = typeof out === 'object' && out !== null ? out.summary : (out ?? 'no changes');
-      // Re-read: the handler may have taken a while, and the user may have paused or rescheduled it meanwhile.
-      const current = getReminder(r.id) ?? after;
-      current.lastResult = summary.slice(0, 200);
-      save(current);
-      if (message) this.send(current, `${r.title}: ${message}`);
-      return;
+      after.lastResult = 'delivered';
+      save(after);
+      const text = this.text(r);
+      this.send(after, text);
+      finishRun(runId, 'ok', `Delivered to the Workspace agent: ${text}`);
+    } catch (err) {
+      finishRun(runId, 'failed', (err as Error).message);
+      throw err;
     }
-    after.lastResult = 'delivered';
-    save(after);
-    this.send(after, this.text(r));
   }
 
   private send(r: Reminder, text: string) {
