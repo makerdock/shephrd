@@ -216,7 +216,7 @@ final class AppStore {
     var showOverview = false {
         didSet { selectedIdeaId = nil; showMachines = false }
     }
-    /// The main area shows the Machines page (the sidebar's entry above the footer, ⌘⇧M). Any navigation assigns
+    /// The main area shows the Machines page (the sidebar header's server name, ⌘⇧M). Any navigation assigns
     /// `showOverview` or `selectedIdeaId`, which leaves it; `openMachines()` sets it last.
     var showMachines = false
     /// Every idea (`GET /ideas`, then the SSE `ideas` event re-sends the whole list; `IdeasStore.swift`).

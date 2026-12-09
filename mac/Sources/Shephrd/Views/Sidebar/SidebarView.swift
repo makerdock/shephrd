@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// Left column: the window strip and server switcher, "Overview" (Needs you and each project's standup across every
+/// Left column: the window strip and server switcher (also the Machines entry), "Overview" (Needs you and each project's standup across every
 /// Workspace), then the Workspaces | Ideas tabs (`SidebarTabs`: the Workspaces with "Today with agents", and the ideas
 /// being shaped), then, pinned above the fleet summary footer (with the load indicator), the selected Workspace's
 /// "Closed & archived" Sessions (`ClosedSessionsSection`). Overview, Closed & archived and the footer apply to both
@@ -26,8 +26,10 @@ struct SidebarView: View {
                     .padding(.trailing, 10)
                 }
 
-            // Which server the whole window shows (This Mac, or a paired remote box); `ServerSwitcher.swift`.
-            ServerSwitcher()
+            // Which server the whole window shows (This Mac, or a paired remote box); `ServerSwitcher.swift`. It is also
+            // the Machines entry: the name opens the Machines page (servers, paired devices, Instabox boxes and NoMac,
+            // `Views/Machines`), the chevron switches server.
+            ServerSwitcher(opensMachines: true)
                 .padding(.horizontal, 10)
                 .padding(.bottom, 6)
 
@@ -41,10 +43,6 @@ struct SidebarView: View {
             // The selected Workspace's closed and archived Sessions, collapsed by default (ClosedSessionsSection.swift):
             // the way back to them since the Projects list left the Workspace tab (#177).
             ClosedSessionsSection()
-            // Machines: servers, paired devices, Instabox boxes and NoMac (`Views/Machines`).
-            SidebarMachinesRow()
-                .padding(.horizontal, 10)
-                .padding(.bottom, 6)
             FleetSummary()
         }
         // The floating panel (`floatingPanel()`) draws the fill; none here, so the sidebar reads as one panel.
@@ -282,25 +280,6 @@ struct OverviewRow: View {
         .buttonStyle(SidebarRowStyle(selected: selected))
         .help("Needs you and each project's standup, across every Workspace")
         .accessibilityLabel(count > 0 ? "Overview, \(count) need you" : "Overview")
-        .accessibilityAddTraits(selected ? .isSelected : [])
-    }
-}
-
-/// The sidebar's Machines entry, just above the footer (⌘⇧M): opens the Machines page in the main area.
-struct SidebarMachinesRow: View {
-    @Environment(AppStore.self) private var store
-
-    var body: some View {
-        let selected = ShellRoute.sidebarSelection(store) == "machines"
-        Button { store.openMachines() } label: {
-            HStack(spacing: 10) {
-                Text("Machines").font(Theme.font(14, .medium)).foregroundStyle(SidebarRowInk.title(selected))
-                Spacer(minLength: 4)
-            }
-            .padding(.horizontal, 10).padding(.vertical, 8)
-        }
-        .buttonStyle(SidebarRowStyle(selected: selected))
-        .help("Servers, paired devices, Instabox boxes and NoMac (⇧⌘M)")
         .accessibilityAddTraits(selected ? .isSelected : [])
     }
 }
