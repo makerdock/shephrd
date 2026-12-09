@@ -11,7 +11,9 @@ import type { PublicHost } from './listener.ts';
  *   GET /               PublicHostStatus
  *   PUT /               {enabled?, regeneratePassword?} → PublicHostStatus
  *   GET /comments       ?artifact=art-… → ArtifactComment[], newest first
- *   GET /artifacts      ?workspace=<id> → WorkspaceArtifacts: the Workspace's artifacts, newest first, with comment counts and public links
+ *
+ * The Workspace's artifact list with comment counts and public links (`GET /artifacts`) is `publicHostArtifactsRouter`:
+ * it shows no password, so it sits on the API router, where a full-scope LAN device reaches it and a phone does not.
  */
 export function publicHostRouter(host: PublicHost) {
   const r = express.Router();
@@ -40,6 +42,16 @@ export function publicHostRouter(host: PublicHost) {
     res.json(listComments(id));
   });
 
+  return r;
+}
+
+/**
+ * `GET /api/public-host/artifacts?workspace=<id>` → `WorkspaceArtifacts`: the Workspace's artifacts, newest first, with
+ * comment counts, missing flags and public links, for the Mac's Artifacts section. Read-only and secret-free. Mounted on the
+ * API router, so the LAN allowlist decides: a full-scope device reaches it, a phone gets 404.
+ */
+export function publicHostArtifactsRouter(host: PublicHost) {
+  const r = express.Router();
   r.get('/artifacts', (req, res) => {
     const workspace = typeof req.query.workspace === 'string' ? req.query.workspace : '';
     if (!workspace) return void res.status(400).json({ error: 'workspace is required (?workspace=<id>)' });

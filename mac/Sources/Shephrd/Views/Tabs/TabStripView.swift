@@ -160,7 +160,9 @@ struct ProjectTab: View {
                     if let box = orchestrator.session?.cloud?.box {
                         // A tab that lost its connection to the box says so beside the ☁︎ (`CloudLink`), with the why on hover.
                         if let link = orchestrator.session?.cloud?.link {
-                            Text("☁︎ \(link.word)").font(Theme.font(11)).foregroundStyle(Theme.textFaint).fixedSize().help(link.detail)
+                            Image(systemName: link.state == "reconnecting" ? "arrow.triangle.2.circlepath" : "icloud.slash").font(.system(size: 10.5, weight: .medium))
+                                .foregroundStyle(link.state == "detached" ? Theme.warning : Theme.textFaint).fixedSize()
+                                .help(link.detail).accessibilityLabel(CloudLinkNotice.title(link))
                         } else {
                             Text("☁︎").font(Theme.font(11)).foregroundStyle(Theme.text).help("Runs in cloud box \(box)")
                         }

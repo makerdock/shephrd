@@ -705,6 +705,20 @@ describe('LAN device scopes', () => {
   const auditLines = () =>
     fs.existsSync(auditFile) ? fs.readFileSync(auditFile, 'utf8').trim().split('\n').filter(Boolean).map((l) => JSON.parse(l)) : [];
 
+  it('GET /api/public-host/artifacts (the Mac\'s Workspace artifact list): full scope 200, phone 404, no token 401', async () => {
+    const p = '/api/public-host/artifacts?workspace=w1';
+    const phoneToken = (await pairAs('phone', 'Phone for artifacts')).token;
+    const fullToken = (await pairAs('full', 'Mac for artifacts')).token;
+    hits.length = 0;
+    assert.equal((await request(port, 'GET', p)).status, 401);
+    assert.equal((await request(port, 'GET', p, auth(phoneToken))).status, 404);
+    assert.deepEqual(hits, [], 'a phone never reaches it');
+    assert.equal((await request(port, 'GET', p, auth(fullToken))).status, 200);
+    assert.deepEqual(hits, [`GET ${p}`]);
+    assert.ok(!isAllowed('GET', '/api/public-host/artifacts'), 'not on the phone allowlist');
+    assert.ok(!isAllowed('GET', '/api/public-host'), 'the password route stays off too');
+  });
+
   it('DELETE /api/lan/me: a full device revokes itself (audited); the next request is 401', async () => {
     const mine = await pairAs('full', 'Mac to forget');
     const before = auditLines().length;
