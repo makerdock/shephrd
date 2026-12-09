@@ -322,7 +322,7 @@ private struct ChatTranscriptRows: View, Equatable {
                     if messages.isEmpty, let ws = agentWorkspaceId {
                         WorkspaceAgentEmptyChat(workspaceId: ws, paneId: paneId, compact: style == .compact)
                     } else if messages.isEmpty {
-                        NoTranscriptView(paneId: paneId, agent: agent)
+                        NoTranscriptView(paneId: paneId, agent: agent, cloudLink: orchestrator?.session?.cloud?.link)
                     }
                     let items = self.items
                     let lastWork = items.last { if case .work = $0 { return true } else { return false } }?.id

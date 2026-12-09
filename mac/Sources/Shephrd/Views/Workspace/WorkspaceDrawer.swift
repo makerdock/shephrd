@@ -167,6 +167,10 @@ struct WorkspaceDrawer: View {
     var close: () -> Void
     /// Off-screen renders pin which sections are open.
     var openOverride: Set<String>? = nil
+    /// The run log shown in place of the sections (a Scheduled row's Logs); Esc or Back returns to them.
+    @State private var logs: SchedulerLogTarget?
+    /// Off-screen renders open straight on a log.
+    var logsOverride: (target: SchedulerLogTarget, model: SchedulerLogModel, expanded: Set<Int>)? = nil
 
     private func isOpen(_ s: DrawerSection) -> Bool { (openOverride ?? DrawerSection.parse(openRaw)).contains(s.rawValue) }
 
@@ -180,12 +184,44 @@ struct WorkspaceDrawer: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            header
-            if snapshot { sections } else { ScrollView { sections }.scrollIndicators(.never) }
+            if let target = logsOverride?.target ?? logs {
+                SchedulerLogsPanel(target: target, lastRunId: lastRunId(target), nextText: nextText(target),
+                                   preloaded: logsOverride?.model, expanded: logsOverride?.expanded ?? [],
+                                   back: showSections, close: close)
+                    .id(target)
+                    .transition(.opacity)
+            } else {
+                header
+                if snapshot { sections } else { ScrollView { sections }.scrollIndicators(.never) }
+            }
         }
         .background(Theme.surface)
-        // Esc closes it (⌘. too): a hidden default-cancel button, so it works wherever focus is inside the page.
-        .background(Button("Close drawer", action: close).keyboardShortcut(.cancelAction).opacity(0).accessibilityHidden(true))
+        // Esc closes it (⌘. too): a hidden default-cancel button, so it works wherever focus is inside the page. Inside a
+        // run log it goes back to the sections first.
+        .background(Button("Close drawer") { if logs != nil { showSections() } else { close() } }
+            .keyboardShortcut(.cancelAction).opacity(0).accessibilityHidden(true))
+    }
+
+    private func showSections() { withAnimation(DrawerMotion.content) { logs = nil } }
+    private func showLogs(_ t: SchedulerLogTarget) { withAnimation(DrawerMotion.content) { logs = t } }
+
+    /// The open log's item in the live `scheduled` list (it leaves the list when a one-off has fired or it is cancelled).
+    private func lastRunId(_ t: SchedulerLogTarget) -> Int? {
+        let items = store.scheduled(workspace)
+        switch t.kind {
+        case .reminder: return (items.reminders + items.finishedReminders).first { $0.id == t.itemId }?.lastRun?.id
+        case .routine: return (items.routines + items.finishedRoutines).first { $0.id == t.itemId }?.lastRun?.id
+        case .unknown: return nil
+        }
+    }
+
+    private func nextText(_ t: SchedulerLogTarget) -> String? {
+        let items = store.scheduled(workspace)
+        switch t.kind {
+        case .reminder: return items.reminders.first { $0.id == t.itemId }.map { $0.enabled ? ScheduleText.next($0.nextAt) : "paused" }
+        case .routine: return items.routines.first { $0.id == t.itemId }.map { ScheduleText.next($0.nextAt) }
+        case .unknown: return nil
+        }
     }
 
     private var header: some View {
@@ -210,7 +246,7 @@ struct WorkspaceDrawer: View {
         let playbook = store.playbook(for: workspace.id)
         return VStack(alignment: .leading, spacing: 10) {
             DrawerCard(section: .scheduled, count: scheduledCount, trailing: "Wakes the Workspace agent", open: binding(.scheduled)) {
-                ScheduledList(workspace: workspace, embedded: true)
+                ScheduledList(workspace: workspace, embedded: true, openLogs: showLogs)
             }
             DrawerCard(section: .prodwatch, count: anomalies > 0 ? anomalies : nil,
                        trailing: prodWatch.response?.settings.mode.title, open: binding(.prodwatch)) {

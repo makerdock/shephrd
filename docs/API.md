@@ -453,19 +453,20 @@ A **Reminder** is a time-triggered check-in: when due, the Workspace agent gets 
 ` (about "<Session name>" [<orchestratorId>])` when it targets a Session). A **Routine** is its condition-triggered
 sibling (a yes/no check, see above). Both share one 30 s scheduler. Each Workspace has one built-in reminder, the
 **Session health check** (`builtin: 'health'`, default `every 2h`): it classifies every active Session and wakes the
-Workspace agent only with what changed. Types: `Reminder`, `ReminderSchedule`, `ScheduledItems`, `Routine` in
+Workspace agent only with what changed. Types: `Reminder`, `ReminderSchedule`, `ScheduledItems`, `Routine`, `SchedulerRun` in
 `shephrd.ts`. `when` is the schedule as written ("3d", "tomorrow 9am", "every weekday at 10am", "0 10 * * 1-5"), read in
 `timezone` (IANA). A reminder that came due while the server was down fires once, then reschedules from now.
 
 | Method | Path | Does |
 |---|---|---|
-| GET | `/workspaces/:id/scheduled` | `ScheduledItems`: active reminders (the paused built-in included), soonest first, paused last; active routines, soonest first. |
+| GET | `/workspaces/:id/scheduled` | `ScheduledItems`: active reminders (the paused built-in included), soonest first, paused last; active routines, soonest first. Each item carries `lastRun` (its newest `SchedulerRun`, null before the first). Also `finishedReminders` (fired one-offs, `status: 'done'`) and `finishedRoutines` (settled or expired), newest first, at most 10 each, so their run logs stay reachable. |
 | GET | `/workspaces/:id/reminders` | `Reminder[]`: all, newest first (active, done, cancelled). |
 | POST | `/workspaces/:id/reminders` `{title, task, when, timezone?, session?}` | Adds a reminder (`createdBy: 'user'`). `{reminder, deduped}`; `deduped: true` returns the identical active one (same Workspace, target, normalized task and `when`) instead of a copy. 400 with `{error}` on an unreadable `when`, the recurring cap (10 active recurring per Workspace, built-in excluded), or an interval under the floor (15 min). `task` and `when` are required; `title` defaults to the task; `timezone` defaults to the server's; `session` is a tab id, name or branch in the Workspace (400 if none matches). |
 | POST | `/reminders/:id/cancel` | Cancels it (`status: 'cancelled'`); the built-in is paused instead (`enabled: false`). Returns `Reminder`; 404 when unknown. |
 | POST | `/reminders/:id/snooze` `{for}` | Pushes the next run: `for` is a duration ("1h", "3d") or a moment ("tomorrow 9am"). A recurring one resumes its schedule after that run. Returns `Reminder`; 400 on a paused or finished reminder or a recurring `for`; 404 when unknown. |
 | PATCH | `/reminders/:id` `{enabled?, when?}` | Pause/resume, or reschedule ("every 4h"). Used for the health check's interval and on/off. Returns `Reminder`; 400 on `enabled` for a non-built-in (cancel it instead), a bad `when`, the cap or the floor; 404 when unknown. |
 | POST | `/routines/:id/cancel` | Cancels a routine. Returns `Routine`; 404 when unknown. |
+| GET | `/workspaces/:id/scheduler/:kind/:itemId/runs?limit=&before=` | The item's run log (`kind` is `reminder` or `routine`): `SchedulerRunPage` `{runs, nextBefore}`, newest first. Each `SchedulerRun` has `status` (`fired` while running, then `ok`, `failed`, `cancelled`, `skipped`), `trigger` (`schedule`, `manual`), `startedAt`, `finishedAt`, `durationMs`, and `text` (the result, or the error when `failed`; 4096 characters at most, `truncated` says it was cut). `limit` 1-50 (default 20); pass `nextBefore` as `before` for the next page. Only the newest 50 runs per item are kept. A cancelled or finished item keeps its log. 400 on a bad kind or query, 404 for an unknown Workspace or an item outside it. On the phone's LAN allowlist. |
 
 ## Calendar ("Today with agents")
 
@@ -1501,14 +1502,16 @@ CloudLink { state: 'reconnecting' | 'paused' | 'deleted' | 'detached'; detail: s
     in place of the cards read off the tab's screen; a paused box makes a card only when the Session was waiting on
     you). A message to the Session wakes a paused box, and the tab then reconnects by itself.
   - For a running box (`reconnecting`) it reads the pane's last lines. Only an ssh disconnect message followed by one
-    line, the bare prompt, unchanged for 4 s, is typed into (or its own earlier attach line that failed, followed by
-    that same prompt). The bare prompt is read off the line each attach is typed on and kept on the pane
-    (`shephrd_prompt`), so text left on the prompt line is told from the prompt; a tab opened before this has none
-    until its first reattach. The box's state is asked again right before typing. It then types the same fixed attach
-    line and Enter. The line is built from the box id alone; nothing
-    from a request, a pane or a box goes into it.
-  - Retries wait 15 s, 30 s, 60 s, 2 min, 5 min; after 6 attempts in a row the link is `detached`. The count starts
-    over once the tab has stayed attached for 10 minutes.
+    line (the prompt, or text left on it), unchanged for 4 s, is typed into (or its own earlier attach line that failed,
+    followed by the prompt it was typed at). The box's state is asked again right before typing. Then Ctrl+C is sent
+    twice: on an empty line each draws a fresh prompt, so the last two lines being the same prompt shows the line is
+    empty (text left on it is cleared; nothing is remembered about the prompt, so any tab works at its first drop).
+    If that can't be shown nothing is typed. Otherwise it types the same fixed attach line, and presses Enter only when
+    the line reads exactly "<prompt> <attach line>" (else Ctrl+U clears it). The line is built from
+    the box id alone; nothing from a request, a pane or a box goes into it.
+  - Retries wait 15 s, 30 s, 60 s, 2 min, 5 min; after 6 attempts in a row the link is `detached` and one more attempt
+    is made every 30 minutes without a click. The count starts over once the tab has stayed attached for 10 minutes, or
+    when the box was seen paused and runs again.
   - `detached`: you typed or ran something in the tab after the drop, something is running in it, or the retries ran
     out. Shephrd leaves the tab alone and the card offers **Reconnect** (`POST /agents/:paneId/reconnect`, also what
     `/agents/:paneId/prompt/answer` `{optionIndex: 0}` does for such a pane). Reconnect clears the prompt line (Ctrl+C)
