@@ -2264,7 +2264,7 @@ The apps show "☁︎ Instabox · Workers ☁︎ ×2 · NoMac" (header) or "☁�
 
 ## Taught skills
 
-Skills the user taught the Workspace agent in chat (`skill_save`, `skill_list`, `skill_get`, `skill_publish`), versioned in `shephrd.db`. A skill's first version is live at once; later versions are drafts until approved on a "Needs you" card (Approve / Reject) or here.
+Skills the user taught the Workspace agent in chat (`skill_save`, `skill_list`, `skill_get`, `skill_publish`), versioned in `shephrd.db`. A skill's first version is live at once; later versions are drafts until approved on a "Needs you" card (Approve / Reject) or here. The approval card is the server's: the agent's `ask_decision` cannot update or supersede it, a newer draft or a re-raise supersedes the older card, and only a pick on the card itself (or its full reply, "Approve skill <name> v<n>") publishes.
 
 | Method | Path | Body | Returns |
 |---|---|---|---|

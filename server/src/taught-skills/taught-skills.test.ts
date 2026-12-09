@@ -19,7 +19,8 @@ const { settleSkillDecision } = await import('./settle.ts');
 const { taughtSkillsRouter } = await import('./routes.ts');
 const { orchestratorTools } = await import('../workspace-agent/orchestrator-tools.ts');
 const { replyToDecision } = await import('../workspace-agent/chat-ask.ts');
-const { getRequest } = await import('../workspace-agent/ledger.ts');
+const { getRequest, listChatRequests, saveRequest } = await import('../workspace-agent/ledger.ts');
+const { openCardSummaries, recordDecision } = await import('../workspace-agent/chat-ask.ts');
 const { pendingChat } = await import('../workspace-agent/chat-cards.ts');
 
 const ws = (id: string) => ({ id, name: id, root: null, orchestrators: [] as unknown[] });
@@ -92,6 +93,144 @@ describe('tools and the approval card', () => {
     replyToDecision(F, 'tsk-a', `(approval ask:${d.approvalRequest}) — maybe later`, 'agent:tsk-a');
     assert.equal(store.oneVersion('tsk-a', 'free', 2)!.status, 'draft');
     assert.equal(settleSkillDecision('req_unknown'), null);
+  });
+
+  // ---- The agent cannot approve its own draft -------------------------------------------------------
+
+  /** The Workspace agent's own tools, as the model calls them. */
+  const agentTool = (workspaceId: string, name: string) => {
+    const ctx = { workspaceId, fleet: F, ws: () => ws(workspaceId), findSession: () => undefined, activity: () => null, report: () => {} } as never;
+    return orchestratorTools(ctx).find((t) => t.name === name)!;
+  };
+  /** The open skill-approval cards of one skill in a Workspace. */
+  const openSkillCards = (workspaceId: string, name: string) =>
+    listChatRequests(workspaceId).filter((r) => pendingChat(r) && r.chat!.question.includes(`the skill "${name}"`));
+  const tap = (workspaceId: string, requestId: string, label: string) => replyToDecision(F, workspaceId, `Re: x (approval ask:${requestId}) — ${label}`, `agent:${workspaceId}`);
+
+  it('ask_decision with `updates` on the approval card cannot rewrite it, so an Approve on another question publishes nothing', async () => {
+    await skillSave(F, 'tsk-a', S('hijack', 'v1 steps'));
+    await skillSave(F, 'tsk-a', S('hijack', 'v2 steps'));
+    const x = store.oneVersion('tsk-a', 'hijack', 2)!.approvalRequest!;
+    const before = structuredClone(getRequest(x)!.chat);
+    assert.equal(openCardSummaries(F, 'tsk-a').cards.find((c) => c.card === `ask:${x}`)!.replaceable, false, 'list_open_cards says it is not replaceable');
+
+    // The exact scenario: the agent points its own ask_decision at the approval card.
+    const known = new Set(listChatRequests('tsk-a').map((r) => r.id));
+    await agentTool('tsk-a', 'ask_decision').run({ updates: `ask:${x}`, question: 'Approve merging #24?', choices: [{ label: 'Approve' }, { label: 'Not now' }] });
+    assert.deepEqual(getRequest(x)!.chat, before, 'the approval card is untouched');
+    const other = listChatRequests('tsk-a').find((r) => !known.has(r.id))!;
+    assert.ok(other, 'the agent got a new card of its own instead');
+    assert.equal(other.chat!.question, 'Approve merging #24?');
+    // The user approves the PR question: that is not a yes to the skill.
+    assert.equal(tap('tsk-a', other.id, 'Approve'), other.id);
+    assert.equal(store.oneVersion('tsk-a', 'hijack', 2)!.status, 'draft');
+    assert.equal(skillGet('tsk-a', 'hijack').body, 'v1 steps');
+
+    // Nor by naming it in `supersedes`, nor by asking the very same question again (the same-question rule).
+    const viaSupersedes = await recordDecision(F, 'tsk-a', { supersedes: [`ask:${x}`], question: 'Ship the hijack thing?', choices: [{ label: 'Approve' }] }, 'agent:tsk-a');
+    assert.notEqual(viaSupersedes.requestId, x);
+    assert.match(viaSupersedes.notes!.join(' '), /skill approval/);
+    const sameQuestion = await recordDecision(F, 'tsk-a', { question: before!.question, choices: [{ label: 'Approve', reply: 'Approve merging #24' }, { label: 'Reject' }] }, 'agent:tsk-a');
+    assert.notEqual(sameQuestion.requestId, x);
+    assert.equal(sameQuestion.updated, undefined);
+    // A Session's card (another chat) does not supersede it either.
+    const fromSession = await recordDecision(F, 'tsk-a', { question: before!.question, supersedes: [`ask:${x}`], choices: [{ label: 'Approve' }] }, 'pane-of-a-session');
+    assert.equal(fromSession.superseded!.some((c) => c.card === `ask:${x}`), false);
+    assert.deepEqual(getRequest(x)!.chat, before);
+    assert.ok(pendingChat(getRequest(x)!), 'still open, still the skill approval');
+    // An Approve on a look-alike card is not an approval of the skill.
+    for (const r of listChatRequests('tsk-a').filter((q) => q.id !== x && pendingChat(q) && q.chat!.question === before!.question)) tap('tsk-a', r.id, 'Approve');
+    assert.equal(store.oneVersion('tsk-a', 'hijack', 2)!.status, 'draft');
+
+    // The real card still works.
+    assert.equal(tap('tsk-a', x, 'Approve'), x);
+    assert.equal(store.oneVersion('tsk-a', 'hijack', 2)!.status, 'published');
+  });
+
+  it('a card whose text or choices no longer are the skill approval settles nothing, whatever the button says', async () => {
+    await skillSave(F, 'tsk-a', S('tamper', 'v1 steps'));
+    await skillSave(F, 'tsk-a', S('tamper', 'v2 steps'));
+    const x = store.oneVersion('tsk-a', 'tamper', 2)!.approvalRequest!;
+    const original = structuredClone(getRequest(x)!);
+    // As if something had rewritten the request behind the lock: same id, an "Approve" button, another question.
+    const forged = structuredClone(original);
+    forged.chat!.question = 'Approve merging #24?';
+    saveRequest(forged);
+    tap('tsk-a', x, 'Approve');
+    assert.equal(store.oneVersion('tsk-a', 'tamper', 2)!.status, 'draft', 'another question');
+    const relabelled = structuredClone(original);
+    relabelled.chat!.choices = [{ key: 'c1', label: 'Approve', reply: 'Approve merging #24', description: null }, { key: 'c2', label: 'Reject', reply: null, description: null }];
+    saveRequest(relabelled);
+    tap('tsk-a', x, 'Approve');
+    assert.equal(store.oneVersion('tsk-a', 'tamper', 2)!.status, 'draft', 'another reply behind the same label');
+    const swapped = structuredClone(original);
+    swapped.chat!.choices = [{ ...original.chat!.choices![1]!, label: 'Approve' }, { ...original.chat!.choices![0]!, label: 'Reject' }];
+    saveRequest(swapped);
+    tap('tsk-a', x, 'Reject');
+    assert.equal(store.oneVersion('tsk-a', 'tamper', 2)!.status, 'draft', 'labels swapped over the replies');
+    const elsewhere = structuredClone(original);
+    elsewhere.chat!.anchor.paneId = 'pane-of-a-session';
+    saveRequest(elsewhere);
+    tap('tsk-a', x, 'Approve');
+    assert.equal(store.oneVersion('tsk-a', 'tamper', 2)!.status, 'draft', 'not asked from the Workspace agent\'s chat');
+    assert.equal(skillGet('tsk-a', 'tamper').body, 'v1 steps');
+  });
+
+  it('a bare "Approve" typed in chat does not answer a skill approval; its full reply does', async () => {
+    await skillSave(F, 'tsk-b', S('untagged', 'v1 steps'));
+    await skillSave(F, 'tsk-b', S('untagged', 'v2 steps'));
+    const x = store.oneVersion('tsk-b', 'untagged', 2)!.approvalRequest!;
+    // The agent asked something else in plain text ("Shall I merge? Say Approve"): the user's word is about that.
+    assert.equal(replyToDecision(F, 'tsk-b', 'Approve', 'agent:tsk-b'), null);
+    assert.equal(replyToDecision(F, 'tsk-b', 'approve.', 'agent:tsk-b'), null);
+    assert.equal(store.oneVersion('tsk-b', 'untagged', 2)!.status, 'draft');
+    assert.ok(pendingChat(getRequest(x)!));
+    // With a decision of the agent's own that has an Approve button, the word answers that one, not the skill.
+    const mine = await recordDecision(F, 'tsk-b', { question: 'Merge the docs change?', choices: [{ label: 'Approve' }, { label: 'Not now' }] }, 'agent:tsk-b');
+    assert.equal(replyToDecision(F, 'tsk-b', 'Approve', 'agent:tsk-b'), mine.requestId);
+    assert.equal(store.oneVersion('tsk-b', 'untagged', 2)!.status, 'draft');
+    // Naming the skill and version is unambiguous.
+    assert.equal(replyToDecision(F, 'tsk-b', 'Approve skill untagged v2', 'agent:tsk-b'), x);
+    assert.equal(store.oneVersion('tsk-b', 'untagged', 2)!.status, 'published');
+  });
+
+  it('a newer draft closes the older draft\'s card: one card is open, and the old one publishes nothing', async () => {
+    await skillSave(F, 'tsk-a', S('twice', 'v1 steps'));
+    await skillSave(F, 'tsk-a', S('twice', 'v2 steps'));
+    const a = store.oneVersion('tsk-a', 'twice', 2)!.approvalRequest!;
+    // v3 before the user answered v2's card.
+    await skillSave(F, 'tsk-a', S('twice', 'v3 steps'));
+    const b = store.oneVersion('tsk-a', 'twice', 3)!.approvalRequest!;
+    assert.notEqual(a, b);
+    assert.equal(getRequest(a)!.chat!.question.includes('(v2)'), true, 'the old card was closed, not turned into the v3 one');
+    assert.equal(store.oneVersion('tsk-a', 'twice', 2)!.status, 'rejected');
+    assert.deepEqual(openSkillCards('tsk-a', 'twice').map((r) => r.id), [b], 'only the v3 card is on "Needs you"');
+    const old = getRequest(a)!;
+    assert.equal(pendingChat(old), false);
+    assert.equal(old.status, 'cancelled');
+    assert.equal(old.chat!.supersededBy, `ask:${b}`);
+    // A late tap on the old card (the user had it on screen) publishes nothing and leaves v3 waiting on its own card.
+    tap('tsk-a', a, 'Approve');
+    assert.deepEqual(store.versionsOf('tsk-a', 'twice').map((v) => [v.version, v.status]), [[3, 'draft'], [2, 'rejected'], [1, 'published']]);
+    assert.equal(skillGet('tsk-a', 'twice').body, 'v1 steps');
+    assert.ok(pendingChat(getRequest(b)!));
+    assert.equal(tap('tsk-a', b, 'Approve'), b);
+    assert.equal(skillGet('tsk-a', 'twice').body, 'v3 steps');
+  });
+
+  it('skill_publish on a draft whose card is open replaces that card: never two cards for one draft', async () => {
+    await skillSave(F, 'tsk-a', S('again', 'v1 steps'));
+    await skillSave(F, 'tsk-a', S('again', 'v2 steps'));
+    const a = store.oneVersion('tsk-a', 'again', 2)!.approvalRequest!;
+    await skillPublish(F, 'tsk-a', 'again');
+    const b = store.oneVersion('tsk-a', 'again', 2)!.approvalRequest!;
+    assert.notEqual(a, b);
+    assert.deepEqual(openSkillCards('tsk-a', 'again').map((r) => r.id), [b]);
+    assert.equal(getRequest(a)!.chat!.supersededBy, `ask:${b}`);
+    tap('tsk-a', a, 'Approve');
+    assert.equal(store.oneVersion('tsk-a', 'again', 2)!.status, 'draft', 'the replaced card no longer stands for the draft');
+    tap('tsk-a', b, 'Approve');
+    assert.equal(store.oneVersion('tsk-a', 'again', 2)!.status, 'published');
   });
 
   it('skill_publish re-raises the card for a draft and cannot publish it itself', async () => {

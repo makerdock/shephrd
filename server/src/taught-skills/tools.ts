@@ -25,9 +25,9 @@ function compact(v: SkillVersion, withBody = false) {
 }
 
 export async function skillSave(fleet: Fleet, workspaceId: string, input: { name: string; description: string; body: string }, by = 'workspace agent') {
-  const { skill, first } = saveVersion({ scope: workspaceId, name: input.name, description: input.description, body: input.body, createdBy: by });
+  const { skill, first, replaced } = saveVersion({ scope: workspaceId, name: input.name, description: input.description, body: input.body, createdBy: by });
   if (first) return { ...compact(skill), note: 'Saved and live: it is listed in your context from the next turn.' };
-  const card = await requestApproval(fleet, workspaceId, skill);
+  const card = await requestApproval(fleet, workspaceId, skill, replaced);
   return { ...compact(skill), approval: card, note: `Saved as a draft: a "Needs you" card asks the user to approve v${skill.version}. The previous version stays in force until they do. Do not ask in chat.` };
 }
 

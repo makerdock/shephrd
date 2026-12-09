@@ -81,8 +81,9 @@ export const pendingOf = (versions: SkillVersion[]): SkillVersion | null => vers
 /**
  * Save a new version of `name` in `scope`. A skill's first version is published (`approvedBy: 'auto'`); any later one is
  * a draft, and an older draft still waiting is rejected (the new one replaces it; it stays in the history).
+ * `replaced`: the approval requests of the drafts it rejected, whose cards the caller must close (approval.ts).
  */
-export function saveVersion(input: { scope: string; name: string; description: string; body: string; createdBy: string }, now = Date.now()): { skill: SkillVersion; first: boolean } {
+export function saveVersion(input: { scope: string; name: string; description: string; body: string; createdBy: string }, now = Date.now()): { skill: SkillVersion; first: boolean; replaced: string[] } {
   const name = input.name.trim().toLowerCase();
   if (!NAME_RE.test(name)) throw new SkillError('name must be lowercase letters, digits and dashes, at most 64 characters ("weekly-release-notes")');
   const description = input.description.trim().replace(/\s+/g, ' ');
@@ -109,7 +110,8 @@ export function saveVersion(input: { scope: string; name: string; description: s
     db.exec('ROLLBACK');
     throw err;
   }
-  return { skill: oneVersion(input.scope, name, version)!, first };
+  const replaced = prior.filter((v) => v.status === 'draft' && v.approvalRequest).map((v) => v.approvalRequest!);
+  return { skill: oneVersion(input.scope, name, version)!, first, replaced };
 }
 
 export function setApprovalRequest(scope: string, name: string, version: number, requestId: string | null, now = Date.now()) {

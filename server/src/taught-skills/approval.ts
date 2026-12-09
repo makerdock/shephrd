@@ -1,5 +1,6 @@
 import type { Fleet } from '../fleet.ts';
-import { recordDecision } from '../workspace-agent/chat-ask.ts';
+import { recordDecision, supersedeRequests } from '../workspace-agent/chat-ask.ts';
+import { approvalCard } from './settle.ts';
 import { setApprovalRequest, type SkillVersion } from './store.ts';
 
 /**
@@ -8,28 +9,28 @@ import { setApprovalRequest, type SkillVersion } from './store.ts';
  * (`replyToDecision`), which calls `settleSkillDecision` (settle.ts) so the draft is published or rejected by the server itself,
  * not by whatever the model does next. The Skills page's buttons call approve/reject directly (routes.ts) and
  * `closeCard` marks the card done.
+ *
+ * The agent that drafted the skill must not be able to approve it, so the card is the server's own from the moment it
+ * exists: it is tied to the draft before it is saved (`bind`), which locks it against the agent's card tools
+ * (`ask_decision` with `updates` / `supersedes`, and the same-question rules: `isSkillApproval`, settle.ts), and the
+ * pick is honoured only while the card still reads as that draft's approval (`settleSkillDecision`).
  */
 
-const APPROVE = 'Approve';
-const REJECT = 'Reject';
-
-/** Raise (or re-raise) the approval card for a draft and remember its request on the version. */
-export async function requestApproval(fleet: Fleet, workspaceId: string, draft: SkillVersion): Promise<string> {
-  const tag = `${draft.name} v${draft.version}`;
-  const res = await recordDecision(
-    fleet,
-    workspaceId,
-    {
-      question: `Approve the new version of the skill "${draft.name}" (v${draft.version})?`,
-      headline: `New version of the "${draft.name}" skill (v${draft.version}) is waiting for your OK; the current one stays in force until you approve.`,
-      context: `${draft.description}\n\n${draft.body.slice(0, 600)}${draft.body.length > 600 ? '…' : ''}`,
-      choices: [
-        { label: APPROVE, reply: `Approve skill ${tag}`, recommended: true },
-        { label: REJECT, reply: `Reject skill ${tag}` },
-      ],
-    },
-    `agent:${workspaceId}`,
-  );
-  setApprovalRequest(draft.scope, draft.name, draft.version, res.requestId);
+/**
+ * Raise (or re-raise) the approval card for a draft and remember its request on the version.
+ *
+ * Every earlier card that stood for this skill is taken off "Needs you" as superseded by the new one: `replaced` (the
+ * cards of older drafts this draft replaced, from `saveVersion`) and this draft's own earlier card when it is raised
+ * again. A late pick on one of those publishes nothing: it is no longer any draft's `approvalRequest`.
+ */
+export async function requestApproval(fleet: Fleet, workspaceId: string, draft: SkillVersion, replaced: readonly string[] = []): Promise<string> {
+  const card = approvalCard(draft);
+  const earlier = [...replaced, ...(draft.approvalRequest ? [draft.approvalRequest] : [])];
+  const res = await recordDecision(fleet, workspaceId, card, `agent:${workspaceId}`, {
+    // Never an open card updated in place: a card the user already has on screen must not turn into this approval.
+    fresh: true,
+    bind: (requestId) => setApprovalRequest(draft.scope, draft.name, draft.version, requestId),
+  });
+  supersedeRequests(fleet, workspaceId, earlier, { card: res.card, title: card.question });
   return res.requestId;
 }
