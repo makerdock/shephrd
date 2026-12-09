@@ -155,7 +155,7 @@ struct PullRequestsFixtureScreen: View {
         case "empty": return []
         case "one": return [pr(412, "feat: price alerts for signals", ready: true, ago: 12)]
         case "ten":
-            return (1...10).map { i in pr(500 + i, "PR number \(i): \(["add", "fix", "cut", "move"][i % 4]) the thing", i % 3 == 0 ? "merged" : "open", ready: i % 3 == 1, blocker: i % 3 == 2 ? "conflicts" : nil, ago: Double(i) * 40) }
+            return (1...10).map { (i: Int) -> SessionPr in pr(500 + i, "PR number \(i): \(["add", "fix", "cut", "move"][i % 4]) the thing", i % 3 == 0 ? "merged" : "open", ready: i % 3 == 1, blocker: i % 3 == 2 ? "conflicts" : nil, ago: Double(i) * 40) }
         case "worst":
             return [
                 pr(777, "feat: " + String(repeating: "a really very quite long pull request title that keeps going ", count: 4), ready: true, session: "A Session whose name is also far too long to fit on one line of a phone"),
