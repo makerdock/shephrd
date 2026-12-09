@@ -209,3 +209,30 @@ describe('takeover routes', () => {
     }
   });
 });
+
+describe('TmuxSource', () => {
+  it('reads the pane with its size and cursor, and types hex bytes only', async () => {
+    const { FakeProvider } = await import('../cloud/provider.ts');
+    const { TmuxSource } = await import('./sources.ts');
+    const p = new FakeProvider();
+    const box = await p.create({ name: 'b', meta: {} } as any);
+    p.handlers.push({ match: 'capture-pane', reply: () => ({ code: 0, stdout: '80 24 3 1 1\n\u001b[1mhello\u001b[0m\nworld\n', stderr: '' }) });
+    const src = new TmuxSource(p, box.id);
+    const s = await src.read();
+    assert.deepEqual([s.cols, s.rows, s.cursor], [80, 24, { x: 3, y: 1, visible: true }]);
+    assert.equal(s.lines[0], '\u001b[1mhello\u001b[0m');
+    await src.write(Buffer.from([0x1b, 0x5b, 0x41, 0x27, 0x3b, 0x00]));
+    const sent = (p.calls.filter((c) => c.op === 'exec').at(-1)!.args[1] as string);
+    assert.equal(sent, 'tmux send-keys -t agent -H 1b 5b 41 27 3b 00');
+  });
+
+  it('does not wake a paused box and says why', async () => {
+    const { FakeProvider } = await import('../cloud/provider.ts');
+    const { TmuxSource } = await import('./sources.ts');
+    const p = new FakeProvider();
+    const box = await p.create({ name: 'b', meta: {} } as any);
+    await p.stop(box.id);
+    await assert.rejects(new TmuxSource(p, box.id).read(), /box is stopped/);
+    assert.equal(p.calls.some((c) => c.op === 'exec'), false);
+  });
+});

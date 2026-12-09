@@ -39,7 +39,7 @@ final class TakeoverTests: XCTestCase {
 
     func testRowsKeepTextAndStyleAndNothingElse() {
         let runs = AnsiLine.runs("\u{1B}[1;31mred\u{1B}[0m ok\u{1B}]0;title\u{7}\u{1B}[2J\u{1B}[10;10Hx\u{7}\u{8}y\u{1B}[3")
-        XCTAssertEqual(runs.map(\.text), ["red", " ok", "xy"].prefix(3).map { $0 })
+        XCTAssertEqual(runs.map(\.text), ["red", " okxy"])
         XCTAssertEqual(runs[0].style.fg, .indexed(1))
         XCTAssertTrue(runs[0].style.bold)
         XCTAssertEqual(runs[1].style, AnsiStyle())

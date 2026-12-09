@@ -62,6 +62,10 @@ runtime code. The Swift mirror is `mac/…/Models/RichUI.swift`, with `Ui`-prefi
 
 `TerminalInfo`, `TerminalEvent` (`hello` / `output` / `state` / `closed`), `TerminalRunRequest`, `TerminalCreateRequest`: the server's shells (`/api/terminals`). Swift mirror: `mac/Sources/Shephrd/Models/Terminal.swift`.
 
+## takeover.ts
+
+`TakeoverEvent` (`hello` / `screen` / `writer` / `closed`), `TakeoverCursor`, `TakeoverWriter`, `TakeoverClaim(Request)`, `TakeoverInputRequest`, `TakeoverReleaseRequest`: taking over a Session's real terminal (`/api/agents/:paneId/takeover*`). Swift mirror: `mac/Sources/Shephrd/Models/Takeover.swift`.
+
 ## devlog.ts
 
 | `DevLogLevel` / `DevLogEntry` / `DevLogPage` | `GET /api/dev/logs` (docs/API.md "Dev mode"): one redacted server log line `{seq, ts, level, text, requestId?}` and a page of them with `next` and `gap`. Swift mirror in `mac/…/Models/DevLogWire.swift`. |

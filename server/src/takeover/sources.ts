@@ -63,7 +63,18 @@ export class TmuxSource implements TerminalSource {
     this.box = box;
   }
 
+  private checkedAt = 0;
+
+  /** A read must not wake a paused box (an exec does): the box's state is looked up (never an exec) every 30 s. */
+  private async assertRunning() {
+    if (Date.now() - this.checkedAt < 30_000) return;
+    const box = (await this.provider.list({})).find((b) => b.id === this.box);
+    if (box && box.state !== 'running') throw new SourceError(`the box is ${box.state}: resume it to see its terminal`);
+    this.checkedAt = Date.now();
+  }
+
   async read(): Promise<Screen> {
+    await this.assertRunning();
     const t = `-t ${TMUX_SESSION}`;
     const script = `tmux display-message -p ${t} '#{pane_width} #{pane_height} #{cursor_x} #{cursor_y} #{cursor_flag}' && tmux capture-pane -e -p ${t}`;
     const res = await this.provider.exec(this.box, script, { timeoutMs: 15_000 });
