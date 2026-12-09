@@ -35,7 +35,7 @@ enum SchedulerRunText {
         f.locale = Locale(identifier: "en_US_POSIX")
         let clock = { (d: Date) -> String in f.dateFormat = "HH:mm"; return f.string(from: d) }
         if calendar.isDate(date, inSameDayAs: now) { return clock(date) }
-        if calendar.isDateInYesterday(date) { return "Yesterday " + clock(date) }
+        if let yesterday = calendar.date(byAdding: .day, value: -1, to: now), calendar.isDate(date, inSameDayAs: yesterday) { return "Yesterday " + clock(date) }
         if now.timeIntervalSince(date) < 6 * 86400, date <= now { f.dateFormat = "EEE HH:mm"; return f.string(from: date) }
         f.dateFormat = "MMM d HH:mm"
         return f.string(from: date)

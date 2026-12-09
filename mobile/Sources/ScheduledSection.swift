@@ -2,7 +2,8 @@ import SwiftUI
 
 /// The project's reminders and routines on the Todo page, as a folded group like "Closed": `Workspace.scheduled`,
 /// live with every `state` event (nil on an older server, which reads as nothing). Read-only: snooze, cancel and
-/// reschedule stay on the Mac (those routes aren't on the phone's allowlist); the next `state` refreshes the list.
+/// reschedule stay on the Mac (those routes aren't on the phone's allowlist); the next `state` refreshes the list. A row
+/// opens its run log (`SchedulerLogsView`, `GET …/scheduler/:kind/:itemId/runs`, which is on the allowlist).
 struct ScheduledSection: View {
     let workspace: Workspace
     @State private var open = false
@@ -48,14 +49,22 @@ struct ScheduledSection: View {
 }
 
 /// One reminder: icon, title (plus the health check's last result), "every 2h · <Session>", and the next run on the
-/// right ("Paused" for the paused built-in).
+/// right ("Paused" for the paused built-in). Tap it for its run log.
 private struct ScheduledReminderRow: View {
     let reminder: Reminder
     let session: String?
 
     var body: some View {
+        NavigationLink {
+            SchedulerLogsView(workspaceId: reminder.workspaceId, kind: .reminder, itemId: reminder.id, title: reminder.title,
+                              detail: PhoneScheduleText.words(reminder) ?? "Once")
+        } label: { row }
+            .buttonStyle(.plain)
+    }
+
+    private var row: some View {
         let paused = !reminder.enabled
-        HStack(alignment: .top, spacing: 12) {
+        return HStack(alignment: .top, spacing: 12) {
             Image(systemName: icon).font(.system(size: 12)).foregroundStyle(paused ? Theme.text3 : Theme.working)
                 .frame(width: 14).padding(.top, 3)
             VStack(alignment: .leading, spacing: 2) {
@@ -68,6 +77,7 @@ private struct ScheduledReminderRow: View {
             Spacer(minLength: 6)
             Text(paused ? "Paused" : PhoneScheduleText.next(reminder.nextAt))
                 .font(.caption).foregroundStyle(Theme.text3).lineLimit(1)
+            Image(systemName: "chevron.right").font(.caption2.weight(.semibold)).foregroundStyle(Theme.text3).padding(.top, 3)
         }
         .padding(.horizontal, 16).padding(.vertical, 9)
         .contentShape(Rectangle())
@@ -83,17 +93,26 @@ private struct ScheduledReminderRow: View {
     private var subtitle: String {
         var parts: [String] = []
         if let words = PhoneScheduleText.words(reminder) { parts.append(words) }
+        if let last = SchedulerRunText.last(reminder.lastRun) { parts.append(last) }
         if let session { parts.append(session) }
         return parts.joined(separator: " · ")
     }
 }
 
-/// One routine: a checklist icon, its title, "checks every 10m · <last answer> · <Session>", next run on the right.
+/// One routine: a checklist icon, its title, "checks every 10m · <last answer> · <Session>", next run on the right. Tap it for its run log.
 private struct ScheduledRoutineRow: View {
     let routine: Routine
     let session: String?
 
     var body: some View {
+        NavigationLink {
+            SchedulerLogsView(workspaceId: routine.workspaceId, kind: .routine, itemId: routine.id, title: routine.title,
+                              detail: "Checks every \(PhoneScheduleText.interval(routine.everyMs))")
+        } label: { row }
+            .buttonStyle(.plain)
+    }
+
+    private var row: some View {
         HStack(alignment: .top, spacing: 12) {
             Image(systemName: "checklist").font(.system(size: 12)).foregroundStyle(Theme.working)
                 .frame(width: 14).padding(.top, 3)
@@ -103,6 +122,7 @@ private struct ScheduledRoutineRow: View {
             }
             Spacer(minLength: 6)
             Text(PhoneScheduleText.next(routine.nextAt)).font(.caption).foregroundStyle(Theme.text3).lineLimit(1)
+            Image(systemName: "chevron.right").font(.caption2.weight(.semibold)).foregroundStyle(Theme.text3).padding(.top, 3)
         }
         .padding(.horizontal, 16).padding(.vertical, 9)
         .contentShape(Rectangle())
@@ -111,7 +131,8 @@ private struct ScheduledRoutineRow: View {
 
     private var subtitle: String {
         var parts = ["checks every \(PhoneScheduleText.interval(routine.everyMs))"]
-        if let why = routine.last?.why, !why.isEmpty { parts.append(why) }
+        if let last = SchedulerRunText.last(routine.lastRun) { parts.append(last) }
+        else if let why = routine.last?.why, !why.isEmpty { parts.append(why) }
         if let session { parts.append(session) }
         return parts.joined(separator: " · ")
     }
