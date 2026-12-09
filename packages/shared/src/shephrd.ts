@@ -270,8 +270,11 @@ export interface WorkspaceAgentState {
   /** Inputs (your messages and Session reports) queued for its turns, the one in flight included. */
   queued: number;
   /**
-   * What `queued` counts, oldest first: a label and a short preview each (text capped at `QUEUED_TEXT_MAX`, the list at
-   * `QUEUE_LIST_MAX`, so `queued` may be larger). Read-only: the agent's inbox has no way to take one back out.
+   * What `queued` counts: a label and a short preview each (text capped at `QUEUED_TEXT_MAX`, the list at the first
+   * `QUEUE_LIST_MAX`, so `queued` may be larger and the ones left out are the newest). Read-only: the agent's inbox has
+   * no way to take one back out. In the order the server expects them to run: arrival order, except that on the Claude
+   * (SDK) harness your message goes ahead of the reports still waiting. A best guess: the harness can fold a message
+   * into the running turn or batch inputs, so the first entry is not guaranteed to be the one in flight.
    */
   queue: QueuedInput[];
   error: string | null;

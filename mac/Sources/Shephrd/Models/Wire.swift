@@ -1116,7 +1116,8 @@ struct WorkspaceAgentState: Codable, Hashable, Sendable {
     var lastActivityAt: Double?
     /// The harness it runs on (claude, codex, devin, eve); absent on older servers.
     var harness: String?
-    /// What `queued` counts, oldest first (capped: `queued` may be larger). Read-only: the inbox can't take one back.
+    /// What `queued` counts, in the order the server expects them to run (a best guess; capped at the first 50, so `queued`
+    /// may be larger and the ones left out are the newest). Read-only: the inbox can't take one back.
     var queue: [QueuedInput]?
 
     static func off(_ workspaceId: String) -> WorkspaceAgentState {

@@ -5,7 +5,7 @@ import SwiftUI
 /// shaped like the server's `workspace-agent` state. Nothing on screen, no server.
 /// - `queued-before.png`: the count only, as it was (no list to open).
 /// - `queued-collapsed.png`: now, "· 3 queued ›" with a chevron.
-/// - `queued-open.png`: the list open: sender, a one-line preview, "now" on the one in flight.
+/// - `queued-open.png`: the list open: a number, the sender and a one-line preview per row.
 /// - `queued-worst.png`: 60 queued (the server lists 50), a 400-character message, a multi-line report, no spaces,
 ///   Arabic and emoji, an empty text; the list is capped at six rows and scrolls.
 @MainActor

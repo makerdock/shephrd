@@ -30,9 +30,11 @@ struct QueuedToggle: View {
     }
 }
 
-/// What the Workspace agent has queued, oldest first: who sent it and a one-line preview. Click a row for its full text
+/// What the Workspace agent has queued, in the server's order: who sent it and a one-line preview. Click a row for its full text
 /// (hover shows it too). Read-only: the agent's inbox has no way to take an input back, so there is no remove.
 /// Long queues scroll; the server lists at most `QUEUE_LIST_MAX`, so `total` can be larger than `queue`.
+/// The order is the server's best guess at the run order (on the Claude harness your message goes ahead of waiting
+/// reports) and the harness can batch inputs, so rows are numbered only: no row is marked as the one in flight.
 struct QueuedInputsList: View {
     static let visibleRows = 6
     static let rowHeight: CGFloat = 26
@@ -44,7 +46,7 @@ struct QueuedInputsList: View {
     var body: some View {
         let rows = VStack(alignment: .leading, spacing: 0) {
             ForEach(Array(queue.enumerated()), id: \.element.id) { i, item in
-                row(item, first: i == 0)
+                row(item, number: i + 1)
             }
             if total > queue.count {
                 Text("+\(total - queue.count) more not shown").font(Theme.font(11.5)).foregroundStyle(Theme.textFaint)
@@ -65,13 +67,13 @@ struct QueuedInputsList: View {
         .onChange(of: queue.map(\.id)) { _, ids in expanded.formIntersection(ids) }
     }
 
-    private func row(_ item: QueuedInput, first: Bool) -> some View {
+    private func row(_ item: QueuedInput, number: Int) -> some View {
         let isOpen = expanded.contains(item.id)
         return Button {
             if isOpen { expanded.remove(item.id) } else { expanded.insert(item.id) }
         } label: {
             HStack(alignment: .firstTextBaseline, spacing: 8) {
-                Text(first ? "now" : "\(queue.firstIndex(of: item).map { $0 + 1 } ?? 0)")
+                Text("\(number)")
                     .font(Theme.mono(10.5)).foregroundStyle(Theme.textFaint).frame(width: 24, alignment: .trailing)
                 Text(item.kind.label).font(Theme.font(11.5, .medium)).foregroundStyle(Theme.textFaint)
                     .lineLimit(1).fixedSize()
