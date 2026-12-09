@@ -13,7 +13,8 @@ extension AppStore {
     /// + → Terminal (⌥⌘T): a new shell in the Workspace's root, as a new tab, selected.
     func openTerminal(in ws: Workspace) {
         let tabId = "term-" + UUID().uuidString.prefix(8).lowercased()
-        let session = makeTerminalSession(workspaceId: ws.id)
+        // Demo: a fixture session with no transport, so the tab's page never reaches a server.
+        let session = demo ? TerminalSession(cwd: ws.root ?? "", home: "", output: "") : makeTerminalSession(workspaceId: ws.id)
         terminalSessions[tabId] = session
         terminalOrder[ws.id, default: []].append(tabId)
         select(tab: .terminal(tabId))
