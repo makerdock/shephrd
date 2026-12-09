@@ -35,9 +35,9 @@ final class ChatScrollAnchorTests: XCTestCase {
         let store = AppStore(demo: true)
         DemoData.load(into: store)
         let base = Date().timeIntervalSince1970 * 1000 - 1e7
-        store.transcripts[Self.pane] = (0..<600).map {
-            ChatMessage(id: "m\($0)", role: $0 % 3 == 0 ? .user : .assistant,
-                        text: "Message \($0): " + String(repeating: "Lorem ipsum dolor sit amet. ", count: 4 + $0 % 7), ts: base + Double($0), tools: nil, prUrl: nil)
+        store.transcripts[Self.pane] = (0..<600).map { (n: Int) -> ChatMessage in
+            ChatMessage(id: "m\(n)", role: n % 3 == 0 ? .user : .assistant,
+                        text: "Message \(n): " + String(repeating: "Lorem ipsum dolor sit amet. ", count: 4 + n % 7), ts: base + Double(n), tools: nil, prUrl: nil)
         }
         let size = NSSize(width: 900, height: 700)
         let host = NSHostingView(rootView: ChatView(paneId: Self.pane, orchestrator: nil, placeholder: "Message", hint: "").environment(store).frame(width: size.width, height: size.height))
