@@ -439,6 +439,7 @@ struct GeneralSettingsView: View {
             }
 
             SettingsSection(title: "Notifications", footer: "A notification for each new Needs-you card: a decision, an answer, a PR or plan ready, a blocked Session. This Mac only; the phone has its own switch.") {
+                // This Mac only: the phone has its own switch (and the server stops pushing to it while it is off).
                 SettingsRow(icon: "bell", title: "Notify me when something needs me") {
                     Toggle("", isOn: Binding(get: { !notificationsMuted }, set: { notificationsMuted = !$0 })).labelsHidden().toggleStyle(.switch)
                 }

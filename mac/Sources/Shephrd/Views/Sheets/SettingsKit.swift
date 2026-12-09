@@ -8,6 +8,7 @@ import SwiftUI
 /// - `SettingsSection(title, footer)`: a small caption title, one card, hairlines between rows, an optional footer note.
 /// - `SettingsRow(icon, title, subtitle) { trailing }`: a 44-pt minimum row, a 13-pt title, a 12-pt subtitle, the control
 ///   at the trailing edge. A long subtitle wraps; a long title truncates; the trailing control never shrinks.
+///   `monoTitle` is for a title that is itself a value (a URL, a password): monospaced and selectable.
 /// - `SettingsValue`: a trailing read-only value (monospaced for ids, truncating in the middle).
 /// - `SettingsSkeleton(rows:)`: rows in the card while data loads, the same height as real rows, so nothing jumps.
 /// - `SettingsNotice`: an inline warning or error under the sections, never a different layout.
@@ -84,6 +85,8 @@ struct SettingsRow<Trailing: View>: View {
     var title: String
     var subtitle: String?
     var tone: Color = Theme.textStrong
+    /// The title is a value to read or copy (a URL, a password): monospaced, selectable, truncated in the middle.
+    var monoTitle = false
     @ViewBuilder var trailing: () -> Trailing
 
     var body: some View {
@@ -95,7 +98,11 @@ struct SettingsRow<Trailing: View>: View {
                     .background(Theme.ink2, in: RoundedRectangle(cornerRadius: Theme.radiusSm, style: .continuous))
             }
             VStack(alignment: .leading, spacing: 2) {
-                Text(title).font(Theme.font(13, .medium)).foregroundStyle(tone).lineLimit(1).truncationMode(.tail)
+                if monoTitle {
+                    Text(title).font(Theme.mono(13)).foregroundStyle(tone).lineLimit(1).truncationMode(.middle).textSelection(.enabled)
+                } else {
+                    Text(title).font(Theme.font(13, .medium)).foregroundStyle(tone).lineLimit(1).truncationMode(.tail)
+                }
                 if let subtitle {
                     Text(subtitle).font(Theme.font(12)).foregroundStyle(Theme.textFaint).fixedSize(horizontal: false, vertical: true)
                 }

@@ -2,7 +2,7 @@ import SwiftUI
 
 /// Settings on the phone (⋯ → Settings), laid out like the Mac's Settings window and after T3 Code's: a hub of rows, each
 /// with an icon tile, a title and a one-line summary of its current value, and a page behind each (Agents, Workspace
-/// agent, Sandbox, Keys & secrets). The route pair is `GET`/`PUT /api/settings/phone` (docs/API.md "Phone settings"):
+/// agent, Sandbox, Keys & secrets). One route pair, `GET`/`PUT /api/settings/phone` (docs/API.md "Phone settings"), both allowlisted:
 ///
 /// - **Agents**: the primary harness for new agents and new Workers (the Mac's Settings → General).
 /// - **Workspace agent**: its harness (Claude Code, Codex, Devin, eve) and model (Settings → Orchestrator). On Claude the
@@ -100,6 +100,8 @@ final class PhoneSettingsModel {
         if let fixture { apply(fixture) }
     }
 
+    // MARK: Network
+
     func loadIfNeeded() async {
         guard fixture == nil, !stayLoading else { return }
         await load()
@@ -160,6 +162,8 @@ final class PhoneSettingsModel {
 }
 
 // MARK: Pages
+
+// MARK: Sections
 
 struct AgentsPage: View {
     let model: PhoneSettingsModel

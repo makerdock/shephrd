@@ -61,11 +61,11 @@ struct PublicHostSettingsView: View {
             if let s = status, s.enabled, s.running {
                 SettingsSection(title: "Open it at") {
                     ForEach(s.urls, id: \.self) { url in
-                        SettingsRow(icon: "link", title: url) { Button("Copy") { copy(url) } }
+                        SettingsRow(icon: "link", title: url, monoTitle: true) { Button("Copy") { copy(url) } }
                     }
                 }
                 SettingsSection(title: "Password", footer: "Every viewer types it once; their browser remembers it. It is also listed in Settings → Keys. \(s.commentsToday) comment\(s.commentsToday == 1 ? "" : "s") in the last 24 hours.") {
-                    SettingsRow(icon: "lock", title: s.password ?? "…") {
+                    SettingsRow(icon: "lock", title: s.password ?? "…", monoTitle: true) {
                         HStack {
                             if let pw = s.password { Button("Copy") { copy(pw) } }
                             Button("New password…") { confirmNewPassword = true }.disabled(busy)
