@@ -49,6 +49,7 @@ describe('request log and the log route', () => {
     app.use(redactJsonBodies);
     app.use(devLogRouter());
     app.post('/fail', (_req, res) => void res.status(503).json({ error: `agent down, key ${SECRET}` }));
+    app.get('/api/composio/mcp', (_req, res) => void res.status(405).json({ error: 'POST only' }));
     app.get('/ok', (_req, res) => void res.json({ ok: true }));
     server = http.createServer(app);
     await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
@@ -69,6 +70,14 @@ describe('request log and the log route', () => {
     assert.ok(!lines[0]!.text.includes('private message'), 'no body');
     assert.ok(!lines[0]!.text.includes(SECRET));
     assert.equal(read().entries.length, 1);
+  });
+
+  it('an MCP client probing GET /api/composio/mcp (405) is a debug line, not a warning', async () => {
+    assert.equal((await fetch(`http://127.0.0.1:${port}/api/composio/mcp`)).status, 405);
+    const e = read().entries;
+    assert.equal(e.length, 1);
+    assert.equal(e[0]!.level, 'debug');
+    assert.equal(read({ level: 'warn' }).entries.length, 0);
   });
 
   it('the route answers a page, never a secret, and invents an id when none is sent', async () => {

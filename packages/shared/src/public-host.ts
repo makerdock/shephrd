@@ -61,7 +61,7 @@ export interface WorkspaceArtifactItem {
   publicUrl: string | null;
 }
 
-/** `GET /api/public-host/artifacts?workspace=<id>`: the Workspace's artifacts newest first, with what the public host adds. Localhost only. */
+/** `GET /api/public-host/artifacts?workspace=<id>`: the Workspace's artifacts newest first, with what the public host adds. Localhost or a full-scope LAN token; never a phone. */
 export interface WorkspaceArtifacts {
   /** The public host is bound and answering, so `publicUrl` is set on every item. */
   publicHostRunning: boolean;

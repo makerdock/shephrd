@@ -57,7 +57,7 @@ import { redactJsonBodies, sseFrame } from './redact-out.ts';
 import { devLogRouter } from '../devlog/routes.ts';
 import { claimClientId, clientIdOf, releaseClientId } from './client-ids.ts';
 import { logSendFailure, requestLog } from '../devlog/request-log.ts';
-import { cloud, cloudActed, cloudLinkOf, reconnectMirror } from '../cloud/session.ts';
+import { cloud, cloudActed, cloudLinkOf, reconnectBeforeInput, reconnectMirror } from '../cloud/session.ts';
 import { ReattachError } from '../cloud/reattach.ts';
 import { pageOf, pageQuery } from '../transcripts/page.ts';
 import { stats } from '../transcripts/stats.ts';
@@ -98,7 +98,7 @@ export function apiRouter(fleet: Fleet, skills: Pick<SkillsRouterOptions, 'servi
   // Dev mode: a request id on every call, failures logged (devlog/), and the server log for a full-scope device (devlog/routes.ts).
   r.use(devLogRouter());
   const pa = new Pa((ev) => fleet.emit('event', ev), fleet);
-  const prompts = new PromptParser();
+  const prompts = new PromptParser((paneId) => fleet.agentExited?.(paneId) ?? Promise.resolve(false));
 
   r.get('/state', (_req, res) => {
     res.json(fleet.state);
@@ -302,9 +302,10 @@ export function apiRouter(fleet: Fleet, skills: Pick<SkillsRouterOptions, 'servi
     if (!Array.isArray(keys) || keys.length === 0 || !keys.every((k) => typeof k === 'string' && ALLOWED_KEYS.has(k))) {
       return void res.status(400).json({ error: `keys must be a subset of ${[...ALLOWED_KEYS].join(', ')}` });
     }
-    // A dropped mirror tab shows this Mac's shell: keys meant for the agent must not land there.
+    // A dropped mirror tab shows this Mac's shell: keys meant for the agent must not land there. They wait for the tab to
+    // be put back (up to 20 s); if it can't be, they are refused.
     const link = cloudLinkOf(req.params.paneId);
-    if (link) return void res.status(409).json({ error: link.detail });
+    if (link && !(await reconnectBeforeInput(req.params.paneId, 20_000))) return void res.status(409).json({ error: link.detail });
     try {
       await sendKeys(req.params.paneId, keys as string[]);
       actedOn(req.params.paneId);

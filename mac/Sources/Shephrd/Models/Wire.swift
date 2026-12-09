@@ -764,9 +764,8 @@ struct ToolCall: Decodable, Hashable, Sendable {
 extension ChatMessage {
     /// The images its tool calls returned, as chat media (see `ToolCall.media`).
     var toolMedia: [ChatMedia] { (tools ?? []).flatMap(\.media) }
-    /// What the iPhone chat keeps of a transcript: your and the agent's turns, and a tool turn only for its images
-    /// (the phone shows no tool-call names).
-    var showsOnPhone: Bool { role == .user || role == .assistant || (role == .tool && !toolMedia.isEmpty) }
+    /// What the iPhone chat keeps of a transcript: your and the agent's turns, and a tool turn for its steps and images
+    var showsOnPhone: Bool { role == .user || role == .assistant || (role == .tool && (!toolMedia.isEmpty || !(tools ?? []).isEmpty)) }
 }
 
 /// One image in a tool result (`ToolImage` in packages/shared): a same-origin `/api/media?path=` URL.
@@ -785,6 +784,10 @@ struct ChatMessage: Decodable, Hashable, Identifiable, Sendable {
     var prUrl: String?
     /// `text` split into markdown and validated rich UI blocks (RichUI.swift); nil when the text has none.
     var rich: [RichSegment]?
+    /// True while this reply is still arriving (its `text` grows); both apps draw a caret after it (`StreamingCaret`).
+    var streaming: Bool?
+    /// The model's reasoning (eve), on a message whose `text` is empty; both apps fold it (`ReasoningFold`).
+    var reasoning: String?
     /// The Workspace agent's acknowledgment of a message you sent (its chat only). See `MessageAck`.
     var ack: MessageAck?
     /// The decision this message asked the user for: its choices render as buttons under the bubble. See `MessageDecision`.
@@ -795,13 +798,13 @@ struct ChatMessage: Decodable, Hashable, Identifiable, Sendable {
     /// (`ChatNotice`): both apps draw it as a chip (SystemChips.swift).
     var notice: ChatNotice?
 
-    private enum Keys: String, CodingKey { case id, role, text, ts, tools, prUrl, rich, ack, decision, replyTo, notice }
+    private enum Keys: String, CodingKey { case id, role, text, ts, tools, prUrl, rich, streaming, reasoning, ack, decision, replyTo, notice }
 
     init(id: String, role: ChatRole, text: String, ts: Double, tools: [ToolCall]? = nil, prUrl: String? = nil,
-         rich: [RichSegment]? = nil, ack: MessageAck? = nil, decision: MessageDecision? = nil, replyTo: ReplyRef? = nil,
-         notice: ChatNotice? = nil) {
+         rich: [RichSegment]? = nil, streaming: Bool? = nil, reasoning: String? = nil, ack: MessageAck? = nil, decision: MessageDecision? = nil,
+         replyTo: ReplyRef? = nil, notice: ChatNotice? = nil) {
         self.id = id; self.role = role; self.text = text; self.ts = ts
-        self.tools = tools; self.prUrl = prUrl; self.rich = rich; self.ack = ack; self.decision = decision; self.replyTo = replyTo
+        self.tools = tools; self.prUrl = prUrl; self.rich = rich; self.streaming = streaming; self.reasoning = reasoning; self.ack = ack; self.decision = decision; self.replyTo = replyTo
         self.notice = notice
     }
 
@@ -814,6 +817,8 @@ struct ChatMessage: Decodable, Hashable, Identifiable, Sendable {
         tools = try c.decodeIfPresent([ToolCall].self, forKey: .tools)
         prUrl = try c.decodeIfPresent(String.self, forKey: .prUrl)
         rich = try c.decodeIfPresent([RichSegment].self, forKey: .rich)
+        streaming = (try? c.decodeIfPresent(Bool.self, forKey: .streaming)) ?? nil
+        reasoning = (try? c.decodeIfPresent(String.self, forKey: .reasoning)) ?? nil
         // An ack this build can't read must never cost the message itself.
         ack = (try? c.decodeIfPresent(MessageAck.self, forKey: .ack)) ?? nil
         // Same for a decision: the message still shows, just without its buttons.
@@ -1586,6 +1591,8 @@ struct Reminder: Codable, Hashable, Identifiable, Sendable {
     var createdAt: Double
     /// `workspace agent`, `user`, `shephrd` (built-in), or a pane id.
     var createdBy: String
+    /// Its newest run-log entry; only on `Workspace.scheduled`. nil before the first run.
+    var lastRun: SchedulerRun?
 
     var isRecurring: Bool { schedule.isRecurring }
     var isHealthCheck: Bool { builtin == .health }
@@ -1653,8 +1660,51 @@ struct Routine: Codable, Hashable, Identifiable, Sendable {
     var createdBy: String
     var checks: Int
     var last: LastCheck?
+    /// Its newest run-log entry; only on `Workspace.scheduled`. nil before the first run.
+    var lastRun: SchedulerRun?
 
     var nextDate: Date { Date(timeIntervalSince1970: nextAt / 1000) }
+}
+
+enum SchedulerKind: String, LenientEnum {
+    case reminder, routine, unknown
+    static let unknownCase = SchedulerKind.unknown
+}
+
+/// How a run ended (`SchedulerRunStatus` in packages/shared): `fired` is still running.
+enum SchedulerRunStatus: String, LenientEnum {
+    case fired, ok, failed, cancelled, skipped, unknown
+    static let unknownCase = SchedulerRunStatus.unknown
+}
+
+enum SchedulerTrigger: String, LenientEnum {
+    case schedule, manual, unknown
+    static let unknownCase = SchedulerTrigger.unknown
+}
+
+/// One run of a reminder or routine (`SchedulerRun` in packages/shared; server/src/workspace-agent/scheduler-runs.ts).
+struct SchedulerRun: Codable, Hashable, Identifiable, Sendable {
+    var id: Int
+    var kind: SchedulerKind
+    var itemId: String
+    var workspaceId: String
+    var startedAt: Double
+    /// nil while `fired`.
+    var finishedAt: Double?
+    var status: SchedulerRunStatus
+    var trigger: SchedulerTrigger
+    var durationMs: Double?
+    /// The result, or the error when `failed`; at most 4096 characters.
+    var text: String?
+    var truncated: Bool
+
+    var startedDate: Date { Date(timeIntervalSince1970: startedAt / 1000) }
+}
+
+/// `GET /workspaces/:id/scheduler/:kind/:itemId/runs`: newest first; `nextBefore` is the next page's `before`.
+struct SchedulerRunPage: Codable, Hashable, Sendable {
+    @DefaultEmpty var runs: [SchedulerRun] = []
+    var nextBefore: Int?
 }
 
 /// `GET /workspaces/:id/scheduled`, and `Workspace.scheduled`: what the "Scheduled" section shows.
@@ -1663,6 +1713,10 @@ struct ScheduledItems: Codable, Hashable, Sendable {
     @DefaultEmpty var reminders: [Reminder] = []
     /// Active routines, soonest first.
     @DefaultEmpty var routines: [Routine] = []
+    /// One-off reminders that have fired, newest first (at most 10): kept so their run log stays reachable.
+    @DefaultEmpty var finishedReminders: [Reminder] = []
+    /// Routines that settled or expired, newest first (at most 10).
+    @DefaultEmpty var finishedRoutines: [Routine] = []
 }
 
 /// One new Needs-you card (`notify` event; the iPhone gets the same as an APNs push). Sent once per card id; a grouped
