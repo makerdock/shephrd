@@ -21,12 +21,19 @@ struct HomeFixtureScreen: View {
                 ChatMediaCache.shared.seed(HomeFixtures.mockScreen(), for: ChatMedia(src: HomeFixtures.toolImageURL, alt: "", kind: .image))
                 store.seedFixture(HomeFixtures.state, chats: HomeFixtures.chats)
                 store.setFixtureIdeas(HomeFixtures.ideas)
+                if ProcessInfo.processInfo.arguments.contains("-withPrs") {
+                    for n in HomeFixtures.names.indices { store.workspacePrs["fx\(n)"] = PullRequestsFixtureScreen.prs("mixed") }
+                }
             }
         } else {
             ProjectsHome(fixtureOpen: HomeFixtures.toolImage ? nil : open, fixtureQuery: query)
                 .onAppear {
                     guard !HomeFixtures.toolImage else { return }
                     store.seedFixture(HomeFixtures.state, chats: HomeFixtures.chats)
+                    // `-withPrs`: the Todo page's Pull requests list on made-up PRs (`-projectMode.fx0 todo` opens that page); without it the page as it was.
+                    if ProcessInfo.processInfo.arguments.contains("-withPrs") {
+                        for n in HomeFixtures.names.indices { store.workspacePrs["fx\(n)"] = PullRequestsFixtureScreen.prs("mixed") }
+                    }
                     store.setFixtureIdeas(HomeFixtures.ideas)
                 }
         }

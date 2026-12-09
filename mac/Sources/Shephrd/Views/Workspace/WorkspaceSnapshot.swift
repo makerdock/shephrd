@@ -189,6 +189,7 @@ struct WorkspaceColumnSnapshot: View {
                 .padding(.horizontal, 2).padding(.top, 8).padding(.bottom, 12)
             VStack(alignment: .leading, spacing: 22) {
                 NeedsYouView(workspace: workspace, titled: false)
+                WorkspacePullRequestsSection(workspaceId: workspace.id)
                 WorkspaceArtifactsSection(workspace: workspace)
             }
         }

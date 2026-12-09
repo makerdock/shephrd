@@ -28,6 +28,8 @@ struct WorkspaceView: View {
                     }
                     // "Needs you" is a card of its own, first: whose turn it is matters more than anything below it.
                     if let needs { NeedsYouCard(items: needs.items, highlight: highlight) }
+                    // What the Sessions raised, open or merged (PullRequestsSection.swift): right under what needs you.
+                    PullRequestsSection(workspaceId: workspaceId)
                     ForEach(groups.filter { $0.title != "Needs you" }, id: \.title) { g in
                         VStack(alignment: .leading, spacing: 8) {
                             SectionHeader(title: g.title, count: g.items.count)
@@ -69,7 +71,14 @@ struct WorkspaceView: View {
                 .padding(.bottom, 20)
             }
             .background(Theme.bg)
-            .refreshable { await store.refresh() }
+            .refreshable { await store.refresh(); await store.loadWorkspacePrs(workspaceId) }
+            // Once a minute while the page is up; the server answers from its cache.
+            .task(id: workspaceId) {
+                while !Task.isCancelled {
+                    await store.loadWorkspacePrs(workspaceId)
+                    try? await Task.sleep(for: .seconds(60))
+                }
+            }
             // The inbox's Open: take the Session to scroll to and hand `focus` back...
             .onChange(of: store.focus?.token, initial: true) { _, _ in
                 guard let f = store.focus, f.workspaceId == workspaceId, f.mode == .todo else { return }
