@@ -1713,6 +1713,10 @@ struct ScheduledItems: Codable, Hashable, Sendable {
     @DefaultEmpty var reminders: [Reminder] = []
     /// Active routines, soonest first.
     @DefaultEmpty var routines: [Routine] = []
+    /// One-off reminders that have fired, newest first (at most 10): kept so their run log stays reachable.
+    @DefaultEmpty var finishedReminders: [Reminder] = []
+    /// Routines that settled or expired, newest first (at most 10).
+    @DefaultEmpty var finishedRoutines: [Routine] = []
 }
 
 /// One new Needs-you card (`notify` event; the iPhone gets the same as an APNs push). Sent once per card id; a grouped

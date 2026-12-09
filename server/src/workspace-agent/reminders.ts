@@ -28,6 +28,8 @@ db.exec(`CREATE TABLE IF NOT EXISTS reminders (
 )`);
 
 const MINUTE = 60_000;
+/** How many finished reminders and routines `scheduledItems` lists (their logs stay reachable). */
+const FINISHED_SHOWN = 10;
 export const RECURRING_CAP = 10;
 const DEFAULT_MIN_EVERY_MS = 15 * MINUTE;
 
@@ -185,7 +187,7 @@ export function updateReminder(id: string, patch: { enabled?: boolean; when?: st
   return r;
 }
 
-/** What the app's "Scheduled" section shows: active reminders soonest first (paused last), active routines soonest first. */
+/** What the app's "Scheduled" section shows: active reminders soonest first (paused last), active routines soonest first, then the 10 most recently finished of each. */
 export function scheduledItems(workspaceId: string): ScheduledItems {
   const reminders = listReminders(workspaceId, true)
     .sort((a, b) => (a.nextAt ?? Infinity) - (b.nextAt ?? Infinity) || a.createdAt - b.createdAt)
@@ -193,7 +195,17 @@ export function scheduledItems(workspaceId: string): ScheduledItems {
   const routines = listRoutines(workspaceId, true)
     .sort((a, b) => a.nextAt - b.nextAt)
     .map((r) => ({ ...r, lastRun: lastRun('routine', r.id) }));
-  return { reminders, routines };
+  const finishedReminders = listReminders(workspaceId)
+    .filter((r) => r.status === 'done')
+    .sort((a, b) => (b.lastAt ?? 0) - (a.lastAt ?? 0))
+    .slice(0, FINISHED_SHOWN)
+    .map((r) => ({ ...r, lastRun: lastRun('reminder', r.id) }));
+  const finishedRoutines = listRoutines(workspaceId)
+    .filter((r) => r.status === 'fired' || r.status === 'expired')
+    .sort((a, b) => (b.last?.at ?? b.createdAt) - (a.last?.at ?? a.createdAt))
+    .slice(0, FINISHED_SHOWN)
+    .map((r) => ({ ...r, lastRun: lastRun('routine', r.id) }));
+  return { reminders, routines, finishedReminders, finishedRoutines };
 }
 
 /** One Session health check per Workspace, created once (a paused or cancelled one is never recreated). Returns how many it made. */

@@ -211,6 +211,22 @@ describe('GET /workspaces/:id/scheduler/:kind/:itemId/runs', () => {
   });
 });
 
+describe('finished items stay listed', () => {
+  it('a fired one-off reminder moves to finishedReminders with its last run, and a cancelled one does not', async () => {
+    const ws = `ws-${randomUUID().slice(0, 8)}`;
+    const once = addReminder({ workspaceId: ws, orchestratorId: null, title: 'Once', task: 'ping', when: 'in 1m', timezone: 'UTC', createdBy: 'test' }, T0).reminder;
+    const gone = addReminder({ workspaceId: ws, orchestratorId: null, title: 'Gone', task: 'other', when: 'in 1m', timezone: 'UTC', createdBy: 'test' }, T0).reminder;
+    cancelReminder(gone.id);
+    assert.equal(scheduledItems(ws).reminders.length, 1);
+    await new ReminderScheduler({ deliver: () => {}, workspaceIds: () => [] }).tick(T0 + 2 * 60_000);
+    const items = scheduledItems(ws);
+    assert.equal(items.reminders.length, 0);
+    assert.deepEqual(items.finishedReminders.map((r) => r.id), [once.id]);
+    assert.equal(items.finishedReminders[0]!.lastRun?.status, 'ok');
+    assert.deepEqual(items.finishedRoutines, []);
+  });
+});
+
 describe('the routine scheduler logs its runs', () => {
   it('logs a settled check as ok and an expired routine as skipped', async () => {
     const realInterval = globalThis.setInterval;
@@ -231,6 +247,7 @@ describe('the routine scheduler logs its runs', () => {
     assert.equal(ok.kind, 'routine');
     assert.match(ok.text!, /the tab it watched is gone/);
     assert.equal(scheduledItems(ws).routines.length, 0, 'settled, so no longer active');
+    assert.deepEqual(scheduledItems(ws).finishedRoutines.map((r) => r.id), [gone.id]);
 
     const old = addRoutine({ workspaceId: ws, orchestratorId: null, title: 'Old', check: { kind: 'question', question: 'x?' }, hours: 0.1, createdBy: 'test' });
     await run({ ...old, expiresAt: Date.now() - 1 });

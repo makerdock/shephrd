@@ -1226,6 +1226,10 @@ export interface ScheduledItems {
   reminders: Reminder[];
   /** Active routines, soonest first. */
   routines: Routine[];
+  /** One-off reminders that have fired (`status: 'done'`), newest first, at most 10: kept so their run log stays reachable. */
+  finishedReminders: Reminder[];
+  /** Routines that settled or expired (`fired` / `expired`), newest first, at most 10. */
+  finishedRoutines: Routine[];
 }
 
 // ---- Standups: one short update per project (Workspace folder), the Overview page ------------------

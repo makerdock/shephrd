@@ -31,6 +31,9 @@ final class SchedulerRunsTests: XCTestCase {
         XCTAssertEqual(items.routines.first?.lastRun?.kind, .routine)
         let data = try JSONEncoder().encode(items)
         XCTAssertEqual(try JSONDecoder().decode(ScheduledItems.self, from: data).reminders.first?.lastRun?.id, items.reminders.first?.lastRun?.id)
+        XCTAssertEqual(items.finishedReminders.first?.status, .done, "a fired one-off stays listed for its log")
+        let wire = #"{"reminders":[],"routines":[]}"#
+        XCTAssertTrue(try JSONDecoder().decode(ScheduledItems.self, from: Data(wire.utf8)).finishedReminders.isEmpty)
         var bare = items.reminders[1]
         bare.lastRun = nil
         let round = try JSONDecoder().decode(Reminder.self, from: JSONEncoder().encode(bare))

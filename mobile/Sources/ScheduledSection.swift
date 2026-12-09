@@ -7,11 +7,14 @@ import SwiftUI
 struct ScheduledSection: View {
     let workspace: Workspace
     @State private var open = false
+    /// The "Fired" group (finished one-offs and routines, for their logs), folded.
+    @State private var firedOpen = false
 
     var body: some View {
         let items = workspace.scheduled ?? ScheduledItems()
         let reminders = items.reminders
         let routines = items.routines
+        let finished = items.finishedReminders.count + items.finishedRoutines.count
         VStack(spacing: 0) {
             Button {
                 withAnimation(.snappy) { open.toggle() }
@@ -37,14 +40,72 @@ struct ScheduledSection: View {
                     Divider().overlay(Theme.line).padding(.leading, 44)
                     ScheduledRoutineRow(routine: r, session: sessionName(r.orchestratorId))
                 }
+                if !finished.isEmpty { firedGroup(items) }
             }
         }
         .card(radius: Theme.Radius.group)
     }
 
+    /// "Fired (N)": folded; each finished item opens its run log.
+    @ViewBuilder private func firedGroup(_ items: ScheduledItems) -> some View {
+        Divider().overlay(Theme.line)
+        Button { withAnimation(.snappy) { firedOpen.toggle() } } label: {
+            HStack(spacing: 8) {
+                Image(systemName: "checkmark.circle").font(.footnote.weight(.semibold))
+                Text("Fired (\(items.finishedReminders.count + items.finishedRoutines.count))").font(.subheadline.weight(.medium))
+                Spacer()
+                Image(systemName: firedOpen ? "chevron.down" : "chevron.right").font(.caption.weight(.semibold))
+            }
+            .foregroundStyle(Theme.text2)
+            .padding(.horizontal, 16).frame(minHeight: 44)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        if firedOpen {
+            ForEach(items.finishedReminders) { r in
+                Divider().overlay(Theme.line).padding(.leading, 44)
+                FinishedRow(icon: "bell", title: r.title, run: r.lastRun) {
+                    SchedulerLogsView(workspaceId: r.workspaceId, kind: .reminder, itemId: r.id, title: r.title, detail: "Fired once")
+                }
+            }
+            ForEach(items.finishedRoutines) { r in
+                Divider().overlay(Theme.line).padding(.leading, 44)
+                FinishedRow(icon: "checklist", title: r.title, run: r.lastRun) {
+                    SchedulerLogsView(workspaceId: r.workspaceId, kind: .routine, itemId: r.id, title: r.title, detail: r.status == .expired ? "Expired" : "Settled")
+                }
+            }
+        }
+    }
+
     /// The row's trailing "· <Session>" — the Session the reminder or routine watches, by orchestrator id.
     private func sessionName(_ orchestratorId: String?) -> String? {
         orchestratorId.flatMap { id in workspace.orchestrators.first { $0.id == id }?.displayName }
+    }
+}
+
+/// A finished item in "Fired": icon, title, "last OK 14:02", a chevron; it pushes its run log.
+private struct FinishedRow<Destination: View>: View {
+    let icon: String
+    let title: String
+    let run: SchedulerRun?
+    @ViewBuilder let destination: () -> Destination
+
+    var body: some View {
+        NavigationLink(destination: destination) {
+            HStack(alignment: .top, spacing: 12) {
+                Image(systemName: icon).font(.system(size: 12)).foregroundStyle(Theme.text3).frame(width: 14).padding(.top, 3)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(title).font(.subheadline.weight(.medium)).foregroundStyle(Theme.text2).lineLimit(2)
+                    Text(SchedulerRunText.last(run) ?? "no run recorded").font(.caption).foregroundStyle(Theme.text3).lineLimit(1)
+                }
+                Spacer(minLength: 6)
+                Image(systemName: "chevron.right").font(.caption2.weight(.semibold)).foregroundStyle(Theme.text3).padding(.top, 3)
+            }
+            .padding(.horizontal, 16).padding(.vertical, 9)
+            .contentShape(Rectangle())
+            .accessibilityElement(children: .combine)
+        }
+        .buttonStyle(.plain)
     }
 }
 

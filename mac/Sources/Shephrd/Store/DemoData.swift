@@ -251,7 +251,15 @@ enum DemoData {
         health2.lastRun = SchedulerLogFixtures.run(5, itemId: health.id, status: .ok, minutesAgo: 75, durationMs: 1400, text: "3 moving · 1 stuck · 1 waiting on you")
         var merged2 = merged
         merged2.lastRun = SchedulerLogFixtures.run(9, .routine, itemId: merged.id, status: .ok, minutesAgo: 4, durationMs: 6200, text: "False: PR #412 is still open, checks pending")
-        return ScheduledItems(reminders: [health2, followUp], routines: [merged2])
+        var fired = followUp
+        fired.id = "rm-fired01"
+        fired.title = "Ping the team about the release notes"
+        fired.status = .done
+        fired.nextAt = nil
+        fired.lastAt = ago(minutes: 95)
+        fired.runs = 1
+        fired.lastRun = SchedulerLogFixtures.run(2, itemId: fired.id, status: .ok, minutesAgo: 95, durationMs: 800, text: "Delivered to the Workspace agent: Ping the team about the release notes")
+        return ScheduledItems(reminders: [health2, followUp], routines: [merged2], finishedReminders: [fired])
     }
 
     // MARK: Workspace agent, Needs you, ledger

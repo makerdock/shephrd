@@ -209,8 +209,8 @@ struct WorkspaceDrawer: View {
     private func lastRunId(_ t: SchedulerLogTarget) -> Int? {
         let items = store.scheduled(workspace)
         switch t.kind {
-        case .reminder: return items.reminders.first { $0.id == t.itemId }?.lastRun?.id
-        case .routine: return items.routines.first { $0.id == t.itemId }?.lastRun?.id
+        case .reminder: return (items.reminders + items.finishedReminders).first { $0.id == t.itemId }?.lastRun?.id
+        case .routine: return (items.routines + items.finishedRoutines).first { $0.id == t.itemId }?.lastRun?.id
         case .unknown: return nil
         }
     }

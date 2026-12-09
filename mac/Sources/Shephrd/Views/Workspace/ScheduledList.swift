@@ -14,6 +14,8 @@ struct ScheduledList: View {
     var openLogs: ((SchedulerLogTarget) -> Void)? = nil
     static let shownCount = 6
     @State private var showAll = false
+    /// The "Fired" group at the bottom (finished one-offs and routines, for their logs) is folded until opened.
+    @State private var firedOpen = false
     @AppStorage("scheduledCollapsed") private var collapsed = false
     /// `--render-workspace` always draws it open.
     @Environment(\.renderingSnapshot) private var snapshot
@@ -74,7 +76,7 @@ struct ScheduledList: View {
                 ScheduledRoutineRow(routine: r, openLogs: openLogs, hide: { hidden.insert(r.id) }, unhide: { hidden.remove(r.id) })
                 if r.id != shownRoutines.last?.id { Rectangle().fill(Theme.lineFaint).frame(height: 1) }
             }
-            if total == 0 {
+            if total == 0 && finishedCount == 0 {
                 Text("Nothing scheduled. Ask the Workspace agent to remind you of something.")
                     .font(Theme.font(12.5)).foregroundStyle(Theme.textFaint)
                     .fixedSize(horizontal: false, vertical: true).padding(.vertical, 14)
@@ -86,7 +88,74 @@ struct ScheduledList: View {
                 }
                 .buttonStyle(.plain)
             }
+            firedGroup
         }
+    }
+
+    private var finishedCount: Int {
+        let items = store.scheduled(workspace)
+        return items.finishedReminders.count + items.finishedRoutines.count
+    }
+
+    /// "Fired (N)": folded; finished one-off reminders and settled or expired routines, each opening its run log.
+    @ViewBuilder private var firedGroup: some View {
+        let items = store.scheduled(workspace)
+        if finishedCount > 0, openLogs != nil {
+            Rectangle().fill(Theme.lineFaint).frame(height: 1)
+            Button { withAnimation(DrawerMotion.content) { firedOpen.toggle() } } label: {
+                HStack(spacing: 6) {
+                    Image(systemName: "chevron.right").font(.system(size: 9, weight: .semibold)).foregroundStyle(Theme.textFaint)
+                        .rotationEffect(.degrees(firedOpen || snapshot ? 90 : 0)).frame(width: 10)
+                    Text("Fired").font(Theme.font(12.5, .medium)).foregroundStyle(Theme.text)
+                    Text("\(finishedCount)").font(Theme.font(12.5)).foregroundStyle(Theme.textFaint).monospacedDigit()
+                    Spacer()
+                }
+                .padding(.vertical, 10).padding(.horizontal, ScheduledRowStyle.inset).contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityValue(firedOpen ? "expanded" : "collapsed")
+            if firedOpen || snapshot {
+                ForEach(items.finishedReminders) { r in
+                    FinishedRow(icon: r.isRecurring ? "repeat" : "bell", title: r.title, run: r.lastRun, at: r.lastAt) {
+                        openLogs?(SchedulerLogTarget(kind: .reminder, itemId: r.id, workspaceId: r.workspaceId, title: r.title, detail: "Fired once"))
+                    }
+                }
+                ForEach(items.finishedRoutines) { r in
+                    FinishedRow(icon: "checklist", title: r.title, run: r.lastRun, at: r.last?.at) {
+                        openLogs?(SchedulerLogTarget(kind: .routine, itemId: r.id, workspaceId: r.workspaceId, title: r.title,
+                                                     detail: r.status == .expired ? "Expired" : "Settled"))
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// A finished item in the "Fired" group: icon, title, "last OK 14:02"; a click opens its log.
+private struct FinishedRow: View {
+    var icon: String
+    var title: String
+    var run: SchedulerRun?
+    var at: Double?
+    var open: () -> Void
+
+    var body: some View {
+        Button(action: open) {
+            HoverWrap { hovering in
+                HStack(alignment: .top, spacing: 12) {
+                    Image(systemName: icon).font(.system(size: 11)).foregroundStyle(Theme.iconFaint).frame(width: 12).padding(.top, 2)
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text(title).font(Theme.font(13.5, .medium)).foregroundStyle(Theme.text).lineLimit(1)
+                        Text(SchedulerRunText.last(run) ?? "no run recorded").font(Theme.font(12.5)).foregroundStyle(Theme.textFaint).lineLimit(1)
+                    }
+                    Spacer(minLength: 6)
+                    Image(systemName: "list.bullet.rectangle").font(.system(size: 11)).foregroundStyle(hovering ? Theme.text : Theme.iconFaint)
+                }
+                .scheduledRowChrome(hovering: hovering)
+            }
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("Logs for \(title)")
     }
 }
 

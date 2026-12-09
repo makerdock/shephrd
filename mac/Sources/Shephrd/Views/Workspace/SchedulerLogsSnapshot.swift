@@ -64,6 +64,7 @@ enum SchedulerLogFixtures {
 /// - `1-scheduled-before.png` / `2-scheduled-after.png`: the drawer's Scheduled card without and with the run-log summary line.
 /// - `3-logs.png`: a log with a running run, mixed outcomes and a failed run expanded. `4-logs-expanded-ok.png`: an OK run open.
 /// - `5-logs-empty.png`, `6-logs-loading.png`, `7-logs-failed.png`: no runs yet, the first load, a failed load.
+/// - `9-logs-fired-one-off.png`: a one-off that already fired, opened from the Scheduled card's "Fired" group (shown open in `2-scheduled-after.png`).
 /// - `8-logs-worst-case.png`: 50 runs, a title that never ends, a 4 KB error with no spaces, result lines far wider than the panel.
 @MainActor
 enum SchedulerLogsSnapshot {
@@ -83,6 +84,7 @@ enum SchedulerLogsSnapshot {
         if var items = before.scheduled {
             items.reminders = items.reminders.map { var r = $0; r.lastRun = nil; return r }
             items.routines = items.routines.map { var r = $0; r.lastRun = nil; return r }
+            items.finishedReminders = []
             before.scheduled = items
         }
         shot("1-scheduled-before", store: store, out: out) { WorkspaceDrawer(workspace: before, prodWatch: pw, close: {}, openOverride: scheduledOnly) }
@@ -97,6 +99,12 @@ enum SchedulerLogsSnapshot {
         shot("5-logs-empty", store: store, out: out) { logs(t, SchedulerLogModel(runs: [])) }
         shot("6-logs-loading", store: store, out: out) { logs(t, SchedulerLogModel(runs: [], phase: .loading)) }
         shot("7-logs-failed", store: store, out: out) { logs(t, SchedulerLogModel(runs: [], phase: .failed("The Internet connection appears to be offline."))) }
+        // A fired one-off, opened from the "Fired" group.
+        let firedTarget = SchedulerLogTarget(kind: .reminder, itemId: "rm-fired01", workspaceId: "wA", title: "Ping the team about the release notes", detail: "Fired once")
+        shot("9-logs-fired-one-off", store: store, out: out) {
+            logs(firedTarget, SchedulerLogModel(runs: [SchedulerLogFixtures.run(2, itemId: "rm-fired01", status: .ok, minutesAgo: 95, durationMs: 800,
+                                                                               text: "Delivered to the Workspace agent: Ping the team about the release notes")]), expanded: [2])
+        }
         shot("8-logs-worst-case", store: store, out: out) {
             logs(SchedulerLogFixtures.worstTitle, SchedulerLogModel(runs: Array(SchedulerLogFixtures.worst.prefix(20)), nextBefore: 41), expanded: [60, 59])
         }
