@@ -14,7 +14,7 @@ import { query } from '@anthropic-ai/claude-agent-sdk';
 import { getRequest, listChatRequests, listRequests, requestForSession, saveRequest } from './ledger.ts';
 import { feedbackProgress, fixRequestFor, listFeedback } from './feedback.ts';
 import { anchorMessage, answerItem, decisionItem, pendingChat, resolveDecision } from './chat-cards.ts';
-import { betterSource, MAX_SESSION_PRS, orderPrs, pool, toSessionPr, type PrSource } from './session-prs.ts';
+import { betterSource, MAX_SESSION_PRS, openedPrUrls, orderPrs, pool, toSessionPr, type PrSource } from './session-prs.ts';
 import { friendlyMergeError, gateMerge, mergeBlocker, mergeChoice, mergeDetail, mergeFailureCode, OTHER_REPO, pickCardPr, prRefUrls, settled } from './merge-gate.ts';
 import { asksUser, markActed, markDone, onActed, phaseOf, showsCards, stillRunning } from './phase.ts';
 import { closeSession, closeTarget, sendToSession, unsaved } from './sessions.ts';
@@ -195,12 +195,14 @@ export const prMedia = (url: string): PrMedia[] => prMediaCache.get(url) ?? [];
 
 /**
  * A PR's status from `gh pr view`, cached: at most `maxAgeMs` old (90 s for the feed; `PR_STATUS_MAX_AGE_MS` when a
- * card comes into view). Concurrent reads of one PR share one `gh` call.
+ * card comes into view). Concurrent reads of one PR share one `gh` call. `settledMaxAgeMs` is how old a merged or closed
+ * PR may be: the same as `maxAgeMs` unless the caller says otherwise.
  */
-export async function prInfo(url: string, maxAgeMs = PR_TTL_MS): Promise<AttentionPr | null> {
+export async function prInfo(url: string, maxAgeMs = PR_TTL_MS, settledMaxAgeMs = maxAgeMs): Promise<AttentionPr | null> {
   const hit = prCache.get(url);
-  // `maxAgeMs` 0 and short ones (a card in view, a merge just made) always read fresh; the default lets a settled PR rest longer.
-  const ttl = maxAgeMs >= PR_TTL_MS && settled(hit?.pr) ? SETTLED_PR_TTL_MS : maxAgeMs;
+  // Only a caller that asks for it (the Pull requests list) lets a settled PR rest longer. Cards, auto-close and recovery
+  // read a merged or closed PR as often as an open one, so a PR reopened on GitHub is seen as soon as it was before.
+  const ttl = settled(hit?.pr) ? settledMaxAgeMs : maxAgeMs;
   if (hit && Date.now() - hit.at < ttl) return hit.pr;
   const running = prInflight.get(url);
   if (running) return running;
@@ -1290,7 +1292,9 @@ export class Attention {
   /**
    * The Pull requests list: every PR the Workspace's Sessions raised, open or merged, from the ledger (closed Sessions
    * too), each live Session's plan and transcript, and its Workers' transcripts. In scope of the Workspace's repo only.
-   * State comes from `prInfo`'s cache (open ≤ 90 s, settled ≤ 10 min), read at most six at a time.
+   * State comes from `prInfo`'s cache (open ≤ 90 s, settled ≤ 10 min for this list only), read at most six at a time.
+   * Ownership sources only: from a transcript, just the harness's own "Opened PR" records (`openedPrUrls`). A PR link a
+   * Session only prints (one it reviews or merges) never puts that PR under its name.
    */
   async workspacePrs(workspaceId: string): Promise<WorkspacePrs> {
     const ws = this.fleet.state.workspaces.find((w) => w.id === workspaceId);
@@ -1306,18 +1310,23 @@ export class Attention {
     await Promise.all(
       [...live.values()].map(async (o) => {
         const base = { orchestratorId: o.id, name: o.name, requestId: o.session?.requestId ?? null, at: o.lastActivityAt || o.plan?.updatedAt || 0 };
-        for (const u of await this.linkedPrUrls(o)) add(u, { ...base, worker: null });
+        // Not `linkedPrUrls`: it also counts every PR link in the Session's text, right for a card and wrong for "who raised it".
+        const req = requestForSession(o.session?.requestId ?? null, o.leadPaneId);
+        for (const p of req?.prs ?? []) add(p.url, { ...base, requestId: base.requestId ?? req!.id, worker: null });
+        for (const p of o.plan?.pullRequests ?? []) if (p.url) add(p.url, { ...base, worker: null });
+        const lead = await this.fleet.content(o.leadPaneId).catch(() => null);
+        if (lead?.mode === 'transcript') for (const u of openedPrUrls(lead.messages)) add(u, { ...base, worker: null, opened: true });
         for (const w of o.spawned) {
           const content = await this.fleet.content(w.paneId).catch(() => null);
           if (content?.mode !== 'transcript') continue;
-          for (const m of content.messages) if (m.prUrl && m.role === 'system' && m.id.startsWith('pr:')) add(m.prUrl, { ...base, worker: w.topic || w.kind });
+          for (const u of openedPrUrls(content.messages)) add(u, { ...base, worker: w.topic || w.kind, opened: true });
         }
       }),
     );
     const scope = await workspaceRepos(ws?.root ?? null);
     const urls = [...found.keys()].filter((u) => prInScope(u, scope)).sort((a, b) => found.get(b)!.at - found.get(a)!.at).slice(0, MAX_SESSION_PRS);
     const read = await pool(urls, 6, async (u) => {
-      const pr = await prInfo(u);
+      const pr = await prInfo(u, PR_TTL_MS, SETTLED_PR_TTL_MS);
       return pr ? toSessionPr(pr, found.get(u)!, prMergedAtOf(u)) : null;
     });
     return { workspaceId, prs: orderPrs(read.filter((p): p is SessionPr => !!p)) };

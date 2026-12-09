@@ -78,6 +78,8 @@ struct ProjectView: View {
                     }
                     .padding(.horizontal, 24)
                     .padding(.bottom, 24)
+                    // The Session's PR section hides until it has a PR, so the read starts here, only while that section is the one shown.
+                    .loadsWorkspacePullRequests(orchestrator.workspaceId, active: plan?.pullRequests.isEmpty != false)
                 }
                 .scrollIndicators(.never)
             }

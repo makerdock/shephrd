@@ -35,9 +35,9 @@ private struct PrRowStyle: ButtonStyle {
 /// "Pull requests" in the right column, above Artifacts: every PR the Workspace's Sessions (and their Workers) raised, open
 /// ones first with whether each is ready to merge, then merged and closed. A row opens the PR on GitHub. With `orchestratorId`
 /// it is one Session's PRs only (a Session page's column) and hides when there are none.
+/// It only draws `store.workspacePrs`; the column it sits in reads the list with `.loadsWorkspacePullRequests(_:)`.
 struct WorkspacePullRequestsSection: View {
     @Environment(AppStore.self) private var store
-    @Environment(\.renderingSnapshot) private var rendering
     @State private var expanded = false
     var workspaceId: String
     var orchestratorId: String? = nil
@@ -49,7 +49,8 @@ struct WorkspacePullRequestsSection: View {
         let shown = expanded ? list : Array(list.prefix(Self.collapsedCount))
         let ready = list.filter { $0.ready }.count
         // A Session's column stays quiet until it has a PR; the Workspace's says what lands here once the first read is in.
-        if all != nil, !(orchestratorId != nil && list.isEmpty) {
+        // The list is read by `loadsWorkspacePullRequests` on the column this sits in, not here: see `WorkspacePullRequestsLoader`.
+        if Self.shows(loaded: all != nil, sessionColumn: orchestratorId != nil, count: list.count) {
             VStack(alignment: .leading, spacing: 0) {
                 HStack(alignment: .firstTextBaseline, spacing: 8) {
                     Text("Pull requests").font(Theme.font(15, .semibold)).foregroundStyle(Theme.textStrong)
@@ -80,20 +81,54 @@ struct WorkspacePullRequestsSection: View {
                     }
                 }
             }
-            .task(id: workspaceId) {
-                guard !rendering else { return }
+        }
+    }
+
+    /// Whether the section draws anything: nothing before the first read, and a Session's column nothing while it has no PR.
+    static func shows(loaded: Bool, sessionColumn: Bool, count: Int) -> Bool {
+        loaded && !(sessionColumn && count == 0)
+    }
+}
+
+/// Reads a Workspace's Pull requests list while the view it is on is in view. It goes on the column that holds
+/// `WorkspacePullRequestsSection`, never on the section: the section draws nothing until the first read is in (and a
+/// Session's column nothing while it has no PR), and a `.task` on a view that is not drawn never runs, so a load started
+/// from the section itself never started at all.
+struct WorkspacePullRequestsLoader: ViewModifier {
+    @Environment(AppStore.self) private var store
+    @Environment(\.renderingSnapshot) private var rendering
+    var workspaceId: String
+    /// False while the column does not show the section (a Session page whose plan lists its PRs): nothing is read.
+    var active = true
+    /// The read itself (`workspaceId`, `force`): the store's, unless a test counts the calls.
+    var load: (@MainActor (String, Bool) async -> Void)? = nil
+
+    func body(content: Content) -> some View {
+        content
+            .task(id: "\(workspaceId)|\(active)") {
+                guard !rendering, active else { return }
                 // The server keeps GitHub reads cached, so asking again is cheap: once a minute while this column is in view.
                 while !Task.isCancelled {
-                    await store.loadWorkspacePrs(workspaceId, force: true)
+                    await read(force: true)
                     try? await Task.sleep(for: .seconds(60))
                 }
             }
             // A card's PR moved (merged, checks done): ask again now rather than at the next minute.
             .task(id: store.attentionItems(workspaceId).compactMap { $0.pr.map { "\($0.url)|\($0.state ?? "")|\($0.checks ?? "")" } }) {
-                guard !rendering else { return }
-                await store.loadWorkspacePrs(workspaceId)
+                guard !rendering, active else { return }
+                await read(force: false)
             }
-        }
+    }
+
+    private func read(force: Bool) async {
+        if let load { await load(workspaceId, force) } else { await store.loadWorkspacePrs(workspaceId, force: force) }
+    }
+}
+
+extension View {
+    /// Keeps `store.workspacePrs[workspaceId]` fresh while this view is in view (`WorkspacePullRequestsLoader`).
+    func loadsWorkspacePullRequests(_ workspaceId: String, active: Bool = true) -> some View {
+        modifier(WorkspacePullRequestsLoader(workspaceId: workspaceId, active: active))
     }
 }
 
@@ -181,7 +216,7 @@ enum WorkspacePullRequestsSnapshot {
             pr(409, "fix: retry the webhook when the queue is full", checks: "failing", blocker: "checks failing", session: "Webhook retries", ago: 50),
             pr(405, "feat: Terminal tab", "draft", checks: nil, session: "Terminal", worker: "pty bridge", ago: 90),
             pr(398, "feat: billing migration", checks: "pending", blocker: "checks running", session: "Billing", ago: 240),
-            pr(391, "fix: Mac Artifacts call over the LAN", "merged", ago: 60 * 5, ),
+            pr(391, "fix: Mac Artifacts call over the LAN", "merged", ago: 60 * 5),
             pr(388, "chore: bump version to 0.2.1", "merged", session: "Release", ago: 60 * 30),
             pr(380, "feat: old experiment", "closed", session: "Spike", ago: 60 * 24 * 6),
         ]

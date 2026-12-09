@@ -155,6 +155,8 @@ struct WorkspaceRightColumn: View {
                         WorkspacePullRequestsSection(workspaceId: workspace.id)
                         WorkspaceArtifactsSection(workspace: workspace)
                     }
+                    // On the column, not the section: the section draws nothing (so runs no task) until the first read is in.
+                    .loadsWorkspacePullRequests(workspace.id)
                     .padding(.horizontal, 12)
                     .padding(.top, 2)
                     .padding(.bottom, 20)

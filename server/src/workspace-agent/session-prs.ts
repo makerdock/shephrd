@@ -1,4 +1,4 @@
-import type { AttentionPr, SessionPr } from '@shephrd/shared';
+import type { AttentionPr, ChatMessage, SessionPr } from '@shephrd/shared';
 import { readyBlocker } from './merge-gate.ts';
 
 /** Most PRs one Workspace's list carries: the newest by activity. */
@@ -12,11 +12,24 @@ export interface PrSource {
   worker: string | null;
   /** When the source last moved (request update, Session activity): orders PRs GitHub's own `updatedAt` can't place. */
   at: number;
+  /** The harness's own record that this Session or Worker opened the PR (a `pr:` system message), not a plan entry or a ledger link. */
+  opened?: boolean;
+}
+
+/**
+ * The PRs a transcript's own agent opened: the harness's `pr:` records ("Opened PR #N"). A PR link in a message's text,
+ * or the `prUrl` some harnesses set on any message that mentions one, is not ownership: a Session that reviews or merges
+ * other PRs prints their links too.
+ */
+export function openedPrUrls(messages: readonly ChatMessage[]): string[] {
+  return [...new Set(messages.flatMap((m) => (m.prUrl && m.role === 'system' && m.id.startsWith('pr:') ? [m.prUrl] : [])))];
 }
 
 /** Keep the more specific source for a PR two places claim: a live Session over a closed one, a Worker's own PR over its Session's mention. */
+// The source whose harness recorded opening the PR comes before both: it is the one that raised it.
 export function betterSource(a: PrSource | undefined, b: PrSource): PrSource {
   if (!a) return b;
+  if (!!b.opened !== !!a.opened) return b.opened ? b : a;
   if (!!b.orchestratorId !== !!a.orchestratorId) return b.orchestratorId ? b : a;
   if (!!b.worker !== !!a.worker) return b.worker ? b : a;
   return b.at > a.at ? b : a;

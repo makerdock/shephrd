@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import type { AttentionPr } from '@shephrd/shared';
-import { betterSource, orderPrs, pool, toSessionPr, type PrSource } from './session-prs.ts';
+import type { AttentionPr, ChatMessage } from '@shephrd/shared';
+import { betterSource, openedPrUrls, orderPrs, pool, toSessionPr, type PrSource } from './session-prs.ts';
 import { readyBlocker } from './merge-gate.ts';
 
 const pr = (o: Partial<AttentionPr> = {}): AttentionPr => ({
@@ -44,6 +44,26 @@ test('betterSource prefers a live Session, then a Worker, then the newer', () =>
   const worker = { ...src, worker: 'api' };
   assert.equal(betterSource(src, worker), worker);
   assert.equal(betterSource(undefined, src), src);
+});
+
+test('betterSource: the Session whose harness recorded opening the PR wins over a newer plan or ledger claim', () => {
+  const author: PrSource = { ...src, orchestratorId: 't-author', at: 1, opened: true };
+  const louder: PrSource = { ...src, orchestratorId: 't-review', at: 99 };
+  assert.equal(betterSource(author, louder), author);
+  assert.equal(betterSource(louder, author), author);
+  assert.equal(betterSource(author, { ...louder, worker: 'api' }), author);
+});
+
+test('openedPrUrls takes the harness "Opened PR" records only, never a link in a message', () => {
+  const a = 'https://github.com/a/b/pull/1';
+  const b = 'https://github.com/a/b/pull/2';
+  const messages: ChatMessage[] = [
+    { id: `pr:${a}:5`, role: 'system', text: 'Opened PR #1', prUrl: a, ts: 5 },
+    { id: `pr:${a}:6`, role: 'system', text: 'Opened PR #1', prUrl: a, ts: 6 },
+    { id: 'cx:1', role: 'assistant', text: `I reviewed ${b}`, prUrl: b, ts: 7 },
+    { id: 'sys:1', role: 'system', text: `merged ${b}`, ts: 8 },
+  ];
+  assert.deepEqual(openedPrUrls(messages), [a]);
 });
 
 test('pool never runs more than n at once and keeps the order', async () => {
