@@ -40,14 +40,9 @@ struct RepairPhonesSheet: View {
                         Text(p.displayCode).font(Theme.mono(22, .semibold)).foregroundStyle(Theme.textStrong).textSelection(.enabled)
                             .contentTransition(.opacity)
                         Text("Single use. Expires in 5 minutes.").font(Theme.font(12)).foregroundStyle(Theme.text)
-                        HStack(spacing: 6) {
-                            Button("New code") { Task { await make() } }.disabled(busy)
-                            Button("Copy link") {
-                                NSPasteboard.general.clearContents()
-                                NSPasteboard.general.setString(p.link, forType: .string)
-                            }
-                        }
-                        .padding(.top, 4)
+                        CopyField(text: p.link, label: "Or send the phone this link")
+                        Button("New code") { Task { await make() } }.disabled(busy)
+                            .padding(.top, 4)
                     }
                 }
                 .motionTransition(Motion.pageSwap)

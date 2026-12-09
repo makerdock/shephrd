@@ -59,6 +59,21 @@ struct PhoneAccessView: View {
         return SettingsStatusText.make("On.", paired, needs: needsRepair ? "Some have to pair again." : nil)
     }
 
+    /// The same code from a shell on the server (`scripts/pair.ts`), for when this Mac isn't at hand: both commands, one
+    /// click to copy each.
+    private func shellCommands(mac: Bool) -> some View {
+        SettingsRowFrame {
+            VStack(alignment: .leading, spacing: 6) {
+                Text(mac ? "Or, from a shell on the server" : "Or, from a shell on the server (prints a QR code to scan)")
+                    .font(Theme.font(11.5, .medium)).foregroundStyle(Theme.textFaint)
+                CopyField(text: PairCommand.cli(mac: mac))
+                CopyField(text: PairCommand.npm(mac: mac), label: "Or, in the server's Shephrd folder")
+            }
+            .padding(.vertical, 2)
+        }
+        .motionTransition(Motion.item)
+    }
+
     @ViewBuilder private var content: some View {
                 section("Access") {
                     if store.isRemote { remoteHeader } else { toggle }
@@ -98,11 +113,8 @@ struct PhoneAccessView: View {
                                     Text(p.displayCode).font(Theme.mono(22, .semibold)).foregroundStyle(Theme.textStrong).textSelection(.enabled)
                                     Text("Expires \(Date(timeIntervalSince1970: p.expiresAt / 1000), style: .relative). Single use.")
                                         .font(Theme.font(12)).foregroundStyle(Theme.text)
+                                    CopyField(text: p.link, label: "Or send the phone this link")
                                     HStack(spacing: 6) {
-                                        Button("Copy link") {
-                                            NSPasteboard.general.clearContents()
-                                            NSPasteboard.general.setString(p.link, forType: .string)
-                                        }
                                         Button("New code") { run { try await api.startLanPairing() } }.disabled(busy)
                                         Button("Cancel") { run { try await api.cancelLanPairing() } }.buttonStyle(.settingsGhost)
                                     }
@@ -124,6 +136,7 @@ struct PhoneAccessView: View {
                                 }
                             }
                             .motionTransition(Motion.item)
+                            shellCommands(mac: false)
                         }
                     }
                 }
@@ -136,14 +149,10 @@ struct PhoneAccessView: View {
                             VStack(alignment: .leading, spacing: 8) {
                                 Text("On the other Mac, open this link or paste it into \"Connect to a server\". It gets full access to \(store.isRemote ? store.serverName : "this server"), like this Mac.")
                                     .font(Theme.font(12)).foregroundStyle(Theme.text).fixedSize(horizontal: false, vertical: true)
-                                Text(p.link).font(Theme.mono(11)).foregroundStyle(Theme.textStrong).lineLimit(2).truncationMode(.middle).textSelection(.enabled)
+                                CopyField(text: p.link)
                                 Text("Code \(p.displayCode). Expires \(Date(timeIntervalSince1970: p.expiresAt / 1000), style: .relative). Single use.")
                                     .font(Theme.font(12)).foregroundStyle(Theme.text)
                                 HStack(spacing: 6) {
-                                    Button("Copy link") {
-                                        NSPasteboard.general.clearContents()
-                                        NSPasteboard.general.setString(p.link, forType: .string)
-                                    }
                                     Button("Cancel") { run { try await api.cancelLanPairing() } }.buttonStyle(.settingsGhost)
                                 }
                             }
@@ -156,6 +165,7 @@ struct PhoneAccessView: View {
                                     .help("A full-access code for another Mac that connects to this server as a client")
                             }
                             .motionTransition(Motion.item)
+                            shellCommands(mac: true)
                         }
                     }
                 }

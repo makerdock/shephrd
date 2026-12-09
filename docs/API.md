@@ -2225,6 +2225,8 @@ full-scope devices only (minus `PUT /api/lan`, see "Device scopes"):
 link and the code. `--scope phone` (default) prints the `shephrd-mobile://pair` link, `--scope full` the `shephrd://pair`
 one; `--name` replaces the link's `name` (nothing else). `--json` prints `{link, code, expiresAt, scope}` instead.
 Exits 1 with what to do when the server isn't running or the LAN listener is off (409). Code: `scripts/pair.ts`.
+Without the `--` (`npm run pair --scope full`) npm keeps the flags as its own config; the script reads them back from
+`npm_config_*`, so that form gives a Mac code too.
 
 **Risks (POC).** Anyone holding a valid token can read every Workspace's state and transcripts and message the Workspace
 agent, which can start Sessions that run with bypassed permissions. It can squash-merge a PR that a Needs-you card

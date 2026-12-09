@@ -146,8 +146,9 @@ struct MacModeView: View {
     /// The pairing link, or the three fields by hand.
     private var pairForm: some View {
         VStack(alignment: .leading, spacing: 10) {
-            Text("On the server, run `shephrd pair --scope full` (or `npm run pair -- --scope full` in its checkout), or open Settings → Phone → Pair a Mac on a Mac already connected to it. Open the shephrd://pair link it gives, or paste it here. Over Tailscale the link must name the server's ts.net address (SHEPHRD_REMOTE_HOSTNAMES): macOS refuses its certificate on a bare 100.x address.")
-                .font(Theme.font(12)).foregroundStyle(Theme.text).lineSpacing(1.5).fixedSize(horizontal: false, vertical: true)
+            PairCommandSteps(mac: true, then: "Open the shephrd://pair link it prints, or paste it below.")
+            Text("A Mac already connected to the server can make the link too: Settings → Phone → Pair a Mac. Over Tailscale the link must name the server's ts.net address (SHEPHRD_REMOTE_HOSTNAMES): macOS refuses its certificate on a bare 100.x address.")
+                .font(Theme.font(11.5)).foregroundStyle(Theme.textFaint).lineSpacing(1.5).fixedSize(horizontal: false, vertical: true)
             if byHand {
                 TextField("Address, like https://box.tailnet.ts.net:4849", text: $address).font(Theme.mono(12)).folioField()
                 TextField("Pairing code", text: $code).font(Theme.mono(12)).folioField()

@@ -86,7 +86,7 @@ and descriptions.
    ID can't sign it.
 4. On the Mac, click **Pair a phone…**. Scan the QR code with the iPhone **Camera** app and tap the banner: Shephrd opens
    with the address, code and certificate filled in. Tap **Pair**. iOS asks once for Local Network access: allow it.
-   (No camera? **Copy link** on the Mac, AirDrop or paste it into the app.)
+   (No camera? **Copy** beside the link on the Mac, AirDrop or paste it into the app.)
 5. Pull to refresh the Todo list; the "Live" badge shows the event stream is connected.
 
 ## Notifications

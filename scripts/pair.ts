@@ -10,6 +10,10 @@
  * - `--name X`: the name the app shows for this server; replaces the server's own (`SHEPHRD_SERVER_NAME` / hostname).
  * - `--json`: print `{link, code, expiresAt, scope}` instead (no QR code), for scripts.
  *
+ * `npm run pair --scope full` (no `--`) is the easy mistake: npm keeps `--scope`, `--name`, `--port` and `--json` as its
+ * own config and hands the script none of them, only `npm_config_<flag>` in the environment. Under `npm run pair` those
+ * are read back (argv still wins), so the Mac code isn't silently swapped for a phone one.
+ *
  * The link itself is built by the server (`server/src/lan/link.ts`); this only swaps `name`. Runs on Node 24 type
  * stripping, like the server. The QR code comes from `qrcode-terminal` (root dependency); without it the link is still
  * printed.
@@ -36,6 +40,18 @@ function fail(message: string): never {
 
 export function parseArgs(argv: string[], env = process.env): Args {
   const args: Args = { scope: 'phone', name: null, port: Number(env.SHEPHRD_PORT ?? 4848), json: false };
+  if (env.npm_lifecycle_event === 'pair') {
+    // Flags npm swallowed (see the header). A `scope` from an .npmrc is a package scope like `@acme`: ignored.
+    const scope = env.npm_config_scope;
+    if (scope === 'phone' || scope === 'full') args.scope = scope;
+    const name = env.npm_config_name?.trim();
+    if (name) args.name = name.slice(0, 64);
+    const port = env.npm_config_port;
+    // `--port 4849` reaches npm as a bare flag (`true`) with the number lost; `--port=4849` keeps it.
+    if (port && !/^\d+$/.test(port)) fail(`pass the port after --: npm run pair -- --port <port>`);
+    if (port) args.port = Number(port);
+    if (env.npm_config_json === 'true') args.json = true;
+  }
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i]!;
     const [flag, inline] = a.startsWith('--') && a.includes('=') ? [a.slice(0, a.indexOf('=')), a.slice(a.indexOf('=') + 1)] : [a, undefined];
@@ -125,7 +141,8 @@ async function main() {
   console.log(
     pairing.scope === 'full'
       ? 'Full control of this server, for the Shephrd Mac app: open this link on the Mac.'
-      : 'For the Shephrd iPhone app: scan the QR code with the iPhone camera, or type the code in the app.',
+      : 'For the Shephrd iPhone app: scan the QR code with the iPhone camera, or type the code in the app.\n' +
+          'For the Mac app instead: npm run pair -- --scope full (or shephrd pair --scope full).',
   );
   console.log(`\n  ${link}\n`);
   console.log(`  Code ${pretty(pairing.code)} · single use · expires in ${minutes} min`);
