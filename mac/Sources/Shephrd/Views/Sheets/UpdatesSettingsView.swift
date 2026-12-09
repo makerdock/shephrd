@@ -159,7 +159,7 @@ struct UpdateIndicator: View {
     private func line(_ symbol: String, _ color: Color, _ text: String, help: String, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             HStack(spacing: 8) {
-                Image(systemName: symbol).font(.system(size: 10)).foregroundStyle(color).frame(width: 11)
+                Image(systemName: symbol).font(Theme.font(10)).foregroundStyle(color).frame(width: 11)
                 Text(text).font(Theme.font(12)).foregroundStyle(Theme.textStrong).lineLimit(1)
             }
         }

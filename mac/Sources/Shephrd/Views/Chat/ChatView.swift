@@ -541,7 +541,7 @@ struct AgentActivityRow: View {
                 }
                 Button { store.interruptAgent(workspaceId: workspaceId) } label: {
                     HStack(spacing: 4) {
-                        Image(systemName: "stop.fill").font(.system(size: 8))
+                        Image(systemName: "stop.fill").font(Theme.font(8))
                         Text("Stop").font(Theme.font(12, .medium))
                     }
                 }
@@ -551,7 +551,7 @@ struct AgentActivityRow: View {
             .motionTransition(Motion.item)
         case .error:
             HStack(spacing: 8) {
-                Image(systemName: "exclamationmark.triangle.fill").font(.system(size: 11)).foregroundStyle(Theme.destructive)
+                Image(systemName: "exclamationmark.triangle.fill").font(Theme.font(11)).foregroundStyle(Theme.destructive)
                 Text(state.error ?? "The Workspace agent stopped with an error.").font(Theme.font(12.5)).foregroundStyle(Theme.text)
             }
             .motionTransition(Motion.item)
@@ -633,14 +633,14 @@ struct ReplyBar: View {
 
     var body: some View {
         HStack(spacing: 8) {
-            Image(systemName: "arrowshape.turn.up.left").font(.system(size: 10.5)).foregroundStyle(Theme.text)
+            Image(systemName: "arrowshape.turn.up.left").font(Theme.font(10.5)).foregroundStyle(Theme.text)
             VStack(alignment: .leading, spacing: 1) {
                 Text("Replying to \(draft.author)").font(Theme.font(11.5, .medium)).foregroundStyle(Theme.text)
                 Text(draft.ref.quote).font(Theme.font(12.5)).foregroundStyle(Theme.textStrong).lineLimit(1).truncationMode(.tail)
             }
             Spacer()
             Button { store.replyDrafts[paneId] = nil } label: {
-                Image(systemName: "xmark").font(.system(size: 9, weight: .bold)).foregroundStyle(Theme.text)
+                Image(systemName: "xmark").font(Theme.font(9, .bold)).foregroundStyle(Theme.text)
                     .frame(width: 18, height: 18).contentShape(Rectangle())
             }
             .buttonStyle(.plain)
@@ -671,7 +671,7 @@ struct ChatCardView: View {
                 if let o = store.orchestrator(id) { WaitingCard(orchestrator: o) }
             case .prd(let title, let id, let summary, let branch, let url, let prompt):
                 HStack(spacing: 14) {
-                    Image(systemName: "doc.text").font(.system(size: 13)).foregroundStyle(Theme.icon)
+                    Image(systemName: "doc.text").font(Theme.font(13)).foregroundStyle(Theme.icon)
                         .frame(width: 30, height: 30)
                         .background(RoundedRectangle(cornerRadius: Theme.radiusLg).fill(Theme.canvas))
                     VStack(alignment: .leading, spacing: 3) {
@@ -701,7 +701,7 @@ struct ChatCardView: View {
                 .cardBackground()
             case .todo(let title, let note):
                 HStack(spacing: 10) {
-                    Image(systemName: "checkmark.circle").font(.system(size: 12)).foregroundStyle(Theme.icon)
+                    Image(systemName: "checkmark.circle").font(Theme.font(12)).foregroundStyle(Theme.icon)
                     Text(title).font(Theme.font(12.5, .medium)).foregroundStyle(Theme.textStrong)
                     Spacer()
                     Text(note).font(Theme.font(12.5)).foregroundStyle(Theme.text)

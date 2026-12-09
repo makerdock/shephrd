@@ -14,7 +14,7 @@ struct ConnectionErrorView: View {
             ConnectionProblemBanner(problem: problem, server: store.connection?.displayName ?? "the server", compact: compact)
         } else if let error = store.error {
             Label(error, systemImage: "wifi.exclamationmark").foregroundStyle(Theme.needsText)
-                .font(compact ? .caption : .footnote)
+                .font(Theme.text(compact ? .caption : .footnote))
                 .frame(maxWidth: compact ? .infinity : nil, alignment: .leading)
         }
     }
@@ -40,7 +40,7 @@ struct ConnectionProblemBanner: View {
             Label {
                 VStack(alignment: .leading, spacing: 2) {
                     Text(problem.title(server)).font((compact ? Font.footnote : .subheadline).weight(.semibold)).foregroundStyle(Theme.text)
-                    Text(problem.detail).font(compact ? .caption : .footnote).foregroundStyle(Theme.text2)
+                    Text(problem.detail).font(Theme.text(compact ? .caption : .footnote)).foregroundStyle(Theme.text2)
                         .fixedSize(horizontal: false, vertical: true)
                 }
             } icon: {

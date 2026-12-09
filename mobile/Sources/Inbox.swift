@@ -69,7 +69,7 @@ struct InboxView: View {
                         if !supervisorCards.isEmpty {
                             VStack(alignment: .leading, spacing: 8) {
                                 NeedsFieldGroupHeader(title: "Supervisor", count: supervisorCards.count) {
-                                    Image(systemName: "sparkles").font(.system(size: 12, weight: .semibold)).foregroundStyle(Theme.onNeeds)
+                                    Image(systemName: "sparkles").font(Theme.font(12, .semibold)).foregroundStyle(Theme.onNeeds)
                                         .frame(width: 22, height: 22)
                                 }
                                 NeedsYouDeck(items: supervisorCards, onGo: onGo)
@@ -79,7 +79,7 @@ struct InboxView: View {
                         if !ideaCards.isEmpty {
                             VStack(alignment: .leading, spacing: 8) {
                                 NeedsFieldGroupHeader(title: "Ideas", count: ideaCards.count) {
-                                    Image(systemName: "lightbulb.fill").font(.system(size: 12, weight: .semibold)).foregroundStyle(Theme.onNeeds)
+                                    Image(systemName: "lightbulb.fill").font(Theme.font(12, .semibold)).foregroundStyle(Theme.onNeeds)
                                         .frame(width: 22, height: 22)
                                 }
                                 NeedsYouDeck(items: ideaCards, onGo: onGo)
@@ -109,7 +109,7 @@ struct InboxView: View {
                     ClearedSection(workspaceId: workspaceId, showsProject: workspaceId == nil)
                     if !groups.isEmpty || !ideaCards.isEmpty || !supervisorCards.isEmpty {
                         Text("Dismiss and answering a prompt stay on your Mac. Merge a PR, and decide plans, ops results and answers, here.")
-                            .font(.footnote).foregroundStyle(Theme.text3)
+                            .font(Theme.text(.footnote)).foregroundStyle(Theme.text3)
                             .frame(maxWidth: .infinity)
                     }
                 }
@@ -170,16 +170,16 @@ struct InboxRow: View {
                 // The kind sits on the header line, as on the Mac's card, rather than in its own column: the column
                 // left a 26pt gutter down the whole row and cost the reason a third of a line.
                 Image(systemName: Self.icon(item.kind))
-                    .font(.system(size: 13, weight: .semibold))
+                    .font(Theme.font(13, .semibold))
                     .foregroundStyle(Self.color(item.kind))
                 Pill(text: session ?? "Workspace agent", color: Self.color(item.kind))
                 if let pr = item.pr, let n = pr.number { Pill(text: "#\(n)", color: .secondary, systemImage: "arrow.triangle.pull") }
                 Spacer(minLength: 8)
                 Text(Date(timeIntervalSince1970: item.at / 1000), format: .relative(presentation: .numeric, unitsStyle: .abbreviated))
-                    .font(.caption).foregroundStyle(Theme.text3)
+                    .font(Theme.text(.caption)).foregroundStyle(Theme.text3)
             }
             Text(Self.reason(item, session: session))
-                .font(.subheadline.weight(.semibold)).foregroundStyle(Theme.text)
+                .font(Theme.text(.subheadline, .semibold)).foregroundStyle(Theme.text)
                 // Two lines, like the Mac card's title: one cut a PR title to "Review Show images inline in the chat (Work…".
                 .lineLimit(2)
                 .fixedSize(horizontal: false, vertical: true)
@@ -260,7 +260,7 @@ struct CountBadge: View {
     let count: Int
     var body: some View {
         Text(count > 99 ? "99+" : "\(count)")
-            .font(.system(size: 11, weight: .bold).monospacedDigit())
+            .font(Theme.font(11, .bold).monospacedDigit())
             .foregroundStyle(Theme.onNeeds)
             .contentTransition(.numericText(value: Double(count)))
             .motion(Motion.quick, value: count)
@@ -280,12 +280,12 @@ struct NeedsYouStrip: View {
     var body: some View {
         Button(action: action) {
             HStack(spacing: 8) {
-                Text("\(count)").font(.subheadline.weight(.bold).monospacedDigit()).foregroundStyle(Theme.onNeeds)
+                Text("\(count)").font(Theme.text(.subheadline, .bold).monospacedDigit()).foregroundStyle(Theme.onNeeds)
                     .contentTransition(.numericText(value: Double(count)))
-                Text(count == 1 ? "needs you" : "need you").font(.subheadline.weight(.semibold)).foregroundStyle(Theme.onNeeds)
+                Text(count == 1 ? "needs you" : "need you").font(Theme.text(.subheadline, .semibold)).foregroundStyle(Theme.onNeeds)
                 Spacer(minLength: 8)
-                Text("Show").font(.footnote.weight(.medium)).foregroundStyle(Theme.onNeedsMuted)
-                Image(systemName: "chevron.right").font(.system(size: 12, weight: .semibold)).foregroundStyle(Theme.onNeedsMuted)
+                Text("Show").font(Theme.text(.footnote, .medium)).foregroundStyle(Theme.onNeedsMuted)
+                Image(systemName: "chevron.right").font(Theme.font(12, .semibold)).foregroundStyle(Theme.onNeedsMuted)
             }
             .padding(.horizontal, 14)
             .frame(minHeight: 36)
@@ -322,11 +322,11 @@ struct NeedsField<Trailing: View, Content: View>: View {
             HStack(alignment: .lastTextBaseline, spacing: compact ? 6 : 10) {
                 HStack(alignment: .lastTextBaseline, spacing: compact ? 6 : 10) {
                     Text("\(count)")
-                        .font(.system(size: compact ? 30 : 76, weight: .bold))
+                        .font(Theme.font(compact ? 30 : 76, .bold))
                         .tracking(compact ? -1.2 : -4)
                         .contentTransition(.numericText(value: Double(count)))
                     Text(compact ? (count == 1 ? "needs you" : "need you") : (count == 1 ? "needs\nyou" : "need\nyou"))
-                        .font(compact ? .headline : .title2.weight(.bold))
+                        .font(compact ? Theme.text(.headline) : Theme.text(.title2, .bold))
                         .tracking(compact ? -0.2 : -0.6)
                         .lineSpacing(-4)
                         .fixedSize()
@@ -364,8 +364,8 @@ struct NeedsFieldGroupHeader<Icon: View>: View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(alignment: .firstTextBaseline, spacing: 8) {
                 icon().alignmentGuide(.firstTextBaseline) { $0[.bottom] - 5 }
-                Text(title).font(.headline.weight(.bold)).tracking(-0.3).foregroundStyle(Theme.onNeeds).lineLimit(1)
-                Text("\(count) waiting").font(.footnote).foregroundStyle(Theme.onNeedsMuted)
+                Text(title).font(Theme.text(.headline, .bold)).tracking(-0.3).foregroundStyle(Theme.onNeeds).lineLimit(1)
+                Text("\(count) waiting").font(Theme.text(.footnote)).foregroundStyle(Theme.onNeedsMuted)
                     .contentTransition(.numericText(value: Double(count)))
                 Spacer(minLength: 0)
             }
@@ -383,7 +383,7 @@ struct OnNeedsButtonStyle: ButtonStyle {
     var height: CGFloat = 32
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
-            .font(.subheadline.weight(.semibold))
+            .font(Theme.text(.subheadline, .semibold))
             .padding(.horizontal, 14)
             .frame(minHeight: height)
             .foregroundStyle(filled ? Theme.needs : Theme.onNeeds)
@@ -401,7 +401,7 @@ struct AnswerButtonStyle: ButtonStyle {
     @Environment(\.isEnabled) private var enabled
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
-            .font(.subheadline.weight(.semibold))
+            .font(Theme.text(.subheadline, .semibold))
             .padding(.horizontal, 16)
             .frame(minHeight: height)
             .foregroundStyle(Theme.onNeeds)
@@ -417,7 +417,7 @@ struct OutlineCapsuleButtonStyle: ButtonStyle {
     @Environment(\.isEnabled) private var enabled
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
-            .font(.subheadline.weight(.semibold))
+            .font(Theme.text(.subheadline, .semibold))
             .padding(.horizontal, 14)
             .frame(minHeight: height)
             .foregroundStyle(enabled ? Theme.text : Theme.text3)

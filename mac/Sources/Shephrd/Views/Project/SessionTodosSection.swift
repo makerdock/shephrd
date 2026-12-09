@@ -57,7 +57,7 @@ struct SessionTodosSection: View {
                         Text("\(finished.count)").fontWeight(.regular).monospacedDigit().contentTransition(.numericText())
                         Spacer()
                         Image(systemName: "chevron.right")
-                            .font(.system(size: 8, weight: .semibold))
+                            .font(Theme.font(8, .semibold))
                             .rotationEffect(.degrees(shownDone ? 90 : 0))
                     }
                     .font(Theme.font(12, .semibold)).foregroundStyle(Theme.text)

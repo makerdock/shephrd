@@ -234,7 +234,7 @@ struct PromptChip: View {
     var body: some View {
         let ink = AskPalette(onField: onField)
         HStack(spacing: 4) {
-            if let system { Image(systemName: system).font(.system(size: 9.5, weight: .semibold)) }
+            if let system { Image(systemName: system).font(Theme.font(9.5, .semibold)) }
             Text(text).font(Theme.mono(11, .medium)).lineLimit(1).truncationMode(.middle)
         }
         .foregroundStyle(ink.muted)
@@ -263,14 +263,14 @@ struct PromptOptionButton: View {
         Button(action: action) {
             HStack(alignment: .firstTextBaseline, spacing: 10) {
                 if multi {
-                    Image(systemName: selected ? "checkmark.square.fill" : "square").font(.system(size: 11))
+                    Image(systemName: selected ? "checkmark.square.fill" : "square").font(Theme.font(11))
                         .foregroundStyle(muted)
                 } else {
                     Text("\(option.n)").font(Theme.mono(11, .medium)).foregroundStyle(muted).frame(width: 12)
                 }
                 VStack(alignment: .leading, spacing: 2) {
                     HStack(spacing: 5) {
-                        if recommended { Image(systemName: "star.fill").font(.system(size: 9)).foregroundStyle(strong) }
+                        if recommended { Image(systemName: "star.fill").font(Theme.font(9)).foregroundStyle(strong) }
                         Text(option.label).font(Theme.font(13, recommended ? .semibold : .medium)).foregroundStyle(strong)
                             .fixedSize(horizontal: false, vertical: true)
                     }
@@ -316,7 +316,7 @@ struct PromptCompactButton: View {
         Button(action: action) {
             HStack(alignment: .firstTextBaseline, spacing: 6) {
                 Text("\(option.n)").font(Theme.mono(10.5, .medium)).foregroundStyle(selected ? ink.onPrimary.opacity(0.8) : ink.muted)
-                if recommended { Image(systemName: "star.fill").font(.system(size: 9)).foregroundStyle(strong) }
+                if recommended { Image(systemName: "star.fill").font(Theme.font(9)).foregroundStyle(strong) }
                 Text(option.label).font(Theme.font(12.5, recommended ? .semibold : .medium)).foregroundStyle(strong)
                     .fixedSize(horizontal: false, vertical: true)
             }
@@ -353,7 +353,7 @@ struct PermissionOptionButton: View {
         let effect = option.effect ?? .unknown
         Button(action: action) {
             HStack(alignment: .firstTextBaseline, spacing: 8) {
-                Image(systemName: symbol(effect)).font(.system(size: 11, weight: .semibold))
+                Image(systemName: symbol(effect)).font(Theme.font(11, .semibold))
                 VStack(alignment: .leading, spacing: 2) {
                     Text(option.label).font(Theme.font(13, .medium))
                     if effect == .allowAlways, let rule {

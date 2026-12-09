@@ -56,7 +56,7 @@ struct CopyBlock: View {
                 .fixedSize(horizontal: false, vertical: true)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 Button { store.copyToPasteboard(text, what: url == nil ? "the command" : "the link") } label: {
-                    Image(systemName: "doc.on.doc").font(.system(size: 11)).foregroundStyle(Theme.text)
+                    Image(systemName: "doc.on.doc").font(Theme.font(11)).foregroundStyle(Theme.text)
                         .frame(width: 24, height: 22).contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
@@ -78,13 +78,13 @@ struct ArtifactLinkRow: View {
     var body: some View {
         Button { store.openArtifact(id) } label: {
             HStack(spacing: 8) {
-                Image(systemName: ArtifactGlyph.symbol).font(.system(size: 12)).foregroundStyle(Theme.icon)
+                Image(systemName: ArtifactGlyph.symbol).font(Theme.font(12)).foregroundStyle(Theme.icon)
                 VStack(alignment: .leading, spacing: 1) {
                     Text(verb).font(Theme.font(12.5, .semibold)).foregroundStyle(Theme.textStrong)
                     Text(title ?? id).font(Theme.font(11.5)).foregroundStyle(Theme.textFaint).lineLimit(1)
                 }
                 Spacer(minLength: 4)
-                Image(systemName: "arrow.up.forward").font(.system(size: 10, weight: .semibold)).foregroundStyle(Theme.text)
+                Image(systemName: "arrow.up.forward").font(Theme.font(10, .semibold)).foregroundStyle(Theme.text)
             }
             .padding(.horizontal, 11).padding(.vertical, 9)
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -142,7 +142,7 @@ struct OutcomeActions: View {
                         ShowInChatButton(item: item)
                     } else if store.canOpenSession(item) {
                         Button { store.openAttention(item) } label: {
-                            Image(systemName: "arrow.up.forward.square").font(.system(size: 12)).frame(width: 24, height: 24)
+                            Image(systemName: "arrow.up.forward.square").font(Theme.font(12)).frame(width: 24, height: 24)
                         }
                         .buttonStyle(CardIconButtonStyle())
                         .help(store.openLabel(item))

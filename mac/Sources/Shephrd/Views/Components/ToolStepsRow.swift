@@ -29,10 +29,10 @@ struct ToolStepsRow: View {
                         ProgressView().controlSize(.mini)
                     } else {
                         Image(systemName: errors > 0 ? "exclamationmark.circle" : "checkmark.circle")
-                            .font(.system(size: 11)).foregroundStyle(errors > 0 ? Color.red : Color.secondary)
+                            .font(Theme.font(11)).foregroundStyle(errors > 0 ? Color.red : Color.secondary)
                     }
-                    Text(summary).font(.system(size: 13)).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
-                    Image(systemName: "chevron.right").font(.system(size: 8, weight: .semibold)).foregroundStyle(.tertiary)
+                    Text(summary).font(Theme.font(13)).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
+                    Image(systemName: "chevron.right").font(Theme.font(8, .semibold)).foregroundStyle(.tertiary)
                         .rotationEffect(.degrees(open ? 90 : 0))
                 }
                 .contentShape(Rectangle())
@@ -46,9 +46,9 @@ struct ToolStepsRow: View {
                     ForEach(Array(tools.enumerated()), id: \.offset) { _, t in
                         HStack(alignment: .firstTextBaseline, spacing: 6) {
                             Image(systemName: t.state == .error ? "xmark" : (t.state == .pending ? "circle.dotted" : "checkmark"))
-                                .font(.system(size: 8, weight: .bold)).frame(width: 10)
+                                .font(Theme.font(8, .bold)).frame(width: 10)
                                 .foregroundStyle(t.state == .error ? Color.red : Color.secondary)
-                            Text(t.label).font(.system(size: 12.5)).foregroundStyle(.secondary).lineLimit(2).truncationMode(.middle)
+                            Text(t.label).font(Theme.font(12.5)).foregroundStyle(.secondary).lineLimit(2).truncationMode(.middle)
                         }
                     }
                 }

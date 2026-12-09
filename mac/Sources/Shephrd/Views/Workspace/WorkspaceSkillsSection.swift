@@ -60,7 +60,7 @@ struct WorkspaceSkillsSection: View {
             if let s = skills {
                 ForEach(WorkspaceSkillsDigest.collisionNames(s), id: \.self) { n in
                     Label(WorkspaceSkillsDigest.collisionLine(n), systemImage: "exclamationmark.triangle")
-                        .font(.callout).foregroundStyle(Theme.warning)
+                        .font(Theme.text(.callout)).foregroundStyle(Theme.warning)
                         .padding(12).frame(maxWidth: .infinity, alignment: .leading)
                         // Aqua: the warning stays small (icon and words); the banner is a hairline card.
                         .background(RoundedRectangle(cornerRadius: Theme.radiusCard, style: .continuous).strokeBorder(Theme.line))
@@ -75,7 +75,7 @@ struct WorkspaceSkillsSection: View {
             }
 
             if let error {
-                Text(error).foregroundStyle(Theme.destructive).font(.caption).textSelection(.enabled)
+                Text(error).foregroundStyle(Theme.destructive).font(Theme.text(.caption)).textSelection(.enabled)
                     .motionTransition(Motion.item)
             }
         }
@@ -96,9 +96,9 @@ struct WorkspaceSkillsSection: View {
 
     @ViewBuilder private func projectSection(_ s: WorkspaceSkills) -> some View {
         VStack(alignment: .leading, spacing: 6) {
-            Text("Project skills (from this repo, read-only)").font(.subheadline.weight(.semibold))
+            Text("Project skills (from this repo, read-only)").font(Theme.text(.subheadline, .semibold))
             if s.project.isEmpty {
-                Text("This repo has no skills in .claude/skills, .agents/skills or the other harness folders.").foregroundStyle(.secondary).font(.callout)
+                Text("This repo has no skills in .claude/skills, .agents/skills or the other harness folders.").foregroundStyle(.secondary).font(Theme.text(.callout))
             } else {
                 VStack(spacing: 0) {
                     let list = WorkspaceSkillsDigest.sortedProject(s.project)
@@ -116,26 +116,26 @@ struct WorkspaceSkillsSection: View {
     private func projectRow(_ p: ProjectSkill) -> some View {
         HStack(alignment: .top, spacing: 10) {
             VStack(alignment: .leading, spacing: 3) {
-                Text(p.name).font(.body.weight(.medium)).lineLimit(1)
-                if !p.description.isEmpty { Text(p.description).font(.caption).foregroundStyle(.secondary).lineLimit(2) }
+                Text(p.name).font(Theme.text(.body, .medium)).lineLimit(1)
+                if !p.description.isEmpty { Text(p.description).font(Theme.text(.caption)).foregroundStyle(.secondary).lineLimit(2) }
                 Text(verbatim: WorkspaceSkillsDigest.dirsLine(p)).font(.system(.caption, design: .monospaced)).foregroundStyle(.secondary)
                     .lineLimit(2)
                 HStack(spacing: 4) {
-                    Text("Read by").font(.caption2).foregroundStyle(.secondary)
+                    Text("Read by").font(Theme.text(.caption2)).foregroundStyle(.secondary)
                     ForEach(WorkspaceSkillsDigest.harnesses(p), id: \.self) { h in
-                        Text(WorkspaceSkillsDigest.harnessLabel(h)).font(.caption2.weight(.medium))
+                        Text(WorkspaceSkillsDigest.harnessLabel(h)).font(Theme.text(.caption2, .medium))
                             .padding(.horizontal, 6).padding(.vertical, 1)
                             .background(Color.primary.opacity(0.1), in: Capsule())
                     }
                 }
                 if let w = WorkspaceSkillsDigest.warning(p) {
-                    Label(w, systemImage: "exclamationmark.triangle").font(.caption).foregroundStyle(Theme.warning)
+                    Label(w, systemImage: "exclamationmark.triangle").font(Theme.text(.caption)).foregroundStyle(Theme.warning)
                 }
                 if p.collidesWithUser {
-                    Label("Same name as a user skill", systemImage: "arrow.triangle.merge").font(.caption).foregroundStyle(Theme.warning)
+                    Label("Same name as a user skill", systemImage: "arrow.triangle.merge").font(Theme.text(.caption)).foregroundStyle(Theme.warning)
                 }
                 ForEach(Array(p.flags.enumerated()), id: \.offset) { _, f in
-                    Label(f.note, systemImage: "flag").font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                    Label(f.note, systemImage: "flag").font(Theme.text(.caption)).foregroundStyle(.secondary).lineLimit(1)
                 }
             }
             Spacer(minLength: 8)
@@ -158,9 +158,9 @@ struct WorkspaceSkillsSection: View {
 
     @ViewBuilder private func userSection(_ s: WorkspaceSkills) -> some View {
         VStack(alignment: .leading, spacing: 6) {
-            Text("User skills").font(.subheadline.weight(.semibold))
+            Text("User skills").font(Theme.text(.subheadline, .semibold))
             if s.user.isEmpty {
-                Text("No enabled user skills. Add some in Settings → Skills → Installed.").foregroundStyle(.secondary).font(.callout)
+                Text("No enabled user skills. Add some in Settings → Skills → Installed.").foregroundStyle(.secondary).font(Theme.text(.callout))
             } else {
                 VStack(spacing: 0) {
                     let list = WorkspaceSkillsDigest.sortedUser(s.user)
@@ -169,7 +169,7 @@ struct WorkspaceSkillsSection: View {
                             Text(u.name).foregroundStyle(u.hidden ? .secondary : .primary).lineLimit(1)
                             Spacer()
                             Toggle("hide here", isOn: Binding(get: { u.hidden }, set: { v in Task { await hide(u, v) } }))
-                                .toggleStyle(.checkbox).font(.caption)
+                                .toggleStyle(.checkbox).font(Theme.text(.caption))
                                 .disabled(busy || APIClient.readOnly)
                                 .help("Hidden from this Workspace's agents; the skill stays installed")
                         }

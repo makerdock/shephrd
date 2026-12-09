@@ -127,7 +127,7 @@ struct FoldChevron: View {
     var color: Color = Theme.text
 
     var body: some View {
-        Image(systemName: "chevron.right").font(.system(size: size, weight: .semibold)).foregroundStyle(color)
+        Image(systemName: "chevron.right").font(Theme.font(size, .semibold)).foregroundStyle(color)
             .rotationEffect(.degrees(open ? 90 : 0))
             .motion(Motion.quick, value: open)
     }

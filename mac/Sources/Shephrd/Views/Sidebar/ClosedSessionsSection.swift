@@ -24,7 +24,7 @@ struct ClosedSessionsSection: View {
                     Button { withAnimation(Motion.standard) { expanded.toggle() } } label: {
                         HStack(spacing: 6) {
                             Text("Closed and archived").font(Theme.font(13)).foregroundStyle(Theme.text).lineLimit(1)
-                            Image(systemName: "chevron.right").font(.system(size: 8, weight: .semibold))
+                            Image(systemName: "chevron.right").font(Theme.font(8, .semibold))
                                 .foregroundStyle(Theme.icon)
                                 .rotationEffect(.degrees(open ? 90 : 0))
                             Spacer()

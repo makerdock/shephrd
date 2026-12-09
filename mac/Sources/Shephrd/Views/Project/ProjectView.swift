@@ -214,7 +214,7 @@ struct AgentHeader: View {
                 if let prd = plan?.prd {
                     Button { if let u = plan?.prdUrl.flatMap(URL.init(string:)) { NSWorkspace.shared.open(u) } } label: {
                         HStack(spacing: 6) {
-                            Image(systemName: "doc.text").font(.system(size: 11))
+                            Image(systemName: "doc.text").font(Theme.font(11))
                             Text("PRD · \(prd)")
                         }
                     }
@@ -322,7 +322,7 @@ struct AgentStatusMark: View {
                 case .blocked:
                     Circle().fill(Theme.field).frame(width: 7, height: 7)
                         .overlay(Circle().strokeBorder(ink, lineWidth: 1.5).frame(width: 10, height: 10))
-                case .done: Image(systemName: "checkmark").font(.system(size: 8, weight: .bold)).foregroundStyle(ink)
+                case .done: Image(systemName: "checkmark").font(Theme.font(8, .bold)).foregroundStyle(ink)
                 default: Circle().fill(onInk ? Theme.onInk.opacity(0.5) : Theme.iconFaint).frame(width: 7, height: 7)
                 }
             }

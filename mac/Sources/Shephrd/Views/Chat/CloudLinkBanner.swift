@@ -9,7 +9,7 @@ struct CloudLinkIcon: View {
 
     var body: some View {
         Image(systemName: link.state == "reconnecting" ? "arrow.triangle.2.circlepath" : "icloud.slash")
-            .font(.system(size: 12, weight: .medium))
+            .font(Theme.font(12, .medium))
             .foregroundStyle(link.state == "detached" ? Theme.warning : Theme.text)
             .contentTransition(.symbolEffect(.replace))
             .motion(Motion.quick, value: link.state)

@@ -14,7 +14,7 @@ struct WorkspaceStandupPopover: View {
         let loading = store.loadingStandupFor.contains(workspace.id)
         VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 8) {
-                Text("Standup").font(Theme.font(20, .bold)).tracking(-0.6).foregroundStyle(Theme.textStrong)
+                Text("Standup").font(Theme.font(20, .bold)).tracking(-0.3).foregroundStyle(Theme.textStrong)
                 if let standup {
                     Text("Updated \(Fmt.duration(since: standup.generatedAt)) ago").font(Theme.font(12)).foregroundStyle(Theme.text)
                         .contentTransition(.numericText())

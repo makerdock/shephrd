@@ -31,7 +31,7 @@ struct RoundCheck: View {
             switch mark {
             case .done:
                 Circle().fill(ink)
-                Image(systemName: "checkmark").font(.system(size: size * 0.5, weight: .heavy)).foregroundStyle(paper)
+                Image(systemName: "checkmark").font(Theme.font(size * 0.5, .heavy)).foregroundStyle(paper)
             case .running:
                 Circle().strokeBorder(muted, style: StrokeStyle(lineWidth: 1.5, dash: [2.6, 2.6]))
             case .needsYou:
@@ -40,10 +40,10 @@ struct RoundCheck: View {
                 Circle().strokeBorder(ink, lineWidth: 1.5)
             case .declined:
                 Circle().strokeBorder(muted, lineWidth: 1.5)
-                Image(systemName: "minus").font(.system(size: size * 0.5, weight: .heavy)).foregroundStyle(muted)
+                Image(systemName: "minus").font(Theme.font(size * 0.5, .heavy)).foregroundStyle(muted)
             case .failed:
                 Circle().strokeBorder(Theme.destructive, lineWidth: 1.5)
-                Image(systemName: "xmark").font(.system(size: size * 0.45, weight: .heavy)).foregroundStyle(Theme.destructive)
+                Image(systemName: "xmark").font(Theme.font(size * 0.45, .heavy)).foregroundStyle(Theme.destructive)
             case .blocked:
                 Circle().strokeBorder(Theme.warning, lineWidth: 1.5)
                 Circle().fill(Theme.warning).frame(width: size * 0.38, height: size * 0.38)

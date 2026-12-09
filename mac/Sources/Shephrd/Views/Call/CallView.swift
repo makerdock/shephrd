@@ -57,7 +57,7 @@ private struct CallHeader: View {
         HStack(alignment: .top, spacing: 10) {
             VStack(alignment: .leading, spacing: 10) {
                 HStack(alignment: .center, spacing: 10) {
-                    Text(name).font(Theme.font(34, .bold)).tracking(-1.5).foregroundStyle(Theme.textStrong).lineLimit(1)
+                    Text(name).font(Theme.font(34, .bold)).tracking(-0.75).foregroundStyle(Theme.textStrong).lineLimit(1)
                     PageTag(text: "Workspace agent")
                 }
                 HStack(spacing: 8) {
@@ -70,7 +70,7 @@ private struct CallHeader: View {
             Spacer(minLength: 0)
             if let onClose {
                 Button(action: onClose) {
-                    Image(systemName: "xmark").font(.system(size: 11, weight: .semibold))
+                    Image(systemName: "xmark").font(Theme.font(11, .semibold))
                 }
                 .buttonStyle(PageCapsuleStyle(horizontal: 0)).help("Close").accessibilityLabel("Close")
                 .motionTransition(.opacity)
@@ -98,7 +98,7 @@ private struct CallStartColumn: View {
             case .couldNotStart(let message):
                 VStack(spacing: 16) {
                     // (Aqua redesign: the glyph in an outlined circle, no tinted disc; Close is an outlined capsule.)
-                    Image(systemName: "phone.down").font(.system(size: 20)).foregroundStyle(Theme.warning)
+                    Image(systemName: "phone.down").font(Theme.font(20)).foregroundStyle(Theme.warning)
                         .frame(width: 52, height: 52).overlay(Circle().strokeBorder(Theme.line))
                     Text(message).font(Theme.font(16)).foregroundStyle(Theme.textStrong).multilineTextAlignment(.center)
                         .lineSpacing(3)
@@ -154,7 +154,7 @@ private struct CallMainColumn: View {
                     if !agentLine.isEmpty {
                         // The agent's line is set like a page title: bold and tight. (It is streamed text, so it
                         // is not animated word by word.)
-                        Text(agentLine).font(Theme.font(28, .bold)).tracking(-0.9).foregroundStyle(Theme.textStrong)
+                        Text(agentLine).font(Theme.font(28, .bold)).tracking(-0.45).foregroundStyle(Theme.textStrong)
                             .multilineTextAlignment(.center).lineLimit(4)
                             .fixedSize(horizontal: false, vertical: true)
                             .frame(maxWidth: 620)
@@ -253,7 +253,7 @@ private struct CallMainColumn: View {
                 .focused($typedFocus)
                 .onSubmit(sendTyped)
             Button(action: sendTyped) {
-                Image(systemName: "arrow.up").font(.system(size: 12, weight: .semibold)).foregroundStyle(Theme.onInk)
+                Image(systemName: "arrow.up").font(Theme.font(12, .semibold)).foregroundStyle(Theme.onInk)
                     .frame(width: 30, height: 30).background(Circle().fill(typed.isEmpty ? Theme.iconFaint : Theme.ink))
             }
             .buttonStyle(.plain).disabled(typed.trimmingCharacters(in: .whitespaces).isEmpty)
@@ -310,7 +310,7 @@ private struct CallControls: View {
             // so only the hang-up glyph is destructive.
             Button(action: onEnd) {
                 HStack(spacing: 8) {
-                    Image(systemName: "phone.down.fill").font(.system(size: 13, weight: .semibold)).foregroundStyle(Theme.destructive)
+                    Image(systemName: "phone.down.fill").font(Theme.font(13, .semibold)).foregroundStyle(Theme.destructive)
                     Text("End call")
                 }
             }
@@ -340,7 +340,7 @@ private struct CallRailView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             // (Aqua redesign: the rail is a detail column; its sections carry `DetailHead`s, so this is its title.)
-            Text("On this call").font(Theme.font(20, .bold)).tracking(-0.6).foregroundStyle(Theme.textStrong)
+            Text("On this call").font(Theme.font(20, .bold)).tracking(-0.3).foregroundStyle(Theme.textStrong)
                 .padding(.horizontal, 22).padding(.top, 30).padding(.bottom, 18)
             // ImageRenderer can't draw an NSScrollView: the snapshot draws the rail whole.
             if snapshot { content } else { ScrollView { content }.scrollIndicators(.automatic) }

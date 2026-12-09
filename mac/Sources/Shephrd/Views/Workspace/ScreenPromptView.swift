@@ -55,7 +55,7 @@ struct ScreenPromptView: View {
     /// "Planning agent · Tide clock is stuck on its terminal", with a spinner while an answer is going in.
     private var asker: some View {
         HStack(spacing: 8) {
-            Image(systemName: "terminal").font(.system(size: 11, weight: .semibold)).foregroundStyle(Theme.warning)
+            Image(systemName: "terminal").font(Theme.font(11, .semibold)).foregroundStyle(Theme.warning)
                 .accessibilityHidden(true)
             Text("\(prompt.agent ?? "An agent") is stuck on its terminal")
                 .font(Theme.font(12.5, .medium)).foregroundStyle(Theme.warning)

@@ -52,16 +52,16 @@ struct ArtifactRowView: View {
         Button { store.viewingArtifact = artifact } label: {
             HStack(alignment: .top, spacing: Theme.Space.m) {
                 Image(systemName: "doc.richtext")
-                    .font(.system(size: 15, weight: .semibold))
+                    .font(Theme.font(15, .semibold))
                     .foregroundStyle(Theme.accent)
                     .frame(width: 28, height: 28)
                     .background(Theme.accentSoft, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
                 VStack(alignment: .leading, spacing: 3) {
-                    Text(artifact.title).font(.body.weight(.semibold)).foregroundStyle(Theme.text).lineLimit(2).multilineTextAlignment(.leading)
-                    Text(subtitle).font(.footnote).foregroundStyle(Theme.text2).lineLimit(2).multilineTextAlignment(.leading)
+                    Text(artifact.title).font(Theme.text(.body, .semibold)).foregroundStyle(Theme.text).lineLimit(2).multilineTextAlignment(.leading)
+                    Text(subtitle).font(Theme.text(.footnote)).foregroundStyle(Theme.text2).lineLimit(2).multilineTextAlignment(.leading)
                 }
                 Spacer(minLength: 0)
-                Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(Theme.text3).padding(.top, 6)
+                Image(systemName: "chevron.right").font(Theme.text(.footnote, .semibold)).foregroundStyle(Theme.text3).padding(.top, 6)
             }
             .padding(.horizontal, Theme.Space.l)
             .padding(.vertical, Theme.Space.m)
@@ -91,7 +91,7 @@ struct ArtifactChips: View {
                 ForEach(found) { a in
                     Button { store.viewingArtifact = a } label: {
                         Label(a.title, systemImage: "doc.richtext")
-                            .font(.subheadline.weight(.medium))
+                            .font(Theme.text(.subheadline, .medium))
                             .lineLimit(1)
                             .padding(.horizontal, 12).padding(.vertical, 8)
                             .background(Theme.accentSoft, in: Capsule())
@@ -255,7 +255,7 @@ struct PhoneArtifactViewer: View {
             }
         } label: {
             Image(systemName: "ellipsis")
-                .font(.body.weight(.semibold))
+                .font(Theme.text(.body, .semibold))
                 .foregroundStyle(Theme.text)
                 .frame(width: 44, height: 44)
                 .contentShape(Rectangle())
@@ -279,7 +279,7 @@ struct PhoneArtifactActionBar<More: View>: View {
         VStack(spacing: 0) {
             Rectangle().fill(Theme.line).frame(height: Theme.hairline)
             if let note {
-                Text(note).font(.footnote).foregroundStyle(Theme.text2).lineLimit(2)
+                Text(note).font(Theme.text(.footnote)).foregroundStyle(Theme.text2).lineLimit(2)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(.horizontal, Theme.Space.margin).padding(.top, 8)
                     .motionTransition(Motion.item)
@@ -328,7 +328,7 @@ struct PhoneArtifactActionBar<More: View>: View {
         } label: {
             HStack(spacing: 6) {
                 if sending == i { ProgressView().controlSize(.mini) }
-                else if sent == i { Image(systemName: "checkmark").font(.caption.weight(.bold)) }
+                else if sent == i { Image(systemName: "checkmark").font(Theme.text(.caption, .bold)) }
                 Text(a.label).lineLimit(1)
             }
         }

@@ -323,7 +323,7 @@ struct ChatTextView: NSViewRepresentable {
     private var attributed: NSAttributedString {
         let para = NSMutableParagraphStyle()
         para.lineSpacing = lineSpacing
-        let base: [NSAttributedString.Key: Any] = [.font: NSFont.systemFont(ofSize: size), .foregroundColor: NSColor(color), .paragraphStyle: para]
+        let base: [NSAttributedString.Key: Any] = [.font: Theme.nsFont(size), .foregroundColor: NSColor(color), .paragraphStyle: para]
         let out = NSMutableAttributedString()
         for s in segments {
             switch s {
@@ -349,7 +349,7 @@ struct ChatTextView: NSViewRepresentable {
         if intent.contains(.code) {
             return NSFont(name: "JetBrains Mono", size: size - 1) ?? .monospacedSystemFont(ofSize: size - 1, weight: .regular)
         }
-        var f = NSFont.systemFont(ofSize: size, weight: intent.contains(.stronglyEmphasized) ? .semibold : .regular)
+        var f = Theme.nsFont(size, intent.contains(.stronglyEmphasized) ? .semibold : .regular)
         if intent.contains(.emphasized) { f = NSFontManager.shared.convert(f, toHaveTrait: .italicFontMask) }
         return f
     }

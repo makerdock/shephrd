@@ -33,7 +33,7 @@ struct ProjectTileLabel: View {
                 .motion(Motion.quick, value: selected)
                 .motion(Motion.quick, value: store.needsYou(workspace.id).count)
             Text(workspace.displayName)
-                .font(.caption.weight(selected ? .semibold : .regular))
+                .font(Theme.text(.caption, selected ? .semibold : .regular))
                 .foregroundStyle(selected ? Theme.text : Theme.text2)
                 .lineLimit(1)
                 .truncationMode(.tail)
@@ -71,7 +71,7 @@ struct ReorderDoneChip: View {
 
     var body: some View {
         Button("Done", action: action)
-            .font(.subheadline.weight(.semibold))
+            .font(Theme.text(.subheadline, .semibold))
             .foregroundStyle(Theme.onAccent)
             .padding(.horizontal, 14)
             .frame(minHeight: 34)

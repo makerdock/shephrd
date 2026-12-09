@@ -203,6 +203,7 @@ screens translate the Mac's language. The rows above still describe what each fi
 |---|---|
 | `Theme.swift` | Aqua values; `link`, `needsText`, `onNeedsMuted`, `onNeedsLine`, `warning`; `Radius.card` 18; `PrimaryButtonStyle` is an ink capsule. |
 | `Motion.swift` | `Motion`, `.motion`, `.motionTransition`. |
+| Fonts (`Theme.swift`, `../mac/Sources/Shephrd/Theme/AppFonts.swift`, `../mac/Resources/Fonts/*.ttf` in `project.yml`) | Fixel Text for text and Geist Serif for titles, the same files as the Mac. `Theme.text(.footnote, .semibold)` replaces `.font(.footnote.weight(.semibold))` and still grows with Dynamic Type; `Theme.font(size, weight)` replaces `.system(size:weight:)` (fixed size). Bold titles (`.title3` and up, or 18 pt and up) are Geist Serif. `Theme.styleNavigationBar()` (called in `ShephrdMobileApp.init`) sets the navigation bar titles; the root view sets the default font. Monospaced text (`.monospaced()`) stays on the system face. |
 | `Inbox.swift` | `NeedsField` (the full-width aqua block with the large rolling count), `NeedsFieldGroupHeader`, `OnNeedsButtonStyle`, `AnswerButtonStyle`, `OutlineCapsuleButtonStyle`. "Needs you" is always drawn on `NeedsField`. |
 | `AttentionCard.swift` | A paper card on the field; `NeedsYouDeck(showsQueue:)`, `queueLimit`, `queueTitle`. |
 | `WorkspaceView.swift` | `PageTitle`, `StatusSentence`, `PressFadeButtonStyle`; `WorkspaceView(showInbox:)`; the strip is hidden in Todo. |

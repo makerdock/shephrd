@@ -32,12 +32,12 @@ struct ProdWatchSection: View {
                     HStack(spacing: 12) {
                         // Aqua: a section's glyph is muted ink; colour is for status.
                         Image(systemName: "waveform.path.ecg").foregroundStyle(Theme.text2)
-                        Text("Prod watch").font(.callout.weight(.medium)).foregroundStyle(Theme.text)
+                        Text("Prod watch").font(Theme.text(.callout, .medium)).foregroundStyle(Theme.text)
                         Text(anomalies.isEmpty ? "\(sources.count)" : "\(anomalies.count) open")
-                            .font(.callout).foregroundStyle(anomalies.isEmpty ? Theme.text3 : Theme.destructive)
+                            .font(Theme.text(.callout)).foregroundStyle(anomalies.isEmpty ? Theme.text3 : Theme.destructive)
                             .contentTransition(.numericText())
                         Spacer()
-                        Image(systemName: "chevron.down").font(.system(size: 13, weight: .semibold)).foregroundStyle(Theme.text3)
+                        Image(systemName: "chevron.down").font(Theme.font(13, .semibold)).foregroundStyle(Theme.text3)
                             .rotationEffect(.degrees(open ? 180 : 0))
                     }
                     .padding(.horizontal, 16).frame(minHeight: 48)
@@ -47,7 +47,7 @@ struct ProdWatchSection: View {
                 if open {
                     ProdWatchSubhead(text: "Anomalies")
                     if anomalies.isEmpty {
-                        Text("No open anomalies.").font(.subheadline).foregroundStyle(Theme.text3)
+                        Text("No open anomalies.").font(Theme.text(.subheadline)).foregroundStyle(Theme.text3)
                             .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 16).padding(.vertical, 9)
                     }
                     ForEach(anomalies) { a in
@@ -60,7 +60,7 @@ struct ProdWatchSection: View {
                         Divider().overlay(Theme.line).padding(.leading, 44)
                         ProdWatchSourceRow(source: s).motionTransition(Motion.item)
                     }
-                    Text("Connecting a source is done on the Mac.").font(.caption).foregroundStyle(Theme.text3)
+                    Text("Connecting a source is done on the Mac.").font(Theme.text(.caption)).foregroundStyle(Theme.text3)
                         .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 16).padding(.vertical, 9)
                 }
             }
@@ -78,7 +78,7 @@ private struct ProdWatchSubhead: View {
 
     var body: some View {
         // Aqua: a sentence-case label (it was uppercase).
-        Text(text).font(.footnote.weight(.semibold)).foregroundStyle(Theme.text2)
+        Text(text).font(Theme.text(.footnote, .semibold)).foregroundStyle(Theme.text2)
             .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 16).padding(.top, 10).padding(.bottom, 2)
             .accessibilityAddTraits(.isHeader)
     }
@@ -129,23 +129,23 @@ private struct AnomalyRow: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 5) {
             HStack(spacing: 6) {
-                Text(anomaly.state.prodWatchLabel).font(.caption.weight(.semibold)).foregroundStyle(anomaly.state.prodWatchColor)
+                Text(anomaly.state.prodWatchLabel).font(Theme.text(.caption, .semibold)).foregroundStyle(anomaly.state.prodWatchColor)
                     .padding(.horizontal, 7).padding(.vertical, 2)
                     .background(anomaly.state.prodWatchColor.opacity(0.14), in: Capsule())
                 if anomaly.severity != .unknown {
-                    Text(anomaly.severity.rawValue).font(.caption.weight(.medium)).foregroundStyle(anomaly.severity.prodWatchColor)
+                    Text(anomaly.severity.rawValue).font(Theme.text(.caption, .medium)).foregroundStyle(anomaly.severity.prodWatchColor)
                 }
                 Spacer(minLength: 6)
-                Text("\(anomaly.count)×").font(.caption.weight(.medium)).foregroundStyle(Theme.text2).monospacedDigit()
+                Text("\(anomaly.count)×").font(Theme.text(.caption, .medium)).foregroundStyle(Theme.text2).monospacedDigit()
             }
-            Text(anomaly.summary).font(.subheadline).foregroundStyle(Theme.text)
+            Text(anomaly.summary).font(Theme.text(.subheadline)).foregroundStyle(Theme.text)
                 .lineLimit(3).fixedSize(horizontal: false, vertical: true)
-            Text(meta).font(.caption).foregroundStyle(Theme.text3).lineLimit(1)
+            Text(meta).font(Theme.text(.caption)).foregroundStyle(Theme.text3).lineLimit(1)
             if let url = link {
                 Link(destination: url) {
                     Label(anomaly.state == .fixReady ? "Open the pull request" : "Open the issue",
                           systemImage: anomaly.state == .fixReady ? "arrow.triangle.pull" : "arrow.up.right")
-                        .font(.caption.weight(.semibold))
+                        .font(Theme.text(.caption, .semibold))
                 }
             }
         }
@@ -178,13 +178,13 @@ private struct ProdWatchSourceRow: View {
         HStack(alignment: .firstTextBaseline, spacing: 12) {
             Circle().fill(color).frame(width: 8, height: 8).frame(width: 14)
             VStack(alignment: .leading, spacing: 2) {
-                Text(title).font(.subheadline.weight(.medium)).foregroundStyle(source.status == .declined ? Theme.text3 : Theme.text)
+                Text(title).font(Theme.text(.subheadline, .medium)).foregroundStyle(source.status == .declined ? Theme.text3 : Theme.text)
                 if let e = source.error {
-                    Text(e).font(.caption).foregroundStyle(Theme.destructive).lineLimit(2)
+                    Text(e).font(Theme.text(.caption)).foregroundStyle(Theme.destructive).lineLimit(2)
                 }
             }
             Spacer(minLength: 6)
-            Text(status).font(.caption.weight(.medium)).foregroundStyle(color)
+            Text(status).font(Theme.text(.caption, .medium)).foregroundStyle(color)
         }
         .padding(.horizontal, 16).padding(.vertical, 9)
         .accessibilityElement(children: .combine)

@@ -143,15 +143,15 @@ struct MediaTile: View {
             // Gone, in a card's strip: a tile as tall as the others, so the row keeps its shape.
             VStack(alignment: .leading, spacing: 5) {
                 VStack(spacing: 6) {
-                    Image(systemName: "photo").font(.title3)
-                    Text(media.unavailable ?? "Image no longer available").font(.footnote).multilineTextAlignment(.center)
+                    Image(systemName: "photo").font(Theme.text(.title3))
+                    Text(media.unavailable ?? "Image no longer available").font(Theme.text(.footnote)).multilineTextAlignment(.center)
                 }
                 .foregroundStyle(Theme.text3)
                 .padding(.horizontal, 8)
                 .frame(width: StripLayout.missingWidth, height: stripHeight)
                 .background(Theme.surface2, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
                 .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(Theme.line, lineWidth: Theme.hairline))
-                Text(media.fileName).font(.caption2).foregroundStyle(Theme.text3).lineLimit(1).truncationMode(.middle)
+                Text(media.fileName).font(Theme.text(.caption2)).foregroundStyle(Theme.text3).lineLimit(1).truncationMode(.middle)
                     .frame(width: StripLayout.missingWidth, alignment: .leading)
             }
             .accessibilityElement(children: .combine)
@@ -159,10 +159,10 @@ struct MediaTile: View {
             // Gone (its Session closed before the server stored a copy): one small line with the file name, not an
             // empty full-width box.
             HStack(spacing: 6) {
-                Image(systemName: "photo").font(.caption)
+                Image(systemName: "photo").font(Theme.text(.caption))
                 // One line, even in a card's half-width column: the file name gives way first.
-                Text(media.unavailable ?? "Image no longer available").font(.footnote).lineLimit(1).layoutPriority(1)
-                Text(media.fileName).font(.footnote).foregroundStyle(Theme.text3.opacity(0.8)).lineLimit(1).truncationMode(.middle)
+                Text(media.unavailable ?? "Image no longer available").font(Theme.text(.footnote)).lineLimit(1).layoutPriority(1)
+                Text(media.fileName).font(Theme.text(.footnote)).foregroundStyle(Theme.text3.opacity(0.8)).lineLimit(1).truncationMode(.middle)
             }
             .foregroundStyle(Theme.text3)
             .padding(.horizontal, 10).padding(.vertical, 6)
@@ -193,7 +193,7 @@ struct MediaTile: View {
             .buttonStyle(.plain)
             .disabled(image == nil)
             .accessibilityLabel(media.alt.isEmpty ? "Image" : media.alt)
-            Text(media.caption).font(.caption2).foregroundStyle(Theme.text3).lineLimit(1).truncationMode(.middle)
+            Text(media.caption).font(Theme.text(.caption2)).foregroundStyle(Theme.text3).lineLimit(1).truncationMode(.middle)
                 .frame(width: stripWidth, alignment: .leading)
         }
         .task(id: media.src) {
@@ -246,13 +246,13 @@ struct VideoTile: View {
                 if let player {
                     VideoPlayer(player: player)
                 } else if failed {
-                    Label("Not available", systemImage: "video").font(.footnote).foregroundStyle(.white.opacity(0.7))
+                    Label("Not available", systemImage: "video").font(Theme.text(.footnote)).foregroundStyle(.white.opacity(0.7))
                 } else {
                     ProgressView().tint(.white)
                 }
             }
             .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
-            Text(media.caption).font(.caption2).foregroundStyle(Theme.text3).lineLimit(1).truncationMode(.middle)
+            Text(media.caption).font(Theme.text(.caption2)).foregroundStyle(Theme.text3).lineLimit(1).truncationMode(.middle)
                 .frame(width: stripWidth, alignment: .leading)
         }
         .task(id: media.src) {

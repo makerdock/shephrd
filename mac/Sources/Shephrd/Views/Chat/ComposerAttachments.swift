@@ -164,7 +164,7 @@ private struct RemoveBadge: View {
     var action: () -> Void
     var body: some View {
         Button(action: action) {
-            Image(systemName: "xmark").font(.system(size: 7, weight: .bold)).foregroundStyle(Theme.onInk)
+            Image(systemName: "xmark").font(Theme.font(7, .bold)).foregroundStyle(Theme.onInk)
                 .frame(width: 16, height: 16).background(Circle().fill(Theme.ink)).overlay(Circle().strokeBorder(Theme.page, lineWidth: 1.5))
         }
         .buttonStyle(.plain).help("Remove").accessibilityLabel("Remove attachment")
@@ -199,7 +199,7 @@ struct AttachmentThumb: View {
             if let why = a.failure {
                 Color.black.opacity(0.55).transition(.opacity)
                 Button { onRetry(a.id) } label: {
-                    Image(systemName: "arrow.clockwise").font(.system(size: 13, weight: .semibold)).foregroundStyle(.white)
+                    Image(systemName: "arrow.clockwise").font(Theme.font(13, .semibold)).foregroundStyle(.white)
                 }
                 .buttonStyle(.plain).help("Couldn't upload: \(why). Click to retry.")
             }
@@ -253,7 +253,7 @@ struct AttachmentChip: View {
                 else if a.failure != nil { Image(systemName: "exclamationmark.triangle").foregroundStyle(Theme.destructive) }
                 else { Image(systemName: a.symbol).foregroundStyle(Theme.text) }
             }
-            .font(.system(size: 15)).frame(width: 22)
+            .font(Theme.font(15)).frame(width: 22)
             VStack(alignment: .leading, spacing: 1) {
                 Text(a.shortName).font(Theme.font(12, .medium)).foregroundStyle(Theme.textStrong).lineLimit(1)
                 Text(a.failure ?? a.sizeLabel).font(Theme.font(11)).foregroundStyle(a.failure == nil ? Theme.text : Theme.destructive).lineLimit(1)

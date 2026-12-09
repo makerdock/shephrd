@@ -159,7 +159,7 @@ struct FolioSectionHead<End: View>: View {
 
     var body: some View {
         HStack(alignment: .firstTextBaseline, spacing: 8) {
-            Text(title).font(Theme.font(20, .bold)).tracking(-0.6).foregroundStyle(Theme.textStrong)
+            Text(title).font(Theme.font(20, .bold)).tracking(-0.3).foregroundStyle(Theme.textStrong)
                 .lineLimit(1).layoutPriority(1)
                 .accessibilityAddTraits(.isHeader)
             if let note {

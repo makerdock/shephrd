@@ -15,9 +15,9 @@ struct ReasoningFold: View {
         VStack(alignment: .leading, spacing: 6) {
             Button { toggled.toggle() } label: {
                 HStack(spacing: 6) {
-                    Text(streaming ? "Thinking…" : "Reasoning").font(.system(size: 13)).foregroundStyle(.secondary)
+                    Text(streaming ? "Thinking…" : "Reasoning").font(Theme.font(13)).foregroundStyle(.secondary)
                         .opacity(streaming && !reduceMotion && dim ? 0.45 : 1)
-                    Image(systemName: "chevron.right").font(.system(size: 8, weight: .semibold)).foregroundStyle(.tertiary)
+                    Image(systemName: "chevron.right").font(Theme.font(8, .semibold)).foregroundStyle(.tertiary)
                         .rotationEffect(.degrees(open ? 90 : 0))
                 }
                 .contentShape(Rectangle())
@@ -25,7 +25,7 @@ struct ReasoningFold: View {
             .buttonStyle(.plain)
             .accessibilityHint(open ? "Hides the reasoning" : "Shows the reasoning")
             if open {
-                Text(text).font(.system(size: 13)).foregroundStyle(.secondary)
+                Text(text).font(Theme.font(13)).foregroundStyle(.secondary)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(.leading, 10)
                     .overlay(alignment: .leading) { Rectangle().fill(Color.secondary.opacity(0.25)).frame(width: 1) }

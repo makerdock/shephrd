@@ -118,14 +118,14 @@ struct SkillReviewSheet: View {
                 Text(verbatim: t.ref.isEmpty ? "none (a Workspace folder that is not tracked)" : t.ref)
                     .font(Theme.mono(12)).foregroundStyle(Theme.textStrong).textSelection(.enabled)
                 if !t.ref.isEmpty {
-                    Button { copy(t.ref) } label: { Image(systemName: "doc.on.doc").font(.system(size: 11)).foregroundStyle(Theme.text) }
+                    Button { copy(t.ref) } label: { Image(systemName: "doc.on.doc").font(Theme.font(11)).foregroundStyle(Theme.text) }
                         .buttonStyle(.plain).help("Copy the full commit SHA").accessibilityLabel("Copy the full commit SHA")
                 }
             }
             HStack(alignment: .firstTextBaseline, spacing: 8) {
                 Text("Content hash").font(Self.factLabel).foregroundStyle(Theme.text).frame(width: Self.factWidth, alignment: .leading)
                 Text(verbatim: t.hash).font(Theme.mono(12)).foregroundStyle(Theme.textStrong).textSelection(.enabled).lineLimit(2)
-                Button { copy(t.hash) } label: { Image(systemName: "doc.on.doc").font(.system(size: 11)).foregroundStyle(Theme.text) }
+                Button { copy(t.hash) } label: { Image(systemName: "doc.on.doc").font(Theme.font(11)).foregroundStyle(Theme.text) }
                     .buttonStyle(.plain).help("Copy the hash").accessibilityLabel("Copy the hash")
             }
             if let d = detail {
@@ -189,7 +189,7 @@ struct SkillReviewSheet: View {
             heading("Files · \(r.files.count)")
             ForEach(r.files, id: \.path) { f in
                 HStack(spacing: 8) {
-                    Image(systemName: f.flag == nil ? "doc.text" : "exclamationmark.triangle.fill").font(.system(size: 11))
+                    Image(systemName: f.flag == nil ? "doc.text" : "exclamationmark.triangle.fill").font(Theme.font(11))
                         .foregroundStyle(f.flag == nil ? Theme.text : Theme.warning).frame(width: 14)
                     Text(verbatim: f.path).font(Theme.mono(12)).foregroundStyle(Theme.textStrong).lineLimit(1).truncationMode(.middle)
                     Spacer()

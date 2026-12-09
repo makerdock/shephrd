@@ -91,7 +91,7 @@ struct NeedsYouBarHeader: View {
 
     var body: some View {
         HStack(spacing: 8) {
-            Text("Needs you").font(Theme.font(20, .bold)).tracking(-0.6).foregroundStyle(Theme.textStrong)
+            Text("Needs you").font(Theme.font(20, .bold)).tracking(-0.3).foregroundStyle(Theme.textStrong)
             if count > 0 { AttentionBadge(count: count).motionTransition(Motion.overlay) }
             Spacer()
             NeedsYouCollapseButton()
@@ -106,7 +106,7 @@ struct NeedsYouCollapseButton: View {
 
     var body: some View {
         Button { layout?.toggleNeedsYou() } label: {
-            Image(systemName: "sidebar.right").font(.system(size: 12))
+            Image(systemName: "sidebar.right").font(Theme.font(12))
         }
         .buttonStyle(QuietButtonStyle(fill: Theme.ink2, foreground: Theme.text, horizontal: 7, vertical: 4))
         .focusEffectDisabled()

@@ -188,7 +188,7 @@ struct Composer: View {
     private var failedPasteBar: some View {
         let failed = pasteErrors
         return HStack(spacing: 10) {
-            Image(systemName: "exclamationmark.triangle").font(.system(size: 11)).foregroundStyle(Theme.text)
+            Image(systemName: "exclamationmark.triangle").font(Theme.font(11)).foregroundStyle(Theme.text)
             Text("Couldn't attach \(failed.count == 1 ? "the paste" : "\(failed.count) pastes"): \(failed.last ?? "")")
                 .font(Theme.font(12)).foregroundStyle(Theme.text).lineLimit(2)
             Spacer(minLength: 8)
@@ -307,7 +307,7 @@ struct Composer: View {
                 HStack(spacing: 4) {
                     Text("@\(target.label)").font(Theme.font(12, .medium)).foregroundStyle(Theme.onInk).lineLimit(1)
                     Button { self.target = nil } label: {
-                        Image(systemName: "xmark").font(.system(size: 8, weight: .bold)).foregroundStyle(Theme.onInk.opacity(0.7))
+                        Image(systemName: "xmark").font(Theme.font(8, .bold)).foregroundStyle(Theme.onInk.opacity(0.7))
                     }
                     .buttonStyle(.plain)
                     .accessibilityLabel("Clear the mention")
@@ -339,7 +339,7 @@ struct Composer: View {
                 .onChange(of: mentionQuery) { highlighted = 0 }
             if let ws = uploadWorkspaceId, !disabled {
                 Button { chooseFiles(workspaceId: ws) } label: {
-                    Image(systemName: "paperclip").font(.system(size: 13)).foregroundStyle(Theme.text)
+                    Image(systemName: "paperclip").font(Theme.font(13)).foregroundStyle(Theme.text)
                         .frame(width: compact ? 28 : 30, height: compact ? 28 : 30)
                         .contentShape(Circle())
                 }
@@ -349,7 +349,7 @@ struct Composer: View {
             }
             if let onMic {
                 Button(action: onMic) {
-                    Image(systemName: "mic").font(.system(size: 13)).foregroundStyle(Theme.text)
+                    Image(systemName: "mic").font(Theme.font(13)).foregroundStyle(Theme.text)
                         .frame(width: compact ? 28 : 30, height: compact ? 28 : 30)
                         .contentShape(Circle())
                 }
@@ -358,7 +358,7 @@ struct Composer: View {
                 .help("Voice mode: the agent interviews you, one question at a time")
             }
             Button(action: submit) {
-                Image(systemName: "arrow.up").font(.system(size: compact ? 13 : 15, weight: .semibold))
+                Image(systemName: "arrow.up").font(Theme.font(compact ? 13 : 15, .semibold))
             }
             // Aqua redesign: an ink circle with a paper arrow; while the box is disabled it is the mocks' dim circle
             // (`.field:has(input:disabled) .send`), in place of the old 0.4 opacity.

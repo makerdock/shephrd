@@ -29,7 +29,7 @@ struct OpenInSideChatButton: View {
 
     var body: some View {
         Button { store.openInSideChat(paneId: paneId) } label: {
-            Image(systemName: Self.symbol).font(.system(size: 12)).foregroundStyle(Theme.icon)
+            Image(systemName: Self.symbol).font(Theme.font(12)).foregroundStyle(Theme.icon)
         }
         .buttonStyle(.plain)
         .help("Open in side chat")

@@ -363,10 +363,10 @@ private struct HarnessCellMark: View {
     var body: some View {
         // Aqua redesign: ink marks in mono (`.mx`); only the failure keeps a colour, small.
         switch mark {
-        case .present: Image(systemName: "checkmark").font(.system(size: 11, weight: .semibold)).foregroundStyle(Theme.textStrong).help("Present").accessibilityLabel("Present")
+        case .present: Image(systemName: "checkmark").font(Theme.font(11, .semibold)).foregroundStyle(Theme.textStrong).help("Present").accessibilityLabel("Present")
         case .off: Text("off").font(Theme.mono(12)).foregroundStyle(Theme.text).help("Listed, but switched off in that harness's config")
         case .missing: Text("—").font(Theme.mono(13)).foregroundStyle(Theme.textFaint).help("Missing").accessibilityLabel("Missing")
-        case .failed: Image(systemName: "exclamationmark.triangle.fill").font(.system(size: 11)).foregroundStyle(Theme.warning).help("An agent reported it failed or needs sign-in")
+        case .failed: Image(systemName: "exclamationmark.triangle.fill").font(Theme.font(11)).foregroundStyle(Theme.warning).help("An agent reported it failed or needs sign-in")
                 .accessibilityLabel("Failed or needs sign-in")
         }
     }

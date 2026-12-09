@@ -49,7 +49,7 @@ struct HarnessMark: View {
 struct HarnessChip: View {
     var harness: String?
     var size: CGFloat = 13
-    var font: Font = .system(size: 12)
+    var font: Font = Theme.font(12)
 
     var body: some View {
         HStack(spacing: 5) {

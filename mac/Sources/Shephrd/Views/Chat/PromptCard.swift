@@ -151,7 +151,7 @@ struct TerminalDisclosure: View {
             Button { chatAnimate { open = !isOpen } } label: {
                 HStack(spacing: 5) {
                     FoldChevron(open: isOpen, size: 7.5, color: ink.muted)
-                    Image(systemName: "terminal").font(.system(size: 10))
+                    Image(systemName: "terminal").font(Theme.font(10))
                     Text(isOpen ? "Hide terminal" : title).font(Theme.font(11.5))
                 }
                 .foregroundStyle(ink.muted)

@@ -14,10 +14,10 @@ struct AttachmentsFixtureScreen: View {
             VStack(alignment: .leading, spacing: 0) {
                 AttachmentStrip(tray: tray) { _ in }.padding(.leading, 12).padding(.trailing, 4)
                 HStack(spacing: 4) {
-                    Image(systemName: "plus").font(.system(size: 17, weight: .semibold)).foregroundStyle(Theme.text2).frame(width: 36, height: 36)
-                    Text("Message the Workspace agent").font(.callout).foregroundStyle(Theme.text3)
+                    Image(systemName: "plus").font(Theme.font(17, .semibold)).foregroundStyle(Theme.text2).frame(width: 36, height: 36)
+                    Text("Message the Workspace agent").font(Theme.text(.callout)).foregroundStyle(Theme.text3)
                     Spacer()
-                    Image(systemName: "arrow.up").font(.system(size: 17, weight: .heavy)).foregroundStyle(Theme.onAccent)
+                    Image(systemName: "arrow.up").font(Theme.font(17, .heavy)).foregroundStyle(Theme.onAccent)
                         .frame(width: 36, height: 36).background(Theme.accent, in: Circle())
                 }
                 .padding(.vertical, 4)

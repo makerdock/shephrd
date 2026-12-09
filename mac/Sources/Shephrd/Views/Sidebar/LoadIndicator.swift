@@ -18,7 +18,7 @@ struct LoadIndicator: View {
                 HStack(alignment: .firstTextBaseline, spacing: 6) {
                     if !calm {
                         Image(systemName: LoadStyle.symbol(load))
-                            .font(.system(size: 10.5, weight: .semibold))
+                            .font(Theme.font(10.5, .semibold))
                             .foregroundStyle(LoadStyle.color(load))
                             .motionTransition(Motion.item)
                     }
@@ -30,9 +30,9 @@ struct LoadIndicator: View {
                         if !calm {
                             HStack(spacing: 4) {
                                 Text("CPU \(load.cpuLabel) ·")
-                                Image(systemName: "thermometer.medium").font(.system(size: 9.5))
+                                Image(systemName: "thermometer.medium").font(Theme.font(9.5))
                                 Text("\(load.thermalLabel) ·")
-                                Image(systemName: "internaldrive").font(.system(size: 9.5))
+                                Image(systemName: "internaldrive").font(Theme.font(9.5))
                                 Text(load.diskLabel)
                             }
                             .font(Theme.mono(10.5))

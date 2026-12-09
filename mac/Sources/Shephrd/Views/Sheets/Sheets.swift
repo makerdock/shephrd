@@ -135,7 +135,7 @@ struct SubagentsSheet: View {
         let o = store.orchestrator(orchestratorId)
         VStack(spacing: 0) {
             HStack {
-                Text("Subagents").font(Theme.font(20, .bold)).tracking(-0.6).foregroundStyle(Theme.textStrong)
+                Text("Subagents").font(Theme.font(20, .bold)).tracking(-0.3).foregroundStyle(Theme.textStrong)
                 Text(o?.name ?? "").font(Theme.font(13)).foregroundStyle(Theme.text)
                 Spacer()
                 Button("Done") { dismiss() }.buttonStyle(.settingsPrimary).keyboardShortcut(.cancelAction)
@@ -247,7 +247,7 @@ struct CoverageSheet: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             HStack {
-                Text("Coverage").font(Theme.font(20, .bold)).tracking(-0.6).foregroundStyle(Theme.textStrong)
+                Text("Coverage").font(Theme.font(20, .bold)).tracking(-0.3).foregroundStyle(Theme.textStrong)
                 Spacer()
                 Button("Re-check") { Task { await store.loadAudit() } }
                 Button("Done") { dismiss() }.buttonStyle(.settingsPrimary).keyboardShortcut(.cancelAction)

@@ -78,7 +78,7 @@ struct WaveRow: View {
                 }
                 Text("\(done) of \(total)").monospacedDigit().fixedSize().contentTransition(.numericText())
                 Image(systemName: "chevron.right")
-                    .font(.system(size: 8, weight: .semibold))
+                    .font(Theme.font(8, .semibold))
                     .rotationEffect(.degrees(open ? 90 : 0))
             }
             .font(Theme.font(12, .semibold)).foregroundStyle(Theme.text)
@@ -130,7 +130,7 @@ struct TodoRow: View {
 
             if let tag = todo.tag {
                 HStack(spacing: 4) {
-                    Image(systemName: isCloud ? "cloud" : "chevron.right").font(.system(size: 8, weight: .semibold)).foregroundStyle(Theme.text)
+                    Image(systemName: isCloud ? "cloud" : "chevron.right").font(Theme.font(8, .semibold)).foregroundStyle(Theme.text)
                     Text(tag).font(Theme.font(11, .semibold)).foregroundStyle(Theme.textStrong).lineLimit(1)
                 }
                 .padding(.horizontal, 8).frame(height: 20)
@@ -234,7 +234,7 @@ struct PullRequestsSection: View {
                         DiffText(additions: merged.compactMap(\.additions).reduce(0, +), deletions: merged.compactMap(\.deletions).reduce(0, +))
                             .lineLimit(1).fixedSize()
                         Image(systemName: "chevron.right")
-                            .font(.system(size: 8, weight: .semibold)).foregroundStyle(Theme.text)
+                            .font(Theme.font(8, .semibold)).foregroundStyle(Theme.text)
                             .rotationEffect(.degrees(showMerged ? 90 : 0))
                             .padding(.top, 4)
                     }
@@ -303,7 +303,7 @@ struct PRRow: View {
                 if pr.state == .approved {
                     HStack(spacing: 4) {
                         Text("Merge")
-                        Image(systemName: "arrow.up.forward").font(.system(size: 8, weight: .bold))
+                        Image(systemName: "arrow.up.forward").font(Theme.font(8, .bold))
                     }
                     .font(Theme.font(13, .semibold)).foregroundStyle(Theme.onField)
                     .padding(.horizontal, 13).frame(height: 30)

@@ -73,7 +73,7 @@ struct ChatRefChips: View {
             ForEach(refs, id: \.self) { ref in
                 Button { store.openRef(ref) } label: {
                     HStack(spacing: 4) {
-                        Image(systemName: Self.symbol(ref.kind)).font(.system(size: 9.5))
+                        Image(systemName: Self.symbol(ref.kind)).font(Theme.font(9.5))
                         Text(ref.label).font(Theme.font(11.5, .medium)).lineLimit(1)
                     }
                     .foregroundStyle(Theme.textStrong)
@@ -106,7 +106,7 @@ struct ShowInChatButton: View {
     var body: some View {
         if let a = anchor ?? item.chat?.anchor {
             Button { store.showInChat(a, orchestratorId: item.orchestratorId) } label: {
-                Image(systemName: "text.bubble").font(.system(size: 12))
+                Image(systemName: "text.bubble").font(Theme.font(12))
                     .frame(width: 24, height: 24)
             }
             .buttonStyle(CardIconButtonStyle())

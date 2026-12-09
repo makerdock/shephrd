@@ -52,7 +52,7 @@ struct OverviewPage: View {
         .overlay(alignment: .top) {
             if handled {
                 Label("Already handled", systemImage: "checkmark.circle.fill")
-                    .font(.subheadline.weight(.semibold)).foregroundStyle(Theme.text)
+                    .font(Theme.text(.subheadline, .semibold)).foregroundStyle(Theme.text)
                     .padding(.horizontal, 14).padding(.vertical, 9)
                     .background(Theme.surface2, in: Capsule())
                     .overlay(Capsule().strokeBorder(Theme.line, lineWidth: Theme.hairline))
@@ -125,10 +125,10 @@ struct OverviewPage: View {
                     // The active server's name (the Servers menu switches it).
                     if let server = store.connection?.displayName {
                         Text("·").foregroundStyle(Theme.text3)
-                        Text(server).font(.caption.weight(.medium)).foregroundStyle(Theme.text).lineLimit(1)
+                        Text(server).font(Theme.text(.caption, .medium)).foregroundStyle(Theme.text).lineLimit(1)
                     }
                 }
-                .font(.caption)
+                .font(Theme.text(.caption))
                 StatusSentence(Self.subtitle(store), needs: store.needsYouCount)
             }
             Spacer(minLength: 8)
@@ -136,7 +136,7 @@ struct OverviewPage: View {
             if let openJump {
                 Button(action: openJump) {
                     Image(systemName: "magnifyingglass")
-                        .font(.system(size: 15, weight: .semibold))
+                        .font(Theme.font(15, .semibold))
                         .foregroundStyle(Theme.text)
                         .frame(width: 36, height: 36)
                         .background(Theme.surface2, in: Circle())
@@ -169,7 +169,7 @@ struct OverviewPage: View {
             if groups.isEmpty && ideaCards.isEmpty && supervisorCards.isEmpty {
                 HStack(spacing: 10) {
                     Image(systemName: "checkmark.circle").foregroundStyle(Theme.done)
-                    Text("Nothing needs you right now.").font(.subheadline).foregroundStyle(Theme.text2)
+                    Text("Nothing needs you right now.").font(Theme.text(.subheadline)).foregroundStyle(Theme.text2)
                     Spacer()
                 }
                 .padding(14)
@@ -218,7 +218,7 @@ struct OverviewPage: View {
             }
             if cards.isEmpty {
                 Text(store.loadingStandups ? "Asking the agents…" : "No active projects right now.")
-                    .font(.subheadline).foregroundStyle(Theme.text2)
+                    .font(Theme.text(.subheadline)).foregroundStyle(Theme.text2)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(14)
                     .card(radius: Theme.Radius.card)
@@ -260,12 +260,12 @@ struct OverviewTile: View {
         Button(action: action) {
             VStack(spacing: 6) {
                 Image(systemName: selected ? "square.grid.2x2.fill" : "square.grid.2x2")
-                    .font(.system(size: 19, weight: .semibold))
+                    .font(Theme.font(19, .semibold))
                     .foregroundStyle(selected ? Theme.onAccent : Theme.text2)
                     .frame(width: 44, height: 44)
                     .background(selected ? Theme.accent : Theme.surface2, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
                     .overlay(alignment: .topTrailing) { if count > 0 { CountBadge(count: count).offset(x: 8, y: -6).motionTransition(Motion.overlay) } }
-                Text("Overview").font(.caption.weight(selected ? .semibold : .regular)).foregroundStyle(selected ? Theme.text : Theme.text2).lineLimit(1)
+                Text("Overview").font(Theme.text(.caption, selected ? .semibold : .regular)).foregroundStyle(selected ? Theme.text : Theme.text2).lineLimit(1)
             }
             .padding(.top, 4)
             .frame(width: 76)

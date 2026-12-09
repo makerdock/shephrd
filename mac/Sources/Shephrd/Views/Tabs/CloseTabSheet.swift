@@ -41,7 +41,7 @@ struct CloseTabSheet: View {
     @ViewBuilder private var summaryBox: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 6) {
-                Image(systemName: "sparkles").font(.system(size: 11)).foregroundStyle(Theme.icon)
+                Image(systemName: "sparkles").font(Theme.font(11)).foregroundStyle(Theme.icon)
                 Text("What's left").font(Theme.font(11.5, .semibold)).foregroundStyle(Theme.textFaint)
             }
             if request.summaryLoading {

@@ -21,7 +21,7 @@ struct ProjectStandupCard: View {
                 VStack(alignment: .leading, spacing: 4) {
                     HStack(alignment: .center, spacing: 8) {
                         ProjectIcon(name: name, imageURL: workspace?.logoURL, ground: workspace?.logo?.ground, size: 24)
-                        Text(name).font(.title3.weight(.bold)).tracking(-0.4).foregroundStyle(Theme.text).lineLimit(1)
+                        Text(name).font(Theme.text(.title3, .bold)).tracking(-0.2).foregroundStyle(Theme.text).lineLimit(1)
                         Spacer(minLength: 6)
                         if standup.needsYou {
                             // The aqua badge: the fill with `onNeeds` text, not a tint.
@@ -32,12 +32,12 @@ struct ProjectStandupCard: View {
                     (Text(standup.agents == 1 ? "1 agent" : "\(standup.agents) agents")
                      + Text(" · ")
                      + Text(Date(timeIntervalSince1970: standup.lastActiveAt / 1000), format: .relative(presentation: .numeric, unitsStyle: .abbreviated)))
-                        .font(.footnote).foregroundStyle(Theme.text2)
+                        .font(Theme.text(.footnote)).foregroundStyle(Theme.text2)
                         .fixedSize(horizontal: false, vertical: true)
                         .frame(maxWidth: .infinity, alignment: .leading)
                 }
                 if sections.isEmpty {
-                    Text("Nothing to report since the last standup.").font(.footnote).foregroundStyle(Theme.text2)
+                    Text("Nothing to report since the last standup.").font(Theme.text(.footnote)).foregroundStyle(Theme.text2)
                         .motionTransition(Motion.item)
                 } else {
                     ForEach(sections, id: \.title) { s in
@@ -100,11 +100,11 @@ struct StandupSectionView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 5) {
-            Text(title).font(.footnote.weight(.semibold)).foregroundStyle(Theme.text2)
+            Text(title).font(Theme.text(.footnote, .semibold)).foregroundStyle(Theme.text2)
             ForEach(Array(lines.enumerated()), id: \.offset) { _, line in
                 HStack(alignment: .firstTextBaseline, spacing: 6) {
                     if lines.count > 1 { Text("•").foregroundStyle(Theme.text3).accessibilityHidden(true) }
-                    Text(line).font(.subheadline).foregroundStyle(tint).lineLimit(3).fixedSize(horizontal: false, vertical: true)
+                    Text(line).font(Theme.text(.subheadline)).foregroundStyle(tint).lineLimit(3).fixedSize(horizontal: false, vertical: true)
                         .frame(maxWidth: .infinity, alignment: .leading)
                 }
             }

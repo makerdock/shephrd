@@ -49,7 +49,7 @@ struct CardMergeRow: View {
                 }
             }
             if let fixError {
-                Text(fixError).font(.footnote).foregroundStyle(Theme.text2).fixedSize(horizontal: false, vertical: true)
+                Text(fixError).font(Theme.text(.footnote)).foregroundStyle(Theme.text2).fixedSize(horizontal: false, vertical: true)
             }
         }
         .motion(Motion.quick, value: armed)
@@ -71,13 +71,13 @@ struct CardMergeRow: View {
     private func failureLine(_ f: CardMergeFailure) -> some View {
         VStack(alignment: .leading, spacing: 6) {
             HStack(alignment: .firstTextBaseline, spacing: 6) {
-                Image(systemName: "exclamationmark.triangle.fill").font(.footnote).foregroundStyle(HomeTone.warning)
-                Text(f.message).font(.footnote.weight(.medium)).foregroundStyle(Theme.text)
+                Image(systemName: "exclamationmark.triangle.fill").font(Theme.text(.footnote)).foregroundStyle(HomeTone.warning)
+                Text(f.message).font(Theme.text(.footnote, .medium)).foregroundStyle(Theme.text)
                     .fixedSize(horizontal: false, vertical: true)
                 Spacer(minLength: 4)
                 if f.detail != nil {
                     Button(showDetail ? "Hide" : "Details") { withAnimation(Motion.standard) { showDetail.toggle() } }
-                        .font(.footnote).foregroundStyle(Theme.text3).buttonStyle(.plain)
+                        .font(Theme.text(.footnote)).foregroundStyle(Theme.text3).buttonStyle(.plain)
                 }
             }
             if showDetail, let d = f.detail {
@@ -95,7 +95,7 @@ struct CardMergeRow: View {
         let merged = item.mergeBlocker == "merged" || item.pr?.state == "merged"
         return HStack(spacing: 8) {
             Label(merged ? "Merged \(item.prLabel)" : "Closed \(item.prLabel)", systemImage: merged ? "checkmark.circle.fill" : "xmark.circle")
-                .font(.subheadline.weight(.semibold)).foregroundStyle(Theme.text)
+                .font(Theme.text(.subheadline, .semibold)).foregroundStyle(Theme.text)
                 .padding(.horizontal, 12).frame(minHeight: 34)
                 .background(Theme.surface2, in: Capsule())
             Spacer(minLength: 4)
@@ -134,12 +134,12 @@ struct CardMergeRow: View {
         case .merging:
             HStack(spacing: 8) {
                 ProgressView().controlSize(.small)
-                Text("Merging \(item.prLabel)…").font(.subheadline.weight(.medium)).foregroundStyle(Theme.text2)
+                Text("Merging \(item.prLabel)…").font(Theme.text(.subheadline, .medium)).foregroundStyle(Theme.text2)
             }
             .frame(minHeight: 34)
         case .merged:
             Label("Merged \(item.prLabel)", systemImage: "checkmark.circle.fill")
-                .font(.subheadline.weight(.semibold)).foregroundStyle(Theme.text)
+                .font(Theme.text(.subheadline, .semibold)).foregroundStyle(Theme.text)
                 .padding(.horizontal, 12).frame(minHeight: 34)
                 .background(Theme.surface2, in: Capsule())
         case .failed:
@@ -165,12 +165,12 @@ struct CardMergeRow: View {
     /// "Squash-merge #n?  ×  Confirm": the second tap merges.
     private var confirmRow: some View {
         HStack(spacing: 8) {
-            Text("Squash-merge \(item.prLabel)?").font(.subheadline.weight(.semibold)).foregroundStyle(Theme.text)
+            Text("Squash-merge \(item.prLabel)?").font(Theme.text(.subheadline, .semibold)).foregroundStyle(Theme.text)
                 .lineLimit(1).minimumScaleFactor(0.85)
             Spacer(minLength: 4)
             Button("Cancel", systemImage: "xmark") { armed = false }
                 .labelStyle(.iconOnly)
-                .font(.footnote.weight(.semibold)).foregroundStyle(Theme.text2)
+                .font(Theme.text(.footnote, .semibold)).foregroundStyle(Theme.text2)
                 .frame(width: 34, height: 34)
                 .background(Theme.surface2, in: Circle())
                 .buttonStyle(.plain)
@@ -194,7 +194,7 @@ struct MergeBlockedChip: View {
 
     var body: some View {
         Label(reason, systemImage: "lock.fill")
-            .font(.footnote.weight(.medium)).foregroundStyle(Theme.text3)
+            .font(Theme.text(.footnote, .medium)).foregroundStyle(Theme.text3)
             .padding(.horizontal, 12).frame(minHeight: 30)
             .overlay(Capsule().strokeBorder(Theme.line))
             .accessibilityElement(children: .ignore)

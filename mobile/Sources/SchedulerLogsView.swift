@@ -49,9 +49,9 @@ struct SchedulerLogsView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
                 VStack(alignment: .leading, spacing: 4) {
-                    Text(title).font(.title3.weight(.semibold)).foregroundStyle(Theme.text)
+                    Text(title).font(Theme.text(.title3, .semibold)).foregroundStyle(Theme.text)
                         .lineLimit(4).fixedSize(horizontal: false, vertical: true)
-                    if !detail.isEmpty { Text(detail).font(.subheadline).foregroundStyle(Theme.text3).lineLimit(2) }
+                    if !detail.isEmpty { Text(detail).font(Theme.text(.subheadline)).foregroundStyle(Theme.text3).lineLimit(2) }
                 }
                 if let model { content(model) }
             }
@@ -104,9 +104,9 @@ struct SchedulerLogsView: View {
 
     private func stateView<Action: View>(icon: String, title: String, detail: String, @ViewBuilder action: () -> Action) -> some View {
         VStack(spacing: 8) {
-            Image(systemName: icon).font(.system(size: 30, weight: .light)).foregroundStyle(Theme.text3)
-            Text(title).font(.headline).foregroundStyle(Theme.text)
-            Text(detail).font(.subheadline).foregroundStyle(Theme.text3).multilineTextAlignment(.center)
+            Image(systemName: icon).font(Theme.font(30, .light)).foregroundStyle(Theme.text3)
+            Text(title).font(Theme.text(.headline)).foregroundStyle(Theme.text)
+            Text(detail).font(Theme.text(.subheadline)).foregroundStyle(Theme.text3).multilineTextAlignment(.center)
             action().padding(.top, 4)
         }
         .frame(maxWidth: .infinity).padding(.top, 48).padding(.horizontal, 24)
@@ -127,13 +127,13 @@ struct SchedulerLogsView: View {
                     Divider().overlay(Theme.line)
                     VStack(spacing: 6) {
                         if let error = model.moreError {
-                            Text("Couldn't load older runs: \(error)").font(.caption).foregroundStyle(Theme.destructive).lineLimit(3)
+                            Text("Couldn't load older runs: \(error)").font(Theme.text(.caption)).foregroundStyle(Theme.destructive).lineLimit(3)
                                 .motionTransition(Motion.item)
                         }
                         Button { Task { await model.loadMore() } } label: {
                             HStack(spacing: 8) {
                                 if model.loadingMore { ProgressView() }
-                                Text(model.moreError == nil ? "Load older runs" : "Try again").font(.subheadline.weight(.medium))
+                                Text(model.moreError == nil ? "Load older runs" : "Try again").font(Theme.text(.subheadline, .medium))
                             }
                             .frame(maxWidth: .infinity, minHeight: 44)
                         }
@@ -144,7 +144,7 @@ struct SchedulerLogsView: View {
             }
             .card(radius: Theme.Radius.card)
             if model.nextBefore == nil {
-                Text("The last \(SchedulerRunText.keptRuns) runs are kept.").font(.caption).foregroundStyle(Theme.text3)
+                Text("The last \(SchedulerRunText.keptRuns) runs are kept.").font(Theme.text(.caption)).foregroundStyle(Theme.text3)
             }
         }
     }
@@ -164,14 +164,14 @@ private struct SchedulerRunRow: View {
                 VStack(alignment: .leading, spacing: 6) {
                     HStack(spacing: 8) {
                         SchedulerStatusPill(status: run.status)
-                        Text(SchedulerRunText.when(run.startedDate)).font(.subheadline.weight(.medium)).foregroundStyle(Theme.text).lineLimit(1)
+                        Text(SchedulerRunText.when(run.startedDate)).font(Theme.text(.subheadline, .medium)).foregroundStyle(Theme.text).lineLimit(1)
                         Spacer(minLength: 6)
-                        Text(SchedulerRunText.duration(run.durationMs)).font(.caption.monospacedDigit()).foregroundStyle(Theme.text3).lineLimit(1)
-                        Image(systemName: "chevron.right").font(.caption2.weight(.semibold)).foregroundStyle(Theme.text3)
+                        Text(SchedulerRunText.duration(run.durationMs)).font(Theme.text(.caption).monospacedDigit()).foregroundStyle(Theme.text3).lineLimit(1)
+                        Image(systemName: "chevron.right").font(Theme.text(.caption2, .semibold)).foregroundStyle(Theme.text3)
                             .rotationEffect(.degrees(open ? 90 : 0))
                     }
                     if !open {
-                        Text(SchedulerRunText.summary(run)).font(.subheadline).foregroundStyle(Theme.text2).lineLimit(1).truncationMode(.tail)
+                        Text(SchedulerRunText.summary(run)).font(Theme.text(.subheadline)).foregroundStyle(Theme.text2).lineLimit(1).truncationMode(.tail)
                     }
                 }
                 .padding(.horizontal, 14).padding(.vertical, 11)
@@ -202,9 +202,9 @@ private struct SchedulerRunRow: View {
             .background(Theme.surface2, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
             let note = [SchedulerRunText.trigger(run.trigger), run.truncated ? SchedulerRunText.truncatedNote : ""].filter { !$0.isEmpty }.joined(separator: " · ")
             HStack {
-                Text(note).font(.caption).foregroundStyle(Theme.text3).lineLimit(1)
+                Text(note).font(Theme.text(.caption)).foregroundStyle(Theme.text3).lineLimit(1)
                 Spacer()
-                if let text { ShareLink(item: text) { Label("Share", systemImage: "square.and.arrow.up").font(.caption.weight(.medium)) } }
+                if let text { ShareLink(item: text) { Label("Share", systemImage: "square.and.arrow.up").font(Theme.text(.caption, .medium)) } }
             }
         }
         .padding(.horizontal, 14).padding(.bottom, 12)
@@ -228,7 +228,7 @@ struct SchedulerStatusPill: View {
     var body: some View {
         HStack(spacing: 5) {
             Circle().fill(tint).frame(width: 6, height: 6)
-            Text(SchedulerRunText.status(status)).font(.caption.weight(.semibold)).foregroundStyle(tint).lineLimit(1)
+            Text(SchedulerRunText.status(status)).font(Theme.text(.caption, .semibold)).foregroundStyle(tint).lineLimit(1)
         }
         .padding(.horizontal, 8).padding(.vertical, 3)
         .background(tint.opacity(0.15), in: Capsule())

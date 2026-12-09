@@ -18,7 +18,7 @@ struct SessionTodoSections: View {
             Section {
                 if todos.isEmpty {
                     Text("Nothing yet. The agent writes its list as its first step; ask it, or the Workspace agent, to add items.")
-                        .font(.subheadline).foregroundStyle(.secondary)
+                        .font(Theme.text(.subheadline)).foregroundStyle(.secondary)
                 }
                 ForEach(active, id: \.item.id) { g in
                     SessionTodoRowView(item: g.item, subtasks: g.subtasks)
@@ -41,7 +41,7 @@ struct SessionTodoSections: View {
                             Text("Done").foregroundStyle(.primary)
                             Text("\(finished.count)").foregroundStyle(.secondary)
                             Spacer()
-                            Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(Theme.text3)
+                            Image(systemName: "chevron.right").font(Theme.text(.footnote, .semibold)).foregroundStyle(Theme.text3)
                                 .rotationEffect(.degrees(showDone ? 90 : 0))
                         }
                     }
@@ -74,23 +74,23 @@ private struct SessionTodoRowView: View {
             Image(systemName: icon(t.status)).foregroundStyle(color(t.status)).imageScale(.medium).frame(width: 18)
             VStack(alignment: .leading, spacing: 3) {
                 Text(t.title)
-                    .font(subtask ? .footnote : .subheadline)
+                    .font(Theme.text(subtask ? .footnote : .subheadline))
                     .fontWeight(t.status == .inProgress ? .semibold : .regular)
                     .foregroundStyle(t.isOpen ? Color.primary : Color.secondary)
                     .strikethrough(t.status == .declined)
                     .lineLimit(4)
                     .fixedSize(horizontal: false, vertical: true)
                 if t.status == .declined, let why = t.declinedReason {
-                    Text(why).font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                    Text(why).font(Theme.text(.caption)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                 } else if let last = t.log.last {
                     Text(last.subtaskId.map { "\($0) · \(last.text)" } ?? last.text)
-                        .font(.caption).foregroundStyle(Theme.text3).lineLimit(3).fixedSize(horizontal: false, vertical: true)
+                        .font(Theme.text(.caption)).foregroundStyle(Theme.text3).lineLimit(3).fixedSize(horizontal: false, vertical: true)
                 }
             }
             Spacer(minLength: 4)
             if t.addedBy == .user || t.addedBy == .orchestrator {
                 Text(t.addedBy == .user ? "You" : "Workspace")
-                    .font(.caption2.weight(.medium)).foregroundStyle(.secondary)
+                    .font(Theme.text(.caption2, .medium)).foregroundStyle(.secondary)
                     .padding(.horizontal, 6).padding(.vertical, 2)
                     .background(Capsule().fill(Color.secondary.opacity(0.15)))
                     .fixedSize()

@@ -53,7 +53,7 @@ struct IdeasSection: View {
         if !archived.isEmpty {
             Button { showArchived.toggle() } label: {
                 HStack(spacing: 6) {
-                    Image(systemName: "chevron.right").font(.system(size: 9, weight: .semibold))
+                    Image(systemName: "chevron.right").font(Theme.font(9, .semibold))
                         .rotationEffect(.degrees(showArchived ? 90 : 0))
                     Text("\(archived.count) archived").font(Theme.font(12))
                     Spacer()
@@ -81,7 +81,7 @@ struct IdeaQuickAddField: View {
 
     var body: some View {
         HStack(spacing: 8) {
-            Image(systemName: "square.and.pencil").font(.system(size: 11, weight: .medium)).foregroundStyle(Theme.icon).frame(width: 14)
+            Image(systemName: "square.and.pencil").font(Theme.font(11, .medium)).foregroundStyle(Theme.icon).frame(width: 14)
             if snapshot {
                 // Off-screen renders draw no text fields (`ImageRenderer`).
                 Text(text.isEmpty ? "Jot an idea…" : text).font(Theme.font(13)).foregroundStyle(text.isEmpty ? Theme.text : Theme.textStrong)

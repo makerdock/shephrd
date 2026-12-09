@@ -23,7 +23,7 @@ struct IdeaNotePage: View {
     var body: some View {
         Form {
             Section {
-                TextField("Title", text: $title).font(.headline)
+                TextField("Title", text: $title).font(Theme.text(.headline))
                 TextField("A line about it", text: $note, axis: .vertical).lineLimit(3...10)
             } header: {
                 Label("Note · not started", systemImage: "note.text")
@@ -43,7 +43,7 @@ struct IdeaNotePage: View {
             }
             .disabled(busy)
             if let error {
-                Section { Text(error).font(.footnote).foregroundStyle(Theme.destructive) }
+                Section { Text(error).font(Theme.text(.footnote)).foregroundStyle(Theme.destructive) }
             }
         }
         .scrollContentBackground(.hidden)

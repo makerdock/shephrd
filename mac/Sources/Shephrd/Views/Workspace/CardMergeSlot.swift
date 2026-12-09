@@ -39,7 +39,7 @@ struct MergeBlockedChip: View {
 
     var body: some View {
         HStack(spacing: 5) {
-            Image(systemName: "lock.fill").font(.system(size: 9.5, weight: .semibold))
+            Image(systemName: "lock.fill").font(Theme.font(9.5, .semibold))
             Text(reason).font(Theme.font(12, .medium)).lineLimit(1)
         }
         .foregroundStyle(Theme.textFaint)
@@ -58,7 +58,7 @@ struct MergeBlockedIcon: View {
     var reason: String
 
     var body: some View {
-        Image(systemName: "lock.fill").font(.system(size: 10, weight: .semibold))
+        Image(systemName: "lock.fill").font(Theme.font(10, .semibold))
             .foregroundStyle(Theme.textFaint)
             .frame(width: 28, height: 28)
             .background(Circle().strokeBorder(Theme.line))
@@ -80,7 +80,7 @@ struct FixButton: View {
         Button { store.fix(item) } label: {
             HStack(spacing: 5) {
                 if sending { Spinner(size: 10, color: Theme.textStrong) } else {
-                    Image(systemName: conflicts ? "arrow.triangle.merge" : "wrench.and.screwdriver").font(.system(size: 10.5, weight: .semibold))
+                    Image(systemName: conflicts ? "arrow.triangle.merge" : "wrench.and.screwdriver").font(Theme.font(10.5, .semibold))
                 }
                 Text(conflicts ? "Fix conflicts" : "Fix checks").font(Theme.font(13, .medium)).lineLimit(1)
             }
@@ -115,7 +115,7 @@ struct SettledPRBadge: View {
     var body: some View {
         let merged = item.mergeBlocker == "merged" || item.pr?.state == "merged"
         HStack(spacing: 5) {
-            Image(systemName: merged ? "checkmark.circle.fill" : "xmark.circle").font(.system(size: 11.5))
+            Image(systemName: merged ? "checkmark.circle.fill" : "xmark.circle").font(Theme.font(11.5))
                 .foregroundStyle(merged ? Theme.merged : Theme.textFaint)
             Text(merged ? "Merged \(item.prLabel)" : "Closed \(item.prLabel)").font(Theme.font(12.5, .semibold))
                 .foregroundStyle(Theme.textStrong).lineLimit(1)

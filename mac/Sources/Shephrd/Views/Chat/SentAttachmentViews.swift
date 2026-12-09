@@ -57,7 +57,7 @@ struct SentImageThumb: View {
                 if let image {
                     Image(nsImage: image).resizable().scaledToFill().transition(.opacity)
                 } else if missing || snapshot {
-                    Image(systemName: "photo").font(.system(size: 16)).foregroundStyle(Theme.text)
+                    Image(systemName: "photo").font(Theme.font(16)).foregroundStyle(Theme.text)
                 } else {
                     ProgressView().controlSize(.small)
                 }
@@ -99,7 +99,7 @@ struct SentFileChip: View {
     var body: some View {
         let size = (try? FileManager.default.attributesOfItem(atPath: (item.path as NSString).expandingTildeInPath))?[.size] as? Int
         HStack(spacing: 8) {
-            Image(systemName: item.symbol).font(.system(size: 15)).foregroundStyle(Theme.text).frame(width: 22)
+            Image(systemName: item.symbol).font(Theme.font(15)).foregroundStyle(Theme.text).frame(width: 22)
             VStack(alignment: .leading, spacing: 1) {
                 Text(item.title).font(Theme.font(12, .medium)).foregroundStyle(Theme.textStrong).lineLimit(1)
                 Text(size.map { ByteCountFormatter.string(fromByteCount: Int64($0), countStyle: .file) } ?? item.ext.uppercased())

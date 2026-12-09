@@ -48,7 +48,7 @@ struct ShellToggleButton: View {
 
     var body: some View {
         Button(action: action) {
-            Image(systemName: systemImage).font(.system(size: 13))
+            Image(systemName: systemImage).font(Theme.font(13))
         }
         // Aqua redesign: a ghost button (no outline; a tint under the pointer), ink while its panel is open.
         .buttonStyle(QuietButtonStyle(fill: .clear, foreground: on ? Theme.textStrong : Theme.text,

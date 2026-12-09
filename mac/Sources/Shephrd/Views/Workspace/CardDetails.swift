@@ -11,7 +11,7 @@ struct CardCheckLine: View {
 
     var body: some View {
         HStack(alignment: .firstTextBaseline, spacing: 7) {
-            Image(systemName: "exclamationmark.triangle.fill").font(.system(size: 10.5)).foregroundStyle(Theme.warning)
+            Image(systemName: "exclamationmark.triangle.fill").font(Theme.font(10.5)).foregroundStyle(Theme.warning)
             (Text(Self.label(text)).font(Theme.font(12.5, .semibold)) + Text(text).font(Theme.font(12.5)))
                 .foregroundStyle(Theme.textStrong)
                 .fixedSize(horizontal: false, vertical: true)
@@ -53,7 +53,7 @@ struct CardDetailsDisclosure: View {
                     withAnimation(Motion.standard) { open.toggle() }
                 } label: {
                     HStack(spacing: 5) {
-                        Image(systemName: "chevron.right").font(.system(size: 9, weight: .bold))
+                        Image(systemName: "chevron.right").font(Theme.font(9, .bold))
                             .rotationEffect(.degrees(open ? 90 : 0))
                         Text("Details").font(Theme.font(12, .medium))
                     }

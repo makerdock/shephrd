@@ -39,11 +39,11 @@ struct ClearedRow: View {
             VStack(alignment: .leading, spacing: 0) {
                 Button { withAnimation(Motion.standard) { open.toggle() } } label: {
                     HStack(spacing: 6) {
-                        Image(systemName: "checkmark.circle").font(.system(size: 10.5, weight: .semibold))
+                        Image(systemName: "checkmark.circle").font(Theme.font(10.5, .semibold))
                         Text("Cleared").font(Theme.font(12.5, .medium))
                         Text("\(items.count)").font(Theme.mono(11.5)).contentTransition(.numericText())
                         Spacer()
-                        Image(systemName: "chevron.right").font(.system(size: 9.5, weight: .semibold))
+                        Image(systemName: "chevron.right").font(Theme.font(9.5, .semibold))
                             .rotationEffect(.degrees(open ? 90 : 0))
                     }
                     .foregroundStyle(ink.muted)

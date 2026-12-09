@@ -121,7 +121,7 @@ struct RepoBadge: View {
 
     var body: some View {
         HStack(spacing: 3) {
-            Image(systemName: icon).font(.system(size: 8.5))
+            Image(systemName: icon).font(Theme.font(8.5))
             Text(text).font(Theme.font(10.5, .medium))
         }
         .foregroundStyle(tint)
@@ -156,7 +156,7 @@ struct GithubAvatar: View {
     }
 
     private var monogram: some View {
-        Text(String(name.prefix(1)).uppercased()).font(.system(size: 10, weight: .semibold)).foregroundStyle(Theme.textStrong)
+        Text(String(name.prefix(1)).uppercased()).font(Theme.font(10, .semibold)).foregroundStyle(Theme.textStrong)
             // Over the sheet's own ground, so the tile also shows on the selected owner's ink chip.
             .frame(width: size, height: size).background(Theme.ink4).background(Theme.sheet)
     }

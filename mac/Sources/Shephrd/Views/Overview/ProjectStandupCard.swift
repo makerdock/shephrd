@@ -28,7 +28,7 @@ struct ProjectStandupCard: View {
                     OverviewProjectHeader(workspace: workspace, detail: detail)
                 } else {
                     VStack(alignment: .leading, spacing: 4) {
-                        Text(standup.workspaceId).font(Theme.font(20, .bold)).tracking(-0.6).foregroundStyle(Theme.textStrong).lineLimit(1)
+                        Text(standup.workspaceId).font(Theme.font(20, .bold)).tracking(-0.3).foregroundStyle(Theme.textStrong).lineLimit(1)
                         Text(detail).font(Theme.font(12)).foregroundStyle(Theme.text).fixedSize(horizontal: false, vertical: true)
                     }
                     Spacer(minLength: 0)
@@ -40,7 +40,7 @@ struct ProjectStandupCard: View {
                         .motionTransition(Motion.item)
                 }
                 if onCall != nil {
-                    Image(systemName: "phone.fill").font(.system(size: 10.5)).foregroundStyle(hovering ? Theme.textStrong : Theme.iconFaint)
+                    Image(systemName: "phone.fill").font(Theme.font(10.5)).foregroundStyle(hovering ? Theme.textStrong : Theme.iconFaint)
                         .padding(.top, 7)
                         .accessibilityHidden(true)
                 }

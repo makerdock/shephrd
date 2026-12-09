@@ -88,7 +88,7 @@ struct PRDetail: View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(alignment: .firstTextBaseline, spacing: 8) {
                 Image(systemName: pr.state.symbol)
-                    .font(.system(size: 11.5)).foregroundStyle(PRStateBadge.color(pr.state))
+                    .font(Theme.font(11.5)).foregroundStyle(PRStateBadge.color(pr.state))
                 Text(pr.title ?? "Pull request").font(Theme.font(15, .semibold)).tracking(-0.15).foregroundStyle(Theme.textStrong)
                     .multilineTextAlignment(.leading).fixedSize(horizontal: false, vertical: true)
                 Spacer(minLength: 8)
@@ -100,7 +100,7 @@ struct PRDetail: View {
                 if let d = pr.deletions { Text("−\(d)").font(Theme.mono(11.5, .medium)).foregroundStyle(Theme.destructive).fixedSize() }
                 if let head = pr.head {
                     HStack(spacing: 4) {
-                        Image(systemName: "arrow.triangle.branch").font(.system(size: 10))
+                        Image(systemName: "arrow.triangle.branch").font(Theme.font(10))
                         Text("\(head) → \(pr.base ?? "main")").font(Theme.mono(11)).lineLimit(1).truncationMode(.middle)
                     }
                     .foregroundStyle(Theme.text)
@@ -165,7 +165,7 @@ struct MergeButton: View {
     var body: some View {
         Button(action: action) {
             HStack(spacing: 6) {
-                Image(systemName: "lock.fill").font(.system(size: 10))
+                Image(systemName: "lock.fill").font(Theme.font(10))
                 Text("Merge").font(Theme.font(13, .semibold))
             }
         }
@@ -246,7 +246,7 @@ struct MergeControl: View {
                 .padding(.vertical, 7)
             case .merged:
                 HStack(spacing: 6) {
-                    Image(systemName: "checkmark.circle.fill").font(.system(size: 12)).foregroundStyle(Theme.merged)
+                    Image(systemName: "checkmark.circle.fill").font(Theme.font(12)).foregroundStyle(Theme.merged)
                     Text("Merged \(label)").font(Theme.font(12.5, .semibold)).foregroundStyle(Theme.textStrong)
                 }
                 .padding(.vertical, 7)
@@ -254,7 +254,7 @@ struct MergeControl: View {
                 // The error itself is `MergeErrorLine`, full width on the card; here only the way back in.
                 Button { armed = true } label: {
                     HStack(spacing: 5) {
-                        Image(systemName: "arrow.clockwise").font(.system(size: 10.5, weight: .semibold))
+                        Image(systemName: "arrow.clockwise").font(Theme.font(10.5, .semibold))
                         Text("Retry merge")
                     }
                 }
@@ -314,7 +314,7 @@ struct MergeControl: View {
     private var confirmButton: some View {
         Button(action: confirm) {
             HStack(spacing: 5) {
-                Image(systemName: "lock.open.fill").font(.system(size: 10))
+                Image(systemName: "lock.open.fill").font(Theme.font(10))
                 Text("Confirm").font(Theme.font(13, .semibold))
             }
         }
@@ -325,7 +325,7 @@ struct MergeControl: View {
 
     private var cancelButton: some View {
         Button(action: cancel) {
-            Image(systemName: "xmark").font(.system(size: 10.5, weight: .semibold)).foregroundStyle(Theme.text)
+            Image(systemName: "xmark").font(Theme.font(10.5, .semibold)).foregroundStyle(Theme.text)
                 .frame(width: 28, height: 28)
                 .overlay(Circle().strokeBorder(Theme.line))
                 .contentShape(Circle())
@@ -355,7 +355,7 @@ struct MergeErrorLine: View {
         if let item, let failure = failure(item) {
             VStack(alignment: .leading, spacing: 6) {
                 HStack(alignment: .firstTextBaseline, spacing: 6) {
-                    Image(systemName: "exclamationmark.triangle.fill").font(.system(size: 10.5)).foregroundStyle(Theme.warning)
+                    Image(systemName: "exclamationmark.triangle.fill").font(Theme.font(10.5)).foregroundStyle(Theme.warning)
                     Text(failure.message).font(Theme.font(12, .medium)).foregroundStyle(Theme.textStrong)
                         .lineLimit(2).fixedSize(horizontal: false, vertical: true)
                     Spacer(minLength: 4)
@@ -405,7 +405,7 @@ struct PRCard: View {
             HStack(spacing: 8) {
                 Button { if let u = URL(string: url) { NSWorkspace.shared.open(u) } } label: {
                     HStack(spacing: 5) {
-                        Image(systemName: "arrow.up.right.square").font(.system(size: 11))
+                        Image(systemName: "arrow.up.right.square").font(Theme.font(11))
                         Text("Open on GitHub")
                     }
                 }

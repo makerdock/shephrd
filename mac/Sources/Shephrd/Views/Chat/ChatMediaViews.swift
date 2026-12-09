@@ -350,7 +350,7 @@ struct MissingMediaChip: View {
 
     var body: some View {
         HStack(spacing: 6) {
-            Image(systemName: "photo").font(.system(size: 11))
+            Image(systemName: "photo").font(Theme.font(11))
             // One line, even in a card's narrow column: the file name gives way (truncates) first.
             Text(media.unavailable ?? "Image no longer available").font(Theme.font(11.5)).lineLimit(1).layoutPriority(1)
             Text(media.fileName).font(Theme.mono(11)).foregroundStyle(Theme.textFaint)
@@ -374,7 +374,7 @@ struct MissingMediaTile: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 5) {
             VStack(spacing: 6) {
-                Image(systemName: "photo").font(.system(size: 18))
+                Image(systemName: "photo").font(Theme.font(18))
                 Text(media.unavailable ?? "Image no longer available").font(Theme.font(11.5)).multilineTextAlignment(.center)
             }
             .foregroundStyle(Theme.text)
@@ -448,7 +448,7 @@ struct InlineVideo: View {
                     // A video's still: black with a white play mark in both appearances, as the player itself is.
                     ZStack {
                         Color.black
-                        Image(systemName: "play.circle.fill").font(.system(size: 38)).foregroundStyle(.white.opacity(0.85))
+                        Image(systemName: "play.circle.fill").font(Theme.font(38)).foregroundStyle(.white.opacity(0.85))
                     }
                 } else if let url {
                     MutedPlayerView(url: url)
@@ -617,7 +617,7 @@ private struct ViewerButton: View {
 
     var body: some View {
         Button(action: action) {
-            Image(systemName: symbol).font(.system(size: 13, weight: .medium)).foregroundStyle(ViewerInk.strong)
+            Image(systemName: symbol).font(Theme.font(13, .medium)).foregroundStyle(ViewerInk.strong)
                 .frame(width: 32, height: 32)
                 .background(Circle().fill(Color.white.opacity(hover ? 0.24 : 0.12)))
                 .contentShape(Circle())

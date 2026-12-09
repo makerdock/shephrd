@@ -102,10 +102,10 @@ struct WorkspaceDrawerChip: View {
         Button { withAnimation(DrawerMotion.slide) { open.toggle() } } label: {
             HStack(spacing: 6) {
                 if compact {
-                    Image(systemName: "rectangle.righthalf.inset.filled").font(.system(size: 11.5))
+                    Image(systemName: "rectangle.righthalf.inset.filled").font(Theme.font(11.5))
                 } else {
                     Text(summary).font(Theme.font(13, .medium)).lineLimit(1)
-                    Image(systemName: "chevron.left").font(.system(size: 8.5, weight: .bold)).opacity(0.55)
+                    Image(systemName: "chevron.left").font(Theme.font(8.5, .bold)).opacity(0.55)
                         .rotationEffect(.degrees(open ? 180 : 0))
                 }
             }
@@ -252,10 +252,10 @@ struct WorkspaceDrawer: View {
 
     private var header: some View {
         HStack(spacing: 8) {
-            Text("Workspace").font(Theme.font(20, .bold)).tracking(-0.6).foregroundStyle(Theme.textStrong)
+            Text("Workspace").font(Theme.font(20, .bold)).tracking(-0.3).foregroundStyle(Theme.textStrong)
             Text(workspace.displayName).font(Theme.font(13)).foregroundStyle(Theme.text).lineLimit(1)
             Spacer(minLength: 4)
-            Button(action: close) { Image(systemName: "xmark").font(.system(size: 11, weight: .semibold)).frame(width: 26, height: 26) }
+            Button(action: close) { Image(systemName: "xmark").font(Theme.font(11, .semibold)).frame(width: 26, height: 26) }
                 .buttonStyle(CardIconButtonStyle())
                 .help("Close (Esc)")
                 .accessibilityLabel("Close drawer")
@@ -320,7 +320,7 @@ struct DrawerCard<Content: View>: View {
         VStack(alignment: .leading, spacing: 0) {
             Button { withAnimation(DrawerMotion.content) { open.toggle() } } label: {
                 HStack(spacing: 10) {
-                    Image(systemName: section.icon).font(.system(size: 12, weight: .medium)).foregroundStyle(section.tint)
+                    Image(systemName: section.icon).font(Theme.font(12, .medium)).foregroundStyle(section.tint)
                         .frame(width: 20, height: 24)
                     Text(section.title).font(Theme.font(14, .semibold)).foregroundStyle(Theme.textStrong)
                     if let count {
@@ -331,7 +331,7 @@ struct DrawerCard<Content: View>: View {
                     if let trailing, !trailing.isEmpty {
                         Text(trailing).font(Theme.font(12)).foregroundStyle(Theme.textFaint).lineLimit(1).truncationMode(.tail)
                     }
-                    Image(systemName: "chevron.right").font(.system(size: 9.5, weight: .semibold)).foregroundStyle(Theme.textFaint)
+                    Image(systemName: "chevron.right").font(Theme.font(9.5, .semibold)).foregroundStyle(Theme.textFaint)
                         .rotationEffect(.degrees(expanded ? 90 : 0))
                 }
                 .padding(.horizontal, 14).frame(minHeight: 46)

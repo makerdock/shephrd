@@ -32,7 +32,7 @@ struct ScheduledList: View {
         VStack(alignment: .leading, spacing: 0) {
             Button { withAnimation(Motion.standard) { collapsed.toggle() } } label: {
                 HStack(alignment: .firstTextBaseline, spacing: 8) {
-                    Image(systemName: collapsed && !snapshot ? "chevron.right" : "chevron.down").font(.system(size: 9, weight: .semibold))
+                    Image(systemName: collapsed && !snapshot ? "chevron.right" : "chevron.down").font(Theme.font(9, .semibold))
                         .foregroundStyle(Theme.textFaint).frame(width: 10)
                     Text("Scheduled").font(Theme.font(15, .semibold)).foregroundStyle(Theme.textStrong)
                     Text("\(reminders.count + routines.count)").font(Theme.font(13)).foregroundStyle(Theme.text)
@@ -104,7 +104,7 @@ struct ScheduledList: View {
             Rectangle().fill(Theme.line).frame(height: 1)
             Button { withAnimation(DrawerMotion.content) { firedOpen.toggle() } } label: {
                 HStack(spacing: 6) {
-                    Image(systemName: "chevron.right").font(.system(size: 9, weight: .semibold)).foregroundStyle(Theme.textFaint)
+                    Image(systemName: "chevron.right").font(Theme.font(9, .semibold)).foregroundStyle(Theme.textFaint)
                         .rotationEffect(.degrees(firedOpen || snapshot ? 90 : 0)).frame(width: 10)
                     Text("Fired").font(Theme.font(12.5, .medium)).foregroundStyle(Theme.text)
                     Text("\(finishedCount)").font(Theme.font(12.5)).foregroundStyle(Theme.textFaint).monospacedDigit()
@@ -143,13 +143,13 @@ private struct FinishedRow: View {
         Button(action: open) {
             HoverWrap { hovering in
                 HStack(alignment: .top, spacing: 12) {
-                    Image(systemName: icon).font(.system(size: 11)).foregroundStyle(Theme.iconFaint).frame(width: 12).padding(.top, 2)
+                    Image(systemName: icon).font(Theme.font(11)).foregroundStyle(Theme.iconFaint).frame(width: 12).padding(.top, 2)
                     VStack(alignment: .leading, spacing: 3) {
                         Text(title).font(Theme.font(13.5, .medium)).foregroundStyle(Theme.text).lineLimit(1)
                         Text(SchedulerRunText.last(run) ?? "no run recorded").font(Theme.font(12.5)).foregroundStyle(Theme.textFaint).lineLimit(1)
                     }
                     Spacer(minLength: 6)
-                    Image(systemName: "list.bullet.rectangle").font(.system(size: 11)).foregroundStyle(hovering ? Theme.text : Theme.iconFaint)
+                    Image(systemName: "list.bullet.rectangle").font(Theme.font(11)).foregroundStyle(hovering ? Theme.text : Theme.iconFaint)
                 }
                 .scheduledRowChrome(hovering: hovering)
             }
@@ -173,7 +173,7 @@ private struct ScheduledReminderRow: View {
         let paused = !r.enabled
         HoverWrap { hovering in
             HStack(alignment: .top, spacing: 12) {
-                Image(systemName: icon).font(.system(size: 11)).foregroundStyle(paused ? Theme.iconFaint : Theme.icon)
+                Image(systemName: icon).font(Theme.font(11)).foregroundStyle(paused ? Theme.iconFaint : Theme.icon)
                     .frame(width: 12).padding(.top, 2)
                 VStack(alignment: .leading, spacing: 3) {
                     Text(r.title).font(Theme.font(13.5, .medium)).foregroundStyle(paused ? Theme.text : Theme.textStrong).lineLimit(1)
@@ -265,7 +265,7 @@ private struct ScheduledRoutineRow: View {
         let r = routine
         HoverWrap { hovering in
             HStack(alignment: .top, spacing: 12) {
-                Image(systemName: "checklist").font(.system(size: 11)).foregroundStyle(Theme.icon).frame(width: 12).padding(.top, 2)
+                Image(systemName: "checklist").font(Theme.font(11)).foregroundStyle(Theme.icon).frame(width: 12).padding(.top, 2)
                 VStack(alignment: .leading, spacing: 3) {
                     Text(r.title).font(Theme.font(13.5, .medium)).foregroundStyle(Theme.textStrong).lineLimit(1)
                     ScheduledSubtitle(parts: subtitle, orchestratorId: r.orchestratorId)
@@ -362,7 +362,7 @@ extension View {
 private struct ScheduledIcon: View {
     var name: String
     var body: some View {
-        Image(systemName: name).font(.system(size: 11, weight: .medium)).foregroundStyle(Theme.text)
+        Image(systemName: name).font(Theme.font(11, .medium)).foregroundStyle(Theme.text)
             .frame(width: 22, height: 22).contentShape(Rectangle())
     }
 }

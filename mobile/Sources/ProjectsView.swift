@@ -472,7 +472,7 @@ struct ProjectPage: View {
             ToolbarItem(placement: .principal) {
                 VStack(spacing: 1) {
                     HStack(spacing: 5) {
-                        Text(store.workspace(workspaceId)?.displayName ?? "").font(.headline).foregroundStyle(Theme.text).lineLimit(1)
+                        Text(store.workspace(workspaceId)?.displayName ?? "").font(Theme.text(.headline)).foregroundStyle(Theme.text).lineLimit(1)
                         // The harness the Workspace agent runs on.
                         if let harness = (store.agents[workspaceId] ?? store.workspace(workspaceId)?.workspaceAgent)?.harness {
                             HarnessMark(harness: harness, size: 13)
@@ -483,7 +483,7 @@ struct ProjectPage: View {
                         Text("·").foregroundStyle(Theme.text3)
                         AgentStatusText(status: (store.agents[workspaceId] ?? store.workspace(workspaceId)?.workspaceAgent)?.status ?? .off)
                     }
-                    .font(.caption)
+                    .font(Theme.text(.caption))
                 }
                 .opacity(mode == .todo ? 0 : 1)
                 .motion(Motion.quick, value: mode)
@@ -538,11 +538,11 @@ struct ModeSwitch: View {
         } label: {
             HStack(spacing: 6) {
                 Text(title)
-                    .font(.subheadline.weight(selected ? .semibold : .medium))
+                    .font(Theme.text(.subheadline, selected ? .semibold : .medium))
                     .foregroundStyle(selected ? Theme.onAccent : Theme.text2)
                 if let badge {
                     Text("\(badge.count)")
-                        .font(.caption.weight(.semibold).monospacedDigit())
+                        .font(Theme.text(.caption, .semibold).monospacedDigit())
                         .padding(.horizontal, 6)
                         .frame(minWidth: 20, minHeight: 18)
                         .contentTransition(.numericText(value: Double(badge.count)))
@@ -612,7 +612,7 @@ struct ConnectionMenu: View {
                    role: .destructive) { store.unpair() }
         } label: {
             Image(systemName: "ellipsis")
-                .font(.system(size: 16, weight: .bold))
+                .font(Theme.font(16, .bold))
                 .foregroundStyle(Theme.text)
                 .frame(width: 36, height: 36)
                 .background(drawsCircle ? Theme.surface2 : .clear, in: Circle())
@@ -769,12 +769,12 @@ struct ProjectBar: View {
                     Button(action: onAdd) {
                         VStack(spacing: 6) {
                             Image(systemName: "plus")
-                                .font(.system(size: 20, weight: .semibold))
+                                .font(Theme.font(20, .semibold))
                                 .foregroundStyle(Theme.text2)
                                 .frame(width: 44, height: 44)
                                 .background(Theme.surface2, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
                                 .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(Theme.line, lineWidth: Theme.hairline))
-                            Text("Add").font(.caption).foregroundStyle(Theme.text2).lineLimit(1)
+                            Text("Add").font(Theme.text(.caption)).foregroundStyle(Theme.text2).lineLimit(1)
                         }
                         .padding(.top, 4)
                         .frame(maxWidth: .infinity)
@@ -988,7 +988,7 @@ struct ProjectIcon: View {
                 // "needs you", so a project's tile carries none of its own (`color(for:)` is kept for callers).
                 Theme.surface2
                 Text(Self.initials(name))
-                    .font(.system(size: size * 0.38, weight: .bold))
+                    .font(Theme.font(size * 0.38, .bold))
                     .tracking(-0.3)
                     .foregroundStyle(Theme.text)
                     .minimumScaleFactor(0.5)

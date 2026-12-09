@@ -22,7 +22,7 @@ struct WorkspacesView: View {
     var body: some View {
         List {
             if let error = store.error {
-                Section { Label(error, systemImage: "wifi.exclamationmark").foregroundStyle(HomeTone.warning).font(.footnote) }
+                Section { Label(error, systemImage: "wifi.exclamationmark").foregroundStyle(HomeTone.warning).font(Theme.text(.footnote)) }
             }
             let shown = filtered
             if shown.isEmpty, !query.isEmpty {
@@ -147,7 +147,7 @@ private struct WorkspaceRow: View {
         let working = active.filter { $0.status == .working }.count
         VStack(alignment: .leading, spacing: 4) {
             HStack {
-                Text(workspace.displayName).font(.callout.weight(.semibold)).foregroundStyle(Theme.text)
+                Text(workspace.displayName).font(Theme.text(.callout, .semibold)).foregroundStyle(Theme.text)
                 Spacer()
                 // Aqua: a row that waits on you carries the aqua count badge.
                 if needs > 0 {
@@ -160,7 +160,7 @@ private struct WorkspaceRow: View {
                 if let a = workspace.workspaceAgent { AgentStatusLabel(status: a.status) }
                 Text(summary(active: active.count, working: working)).foregroundStyle(Theme.text2)
             }
-            .font(.caption)
+            .font(Theme.text(.caption))
         }
         .padding(.vertical, 2)
         .motion(Motion.quick, value: needs)
@@ -177,7 +177,7 @@ struct LiveBadge: View {
     var body: some View {
         HStack(spacing: 4) {
             Circle().fill(live ? Theme.done : Theme.idle).frame(width: 6, height: 6)
-            Text(live ? "Live" : "Offline").font(.caption).foregroundStyle(Theme.text2)
+            Text(live ? "Live" : "Offline").font(Theme.text(.caption)).foregroundStyle(Theme.text2)
         }
         .fixedSize()
     }
@@ -194,8 +194,8 @@ struct Pill: View {
         let neutral = color == .secondary
         let needs = color == Theme.needs
         HStack(spacing: 4) {
-            if let systemImage { Image(systemName: systemImage).font(.system(size: 11, weight: .semibold)) }
-            Text(text).font(.caption.weight(.semibold)).lineLimit(1)
+            if let systemImage { Image(systemName: systemImage).font(Theme.font(11, .semibold)) }
+            Text(text).font(Theme.text(.caption, .semibold)).lineLimit(1)
         }
         .padding(.horizontal, 8)
         .frame(minHeight: 22)

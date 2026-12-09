@@ -46,11 +46,11 @@ struct SupervisorSegment: View {
     private var statusLine: some View {
         let status = store.agents[Supervisor.id]?.status ?? .off
         return HStack(spacing: 6) {
-            Image(systemName: "sparkles").font(.caption.weight(.semibold)).foregroundStyle(Theme.accent)
-            AgentStatusText(status: status).font(.caption)
+            Image(systemName: "sparkles").font(Theme.text(.caption, .semibold)).foregroundStyle(Theme.accent)
+            AgentStatusText(status: status).font(Theme.text(.caption))
             if let line = Self.usage(store.supervisorState, store.supervisorSettings) {
                 Text("·").foregroundStyle(Theme.text3)
-                Text(line).font(.caption).foregroundStyle(Theme.text2).lineLimit(1)
+                Text(line).font(Theme.text(.caption)).foregroundStyle(Theme.text2).lineLimit(1)
             }
             Spacer()
         }
@@ -75,7 +75,7 @@ struct SupervisorSegment: View {
         if items.isEmpty {
             HStack(spacing: 10) {
                 Image(systemName: "checkmark.circle").foregroundStyle(Theme.done)
-                Text("Nothing needs you right now.").font(.subheadline).foregroundStyle(Theme.text2)
+                Text("Nothing needs you right now.").font(Theme.text(.subheadline)).foregroundStyle(Theme.text2)
                 Spacer()
             }
             .padding(12)
@@ -91,7 +91,7 @@ struct SupervisorSegment: View {
                         withAnimation(Motion.standard) { deckShown.toggle() }
                     } label: {
                         Image(systemName: "chevron.down")
-                            .font(.footnote.weight(.bold)).foregroundStyle(Theme.onNeeds)
+                            .font(Theme.text(.footnote, .bold)).foregroundStyle(Theme.onNeeds)
                             .rotationEffect(.degrees(deckShown ? 0 : -90))
                             .frame(width: 30, height: 30)
                             .overlay(Circle().strokeBorder(Theme.onNeedsLine, lineWidth: 1))
@@ -125,7 +125,7 @@ struct OverviewSwitch: View {
                     withAnimation(Motion.page) { segment = s }
                 } label: {
                     Text(s.rawValue)
-                        .font(.subheadline.weight(selected ? .semibold : .medium))
+                        .font(Theme.text(.subheadline, selected ? .semibold : .medium))
                         .foregroundStyle(selected ? Theme.onAccent : Theme.text2)
                         .padding(.horizontal, 16)
                         .frame(maxHeight: .infinity)

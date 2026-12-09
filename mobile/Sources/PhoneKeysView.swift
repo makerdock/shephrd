@@ -27,10 +27,10 @@ struct PhoneKeysView: View {
                     group("Not set", Theme.text3, s.keys.filter { $0.set == false && !$0.isFileKey })
                     devices(s.devices.filter { $0.isActive() })
                     Label("Read-only here. Set, replace, remove and revoke keys, and revoke devices, on the Mac: Settings → Keys.", systemImage: "lock")
-                        .font(.footnote).foregroundStyle(Theme.text2).padding(.top, 8)
+                        .font(Theme.text(.footnote)).foregroundStyle(Theme.text2).padding(.top, 8)
                 } else if let error {
                     VStack(alignment: .leading, spacing: 10) {
-                        Label(error, systemImage: "wifi.exclamationmark").foregroundStyle(Theme.text).font(.footnote)
+                        Label(error, systemImage: "wifi.exclamationmark").foregroundStyle(Theme.text).font(Theme.text(.footnote))
                         Button("Try again") { Task { await load() } }.buttonStyle(CapsuleButtonStyle(filled: true, height: 32))
                     }
                     .padding(14).frame(maxWidth: .infinity, alignment: .leading).background(Theme.surface2, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
@@ -58,9 +58,9 @@ struct PhoneKeysView: View {
         let parts: [(Int, Color)] = [(on, Theme.text), (unknown, Theme.needsText), (off, Theme.surface3)]
         return VStack(alignment: .leading, spacing: 10) {
             HStack(alignment: .firstTextBaseline, spacing: 6) {
-                Text("\(on)").font(.system(size: 44, weight: .bold)).tracking(-2).foregroundStyle(Theme.text)
+                Text("\(on)").font(Theme.font(44, .bold)).tracking(-1).foregroundStyle(Theme.text)
                     .contentTransition(.numericText())
-                Text("of \(keys.count) set").font(.callout).foregroundStyle(Theme.text)
+                Text("of \(keys.count) set").font(Theme.text(.callout)).foregroundStyle(Theme.text)
             }
             GeometryReader { g in
                 let w = g.size.width - 6
@@ -76,7 +76,7 @@ struct PhoneKeysView: View {
                 if unknown > 0 { Text("\(unknown) can't tell").foregroundStyle(Theme.needsText) }
                 Text("\(off) not set").foregroundStyle(Theme.text3)
             }
-            .font(.footnote)
+            .font(Theme.text(.footnote))
         }
         .padding(.bottom, 8).frame(maxWidth: .infinity, alignment: .leading)
         .motionTransition(Motion.item)
@@ -100,8 +100,8 @@ struct PhoneKeysView: View {
     private func header(_ title: String, _ tone: Color?, _ count: Int) -> some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(alignment: .firstTextBaseline, spacing: 8) {
-                Text(title).font(.system(size: 20, weight: .bold)).tracking(-0.4).foregroundStyle(Theme.text)
-                Text("\(count)").font(.footnote.monospacedDigit()).foregroundStyle(Theme.text3)
+                Text(title).font(Theme.font(20, .bold)).tracking(-0.2).foregroundStyle(Theme.text)
+                Text("\(count)").font(Theme.text(.footnote).monospacedDigit()).foregroundStyle(Theme.text3)
                 if let tone { Circle().fill(tone).frame(width: 7, height: 7) }
             }
             Rectangle().fill(Theme.text).frame(height: 1.5)
@@ -117,9 +117,9 @@ struct PhoneKeysView: View {
             ForEach(Array(devices.enumerated()), id: \.element.id) { i, d in
                 if i > 0 { Rectangle().fill(Theme.line).frame(height: Theme.hairline) }
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(d.name).font(.callout.weight(.semibold)).foregroundStyle(Theme.text)
+                    Text(d.name).font(Theme.text(.callout, .semibold)).foregroundStyle(Theme.text)
                     Text("\(d.isFullScope ? "Mac, full access" : "Phone") · \(d.lastSeenAt.map { "last seen \(Self.relative($0))" } ?? "not seen yet")")
-                        .font(.footnote).foregroundStyle(Theme.text2)
+                        .font(Theme.text(.footnote)).foregroundStyle(Theme.text2)
                 }
                 .padding(.vertical, 12).frame(maxWidth: .infinity, alignment: .leading)
             }
@@ -131,22 +131,22 @@ struct PhoneKeysView: View {
         HStack(alignment: k.set == false ? .center : .top, spacing: 12) {
             icon(k)
             VStack(alignment: .leading, spacing: 2) {
-                Text(k.title).font(.callout.weight(.semibold)).foregroundStyle(Theme.text)
+                Text(k.title).font(Theme.text(.callout, .semibold)).foregroundStyle(Theme.text)
                 // "Without it: …" only when the server says what breaks; an empty `breaks` falls back to who uses it.
                 if k.set == false, !k.breaks.isEmpty {
-                    Text("Without it: \(k.breaks.prefix(1).lowercased() + k.breaks.dropFirst())").font(.footnote).foregroundStyle(Theme.text2)
+                    Text("Without it: \(k.breaks.prefix(1).lowercased() + k.breaks.dropFirst())").font(Theme.text(.footnote)).foregroundStyle(Theme.text2)
                 } else {
-                    Text(k.usedBy.joined(separator: " · ")).font(.footnote).foregroundStyle(Theme.text2)
+                    Text(k.usedBy.joined(separator: " · ")).font(Theme.text(.footnote)).foregroundStyle(Theme.text2)
                 }
                 if k.set == true, let l = k.location {
                     Text(l.display + (k.changedAt.map { " · \(Self.relative($0))" } ?? ""))
                         .font(.caption.monospaced()).foregroundStyle(Theme.text3).lineLimit(2).padding(.top, 2)
                 }
-                if k.set == nil { Text("Couldn't ask the server's CLI").font(.caption).foregroundStyle(Theme.needsText).padding(.top, 2) }
+                if k.set == nil { Text("Couldn't ask the server's CLI").font(Theme.text(.caption)).foregroundStyle(Theme.needsText).padding(.top, 2) }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             Text(k.set == true ? "Set" : k.set == false ? "Not set" : "Unknown")
-                .font(.footnote.weight(k.set == false ? .regular : .semibold))
+                .font(Theme.text(.footnote, k.set == false ? .regular : .semibold))
                 .foregroundStyle(k.set == true ? Theme.done : k.set == false ? Theme.text3 : Theme.needsText)
         }
         .padding(.horizontal, 2).padding(.vertical, k.set == false ? 11 : 13)
@@ -159,7 +159,7 @@ struct PhoneKeysView: View {
                 Circle().strokeBorder(Theme.surface3, lineWidth: 1.5)
             } else {
                 Circle().fill(tone.opacity(0.16))
-                Image(systemName: k.set == true ? "checkmark" : "questionmark").font(.system(size: 11, weight: .bold)).foregroundStyle(tone)
+                Image(systemName: k.set == true ? "checkmark" : "questionmark").font(Theme.font(11, .bold)).foregroundStyle(tone)
             }
         }
         .frame(width: 24, height: 24)

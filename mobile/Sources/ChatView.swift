@@ -130,7 +130,7 @@ struct ChatView: View {
                         Button(store.loadingOlder.contains(key) ? "Loading…" : "Show earlier messages") {
                             Task { await store.loadOlder(chat) }
                         }
-                        .font(.footnote.weight(.semibold)).tint(Theme.text2).frame(maxWidth: .infinity)
+                        .font(Theme.text(.footnote, .semibold)).tint(Theme.text2).frame(maxWidth: .infinity)
                     }
                     if store.chats[key] == nil {
                         ProgressView().frame(maxWidth: .infinity).padding(.top, 40)
@@ -144,7 +144,7 @@ struct ChatView: View {
                             .padding(12).frame(maxWidth: .infinity, alignment: .leading).card()
                     } else if all.isEmpty && pending.isEmpty {
                         Text(emptyText)
-                            .font(.callout).foregroundStyle(Theme.text2).padding(.top, 40)
+                            .font(Theme.text(.callout)).foregroundStyle(Theme.text2).padding(.top, 40)
                     }
                     ForEach(entries) { entry in
                         switch entry {
@@ -193,7 +193,7 @@ struct ChatView: View {
                         HStack(spacing: 8) {
                             AppMarkTile(size: 20)
                             ProgressView().controlSize(.small)
-                            Text("Working…").font(.footnote).foregroundStyle(Theme.text2)
+                            Text("Working…").font(Theme.text(.footnote)).foregroundStyle(Theme.text2)
                         }
                         .motionTransition(Motion.item)
                     }
@@ -420,7 +420,7 @@ struct ChatView: View {
                 HStack(alignment: .bottom, spacing: 4) {
                     attachMenu.padding(.bottom, 4)
                     TextField("", text: $draft, prompt: Text(placeholder).foregroundStyle(Theme.text3), axis: .vertical)
-                        .font(.callout)
+                        .font(Theme.text(.callout))
                         .lineLimit(1...6)
                         .focused($focused)
                         .submitLabel(.send)
@@ -458,7 +458,7 @@ struct ChatView: View {
                                 ProgressView().controlSize(.small).tint(Theme.text2).transition(.opacity)
                             } else {
                                 Image(systemName: "arrow.up")
-                                    .font(.system(size: 17, weight: .heavy))
+                                    .font(Theme.font(17, .heavy))
                                     .foregroundStyle(blocked ? Theme.text3 : Theme.onAccent)
                                     .transition(.opacity)
                             }
@@ -574,7 +574,7 @@ struct ChatView: View {
             }
         } label: {
             Image(systemName: "plus")
-                .font(.system(size: 17, weight: .semibold))
+                .font(Theme.font(17, .semibold))
                 .foregroundStyle(tray.room == 0 ? Theme.text3 : Theme.text2)
                 .frame(width: 36, height: 36)
                 .contentShape(Circle())
@@ -597,26 +597,26 @@ private struct PasteUploadRow: View {
             if upload.uploading {
                 ProgressView().controlSize(.small)
                 Text("Uploading the pasted text as a file…")
-                    .font(.footnote).foregroundStyle(Theme.text2)
+                    .font(Theme.text(.footnote)).foregroundStyle(Theme.text2)
                     .frame(maxWidth: .infinity, alignment: .leading)
             } else {
                 Image(systemName: "exclamationmark.circle.fill")
                     .foregroundStyle(Theme.destructive)
                     .accessibilityHidden(true)
                 Text("Couldn't upload the pasted text · \(upload.failure ?? "")")
-                    .font(.footnote)
+                    .font(Theme.text(.footnote))
                     .foregroundStyle(Theme.text2)
                     .lineLimit(2)
                     .frame(maxWidth: .infinity, alignment: .leading)
                 Button("Retry", action: retry)
-                    .font(.footnote.weight(.semibold))
+                    .font(Theme.text(.footnote, .semibold))
                     .tint(Theme.text)
                 Button("Keep as text", action: keep)
-                    .font(.footnote.weight(.semibold))
+                    .font(Theme.text(.footnote, .semibold))
                     .tint(Theme.text2)
                 Button("Dismiss", systemImage: "xmark", action: dismiss)
                     .labelStyle(.iconOnly)
-                    .font(.footnote.weight(.semibold))
+                    .font(Theme.text(.footnote, .semibold))
                     .foregroundStyle(Theme.text3)
             }
         }
@@ -733,7 +733,7 @@ struct UserBubble: View {
                 // A decision's button you pressed: "↩︎ <choice>", compact (SystemChips.swift `ReplyRef.pickLabel`).
                 HStack(spacing: 0) {
                     Spacer(minLength: 56)
-                    Text(pick).font(.callout.weight(.medium))
+                    Text(pick).font(Theme.text(.callout, .medium))
                         .padding(.horizontal, 12).padding(.vertical, 7)
                         .background(Theme.bubble, in: Capsule())
                         .foregroundStyle(Theme.onBubble)
@@ -769,7 +769,7 @@ struct UserBubble: View {
             }
             // "👍 Sent to …", for a turn that answered with tool calls only (the Mac's `AckLine`).
             if let ack, let line = Self.line(ack) {
-                Text(line).font(.caption).foregroundStyle(Theme.text2).multilineTextAlignment(.trailing)
+                Text(line).font(Theme.text(.caption)).foregroundStyle(Theme.text2).multilineTextAlignment(.trailing)
             }
             footer
         }
@@ -787,14 +787,14 @@ struct UserBubble: View {
                 if ack?.state == .working { ProgressView().controlSize(.mini).tint(Theme.text3) }
                 if let state { Text(state).foregroundStyle(ack?.state == .error ? Theme.destructive : Theme.text3) }
             }
-            .font(.caption).foregroundStyle(Theme.text3).lineLimit(2).multilineTextAlignment(.trailing)
+            .font(Theme.text(.caption)).foregroundStyle(Theme.text3).lineLimit(2).multilineTextAlignment(.trailing)
             .accessibilityElement(children: .combine)
         }
     }
 
     private func bubble(_ words: String) -> some View {
         Text(MarkdownText.inline(words))
-            .font(.callout)
+            .font(Theme.text(.callout))
             .padding(.horizontal, 14).padding(.vertical, 10)
             .background(Theme.bubble, in: UnevenRoundedRectangle(
                 topLeadingRadius: Theme.Radius.bubble, bottomLeadingRadius: Theme.Radius.bubble,
@@ -835,9 +835,9 @@ struct AckReaction: View {
     var body: some View {
         Group {
             switch ack.state {
-            case .working: Text("…").font(.caption.weight(.semibold))
-            case .error: Image(systemName: "exclamationmark").font(.caption2.weight(.bold)).foregroundStyle(Theme.destructive)
-            default: Text("👍").font(.caption)
+            case .working: Text("…").font(Theme.text(.caption, .semibold))
+            case .error: Image(systemName: "exclamationmark").font(Theme.text(.caption2, .bold)).foregroundStyle(Theme.destructive)
+            default: Text("👍").font(Theme.text(.caption))
             }
         }
         .frame(minWidth: 24, minHeight: 22)
@@ -863,9 +863,9 @@ struct SystemChipRow: View {
                 HStack(spacing: 5) {
                     Text(chip.label).fontWeight(.medium).lineLimit(1).truncationMode(.tail)
                     Text("· \(ChatTime.label(chip.ts))").monospacedDigit().lineLimit(1).fixedSize()
-                    Image(systemName: open ? "chevron.up" : "chevron.down").font(.system(size: 9, weight: .semibold))
+                    Image(systemName: open ? "chevron.up" : "chevron.down").font(Theme.font(9, .semibold))
                 }
-                .font(.caption)
+                .font(Theme.text(.caption))
                 .foregroundStyle(Theme.text2)
                 .padding(.horizontal, 12)
                 .frame(minHeight: 30)
@@ -927,17 +927,17 @@ struct ReportRow: View {
                 withAnimation(Motion.standard) { open.toggle() }
             } label: {
                 HStack(spacing: 8) {
-                    Image(systemName: reminder ? "bell.fill" : "arrow.turn.down.right").font(.system(size: 13, weight: .semibold))
+                    Image(systemName: reminder ? "bell.fill" : "arrow.turn.down.right").font(Theme.font(13, .semibold))
                         .foregroundStyle(reminder ? Theme.text : Theme.text3)
                     // The name and the summary as one line of text that truncates at its end, as the Mac reads
                     // ("↳ name summary"). Two `Text`s with the name at a higher layout priority let a long Session name
                     // take the whole row: the summary shrank to a clipped letter, and the time wrapped one glyph per
                     // line into a column, which made the row about 100 pt tall.
                     Self.line(lead: reminder ? (notice.title ?? "Reminder") : notice.name, summary: notice.summary)
-                        .font(.footnote).lineLimit(1).truncationMode(.tail)
+                        .font(Theme.text(.footnote)).lineLimit(1).truncationMode(.tail)
                         .frame(maxWidth: .infinity, alignment: .leading)
                     // The time never shrinks or wraps: it keeps its width and the line gives way.
-                    Text(ChatTime.label(message.ts)).font(.caption).monospacedDigit()
+                    Text(ChatTime.label(message.ts)).font(Theme.text(.caption)).monospacedDigit()
                         .foregroundStyle(Theme.text3).lineLimit(1).fixedSize()
                 }
                 .padding(.horizontal, 12)
@@ -971,9 +971,9 @@ struct MarkdownText: View {
                     }
                     .background(Theme.surface2, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
                 case .heading(let t):
-                    Text(Self.inline(t)).font(.headline).foregroundStyle(Theme.text)
+                    Text(Self.inline(t)).font(Theme.text(.headline)).foregroundStyle(Theme.text)
                 case .paragraph(let t):
-                    Text(Self.inline(t)).font(.callout).lineSpacing(4).foregroundStyle(Theme.text)
+                    Text(Self.inline(t)).font(Theme.text(.callout)).lineSpacing(4).foregroundStyle(Theme.text)
                 }
             }
         }
@@ -1052,7 +1052,7 @@ struct NodeView: View {
             MarkdownText(text: t)
         case .callout(let p):
             VStack(alignment: .leading, spacing: 4) {
-                if let t = p.title { Text(t).font(.subheadline.bold()) }
+                if let t = p.title { Text(t).font(Theme.text(.subheadline, .bold)) }
                 MarkdownText(text: p.text)
             }
             .padding(12).frame(maxWidth: .infinity, alignment: .leading)
@@ -1065,14 +1065,14 @@ struct NodeView: View {
                         Text(i.key).foregroundStyle(Theme.text2)
                         Spacer()
                         Text(i.value?.text ?? "").multilineTextAlignment(.trailing).foregroundStyle(i.tone.map(tone) ?? Theme.text)
-                    }.font(.subheadline)
+                    }.font(Theme.text(.subheadline))
                 }
             }
         case .stat(let p):
             card(nil) {
-                Text(p.label).font(.caption).foregroundStyle(Theme.text2)
-                Text(p.value.text + (p.unit.map { " \($0)" } ?? "")).font(.title2.bold()).foregroundStyle(Theme.text)
-                if let d = p.detail ?? p.delta { Text(d).font(.caption).foregroundStyle(Theme.text2) }
+                Text(p.label).font(Theme.text(.caption)).foregroundStyle(Theme.text2)
+                Text(p.value.text + (p.unit.map { " \($0)" } ?? "")).font(Theme.text(.title2, .bold)).foregroundStyle(Theme.text)
+                if let d = p.detail ?? p.delta { Text(d).font(Theme.text(.caption)).foregroundStyle(Theme.text2) }
             }
         case .statusList(let p):
             card(p.title) {
@@ -1081,8 +1081,8 @@ struct NodeView: View {
                     HStack(alignment: .center, spacing: 12) {
                         Circle().fill(statusColor(i.status)).frame(width: 8, height: 8)
                         VStack(alignment: .leading, spacing: 2) {
-                            Text(i.text).font(.subheadline.weight(.semibold)).foregroundStyle(Theme.text)
-                            if let d = i.detail { Text(d).font(.footnote).foregroundStyle(Theme.text2) }
+                            Text(i.text).font(Theme.text(.subheadline, .semibold)).foregroundStyle(Theme.text)
+                            if let d = i.detail { Text(d).font(Theme.text(.footnote)).foregroundStyle(Theme.text2) }
                         }
                         Spacer(minLength: 8)
                         Pill(text: statusWord(i.status), color: statusColor(i.status))
@@ -1094,14 +1094,14 @@ struct NodeView: View {
             TableNode(props: p)
         case .beforeAfter(let p):
             card(p.title) {
-                if let t = p.before.table { Text(p.before.label ?? "Before").font(.caption.weight(.semibold)).foregroundStyle(Theme.text2); TableNode(props: t) }
-                if let t = p.after.table { Text(p.after.label ?? "After").font(.caption.weight(.semibold)).foregroundStyle(Theme.text2); TableNode(props: t) }
+                if let t = p.before.table { Text(p.before.label ?? "Before").font(Theme.text(.caption, .semibold)).foregroundStyle(Theme.text2); TableNode(props: t) }
+                if let t = p.after.table { Text(p.after.label ?? "After").font(Theme.text(.caption, .semibold)).foregroundStyle(Theme.text2); TableNode(props: t) }
             }
         case .code(let p):
             MarkdownText(text: "```\n\(p.code)\n```")
         case .card(let p, let children):
             card(p.title) {
-                if let s = p.subtitle { Text(s).font(.footnote).foregroundStyle(Theme.text2) }
+                if let s = p.subtitle { Text(s).font(Theme.text(.footnote)).foregroundStyle(Theme.text2) }
                 ForEach(Array(children.enumerated()), id: \.offset) { _, c in NodeView(node: c) }
             }
         case .row(let children):
@@ -1117,9 +1117,9 @@ struct NodeView: View {
         case .sessionRef(let p):
             HStack(spacing: 10) {
                 Circle().fill(Theme.working).frame(width: 8, height: 8)
-                Text(p.name).font(.subheadline.weight(.semibold)).foregroundStyle(Theme.text).lineLimit(1)
+                Text(p.name).font(Theme.text(.subheadline, .semibold)).foregroundStyle(Theme.text).lineLimit(1)
                 Spacer(minLength: 8)
-                if let s = p.status { Text(s).font(.footnote).foregroundStyle(Theme.text2) }
+                if let s = p.status { Text(s).font(Theme.text(.footnote)).foregroundStyle(Theme.text2) }
             }
             .padding(.leading, 14).padding(.trailing, 12)
             .frame(minHeight: 44)
@@ -1132,7 +1132,7 @@ struct NodeView: View {
     @ViewBuilder
     private func card<C: View>(_ title: String?, @ViewBuilder _ content: () -> C) -> some View {
         VStack(alignment: .leading, spacing: 8) {
-            if let title { Text(title).font(.headline).foregroundStyle(Theme.text) }
+            if let title { Text(title).font(Theme.text(.headline)).foregroundStyle(Theme.text) }
             content()
         }
         .padding(14).frame(maxWidth: .infinity, alignment: .leading)
@@ -1189,23 +1189,23 @@ struct TableNode: View {
     let props: UiTableProps
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
-            if let t = props.title { Text(t).font(.headline).foregroundStyle(Theme.text) }
+            if let t = props.title { Text(t).font(Theme.text(.headline)).foregroundStyle(Theme.text) }
             ScrollView(.horizontal, showsIndicators: false) {
                 Grid(alignment: .leading, horizontalSpacing: 14, verticalSpacing: 6) {
                     GridRow {
-                        ForEach(props.columns, id: \.key) { c in Text(c.label ?? c.key).font(.caption.weight(.semibold)).foregroundStyle(Theme.text3) }
+                        ForEach(props.columns, id: \.key) { c in Text(c.label ?? c.key).font(Theme.text(.caption, .semibold)).foregroundStyle(Theme.text3) }
                     }
                     Rectangle().fill(Theme.line).frame(height: Theme.hairline)
                     ForEach(Array(props.rows.enumerated()), id: \.offset) { _, r in
                         GridRow {
-                            ForEach(props.columns, id: \.key) { c in Text(r.cells[c.key]?.text ?? "").font(.subheadline).foregroundStyle(Theme.text) }
+                            ForEach(props.columns, id: \.key) { c in Text(r.cells[c.key]?.text ?? "").font(Theme.text(.subheadline)).foregroundStyle(Theme.text) }
                         }
                     }
                 }
                 .padding(14)
             }
             .card()
-            if let n = props.note { Text(n).font(.footnote).foregroundStyle(Theme.text2) }
+            if let n = props.note { Text(n).font(Theme.text(.footnote)).foregroundStyle(Theme.text2) }
         }
     }
 }

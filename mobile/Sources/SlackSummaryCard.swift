@@ -26,7 +26,7 @@ struct SlackSummarySection: View {
             VStack(alignment: .leading, spacing: 8) {
                 VStack(alignment: .leading, spacing: 4) {
                     HStack(spacing: 8) {
-                        Text("Slack").font(.title3.weight(.bold)).tracking(-0.4).foregroundStyle(Theme.text)
+                        Text("Slack").font(Theme.text(.title3, .bold)).tracking(-0.2).foregroundStyle(Theme.text)
                             .accessibilityAddTraits(.isHeader)
                         Spacer(minLength: 6)
                         if busy { ProgressView().controlSize(.mini).motionTransition(Motion.item) }
@@ -39,14 +39,14 @@ struct SlackSummarySection: View {
                             Task { await store.loadSlackSummary(refresh: true) }
                         }
                         .labelStyle(.iconOnly)
-                        .font(.subheadline.weight(.semibold))
+                        .font(Theme.text(.subheadline, .semibold))
                         .foregroundStyle(busy ? Theme.text3 : Theme.accent)
                         .frame(width: 30, height: 30)
                         .overlay(Circle().strokeBorder(Theme.line, lineWidth: 1))
                         .disabled(busy)
                     }
                     if summary.isReady || summary.isError {
-                        Text(summary.windowLabel()).font(.footnote).foregroundStyle(Theme.text2)
+                        Text(summary.windowLabel()).font(Theme.text(.footnote)).foregroundStyle(Theme.text2)
                             .fixedSize(horizontal: false, vertical: true)
                             .frame(maxWidth: .infinity, alignment: .leading)
                     }
@@ -83,7 +83,7 @@ struct SlackSummarySection: View {
             VStack(alignment: .leading, spacing: 0) {
                 if summary.isError, let error = summary.error {
                     Label(error, systemImage: "exclamationmark.triangle")
-                        .font(.footnote).foregroundStyle(HomeTone.warning).lineLimit(2)
+                        .font(Theme.text(.footnote)).foregroundStyle(HomeTone.warning).lineLimit(2)
                         .padding(.vertical, 8)
                         .motionTransition(Motion.item)
                 }
@@ -99,7 +99,7 @@ struct SlackSummarySection: View {
                         Spacer(minLength: 0)
                         if summary.source == "facts" { Text("By keyword") }
                     }
-                    .font(.caption).foregroundStyle(Theme.text3)
+                    .font(Theme.text(.caption)).foregroundStyle(Theme.text3)
                     .padding(.vertical, 8)
                 }
             }
@@ -107,7 +107,7 @@ struct SlackSummarySection: View {
     }
 
     private func note(_ text: String) -> some View {
-        Text(text).font(.subheadline).foregroundStyle(Theme.text2).fixedSize(horizontal: false, vertical: true)
+        Text(text).font(Theme.text(.subheadline)).foregroundStyle(Theme.text2).fixedSize(horizontal: false, vertical: true)
     }
 }
 
@@ -135,7 +135,7 @@ struct SlackTriageRow: View {
                     .frame(width: badgeWidth, alignment: .leading)
                 VStack(alignment: .leading, spacing: 3) {
                     Text(item.summary)
-                        .font(.subheadline).foregroundStyle(Theme.text)
+                        .font(Theme.text(.subheadline)).foregroundStyle(Theme.text)
                         .lineLimit(3)
                         .multilineTextAlignment(.leading)
                     HStack(spacing: 4) {
@@ -144,11 +144,11 @@ struct SlackTriageRow: View {
                         Text(Date(timeIntervalSince1970: item.at / 1000), format: .relative(presentation: .numeric, unitsStyle: .abbreviated))
                             .monospacedDigit()
                     }
-                    .font(.caption).foregroundStyle(Theme.text3)
+                    .font(Theme.text(.caption)).foregroundStyle(Theme.text3)
                     if let work = item.work {
                         Label([work.statusLabel, work.sessionLabel].compactMap { $0 }.joined(separator: " · "),
                               systemImage: work.isFinished ? "checkmark.circle" : "arrow.triangle.branch")
-                            .font(.caption.weight(.semibold))
+                            .font(Theme.text(.caption, .semibold))
                             .foregroundStyle(work.isFinished ? Theme.done : Theme.accent)
                             .lineLimit(1)
                     }
@@ -210,7 +210,7 @@ struct SlackKindBadge: View {
 
     var body: some View {
         Text(item.kindLabel)
-            .font(.caption2.weight(.bold))
+            .font(Theme.text(.caption2, .bold))
             .foregroundStyle(tint)
             .padding(.horizontal, 7).padding(.vertical, 3)
             .background(tint.opacity(0.15), in: Capsule())

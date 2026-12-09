@@ -152,22 +152,22 @@ struct JumpSheet: View {
             }
             VStack(alignment: .leading, spacing: 1) {
                 Text(row.title).foregroundStyle(Theme.text).lineLimit(1)
-                if let s = row.subtitle { Text(s).font(.caption).foregroundStyle(Theme.text3).lineLimit(1) }
+                if let s = row.subtitle { Text(s).font(Theme.text(.caption)).foregroundStyle(Theme.text3).lineLimit(1) }
             }
             Spacer(minLength: 0)
             if row.needsYou {
-                Text("Needs you").font(.caption2.weight(.semibold)).foregroundStyle(Theme.onNeeds)
+                Text("Needs you").font(Theme.text(.caption2, .semibold)).foregroundStyle(Theme.onNeeds)
                     .padding(.horizontal, 6).padding(.vertical, 2).background(Theme.needs, in: Capsule())
             }
             if highlighted {
-                Image(systemName: "return").font(.caption).foregroundStyle(Theme.text3).accessibilityHidden(true)
+                Image(systemName: "return").font(Theme.text(.caption)).foregroundStyle(Theme.text3).accessibilityHidden(true)
             }
         }
         .contentShape(Rectangle())
     }
 
     private func symbol(_ name: String) -> some View {
-        Image(systemName: name).font(.system(size: 13, weight: .semibold)).foregroundStyle(Theme.text2)
+        Image(systemName: name).font(Theme.font(13, .semibold)).foregroundStyle(Theme.text2)
             .frame(width: 28, height: 28).background(Theme.surface3, in: RoundedRectangle(cornerRadius: 7))
     }
 
@@ -180,7 +180,7 @@ struct JumpSheet: View {
                     Spacer()
                     Text(s.label).font(.callout.monospaced()).foregroundStyle(Theme.text3)
                 }
-                .font(.callout)
+                .font(Theme.text(.callout))
                 .accessibilityElement(children: .combine)
             }
         }

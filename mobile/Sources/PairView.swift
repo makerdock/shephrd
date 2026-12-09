@@ -40,13 +40,13 @@ struct PairView: View {
                             if !typeSize.isAccessibilitySize {
                                 AppMarkTile(size: 56).padding(.bottom, 10)
                             }
-                            Text(title).font(.system(size: 40, weight: .bold)).tracking(-1.6).foregroundStyle(Theme.text)
+                            Text(title).font(Theme.font(40, .bold)).tracking(-0.8).foregroundStyle(Theme.text)
                                 .lineSpacing(-4)
                                 .multilineTextAlignment(.leading)
                                 .fixedSize(horizontal: false, vertical: true)
                             if let target = repairTarget {
                                 Text("Replaces \(target.displayName)'s address, certificate and token with a new code from it. Its projects and this phone's settings stay.")
-                                    .font(.callout).foregroundStyle(Theme.text2)
+                                    .font(Theme.text(.callout)).foregroundStyle(Theme.text2)
                                     .multilineTextAlignment(.leading)
                             }
                             if store.pendingLink == nil {
@@ -54,7 +54,7 @@ struct PairView: View {
                                     .motionTransition(Motion.pageSwap)
                             } else {
                                 Text("Your phone follows this server's Workspaces and talks to their Workspace agents.")
-                                    .font(.callout).foregroundStyle(Theme.text2)
+                                    .font(Theme.text(.callout)).foregroundStyle(Theme.text2)
                                     .multilineTextAlignment(.leading)
                                     .motionTransition(Motion.pageSwap)
                             }
@@ -69,7 +69,7 @@ struct PairView: View {
                     if let link = store.pendingLink {
                         Section {
                             if let name = link.name {
-                                LabeledContent("Server") { Text(name).font(.subheadline).foregroundStyle(Theme.text) }
+                                LabeledContent("Server") { Text(name).font(Theme.text(.subheadline)).foregroundStyle(Theme.text) }
                             }
                             LabeledContent("Address") { Text(link.url.absoluteString).font(.subheadline.monospaced()).foregroundStyle(Theme.text2) }
                             LabeledContent("Code") { Text(link.code).font(.subheadline.monospaced()).tracking(0.6).foregroundStyle(Theme.text) }
@@ -79,12 +79,12 @@ struct PairView: View {
                                         .font(.subheadline.monospaced()).foregroundStyle(Theme.text2)
                                         .labelStyle(PinnedLabelStyle())
                                 } else {
-                                    Text("none (plain HTTP)").font(.subheadline).foregroundStyle(Theme.text3)
+                                    Text("none (plain HTTP)").font(Theme.text(.subheadline)).foregroundStyle(Theme.text3)
                                 }
                             }
                         } header: {
                             Label("Pairing link read from the QR code", systemImage: "checkmark")
-                                .font(.footnote.weight(.semibold)).foregroundStyle(Theme.done).textCase(nil)
+                                .font(Theme.text(.footnote, .semibold)).foregroundStyle(Theme.done).textCase(nil)
                         }
                         .listRowBackground(Color.clear)
                     } else {
@@ -119,7 +119,7 @@ struct PairView: View {
                                     .focused($focus, equals: .fingerprint).id(Field.fingerprint)
                                     .submitLabel(.next).onSubmit { focus = .name }
                                 Text("Needed for an https address: the 64 characters after fp= in the pairing link.")
-                                    .font(.footnote).foregroundStyle(Theme.text2)
+                                    .font(Theme.text(.footnote)).foregroundStyle(Theme.text2)
                             }
                             .tint(Theme.text2)
                         } header: {
@@ -181,12 +181,12 @@ struct PairView: View {
                             if needsFingerprint {
                                 // The field it names may be folded away under Advanced: the hint goes there.
                                 Button { showFingerprint() } label: {
-                                    Text(pairHint).font(.footnote).multilineTextAlignment(.center)
+                                    Text(pairHint).font(Theme.text(.footnote)).multilineTextAlignment(.center)
                                         .frame(maxWidth: .infinity, minHeight: 44)
                                 }
                                 .tint(Theme.accent)
                             } else {
-                                Text(pairHint).font(.footnote).foregroundStyle(Theme.text2)
+                                Text(pairHint).font(Theme.text(.footnote)).foregroundStyle(Theme.text2)
                                     .multilineTextAlignment(.center)
                                     .frame(maxWidth: .infinity)
                                     .padding(.bottom, 4)
@@ -204,12 +204,12 @@ struct PairView: View {
                         .disabled(busy || resolvedLink == nil)
                         if store.pendingLink != nil {
                             Button("Use a different link") { withAnimation(Motion.page) { store.pendingLink = nil } }
-                                .font(.callout.weight(.medium)).tint(Theme.text2)
+                                .font(Theme.text(.callout, .medium)).tint(Theme.text2)
                                 .frame(minHeight: 44)
                         } else if store.addingServer {
                             // Pairing another server (or re-pairing one) from the Servers menu: back to the active one.
                             Button("Cancel") { store.cancelRepair() }
-                                .font(.callout.weight(.medium)).tint(Theme.text2)
+                                .font(Theme.text(.callout, .medium)).tint(Theme.text2)
                                 .frame(minHeight: 44)
                         }
                     }
@@ -303,7 +303,7 @@ struct PairView: View {
 private struct PinnedLabelStyle: LabelStyle {
     func makeBody(configuration: Configuration) -> some View {
         HStack(spacing: 6) {
-            configuration.icon.font(.system(size: 12)).foregroundStyle(Theme.done)
+            configuration.icon.font(Theme.font(12)).foregroundStyle(Theme.done)
             configuration.title
         }
     }
@@ -326,10 +326,10 @@ private struct PairSteps: View {
                 }
             }
             Text("Pairing with a server instead? Run `shephrd pair` on it.")
-                .font(.footnote).foregroundStyle(Theme.text3)
+                .font(Theme.text(.footnote)).foregroundStyle(Theme.text3)
                 .padding(.top, 2)
         }
-        .font(.callout)
+        .font(Theme.text(.callout))
         .frame(maxWidth: .infinity, alignment: .leading)
     }
 }

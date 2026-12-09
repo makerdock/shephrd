@@ -157,7 +157,7 @@ private struct RichStatusRow: View {
                 if s == .running {
                     Spinner(size: 12, color: color)
                 } else {
-                    Image(systemName: RichStatusStyle.symbol(s)).font(.system(size: 12.5, weight: .semibold)).foregroundStyle(color)
+                    Image(systemName: RichStatusStyle.symbol(s)).font(Theme.font(12.5, .semibold)).foregroundStyle(color)
                 }
             }
             .frame(width: 16)
@@ -196,7 +196,7 @@ struct RichCalloutView: View {
         HStack(alignment: .top, spacing: 0) {
             Rectangle().fill(tone.color).frame(width: 3)
             HStack(alignment: .firstTextBaseline, spacing: 10) {
-                Image(systemName: tone.symbol).font(.system(size: 12.5, weight: .semibold)).foregroundStyle(tone.color)
+                Image(systemName: tone.symbol).font(Theme.font(12.5, .semibold)).foregroundStyle(tone.color)
                     .accessibilityLabel(tone.label)
                 VStack(alignment: .leading, spacing: 4) {
                     if let t = props.title, !t.isEmpty {
@@ -383,7 +383,7 @@ struct RichPRRefView: View {
         Button { if let u = URL(string: props.url) { NSWorkspace.shared.open(u) } } label: {
             HStack(spacing: 10) {
                 Image(systemName: props.state == .merged ? "arrow.triangle.merge" : "arrow.triangle.pull")
-                    .font(.system(size: 11)).foregroundStyle(stateColor)
+                    .font(Theme.font(11)).foregroundStyle(stateColor)
                 Text(props.title ?? repo ?? "Pull request").font(Theme.font(12.5, .medium)).foregroundStyle(Theme.textStrong).lineLimit(1)
                 Spacer(minLength: 12)
                 if props.additions != nil || props.deletions != nil {

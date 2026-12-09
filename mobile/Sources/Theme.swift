@@ -9,6 +9,54 @@ import UIKit
 /// and ink, and one colour, the aqua `needs` field, which marks what needs you and nothing else. The app follows the
 /// system's light or dark appearance.
 enum Theme {
+    // MARK: Fonts
+    // Fixel Text for text and Geist Serif for titles, from the files in `mac/Resources/Fonts/` (`AppFonts`, shared with
+    // the Mac app). Without the files both fall back to the system font.
+
+    /// A fixed-size font, like `.system(size:weight:)`. Bold at 18pt and up is a title, set in Geist Serif.
+    static func font(_ size: CGFloat, _ weight: Font.Weight = .regular) -> Font {
+        guard AppFonts.ready else { return .system(size: size, weight: weight) }
+        if size >= 18 && weight == .bold { return .custom(AppFonts.display, fixedSize: size) }
+        return .custom(AppFonts.text(weight), fixedSize: size)
+    }
+
+    /// A text style (`.footnote`, `.headline`, ...) that grows with Dynamic Type. A bold title style is set in Geist Serif.
+    static func text(_ style: Font.TextStyle, _ weight: Font.Weight? = nil) -> Font {
+        let w = weight ?? (style == .headline ? .semibold : .regular)
+        guard AppFonts.ready else { return Font.system(style).weight(w) }
+        let size = pointSize(style)
+        if w == .bold && size >= 20 { return .custom(AppFonts.display, size: size, relativeTo: style) }
+        return .custom(AppFonts.text(w), size: size, relativeTo: style)
+    }
+
+    /// The system's default (Large) size of each text style.
+    private static func pointSize(_ style: Font.TextStyle) -> CGFloat {
+        switch style {
+        case .largeTitle: return 34
+        case .title: return 28
+        case .title2: return 22
+        case .title3: return 20
+        case .headline, .body: return 17
+        case .callout: return 16
+        case .subheadline: return 15
+        case .footnote: return 13
+        case .caption: return 12
+        case .caption2: return 11
+        default: return 17
+        }
+    }
+
+    /// The navigation bar's titles: Geist Serif when large, Fixel Text when inline. Called once at launch.
+    static func styleNavigationBar() {
+        guard AppFonts.ready else { return }
+        if let large = UIFont(name: AppFonts.display, size: 34) {
+            UINavigationBar.appearance().largeTitleTextAttributes = [.font: UIFontMetrics(forTextStyle: .largeTitle).scaledFont(for: large)]
+        }
+        if let inline = UIFont(name: AppFonts.text(.semibold), size: 17) {
+            UINavigationBar.appearance().titleTextAttributes = [.font: UIFontMetrics(forTextStyle: .headline).scaledFont(for: inline)]
+        }
+    }
+
     // Surfaces
     static let bg = Color(light: 0xFFFFFF, dark: 0x090C0D)
     static let chrome = Color(light: 0xF0F3F3, dark: 0x101516)
@@ -146,7 +194,7 @@ struct PrimaryButtonStyle: ButtonStyle {
     @Environment(\.isEnabled) private var enabled
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
-            .font(.headline)
+            .font(Theme.text(.headline))
             .frame(maxWidth: .infinity, minHeight: 52)
             .foregroundStyle(enabled ? Theme.onAccent : Theme.text3)
             .background(enabled ? Theme.accent : Theme.surface3, in: Capsule())
@@ -161,7 +209,7 @@ struct CapsuleButtonStyle: ButtonStyle {
     var height: CGFloat = 36
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
-            .font(.subheadline.weight(.semibold))
+            .font(Theme.text(.subheadline, .semibold))
             .padding(.horizontal, filled ? 16 : 12)
             .frame(minHeight: height)
             .foregroundStyle(filled ? Theme.onAccent : Theme.accent)

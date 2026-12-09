@@ -54,8 +54,8 @@ struct AnswerGroupRows: View {
         VStack(alignment: .leading, spacing: 10) {
             ForEach(shown) { e in
                 VStack(alignment: .leading, spacing: 3) {
-                    Text(e.title).font(.subheadline.weight(.semibold)).foregroundStyle(Theme.text)
-                    Text(e.summary).font(.footnote).foregroundStyle(Theme.text2).lineLimit(3)
+                    Text(e.title).font(Theme.text(.subheadline, .semibold)).foregroundStyle(Theme.text)
+                    Text(e.summary).font(Theme.text(.footnote)).foregroundStyle(Theme.text2).lineLimit(3)
                         .fixedSize(horizontal: false, vertical: true)
                     if !e.chat.refs.isEmpty { ChatRefRow(workspaceId: item.workspaceId, refs: e.chat.refs) }
                 }
@@ -63,7 +63,7 @@ struct AnswerGroupRows: View {
             }
             if entries.count > 3 {
                 Button(expanded ? "Show fewer" : "+\(entries.count - 3) more") { withAnimation(Motion.standard) { expanded.toggle() } }
-                    .font(.footnote.weight(.semibold)).tint(Theme.text2)
+                    .font(Theme.text(.footnote, .semibold)).tint(Theme.text2)
             }
         }
     }
@@ -82,7 +82,7 @@ struct ChatDecisionRowDetail: View {
         VStack(alignment: .leading, spacing: 8) {
             // The context itself is under Details (`CardExtras`); the card shows its short headline.
             if showsHeadline, !item.cardHeadline.isEmpty {
-                Text(item.cardHeadline).font(.subheadline).foregroundStyle(Theme.text).lineLimit(3).fixedSize(horizontal: false, vertical: true)
+                Text(item.cardHeadline).font(Theme.text(.subheadline)).foregroundStyle(Theme.text).lineLimit(3).fixedSize(horizontal: false, vertical: true)
             }
             if !chat.refs.isEmpty { ChatRefRow(workspaceId: item.workspaceId, refs: chat.refs) }
             CardExtras(item: item)
@@ -127,19 +127,19 @@ struct DecisionChoices: View {
         VStack(alignment: .leading, spacing: 8) {
             if let chosen {
                 if showQuestion {
-                    Text(decision.question).font(.callout.weight(.semibold)).foregroundStyle(Theme.text)
+                    Text(decision.question).font(Theme.text(.callout, .semibold)).foregroundStyle(Theme.text)
                         .fixedSize(horizontal: false, vertical: true)
                 }
                 Label(chosen == "reply" ? "Answered in your own words" : decision.choices.first { $0.key == chosen }?.label ?? "Answered",
                       systemImage: "checkmark.circle.fill")
-                    .font(.subheadline.weight(.semibold)).foregroundStyle(Theme.text)
+                    .font(Theme.text(.subheadline, .semibold)).foregroundStyle(Theme.text)
                     .padding(.horizontal, 12).frame(minHeight: 32)
                     .overlay(Capsule().strokeBorder(Theme.line, lineWidth: 1))
                     .motionTransition(Motion.item)
             } else if decision.open {
                 VStack(alignment: .leading, spacing: 10) {
                     if showQuestion {
-                        Text(decision.question).font(.system(size: 18, weight: .bold)).tracking(-0.3)
+                        Text(decision.question).font(Theme.font(18, .bold)).tracking(-0.15)
                             .fixedSize(horizontal: false, vertical: true)
                     }
                     // Stacked on a phone: labels stay whole and every button is an easy target.
@@ -149,7 +149,7 @@ struct DecisionChoices: View {
                                 Task { await store.pick(c, in: decision, workspaceId: workspaceId) }
                             } label: {
                                 HStack(spacing: 6) {
-                                    if c.isRecommended { Image(systemName: "star.fill").font(.caption) }
+                                    if c.isRecommended { Image(systemName: "star.fill").font(Theme.text(.caption)) }
                                     Text(c.label)
                                 }
                             }
@@ -158,13 +158,13 @@ struct DecisionChoices: View {
                         }
                     }
                     if let why = decision.choices.first(where: \.isRecommended)?.description {
-                        Label(why, systemImage: "star").font(.footnote).foregroundStyle(Theme.onNeedsMuted)
+                        Label(why, systemImage: "star").font(Theme.text(.footnote)).foregroundStyle(Theme.onNeedsMuted)
                     }
                 }
                 .askBlock()
                 .motionTransition(Motion.item)
             } else if showQuestion {
-                Text(decision.question).font(.callout.weight(.semibold)).foregroundStyle(Theme.text)
+                Text(decision.question).font(Theme.text(.callout, .semibold)).foregroundStyle(Theme.text)
                     .fixedSize(horizontal: false, vertical: true)
             }
         }
@@ -203,7 +203,7 @@ struct AskButtonStyle: ButtonStyle {
     @Environment(\.isEnabled) private var enabled
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
-            .font(.subheadline.weight(.semibold))
+            .font(Theme.text(.subheadline, .semibold))
             .padding(.horizontal, primary ? 18 : 14)
             .frame(minHeight: height)
             .foregroundStyle(primary ? Theme.needs : Theme.onNeedsMuted)
@@ -223,7 +223,7 @@ struct NeedsButtonStyle: ButtonStyle {
     @Environment(\.isEnabled) private var enabled
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
-            .font(.subheadline.weight(.semibold))
+            .font(Theme.text(.subheadline, .semibold))
             .padding(.horizontal, answers ? 16 : 13)
             .frame(minHeight: height)
             .foregroundStyle(answers ? Theme.onNeeds : Theme.text)
@@ -242,8 +242,8 @@ struct AskChip: View {
     var systemImage: String?
     var body: some View {
         HStack(spacing: 4) {
-            if let systemImage { Image(systemName: systemImage).font(.system(size: 11, weight: .semibold)) }
-            Text(text).font(.caption.weight(.semibold)).lineLimit(1).truncationMode(.middle)
+            if let systemImage { Image(systemName: systemImage).font(Theme.font(11, .semibold)) }
+            Text(text).font(Theme.text(.caption, .semibold)).lineLimit(1).truncationMode(.middle)
         }
         .padding(.horizontal, 8)
         .frame(minHeight: 22)

@@ -16,7 +16,7 @@ struct RichBeforeAfterView: View {
                 ViewThatFits(in: .horizontal) {
                     HStack(alignment: .top, spacing: 14) {
                         RichSidePane(side: props.before, defaultLabel: "Before", isAfter: false).frame(minWidth: 220, maxWidth: .infinity, alignment: .leading)
-                        Image(systemName: "arrow.right").font(.system(size: 11, weight: .semibold)).foregroundStyle(Theme.iconFaint)
+                        Image(systemName: "arrow.right").font(Theme.font(11, .semibold)).foregroundStyle(Theme.iconFaint)
                             .padding(.top, 4)
                         RichSidePane(side: props.after, defaultLabel: "After", isAfter: true).frame(minWidth: 220, maxWidth: .infinity, alignment: .leading)
                     }

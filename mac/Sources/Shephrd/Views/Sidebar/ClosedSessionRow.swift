@@ -34,7 +34,7 @@ struct ClosedSessionRow: View {
             Button(action: open) {
                 HStack(spacing: 10) {
                     Image(systemName: entry.archivedAt != nil ? "archivebox" : "xmark.circle")
-                        .font(.system(size: 11, weight: .medium)).foregroundStyle(Theme.icon).frame(width: 14)
+                        .font(Theme.font(11, .medium)).foregroundStyle(Theme.icon).frame(width: 14)
                         .accessibilityHidden(true)
                     VStack(alignment: .leading, spacing: 2) {
                         HStack(spacing: 5) {

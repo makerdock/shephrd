@@ -76,7 +76,7 @@ struct AddProjectSheet: View {
                                     HStack(spacing: 12) {
                                         ProjectIcon(name: k.name, imageURL: nil, size: 36)
                                         VStack(alignment: .leading, spacing: 2) {
-                                            Text(k.name).font(.callout.weight(.medium)).foregroundStyle(Theme.text)
+                                            Text(k.name).font(Theme.text(.callout, .medium)).foregroundStyle(Theme.text)
                                             Text(Self.tilde(k.root, home: known.home)).font(.caption.monospaced()).foregroundStyle(Theme.text3).lineLimit(1)
                                         }
                                         Spacer()
@@ -85,7 +85,7 @@ struct AddProjectSheet: View {
                                         } else {
                                             // An explicit "Reopen" capsule, so the row says what tapping it does.
                                             Label("Reopen", systemImage: "arrow.counterclockwise")
-                                                .font(.subheadline.weight(.semibold))
+                                                .font(Theme.text(.subheadline, .semibold))
                                                 .padding(.horizontal, 12)
                                                 .frame(minHeight: 30)
                                                 .foregroundStyle(Theme.accent)
@@ -100,7 +100,7 @@ struct AddProjectSheet: View {
                                 .listRowBackground(Theme.surface1)
                             }
                         } else if let loadError {
-                            Label(loadError, systemImage: "wifi.exclamationmark").foregroundStyle(HomeTone.warning).font(.footnote)
+                            Label(loadError, systemImage: "wifi.exclamationmark").foregroundStyle(HomeTone.warning).font(Theme.text(.footnote))
                         } else {
                             ProgressView().frame(maxWidth: .infinity)
                         }
@@ -112,7 +112,7 @@ struct AddProjectSheet: View {
 
                     Section {
                         HStack(spacing: 10) {
-                            Image(systemName: isRepoURL ? "link" : "folder").font(.system(size: 17)).foregroundStyle(Theme.text3)
+                            Image(systemName: isRepoURL ? "link" : "folder").font(Theme.font(17)).foregroundStyle(Theme.text3)
                             TextField("~/code/my-repo or a git URL", text: $path)
                                 .font(.callout.monospaced())
                                 .textInputAutocapitalization(.never)
@@ -127,7 +127,7 @@ struct AddProjectSheet: View {
                         .listRowBackground(Theme.surface1)
                         if isRepoURL {
                             HStack(spacing: 10) {
-                                Image(systemName: "arrow.down.doc").font(.system(size: 17)).foregroundStyle(Theme.text3)
+                                Image(systemName: "arrow.down.doc").font(Theme.font(17)).foregroundStyle(Theme.text3)
                                 TextField("Clone into (folder on your Mac)", text: $parent)
                                     .font(.callout.monospaced())
                                     .textInputAutocapitalization(.never)

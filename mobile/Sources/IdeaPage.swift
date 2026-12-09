@@ -100,14 +100,14 @@ struct IdeaPage: View {
             HStack(spacing: 8) {
                 ProgressMeter(done: idea.done, total: idea.checklistTotal)
                 if idea.graduatedTo != nil {
-                    Text("Graduated").font(.caption.weight(.semibold)).foregroundStyle(Theme.done)
+                    Text("Graduated").font(Theme.text(.caption, .semibold)).foregroundStyle(Theme.done)
                         .padding(.horizontal, 8).padding(.vertical, 3)
                         .background(Theme.done.opacity(0.15), in: Capsule())
                 }
                 Spacer()
             }
             if !idea.pitch.isEmpty {
-                Text(idea.pitch).font(.body).foregroundStyle(Theme.text).fixedSize(horizontal: false, vertical: true)
+                Text(idea.pitch).font(Theme.text(.body)).foregroundStyle(Theme.text).fixedSize(horizontal: false, vertical: true)
             }
             if let root = idea.root {
                 Text(root).font(.caption.monospaced()).foregroundStyle(Theme.text3).lineLimit(1).truncationMode(.head)
@@ -150,13 +150,13 @@ struct IdeaPage: View {
                     .buttonStyle(PrimaryButtonStyle())
                     Button { start(idea, restart: true) } label: {
                         Label(starting ? "Restarting…" : "Restart it", systemImage: "arrow.clockwise")
-                            .font(.footnote.weight(.semibold))
+                            .font(Theme.text(.footnote, .semibold))
                     }
                     .tint(Theme.text2)
                     .disabled(starting)
                 } else {
                     Text("Not running. Start it to pick the idea up from its files.")
-                        .font(.subheadline).foregroundStyle(Theme.text2)
+                        .font(Theme.text(.subheadline)).foregroundStyle(Theme.text2)
                     Button { start(idea, restart: false) } label: {
                         HStack(spacing: 8) {
                             if starting { ProgressView().controlSize(.small) }
@@ -168,7 +168,7 @@ struct IdeaPage: View {
                     .disabled(starting)
                 }
                 if let error {
-                    Label(error, systemImage: "exclamationmark.triangle").font(.footnote).foregroundStyle(Theme.destructive)
+                    Label(error, systemImage: "exclamationmark.triangle").font(Theme.text(.footnote)).foregroundStyle(Theme.destructive)
                         .motionTransition(Motion.item)
                 }
             }
@@ -228,9 +228,9 @@ struct IdeaPage: View {
             SectionHeader(title: "Estimate")
             VStack(alignment: .leading, spacing: 4) {
                 Text("\(e.logos) \(e.logos == 1 ? "logo" : "logos") · \(e.screens) \(e.screens == 1 ? "screen" : "screens") · \(e.images) \(e.images == 1 ? "image" : "images")")
-                    .font(.subheadline.weight(.semibold)).foregroundStyle(Theme.text)
+                    .font(Theme.text(.subheadline, .semibold)).foregroundStyle(Theme.text)
                 Text("About \(minutes) min of image generation, \(cost).")
-                    .font(.footnote).foregroundStyle(Theme.text2)
+                    .font(Theme.text(.footnote)).foregroundStyle(Theme.text2)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(14)
@@ -250,13 +250,13 @@ struct IdeaPage: View {
             SectionHeader(title: "Graduate")
             VStack(alignment: .leading, spacing: 10) {
                 if let g = idea.graduatedTo, g.workspaceId != nil {
-                    Label("Now a Workspace", systemImage: "checkmark.seal.fill").font(.subheadline.weight(.semibold)).foregroundStyle(Theme.done)
+                    Label("Now a Workspace", systemImage: "checkmark.seal.fill").font(Theme.text(.subheadline, .semibold)).foregroundStyle(Theme.done)
                     Text(g.root).font(.caption.monospaced()).foregroundStyle(Theme.text3).lineLimit(2).truncationMode(.head)
                 } else {
                     Text(ready
                          ? "Make it a Workspace: its folder moves out of the ideas folder into its own repo folder, everything is committed, and its Workspace agent gets its research, PRD, flows, screens, landing page and brand. A GitHub repo waits on your OK."
                          : "Graduates once every item is done (\(idea.done)/\(idea.checklistTotal)).")
-                        .font(.subheadline).foregroundStyle(Theme.text2).fixedSize(horizontal: false, vertical: true)
+                        .font(Theme.text(.subheadline)).foregroundStyle(Theme.text2).fixedSize(horizontal: false, vertical: true)
                     Button { askToGraduate(idea) } label: {
                         HStack(spacing: 8) {
                             if graduating { ProgressView().controlSize(.small) }
@@ -269,7 +269,7 @@ struct IdeaPage: View {
                     .opacity(ready ? 1 : 0.5)
                 }
                 if let graduateNote {
-                    Label(graduateNote, systemImage: "exclamationmark.triangle").font(.footnote).foregroundStyle(Theme.destructive)
+                    Label(graduateNote, systemImage: "exclamationmark.triangle").font(Theme.text(.footnote)).foregroundStyle(Theme.destructive)
                         .fixedSize(horizontal: false, vertical: true)
                         .motionTransition(Motion.item)
                 }
@@ -320,25 +320,25 @@ struct IdeaItemRow: View {
     var body: some View {
         HStack(alignment: .top, spacing: Theme.Space.m) {
             Image(systemName: item.symbol)
-                .font(.system(size: 18, weight: .semibold))
+                .font(Theme.font(18, .semibold))
                 .foregroundStyle(item.color)
                 .frame(width: 20)
             VStack(alignment: .leading, spacing: 6) {
                 HStack {
-                    Text(item.label).font(.body.weight(.semibold)).foregroundStyle(Theme.text)
+                    Text(item.label).font(Theme.text(.body, .semibold)).foregroundStyle(Theme.text)
                     Spacer()
-                    Text(item.phrase).font(.caption.weight(.semibold)).foregroundStyle(item.color)
+                    Text(item.phrase).font(Theme.text(.caption, .semibold)).foregroundStyle(item.color)
                 }
                 if item.stuck {
                     Text("Its agent is stuck on a prompt in its terminal. Answer it on the card above.")
-                        .font(.footnote).foregroundStyle(Theme.text2).fixedSize(horizontal: false, vertical: true)
+                        .font(Theme.text(.footnote)).foregroundStyle(Theme.text2).fixedSize(horizontal: false, vertical: true)
                 } else if let detail = item.detail, !detail.isEmpty {
-                    Text(detail).font(.footnote).foregroundStyle(Theme.text2).fixedSize(horizontal: false, vertical: true)
+                    Text(detail).font(Theme.text(.footnote)).foregroundStyle(Theme.text2).fixedSize(horizontal: false, vertical: true)
                 }
                 if let p = item.progress {
                     HStack(spacing: 6) {
                         ProgressMeter(done: p.done, total: p.total)
-                        if let c = p.current { Text(c).font(.caption).foregroundStyle(Theme.text2).lineLimit(1) }
+                        if let c = p.current { Text(c).font(Theme.text(.caption)).foregroundStyle(Theme.text2).lineLimit(1) }
                     }
                 }
                 if let art = item.artifactId {
@@ -349,7 +349,7 @@ struct IdeaItemRow: View {
                 }
                 ForEach(documents, id: \.self) { f in
                     Button { openFile(IdeaFileLink(ideaId: idea.id, path: f)) } label: {
-                        Label(f, systemImage: "doc.text").font(.footnote).lineLimit(1).truncationMode(.middle)
+                        Label(f, systemImage: "doc.text").font(Theme.text(.footnote)).lineLimit(1).truncationMode(.middle)
                     }
                     .tint(Theme.accent)
                 }
@@ -392,13 +392,13 @@ struct IdeaBrandRow: View {
             }
             VStack(alignment: .leading, spacing: 4) {
                 HStack(spacing: 6) {
-                    Text("\(option.n). \(option.name)").font(.subheadline.weight(.semibold)).foregroundStyle(Theme.text)
+                    Text("\(option.n). \(option.name)").font(Theme.text(.subheadline, .semibold)).foregroundStyle(Theme.text)
                     if chosen {
-                        Label("Chosen", systemImage: "checkmark").font(.caption2.weight(.semibold)).foregroundStyle(Theme.done)
+                        Label("Chosen", systemImage: "checkmark").font(Theme.text(.caption2, .semibold)).foregroundStyle(Theme.done)
                     }
                 }
                 if !option.tagline.isEmpty {
-                    Text(option.tagline).font(.footnote).foregroundStyle(Theme.text2).fixedSize(horizontal: false, vertical: true)
+                    Text(option.tagline).font(Theme.text(.footnote)).foregroundStyle(Theme.text2).fixedSize(horizontal: false, vertical: true)
                 }
                 if !option.palette.isEmpty {
                     HStack(spacing: 4) {

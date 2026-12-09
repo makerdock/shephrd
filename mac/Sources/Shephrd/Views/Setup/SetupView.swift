@@ -55,7 +55,7 @@ struct SetupView: View {
             Spacer(minLength: 20)
             VStack(alignment: .leading, spacing: 12) {
                 Text("Bring \(store.serverName) into the fold")
-                    .font(Theme.font(46, .bold)).tracking(-2.1)
+                    .font(Theme.font(46, .bold)).tracking(-1.05)
                     .foregroundStyle(Theme.textStrong)
                     .lineLimit(3).minimumScaleFactor(0.7)
                     .fixedSize(horizontal: false, vertical: true)

@@ -76,7 +76,7 @@ struct AgentToolsPopover: View {
 
     private var searchField: some View {
         HStack(spacing: 6) {
-            Image(systemName: "magnifyingglass").foregroundStyle(Theme.text).font(.system(size: 11))
+            Image(systemName: "magnifyingglass").foregroundStyle(Theme.text).font(Theme.font(11))
             TextField("Search \(caps.mcps.count) servers and \(caps.skills.count) skills", text: $query)
                 .textFieldStyle(.plain)
             if !query.isEmpty {
@@ -201,10 +201,10 @@ struct AgentToolsPopover: View {
                     chatAnimate { if open.contains(id) { open.remove(id) } else { open.insert(id) } }
                 } label: {
                     HStack(spacing: 8) {
-                        Image(systemName: "chevron.right").font(.system(size: 9, weight: .semibold))
+                        Image(systemName: "chevron.right").font(Theme.font(9, .semibold))
                             .rotationEffect(.degrees(expanded ? 90 : 0)).frame(width: 14)
                             .motion(Motion.quick, value: expanded)
-                        Image(systemName: icon).font(.system(size: 11)).foregroundStyle(tint)
+                        Image(systemName: icon).font(Theme.font(11)).foregroundStyle(tint)
                         Text(title).foregroundStyle(tint == Theme.text ? Theme.textStrong : tint).lineLimit(1)
                         if let count { Text(count).font(Theme.mono(11.5)).foregroundStyle(Theme.text).contentTransition(.numericText()) }
                         Spacer(minLength: 8)

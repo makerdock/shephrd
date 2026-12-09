@@ -25,7 +25,7 @@ struct OutcomeRowDetail: View {
                 AnswerGroupRows(item: item, entries: group)
             } else {
                 Text(item.cardHeadline)
-                    .font(.subheadline).foregroundStyle(Theme.text)
+                    .font(Theme.text(.subheadline)).foregroundStyle(Theme.text)
                     .lineLimit(3)
                     .fixedSize(horizontal: false, vertical: true)
                 if let refs = item.chat?.refs, !refs.isEmpty { ChatRefRow(workspaceId: item.workspaceId, refs: refs) }
@@ -37,12 +37,12 @@ struct OutcomeRowDetail: View {
                     Task { await store.openArtifact(id, workspaceId: item.workspaceId) }
                 } label: {
                     Label(delivery.outcome == .plan ? "Open the plan" : "Open the report", systemImage: "doc.richtext")
-                        .font(.subheadline.weight(.semibold))
+                        .font(Theme.text(.subheadline, .semibold))
                 }
                 .tint(Theme.accent)
             }
             if !(item.group.map { $0.count > 1 } ?? false) { CardExtras(item: item) }
-            if let failure { Text(failure).font(.footnote).foregroundStyle(Theme.destructive).motionTransition(Motion.item) }
+            if let failure { Text(failure).font(Theme.text(.footnote)).foregroundStyle(Theme.destructive).motionTransition(Motion.item) }
             HStack(spacing: 8) {
                 ForEach(item.decisions, id: \.self) { d in
                     let primary = d == item.decisions.first
@@ -104,18 +104,18 @@ struct CopyRow: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
-            Text(label).font(.caption).foregroundStyle(Theme.text3)
+            Text(label).font(Theme.text(.caption)).foregroundStyle(Theme.text3)
             HStack(alignment: .top, spacing: 8) {
                 Group {
                     if let url { Link(text, destination: url).tint(Theme.accent) } else { Text(text).textSelection(.enabled) }
                 }
-                .font(mono ? .footnote.monospaced() : .footnote.weight(.medium))
+                .font(mono ? .footnote.monospaced() : Theme.text(.footnote, .medium))
                 .frame(maxWidth: .infinity, alignment: .leading)
                 Button {
                     UIPasteboard.general.string = text
                     copied = true
                 } label: {
-                    Image(systemName: copied ? "checkmark" : "doc.on.doc").font(.system(size: 13))
+                    Image(systemName: copied ? "checkmark" : "doc.on.doc").font(Theme.font(13))
                 }
                 .accessibilityLabel(copied ? "Copied" : "Copy")
             }

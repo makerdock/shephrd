@@ -126,16 +126,16 @@ struct ProjectMarkIcon: View {
         case .done:
             ZStack {
                 Circle().fill(tint.opacity(0.16))
-                Image(systemName: "checkmark").font(.system(size: size * 0.5, weight: .bold)).foregroundStyle(tint)
+                Image(systemName: "checkmark").font(Theme.font(size * 0.5, .bold)).foregroundStyle(tint)
             }.frame(width: size, height: size)
         case .draft:
             Circle().strokeBorder(tint.opacity(0.6), style: StrokeStyle(lineWidth: 1.2, dash: [2, 2])).frame(width: size, height: size)
         case .idle:
             Circle().strokeBorder(tint.opacity(0.6), lineWidth: 1.2).frame(width: size, height: size)
         case .handedOff:
-            Image(systemName: "arrow.right.circle").font(.system(size: size * 0.95)).foregroundStyle(tint.opacity(0.7)).frame(width: size, height: size)
+            Image(systemName: "arrow.right.circle").font(Theme.font(size * 0.95)).foregroundStyle(tint.opacity(0.7)).frame(width: size, height: size)
         case .review:
-            Image(systemName: "arrow.triangle.pull").font(.system(size: size * 0.85, weight: .medium)).foregroundStyle(Theme.ok).frame(width: size, height: size)
+            Image(systemName: "arrow.triangle.pull").font(Theme.font(size * 0.85, .medium)).foregroundStyle(Theme.ok).frame(width: size, height: size)
         }
     }
 }

@@ -22,11 +22,11 @@ struct ScheduledSection: View {
                 HStack(spacing: 12) {
                     // Aqua: a section's glyph is muted ink; colour is for status.
                     Image(systemName: "clock").foregroundStyle(Theme.text2)
-                    Text("Scheduled").font(.callout.weight(.medium)).foregroundStyle(Theme.text)
-                    Text("\(reminders.count + routines.count)").font(.callout).foregroundStyle(Theme.text3)
+                    Text("Scheduled").font(Theme.text(.callout, .medium)).foregroundStyle(Theme.text)
+                    Text("\(reminders.count + routines.count)").font(Theme.text(.callout)).foregroundStyle(Theme.text3)
                         .contentTransition(.numericText())
                     Spacer()
-                    Image(systemName: "chevron.down").font(.system(size: 13, weight: .semibold)).foregroundStyle(Theme.text3)
+                    Image(systemName: "chevron.down").font(Theme.font(13, .semibold)).foregroundStyle(Theme.text3)
                         .rotationEffect(.degrees(open ? 180 : 0))
                 }
                 .padding(.horizontal, 16).frame(minHeight: 48)
@@ -56,10 +56,10 @@ struct ScheduledSection: View {
         Divider().overlay(Theme.line)
         Button { withAnimation(Motion.standard) { firedOpen.toggle() } } label: {
             HStack(spacing: 8) {
-                Image(systemName: "checkmark.circle").font(.footnote.weight(.semibold))
-                Text("Fired (\(items.finishedReminders.count + items.finishedRoutines.count))").font(.subheadline.weight(.medium))
+                Image(systemName: "checkmark.circle").font(Theme.text(.footnote, .semibold))
+                Text("Fired (\(items.finishedReminders.count + items.finishedRoutines.count))").font(Theme.text(.subheadline, .medium))
                 Spacer()
-                Image(systemName: "chevron.right").font(.caption.weight(.semibold))
+                Image(systemName: "chevron.right").font(Theme.text(.caption, .semibold))
                     .rotationEffect(.degrees(firedOpen ? 90 : 0))
             }
             .foregroundStyle(Theme.text2)
@@ -99,13 +99,13 @@ private struct FinishedRow<Destination: View>: View {
     var body: some View {
         NavigationLink(destination: destination) {
             HStack(alignment: .top, spacing: 12) {
-                Image(systemName: icon).font(.system(size: 12)).foregroundStyle(Theme.text3).frame(width: 14).padding(.top, 3)
+                Image(systemName: icon).font(Theme.font(12)).foregroundStyle(Theme.text3).frame(width: 14).padding(.top, 3)
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(title).font(.subheadline.weight(.medium)).foregroundStyle(Theme.text2).lineLimit(2)
-                    Text(SchedulerRunText.last(run) ?? "no run recorded").font(.caption).foregroundStyle(Theme.text3).lineLimit(1)
+                    Text(title).font(Theme.text(.subheadline, .medium)).foregroundStyle(Theme.text2).lineLimit(2)
+                    Text(SchedulerRunText.last(run) ?? "no run recorded").font(Theme.text(.caption)).foregroundStyle(Theme.text3).lineLimit(1)
                 }
                 Spacer(minLength: 6)
-                Image(systemName: "chevron.right").font(.caption2.weight(.semibold)).foregroundStyle(Theme.text3).padding(.top, 3)
+                Image(systemName: "chevron.right").font(Theme.text(.caption2, .semibold)).foregroundStyle(Theme.text3).padding(.top, 3)
             }
             .padding(.horizontal, 16).padding(.vertical, 9)
             .contentShape(Rectangle())
@@ -132,19 +132,19 @@ private struct ScheduledReminderRow: View {
     private var row: some View {
         let paused = !reminder.enabled
         return HStack(alignment: .top, spacing: 12) {
-            Image(systemName: icon).font(.system(size: 12)).foregroundStyle(paused ? Theme.text3 : Theme.working)
+            Image(systemName: icon).font(Theme.font(12)).foregroundStyle(paused ? Theme.text3 : Theme.working)
                 .frame(width: 14).padding(.top, 3)
             VStack(alignment: .leading, spacing: 2) {
-                Text(reminder.title).font(.subheadline.weight(.medium)).foregroundStyle(paused ? Theme.text2 : Theme.text).lineLimit(2)
+                Text(reminder.title).font(Theme.text(.subheadline, .medium)).foregroundStyle(paused ? Theme.text2 : Theme.text).lineLimit(2)
                 if reminder.isHealthCheck, let last = reminder.lastResult, !last.isEmpty {
-                    Text(last).font(.caption).foregroundStyle(Theme.text3).lineLimit(1)
+                    Text(last).font(Theme.text(.caption)).foregroundStyle(Theme.text3).lineLimit(1)
                 }
-                Text(subtitle).font(.caption).foregroundStyle(Theme.text3).lineLimit(1)
+                Text(subtitle).font(Theme.text(.caption)).foregroundStyle(Theme.text3).lineLimit(1)
             }
             Spacer(minLength: 6)
             Text(paused ? "Paused" : PhoneScheduleText.next(reminder.nextAt))
-                .font(.caption).foregroundStyle(Theme.text3).lineLimit(1)
-            Image(systemName: "chevron.right").font(.caption2.weight(.semibold)).foregroundStyle(Theme.text3).padding(.top, 3)
+                .font(Theme.text(.caption)).foregroundStyle(Theme.text3).lineLimit(1)
+            Image(systemName: "chevron.right").font(Theme.text(.caption2, .semibold)).foregroundStyle(Theme.text3).padding(.top, 3)
         }
         .padding(.horizontal, 16).padding(.vertical, 9)
         .contentShape(Rectangle())
@@ -181,15 +181,15 @@ private struct ScheduledRoutineRow: View {
 
     private var row: some View {
         HStack(alignment: .top, spacing: 12) {
-            Image(systemName: "checklist").font(.system(size: 12)).foregroundStyle(Theme.working)
+            Image(systemName: "checklist").font(Theme.font(12)).foregroundStyle(Theme.working)
                 .frame(width: 14).padding(.top, 3)
             VStack(alignment: .leading, spacing: 2) {
-                Text(routine.title).font(.subheadline.weight(.medium)).foregroundStyle(Theme.text).lineLimit(2)
-                Text(subtitle).font(.caption).foregroundStyle(Theme.text3).lineLimit(1)
+                Text(routine.title).font(Theme.text(.subheadline, .medium)).foregroundStyle(Theme.text).lineLimit(2)
+                Text(subtitle).font(Theme.text(.caption)).foregroundStyle(Theme.text3).lineLimit(1)
             }
             Spacer(minLength: 6)
-            Text(PhoneScheduleText.next(routine.nextAt)).font(.caption).foregroundStyle(Theme.text3).lineLimit(1)
-            Image(systemName: "chevron.right").font(.caption2.weight(.semibold)).foregroundStyle(Theme.text3).padding(.top, 3)
+            Text(PhoneScheduleText.next(routine.nextAt)).font(Theme.text(.caption)).foregroundStyle(Theme.text3).lineLimit(1)
+            Image(systemName: "chevron.right").font(Theme.text(.caption2, .semibold)).foregroundStyle(Theme.text3).padding(.top, 3)
         }
         .padding(.horizontal, 16).padding(.vertical, 9)
         .contentShape(Rectangle())

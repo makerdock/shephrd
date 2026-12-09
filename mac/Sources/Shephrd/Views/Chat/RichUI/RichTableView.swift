@@ -227,7 +227,7 @@ struct RichBoolMark: View {
     var value: Bool
     var body: some View {
         Image(systemName: value ? "checkmark" : "xmark")
-            .font(.system(size: 11, weight: .bold))
+            .font(Theme.font(11, .bold))
             .foregroundStyle(value ? Theme.ok : Theme.textFaint)
             .frame(width: 14)
             .accessibilityLabel(value ? "yes" : "no")
@@ -268,7 +268,7 @@ struct RichIdCell: View {
                 Text(RichCell.middleTruncated(value)).font(Theme.mono(size)).foregroundStyle(Theme.textStrong).lineLimit(1)
                 if copied {
                     Label("Copied", systemImage: "checkmark").labelStyle(.iconOnly)
-                        .font(.system(size: 10, weight: .bold)).foregroundStyle(Theme.ok)
+                        .font(Theme.font(10, .bold)).foregroundStyle(Theme.ok)
                 }
             }
             .contentShape(Rectangle())
@@ -336,9 +336,9 @@ struct RichTableCopyMenu: View {
 
     private var label: some View {
         HStack(spacing: 4) {
-            Image(systemName: "doc.on.doc").font(.system(size: 10, weight: .medium))
+            Image(systemName: "doc.on.doc").font(Theme.font(10, .medium))
             Text("Copy").font(Theme.font(11.5, .medium))
-            Image(systemName: "chevron.down").font(.system(size: 7, weight: .bold))
+            Image(systemName: "chevron.down").font(Theme.font(7, .bold))
         }
         .foregroundStyle(Theme.text)
         .padding(.horizontal, 7).padding(.vertical, 3)

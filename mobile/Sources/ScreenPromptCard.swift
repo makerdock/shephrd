@@ -20,21 +20,21 @@ struct ScreenPromptCard: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             Text(prompt.agent ?? "An agent")
-                .font(.footnote.weight(.semibold)).foregroundStyle(Theme.onNeedsMuted)
+                .font(Theme.text(.footnote, .semibold)).foregroundStyle(Theme.onNeedsMuted)
                 .fixedSize(horizontal: false, vertical: true)
             if let detail = prompt.detail, !detail.isEmpty { mono(detail, lines: 8) }
             if prompt.destructive {
                 Label("Careful: \(prompt.reason ?? "this may not be undoable"). Nothing is picked for you.", systemImage: "exclamationmark.triangle.fill")
-                    .font(.footnote.weight(.semibold)).foregroundStyle(Theme.onNeeds)
+                    .font(Theme.text(.footnote, .semibold)).foregroundStyle(Theme.onNeeds)
                     .fixedSize(horizontal: false, vertical: true)
             }
             if prompt.kind == .unknown { mono(prompt.screen, lines: 14) }
             ForEach(Array(prompt.options.enumerated()), id: \.offset) { i, opt in
                 Button { answer(ScreenPromptAnswer(option: i)) } label: {
                     VStack(alignment: .leading, spacing: 2) {
-                        Text(opt.label).font(.subheadline.weight(.semibold)).fixedSize(horizontal: false, vertical: true)
+                        Text(opt.label).font(Theme.text(.subheadline, .semibold)).fixedSize(horizontal: false, vertical: true)
                         if let d = opt.description {
-                            Text(d).font(.caption).foregroundStyle(Theme.onNeedsMuted).fixedSize(horizontal: false, vertical: true)
+                            Text(d).font(Theme.text(.caption)).foregroundStyle(Theme.onNeedsMuted).fixedSize(horizontal: false, vertical: true)
                         }
                     }
                     .multilineTextAlignment(.leading)
@@ -51,12 +51,12 @@ struct ScreenPromptCard: View {
             if sending {
                 HStack(spacing: 8) {
                     ProgressView()
-                    Text("Typing it into the terminal…").font(.footnote).foregroundStyle(Theme.onNeedsMuted)
+                    Text("Typing it into the terminal…").font(Theme.text(.footnote)).foregroundStyle(Theme.onNeedsMuted)
                 }
                 .motionTransition(Motion.item)
             }
             if let problem {
-                Label(problem, systemImage: "exclamationmark.circle").font(.footnote.weight(.semibold)).foregroundStyle(Theme.onNeeds)
+                Label(problem, systemImage: "exclamationmark.circle").font(Theme.text(.footnote, .semibold)).foregroundStyle(Theme.onNeeds)
                     .fixedSize(horizontal: false, vertical: true)
                     .motionTransition(Motion.item)
             }
@@ -79,7 +79,7 @@ struct ScreenPromptCard: View {
     private var replyRow: some View {
         HStack(spacing: 8) {
             TextField("", text: $typed, prompt: Text("Type a reply…").foregroundStyle(Theme.onNeedsMuted))
-                .font(.subheadline)
+                .font(Theme.text(.subheadline))
                 .foregroundStyle(Theme.onNeeds)
                 .submitLabel(.send)
                 .onSubmit(sendReply)

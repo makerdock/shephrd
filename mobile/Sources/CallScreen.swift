@@ -103,7 +103,7 @@ private struct LiveCallView: View {
             if controller.needsTapToResume {
                 Button { controller.tapToResume() } label: {
                     Label("Paused · tap to resume", systemImage: "play.fill")
-                        .font(.subheadline.weight(.semibold))
+                        .font(Theme.text(.subheadline, .semibold))
                         .foregroundStyle(Theme.text)
                         .padding(.horizontal, 16).padding(.vertical, 8)
                         .background(Theme.surface2, in: Capsule())
@@ -113,7 +113,7 @@ private struct LiveCallView: View {
             }
             // The caption names whose line is below it (always the agent's); the call's phase is in the header.
             Text("Workspace agent".uppercased())
-                .font(.caption.weight(.semibold)).tracking(1.2).foregroundStyle(Theme.text3)
+                .font(Theme.text(.caption, .semibold)).tracking(1.2).foregroundStyle(Theme.text3)
                 .padding(.top, 18)
                 .accessibilityHidden(true)
             agentLine.padding(.top, 8)
@@ -164,7 +164,7 @@ private struct LiveCallView: View {
         let live = call.liveAgentText.trimmingCharacters(in: .whitespacesAndNewlines)
         let text = live.isEmpty ? (call.transcript.last { $0.who == .agent }?.text ?? "") : live
         Text(text.isEmpty ? " " : text)
-            .font(.title3.weight(.semibold)).foregroundStyle(Theme.text)
+            .font(Theme.text(.title3, .semibold)).foregroundStyle(Theme.text)
             .multilineTextAlignment(.center)
             .lineLimit(5)
             .minimumScaleFactor(0.8)
@@ -183,7 +183,7 @@ private struct LiveCallView: View {
                 .padding(.horizontal, 14).padding(.vertical, 10)
                 .card(radius: Theme.Radius.bubble, fill: Theme.surface2)
             Button(action: send) {
-                Image(systemName: "arrow.up").font(.system(size: 15, weight: .bold))
+                Image(systemName: "arrow.up").font(Theme.font(15, .bold))
                     .foregroundStyle(Theme.onAccent)
                     .frame(width: 36, height: 36)
                     .background(Theme.accent, in: Circle())
@@ -206,7 +206,7 @@ private struct LiveCallView: View {
                             label: call.isMuted ? "Unmute" : "Mute") { controller.setMuted(!call.isMuted) }
             Button { controller.hangUp() } label: {
                 Label("End call", systemImage: "phone.down.fill")
-                    .font(.headline)
+                    .font(Theme.text(.headline))
                     // White on the hang-up red: this screen is always dark, and the red is the theme's `destructive`.
                     .foregroundStyle(.white)
                     .padding(.horizontal, 26)
@@ -244,10 +244,10 @@ private struct CallHeader: View {
                     .overlay(Circle().strokeBorder(Theme.line, lineWidth: Theme.hairline))
             }
             VStack(spacing: 3) {
-                Text(name).font(.headline).foregroundStyle(Theme.text).lineLimit(1)
+                Text(name).font(Theme.text(.headline)).foregroundStyle(Theme.text).lineLimit(1)
                 HStack(spacing: 6) {
                     Circle().fill(Theme.destructive).frame(width: 7, height: 7)
-                    Text("Workspace agent · \(callClock(elapsed)) · \(phase)").font(.caption.monospacedDigit()).foregroundStyle(Theme.text2)
+                    Text("Workspace agent · \(callClock(elapsed)) · \(phase)").font(Theme.text(.caption).monospacedDigit()).foregroundStyle(Theme.text2)
                         .lineLimit(1).minimumScaleFactor(0.75).truncationMode(.tail)
                 }
             }
@@ -260,7 +260,7 @@ private struct CallHeader: View {
     private var chatButton: some View {
         Button(action: onChat) {
             Label("Chat", systemImage: "bubble.left.and.bubble.right")
-                .font(.subheadline.weight(.semibold))
+                .font(Theme.text(.subheadline, .semibold))
         }
         .buttonStyle(CapsuleButtonStyle(filled: false, height: 34))
         .fixedSize()
@@ -289,10 +289,10 @@ private struct YouSpeakingCard: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
             HStack(spacing: 6) {
-                Image(systemName: "waveform").font(.caption.weight(.semibold)).foregroundStyle(Theme.accent)
-                Text("You, speaking").font(.caption.weight(.semibold)).foregroundStyle(Theme.text2)
+                Image(systemName: "waveform").font(Theme.text(.caption, .semibold)).foregroundStyle(Theme.accent)
+                Text("You, speaking").font(Theme.text(.caption, .semibold)).foregroundStyle(Theme.text2)
             }
-            Text(text.isEmpty ? "…" : text).font(.subheadline).foregroundStyle(Theme.text)
+            Text(text.isEmpty ? "…" : text).font(Theme.text(.subheadline)).foregroundStyle(Theme.text)
                 .lineLimit(3).frame(maxWidth: .infinity, alignment: .leading)
         }
         .padding(12)
@@ -311,7 +311,7 @@ private struct OnThisCallList: View {
         let prs = (rail?.prs ?? []).filter { $0.number != nil }
         if !needs.isEmpty || !prs.isEmpty || !actions.isEmpty {
             VStack(alignment: .leading, spacing: 8) {
-                Text("ON THIS CALL").font(.caption2.weight(.semibold)).foregroundStyle(Theme.text3).tracking(0.5)
+                Text("ON THIS CALL").font(Theme.text(.caption2, .semibold)).foregroundStyle(Theme.text3).tracking(0.5)
                 ScrollView {
                     VStack(alignment: .leading, spacing: 8) {
                         ForEach(needs) { item in
@@ -345,10 +345,10 @@ private struct OnThisCallList: View {
 
     private func row(icon: String, tint: Color, title: String, detail: String?) -> some View {
         HStack(alignment: .firstTextBaseline, spacing: 8) {
-            Image(systemName: icon).font(.footnote).foregroundStyle(tint)
+            Image(systemName: icon).font(Theme.text(.footnote)).foregroundStyle(tint)
             VStack(alignment: .leading, spacing: 1) {
-                Text(title).font(.footnote).foregroundStyle(Theme.text).lineLimit(2)
-                if let detail { Text(detail).font(.caption).foregroundStyle(Theme.text3).lineLimit(1) }
+                Text(title).font(Theme.text(.footnote)).foregroundStyle(Theme.text).lineLimit(2)
+                if let detail { Text(detail).font(Theme.text(.caption)).foregroundStyle(Theme.text3).lineLimit(1) }
             }
             Spacer(minLength: 0)
         }
@@ -366,7 +366,7 @@ private struct CallRoundButton: View {
     var body: some View {
         Button(action: action) {
             Image(systemName: systemImage)
-                .font(.system(size: 19, weight: .semibold))
+                .font(Theme.font(19, .semibold))
                 .foregroundStyle(on ? Theme.bg : Theme.text)
                 .frame(width: 52, height: 52)
                 .background(on ? Theme.text : Theme.surface2, in: Circle())
@@ -391,21 +391,21 @@ private struct CallStatusView: View {
 
     var body: some View {
         VStack(spacing: 16) {
-            Text(controller.workspaceName).font(.headline).foregroundStyle(Theme.text2).padding(.top, 8)
+            Text(controller.workspaceName).font(Theme.text(.headline)).foregroundStyle(Theme.text2).padding(.top, 8)
             Spacer()
             if let orb {
                 CallOrb(state: orb, size: 160)
             } else {
                 Image(systemName: "phone.down.circle")
-                    .font(.system(size: 64, weight: .light)).foregroundStyle(Theme.text3)
+                    .font(Theme.font(64, .light)).foregroundStyle(Theme.text3)
                     .accessibilityHidden(true)
             }
-            Text(title).font(.title3.weight(.semibold)).foregroundStyle(Theme.text).multilineTextAlignment(.center)
+            Text(title).font(Theme.text(.title3, .semibold)).foregroundStyle(Theme.text).multilineTextAlignment(.center)
             if case .ended = controller.stage, let call = controller.call, call.elapsed > 0 {
-                Text(callClock(call.elapsed)).font(.subheadline.monospacedDigit()).foregroundStyle(Theme.text3)
+                Text(callClock(call.elapsed)).font(Theme.text(.subheadline).monospacedDigit()).foregroundStyle(Theme.text3)
             }
             if let detail {
-                Text(detail).font(.subheadline).foregroundStyle(Theme.text2)
+                Text(detail).font(Theme.text(.subheadline)).foregroundStyle(Theme.text2)
                     .multilineTextAlignment(.center).fixedSize(horizontal: false, vertical: true)
                     .padding(.horizontal, 8)
             }
@@ -414,7 +414,7 @@ private struct CallStatusView: View {
                 Button(action: onOpenChat) { Label("Open chat", systemImage: "bubble.left.and.bubble.right") }
                     .buttonStyle(PrimaryButtonStyle())
                 Button(closeTitle, action: onClose)
-                    .font(.headline).foregroundStyle(Theme.text2)
+                    .font(Theme.text(.headline)).foregroundStyle(Theme.text2)
                     .frame(maxWidth: .infinity, minHeight: 44)
             }
             .padding(.bottom, 8)
