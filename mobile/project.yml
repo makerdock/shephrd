@@ -79,6 +79,14 @@ targets:
       # Images and videos in chat text: the same parser as the Mac's chat (Foundation only).
       - path: ../mac/Sources/Shephrd/Models/ChatMedia.swift
         group: Shared
+      # Shell commands in an agent's reply: found by `ReplyCommands`, tokenized by `ShellSyntax`, coloured by `ShellPalette`
+      # (Foundation only; tested in the Mac's test target, `ReplyCommandsTests` and `ShellSyntaxTests`).
+      - path: ../mac/Sources/Shephrd/Models/ReplyCommands.swift
+        group: Shared
+      - path: ../mac/Sources/Shephrd/Models/ShellSyntax.swift
+        group: Shared
+      - path: ../mac/Sources/Shephrd/Models/ShellPalette.swift
+        group: Shared
       - path: ../mac/Sources/Shephrd/Models/Lan.swift
         group: Shared
       # The Supervisor's wire models (Foundation only).

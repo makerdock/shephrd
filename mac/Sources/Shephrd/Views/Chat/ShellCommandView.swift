@@ -1,40 +1,18 @@
 import AppKit
 import SwiftUI
 
-/// Syntax colours for a shell command, per colour scheme. Hex so the contrast can be tested (`ShellSyntaxTests`):
-/// every kind but comments and the prompt reads at 4.5:1 or better on the chat's page colour.
-enum ShellPalette {
-    static func hex(_ kind: ShellTokenKind, dark: Bool) -> UInt32 {
-        if dark {
-            switch kind {
-            case .space, .plain: return 0xECECEE  // Theme.textStrong
-            case .command: return 0x7CB7FF
-            case .subcommand: return 0xB69CFF
-            case .flag: return 0xF2B866
-            case .string: return 0x8EDCA1
-            case .op: return 0xF28BA8
-            case .path: return 0x6FD6D0
-            case .variable: return 0xE8E08A
-            case .comment: return 0x7C7C82
-            }
-        }
-        switch kind {
-        case .space, .plain: return 0x1D1D1F
-        case .command: return 0x0B57D0
-        case .subcommand: return 0x6B3FD1
-        case .flag: return 0xA85A00
-        case .string: return 0x1B7F3B
-        case .op: return 0xC2185B
-        case .path: return 0x007A7A
-        case .variable: return 0x7A6A00
-        case .comment: return 0x7A7A80
-        }
-    }
-
-    /// The `$` prompt, dimmed.
-    static func promptHex(dark: Bool) -> UInt32 { dark ? 0x7C7C82 : 0x7A7A80 }
-
+extension ShellPalette {
     static func color(_ kind: ShellTokenKind, dark: Bool) -> Color { Color(hex: hex(kind, dark: dark)) }
+}
+
+private struct ShellHoverPreviewKey: EnvironmentKey { static let defaultValue = false }
+
+extension EnvironmentValues {
+    /// Draws the copy button as if hovered, for the snapshots (which otherwise hide it).
+    var shellHoverPreview: Bool {
+        get { self[ShellHoverPreviewKey.self] }
+        set { self[ShellHoverPreviewKey.self] = newValue }
+    }
 }
 
 private struct ShellHighlightKey: EnvironmentKey { static let defaultValue = true }
@@ -49,14 +27,17 @@ extension EnvironmentValues {
 
 /// A Bash step's command: one row per top-level segment (`&&`, `||`, `;`, `|`), each continuation led by its operator,
 /// tokens coloured by `ShellPalette`. Long segments wrap under their own start (each row is a gutter and a text column).
-/// What it can't tokenize draws as one plain monospace string. Copy (button and context menu) gives the original command.
+/// What it can't tokenize draws as one plain monospace string. Copy (hover button and context menu, on both paths) gives
+/// the original command.
 struct ShellCommandView: View, Equatable {
     var command: String
     var expanded: Bool
     @Environment(\.colorScheme) private var scheme
     @Environment(\.shellHighlighting) private var highlight
     @Environment(\.renderingSnapshot) private var rendering
+    @Environment(\.shellHoverPreview) private var hoverPreview
     @State private var hovering = false
+    @State private var copied = false
 
     static func == (a: ShellCommandView, b: ShellCommandView) -> Bool { a.command == b.command && a.expanded == b.expanded }
 
@@ -68,6 +49,10 @@ struct ShellCommandView: View, Equatable {
         Group {
             if parsed.isPlain { plain } else { rows(parsed) }
         }
+        .overlay(alignment: .topTrailing) {
+            if !rendering || hoverPreview { copyButton }
+        }
+        .onHover { hovering = $0 }
         .contextMenu { Button("Copy command") { Self.copy(command) } }
     }
 
@@ -100,20 +85,21 @@ struct ShellCommandView: View, Equatable {
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .overlay(alignment: .topTrailing) {
-            if !rendering { copyButton }
-        }
-        .onHover { hovering = $0 }
     }
 
     private var copyButton: some View {
-        Group {
-            Button { Self.copy(command) } label: {
-                Image(systemName: "doc.on.doc").font(.system(size: 10)).foregroundStyle(Theme.icon)
-                    .padding(4).background(RoundedRectangle(cornerRadius: 4).fill(Theme.raised))
-            }
-            .buttonStyle(.plain).help("Copy command").opacity(hovering ? 1 : 0)
+        Button {
+            Self.copy(command)
+            copied = true
+            Task { try? await Task.sleep(for: .seconds(1.2)); copied = false }
+        } label: {
+            Image(systemName: copied ? "checkmark" : "doc.on.doc").font(.system(size: 10))
+                .foregroundStyle(copied ? Theme.ok : Theme.icon)
+                .padding(4).background(RoundedRectangle(cornerRadius: 4).fill(Theme.raised))
         }
+        .buttonStyle(.plain).help(copied ? "Copied" : "Copy command")
+        .opacity(hovering || copied || hoverPreview ? 1 : 0)
+        .animation(.easeOut(duration: 0.12), value: hovering)
     }
 
     /// `$ ` for the first row; two spaces of indent and the operator padded to three columns for the rest.
