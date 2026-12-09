@@ -44,9 +44,13 @@ struct WorkspaceAccordionColumn: View {
     private let pinned: Bool
     @State private var open: WorkspaceAccordionSection?
     @State private var settled = false
+    /// Off-screen renders only: draws Needs you part-way through its fold (0 open, 1 closed) at a fixed height.
+    private let foldPreview: Double?
+    private static let foldPreviewHeight: CGFloat = 300
 
-    init(workspace: Workspace, open: WorkspaceAccordionSection?? = nil) {
+    init(workspace: Workspace, open: WorkspaceAccordionSection?? = nil, foldPreview: Double? = nil) {
         self.workspace = workspace
+        self.foldPreview = foldPreview
         pinned = open != nil
         let initial: WorkspaceAccordionSection?
         if let open { initial = open } else if let stored = WorkspaceAccordionSection.stored(workspace.id) { initial = stored } else { initial = nil }
@@ -152,17 +156,47 @@ struct WorkspaceAccordionColumn: View {
             }
             // Closed, the header is a compact strip.
             .padding(.horizontal, 20).padding(.vertical, isOpen ? 12 : 8)
-            if isOpen {
+            if kind == .needsYou {
+                // Needs you stays mounted and folds as state (height, blur, opacity), not as a transition, so a quick
+                // re-toggle retargets mid-flight instead of restarting. The header (and its count) never blurs.
+                let fold = foldPreview ?? (isOpen ? 0 : 1)
+                content()
+                    .frame(maxHeight: foldPreview != nil ? Self.foldPreviewHeight : (isOpen ? .infinity : 0))
+                    .modifier(NeedsFold(fold: fold, blurs: !reduceMotion))
+                    .allowsHitTesting(isOpen)
+                    .accessibilityHidden(!isOpen)
+            } else if isOpen {
                 // Opacity only: the clipped frame growing from the header carries the motion.
                 content().frame(maxHeight: .infinity)
                     .transition(.opacity)
             }
         }
-        .frame(maxWidth: .infinity, maxHeight: isOpen ? .infinity : nil, alignment: .top)
+        .frame(maxWidth: .infinity, maxHeight: isOpen && foldPreview == nil ? .infinity : nil, alignment: .top)
         .environment(\.onNeedsField, onField)
         .background((onField ? Theme.field : Color.clear))
         .overlay(alignment: .bottom) { if !onField { Rectangle().fill(Theme.line).frame(height: 1) } }
         .clipped()
         .motion(Motion.standard, value: onField)
+    }
+}
+
+/// The Needs-you cards folding into the aqua strip: at `fold` 1 they are blurred by `NeedsFold.radius` and transparent,
+/// at 0 sharp and opaque. Animatable, so a toggle mid-fold reverses from where it is. With `blurs` false (Reduce Motion)
+/// it is opacity only.
+struct NeedsFold: ViewModifier, Animatable {
+    /// Small on purpose: enough to read as "going away", not a smear.
+    static let radius: CGFloat = 7
+    var fold: Double
+    var blurs: Bool
+
+    var animatableData: Double {
+        get { fold }
+        set { fold = newValue }
+    }
+
+    func body(content: Content) -> some View {
+        content
+            .blur(radius: blurs ? Self.radius * fold : 0)
+            .opacity(1 - fold)
     }
 }

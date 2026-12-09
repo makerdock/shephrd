@@ -262,6 +262,10 @@ enum WorkspacePullRequestsSnapshot {
         drawAccordion("8-accordion-prs", ws, mixed, .prs, store, out)
         drawAccordion("8-accordion-artifacts", ws, mixed, .artifacts, store, out)
         drawAccordion("8-accordion-closed", ws, mixed, nil, store, out)
+        // Needs you half-way through folding into its strip (blur 3.5 pt, half opacity).
+        store.workspacePrs[ws.id] = mixed
+        shoot("8-accordion-folding", WorkspaceAccordionColumn(workspace: ws, open: .some(.needsYou), foldPreview: 0.5)
+            .frame(height: 820).background(Theme.chrome).padding(12), out, store)
         exit(0)
     }
 

@@ -35,4 +35,11 @@ final class WorkspaceAccordionTests: XCTestCase {
         WorkspaceAccordionSection.store(nil, for: "wA", defaults: defaults)
         XCTAssertEqual(WorkspaceAccordionSection.stored("wA", defaults: defaults), .some(nil))
     }
+
+    func testNeedsFoldAnimatesItsFold() {
+        var fold = NeedsFold(fold: 0, blurs: true)
+        fold.animatableData = 0.5
+        XCTAssertEqual(fold.fold, 0.5)
+        XCTAssertEqual(NeedsFold.radius, 7)
+    }
 }
