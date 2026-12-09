@@ -137,6 +137,14 @@ requests `SkillImportRequest` / `SkillEnableRequest` / `SkillUpdateRequest` / `S
 (SSE `skills`, in the `ServerEvent` union). Swift mirror: `mac/…/Models/Skills.swift` (compiled into both apps); change both together.
 Later tickets add optional fields only.
 
+Taught skills (docs/API.md "Taught skills"; the skills the user teaches the Workspace agent in chat, kept in `shephrd.db`):
+`TaughtSkillVersion` (one version, never overwritten: `version`, `description`, `body`, `status: 'published' | 'draft' | 'rejected'`,
+`createdAt`, `updatedAt`, `createdBy`, `approvedBy` — `auto` for a first version —, `approvedAt`, `approvalRequest`: the open
+`req_…` while a draft waits), `TaughtSkillSummary` (`GET /api/workspaces/:id/taught-skills`: `id`, `scope: 'owner' | 'workspace'`,
+`name`, `description`, `live` and `draft` version numbers, `versions` count, `updatedAt`) and `TaughtSkillDetail`
+(`GET …/taught-skills/:name`: `id`, `scope`, `name`, `live`, `draft`, `versions: TaughtSkillVersion[]` newest first). No Swift mirror
+yet: no client calls these routes; add the mirrors in `Models/Skills.swift` with the first screen that reads them.
+
 ## keys.ts
 
 Settings → Keys & secrets (docs/API.md "Keys & secrets"), re-exported from `index.ts`: `KeysStatus` (`keys`,

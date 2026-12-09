@@ -24,9 +24,9 @@ enum MacModeSnapshot {
         ok = draw(MacModeView(choice: .local), fresh, out.appendingPathComponent("5-run-locally.png")) && ok
 
         let (client, _) = registry(mode: .client)
-        ok = draw(settings, client, out.appendingPathComponent("6-settings-client.png"), size: NSSize(width: 460, height: 200)) && ok
+        ok = draw(settings, client, out.appendingPathComponent("6-settings-client.png"), size: NSSize(width: 640, height: 240)) && ok
         let (local, _) = registry(mode: .local)
-        ok = draw(settings, local, out.appendingPathComponent("7-settings-local.png"), size: NSSize(width: 460, height: 200)) && ok
+        ok = draw(settings, local, out.appendingPathComponent("7-settings-local.png"), size: NSSize(width: 640, height: 240)) && ok
         print("client mode: connections \(client.connections.connections.map(\.id)), needsOnboarding \(client.needsOnboarding), resolve(local) → \(client.resolve(ServerConnection.localId))")
         print("local mode: connections \(local.connections.connections.map(\.id))")
         print("fresh install: needsOnboarding \(fresh.needsOnboarding)")
@@ -34,7 +34,7 @@ enum MacModeSnapshot {
     }
 
     private static var settings: some View {
-        Form { MacModeSettings() }.formStyle(.grouped).frame(width: 460)
+        SettingsPage { MacModeSettings() }.environment(\.renderingSnapshot, true).background(Theme.canvas)
     }
 
     private static func registry(mode: MacMode?) -> (StoreRegistry, UserDefaults) {

@@ -40,7 +40,7 @@ struct AgentToolsSettingsView: View {
         Group {
             if snapshot { content } else { ScrollView { content } }
         }
-        .frame(width: 640)
+        .frame(width: SettingsMetrics.paneWidth)
         .frame(minHeight: 360)
         .task {
             guard !snapshot else { return }

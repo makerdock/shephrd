@@ -122,6 +122,12 @@ struct RootView: View {
                 } else {
                     WorkspaceAgentView(workspace: ws)
                 }
+            case .terminal(let id):
+                if let session = store.terminalSessions[id] {
+                    TerminalScreen(session: session).id(id)
+                } else {
+                    WorkspaceAgentView(workspace: ws)
+                }
             case .closed(let id):
                 if let c = store.closedSession(id) {
                     ClosedSessionView(workspace: ws, closed: c)

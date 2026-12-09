@@ -10,6 +10,7 @@ import { formatAt } from './schedule.ts';
 import { agentMemoryBlock } from '../memory/inject.ts';
 import { learnFromMessage } from '../memory/learn.ts';
 import { playbookTurnBlock } from '../playbook/compose.ts';
+import { skillsContextBlock } from '../taught-skills/context.ts';
 import { redact } from '../redact.ts';
 import type { Activity } from './activity.ts';
 
@@ -66,6 +67,8 @@ export async function buildAgentContext(opts: { ws: Workspace; activity: Activit
       lines.push(`- ${r.id} "${r.title}"${r.builtin ? ' (built-in)' : ''} — ${r.when} · ${next}${target}${r.lastResult ? ` · last: ${r.lastResult}` : ''}`);
     }
   }
+  const skills = skillsContextBlock(ws.id);
+  if (skills) lines.push('', skills);
   // Long-term memory (memory/inject.ts): standing preferences plus what's relevant to this message, ~450 tokens at most.
   // Read before learning from the message, so it never recalls itself.
   const memory = prompt ? await agentMemoryBlock(prompt, ws.id).catch(() => '') : '';

@@ -9,6 +9,10 @@ enum TabSelection: Hashable {
     case project(String)
     /// A closed Session's transcript, opened from the todo list (`ClosedSession.id`).
     case closed(String)
+    /// A shell on the server's machine (`terminalSessions` key).
+    case terminal(String)
+
+    var isTerminal: Bool { if case .terminal = self { true } else { false } }
 }
 
 /// A voice interview in progress. `alignmentId` is nil while `POST /alignments` is in flight.
@@ -237,6 +241,11 @@ final class AppStore {
         }
     }
     var tabByWorkspace: [String: TabSelection] = [:]
+    /// Terminal tabs (Store/TerminalTabs.swift): the shells of each Workspace's tab strip, in order, by tab id.
+    var terminalOrder: [String: [String]] = [:]
+    var terminalSessions: [String: TerminalSession] = [:]
+    /// Shells being closed on the server: not brought back as tabs by a reload meanwhile.
+    @ObservationIgnored var terminalPending: Set<String> = []
     var voice: VoiceSession?
     /// Which agent's chat a Project tab shows, when its tab has several (Lead by default).
     var chatPaneByOrchestrator: [String: String] = [:]
@@ -436,7 +445,7 @@ final class AppStore {
                 switch selectedTab {
                 case .workspaceAgent: return selectedWorkspace.map { AppStore.agentPane($0.id) }
                 case .project(let id): return id
-                case .closed: return nil
+                case .closed, .terminal: return nil
                 }
             }()
             if let orchId {
@@ -703,7 +712,7 @@ final class AppStore {
     var selectedTabOrchestratorId: String? {
         switch selectedTab {
         case .project(let id): return id
-        case .workspaceAgent, .closed: return nil
+        case .workspaceAgent, .closed, .terminal: return nil
         }
     }
 
@@ -1081,10 +1090,11 @@ final class AppStore {
 
     /// Starts a Project: a new tab whose agent gets `prompt` as its first Message. `kind` nil → the server's configured
     /// `orchestrator` primary harness (`HarnessSettings`), Claude Code until changed in Settings → General.
-    func startProject(in ws: Workspace, prompt: String, kind: TabAgentKind? = nil) {
-        if demo { toast = "Starting a new \(kind?.displayName ?? "agent") project tab (demo)"; return }
+    /// `cloud`: an Instabox Session (a box of its own) instead of a local tab.
+    func startProject(in ws: Workspace, prompt: String, kind: TabAgentKind? = nil, cloud: Bool = false) {
+        if demo { toast = "Starting a new \(cloud ? "Instabox" : kind?.displayName ?? "agent") project tab (demo)"; return }
         Task {
-            do { _ = try await api.newProject(workspaceId: ws.id, kind: kind, prompt: prompt) } catch { report(error) }
+            do { _ = try await api.newProject(workspaceId: ws.id, kind: kind, prompt: prompt, cloud: cloud) } catch { report(error) }
         }
     }
 
@@ -1373,6 +1383,7 @@ extension AppStore {
         selectedIdeaId = nil
         selectedWorkspaceId = nil
         tabByWorkspace = [:]
+        resetTerminals()
         voice = nil
         chatPaneByOrchestrator = [:]
         showPalette = false

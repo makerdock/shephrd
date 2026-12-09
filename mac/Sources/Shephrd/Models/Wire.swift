@@ -1061,6 +1061,8 @@ enum ChannelContent: Decodable, Hashable, Sendable {
 struct NewTabRequest: Encodable, Sendable {
     var kind: String?
     var prompt: String
+    /// `cloud`: an Instabox Session (Claude Code in its own box) instead of a local tab.
+    var runner: String?
 }
 
 // MARK: - Workspace agent (headless, one per Workspace), Sessions, ledger, Needs you

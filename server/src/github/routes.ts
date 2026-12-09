@@ -127,6 +127,8 @@ export function githubRouter(host: GithubHost, services: GithubServices = {}) {
     try {
       // Only a repo this login lists (you or one of your orgs): the phone's LAN allowlist leans on this, so a paired
       // device can't make the server clone an arbitrary repo, URL or path. The name is re-spelled as GitHub lists it.
+      // The by-URL form (`POST /workspaces`) keeps the same line another way: it hands the gh login to the Mac and
+      // full-scope devices only, so a phone-scope device's URL clone is anonymous (workspaces/open.ts `ghForCaller`).
       const parsed = parseFullName(req.body?.fullName);
       if (!parsed) throw new GithubError(400, 'That isn’t a GitHub repo name.');
       const mine = (await gh.owners()).owners.find((o) => o.login.toLowerCase() === parsed.owner.toLowerCase());
