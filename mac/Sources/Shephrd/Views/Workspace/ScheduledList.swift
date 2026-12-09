@@ -30,7 +30,7 @@ struct ScheduledList: View {
             embeddedBody(reminders: reminders, routines: routines)
         } else {
         VStack(alignment: .leading, spacing: 0) {
-            Button { collapsed.toggle() } label: {
+            Button { withAnimation(Motion.standard) { collapsed.toggle() } } label: {
                 HStack(alignment: .firstTextBaseline, spacing: 8) {
                     Image(systemName: collapsed && !snapshot ? "chevron.right" : "chevron.down").font(.system(size: 9, weight: .semibold))
                         .foregroundStyle(Theme.textFaint).frame(width: 10)
@@ -44,14 +44,14 @@ struct ScheduledList: View {
             .buttonStyle(.plain)
             .padding(.bottom, 12)
             if snapshot || !collapsed {
-                Rectangle().fill(Theme.lineFaint).frame(height: 1)
+                Rectangle().fill(Theme.line).frame(height: 1)
                 ForEach(reminders) { r in
                     ScheduledReminderRow(reminder: r, openLogs: openLogs, hide: { hidden.insert(r.id) }, unhide: { hidden.remove(r.id) })
-                    Rectangle().fill(Theme.lineFaint).frame(height: 1)
+                    Rectangle().fill(Theme.line).frame(height: 1)
                 }
                 ForEach(routines) { r in
                     ScheduledRoutineRow(routine: r, openLogs: openLogs, hide: { hidden.insert(r.id) }, unhide: { hidden.remove(r.id) })
-                    Rectangle().fill(Theme.lineFaint).frame(height: 1)
+                    Rectangle().fill(Theme.line).frame(height: 1)
                 }
                 if reminders.isEmpty && routines.isEmpty {
                     Text("Nothing scheduled").font(Theme.font(12.5)).foregroundStyle(Theme.textFaint).padding(.vertical, 16)
@@ -70,18 +70,18 @@ struct ScheduledList: View {
         return VStack(alignment: .leading, spacing: 0) {
             ForEach(shownReminders) { r in
                 ScheduledReminderRow(reminder: r, openLogs: openLogs, hide: { hidden.insert(r.id) }, unhide: { hidden.remove(r.id) })
-                if r.id != shownReminders.last?.id || !shownRoutines.isEmpty { Rectangle().fill(Theme.lineFaint).frame(height: 1) }
+                if r.id != shownReminders.last?.id || !shownRoutines.isEmpty { Rectangle().fill(Theme.line).frame(height: 1) }
             }
             ForEach(shownRoutines) { r in
                 ScheduledRoutineRow(routine: r, openLogs: openLogs, hide: { hidden.insert(r.id) }, unhide: { hidden.remove(r.id) })
-                if r.id != shownRoutines.last?.id { Rectangle().fill(Theme.lineFaint).frame(height: 1) }
+                if r.id != shownRoutines.last?.id { Rectangle().fill(Theme.line).frame(height: 1) }
             }
             if total == 0 && finishedCount == 0 {
                 Text("Nothing scheduled. Ask the Workspace agent to remind you of something.")
                     .font(Theme.font(12.5)).foregroundStyle(Theme.textFaint)
                     .fixedSize(horizontal: false, vertical: true).padding(.vertical, 14)
             } else if total > Self.shownCount {
-                Rectangle().fill(Theme.lineFaint).frame(height: 1)
+                Rectangle().fill(Theme.line).frame(height: 1)
                 Button { withAnimation(DrawerMotion.content) { showAll.toggle() } } label: {
                     Text(capped ? "Show all \(total)" : "Show fewer").font(Theme.font(12.5, .medium)).foregroundStyle(Theme.accent)
                         .frame(maxWidth: .infinity, alignment: .leading).padding(.vertical, 10).contentShape(Rectangle())
@@ -101,7 +101,7 @@ struct ScheduledList: View {
     @ViewBuilder private var firedGroup: some View {
         let items = store.scheduled(workspace)
         if finishedCount > 0, openLogs != nil {
-            Rectangle().fill(Theme.lineFaint).frame(height: 1)
+            Rectangle().fill(Theme.line).frame(height: 1)
             Button { withAnimation(DrawerMotion.content) { firedOpen.toggle() } } label: {
                 HStack(spacing: 6) {
                     Image(systemName: "chevron.right").font(.system(size: 9, weight: .semibold)).foregroundStyle(Theme.textFaint)
@@ -243,7 +243,7 @@ private struct ScheduledReminderRow: View {
                     .help(r.enabled ? "Pause the health check" : "Resume the health check")
             } else {
                 Button {
-                    hide()
+                    withAnimation(Motion.standard) { hide() }
                     store.cancel(r, onError: unhide)
                 } label: { ScheduledIcon(name: "xmark") }
                     .buttonStyle(.plain)
@@ -280,7 +280,7 @@ private struct ScheduledRoutineRow: View {
                                 .accessibilityLabel("Logs for \(r.title)")
                         }
                         Button {
-                            hide()
+                            withAnimation(Motion.standard) { hide() }
                             store.cancel(r, onError: unhide)
                         } label: { ScheduledIcon(name: "xmark") }
                             .buttonStyle(.plain)
@@ -353,7 +353,9 @@ extension View {
         padding(.vertical, 10)
             .padding(.horizontal, ScheduledRowStyle.inset)
             .contentShape(Rectangle())
-            .background(RoundedRectangle(cornerRadius: Theme.radiusSm).fill(hovering ? Theme.ink1 : .clear))
+            .background(RoundedRectangle(cornerRadius: Theme.radiusLg).fill(hovering ? Theme.ink1 : .clear))
+            // Hover swaps the next-run time for the row's actions: a quick fade, not a jump.
+            .motion(Motion.quick, value: hovering)
     }
 }
 

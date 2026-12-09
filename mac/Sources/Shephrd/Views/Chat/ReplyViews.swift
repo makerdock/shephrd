@@ -74,24 +74,22 @@ struct ReplyQuoteView: View {
     var ref: ReplyRef
     /// The chat it is in; nil off screen (no tap).
     var paneId: String?
+    @State private var hover = false
 
     var body: some View {
         Button { if let paneId { store.showReplied(ref, in: paneId) } } label: {
             HStack(spacing: 6) {
-                Image(systemName: "arrowshape.turn.up.left.fill").font(.system(size: 9)).foregroundStyle(Theme.accent)
-                Text(ref.quote).font(Theme.font(12)).foregroundStyle(Theme.text).lineLimit(1).truncationMode(.tail)
+                Image(systemName: "arrowshape.turn.up.left.fill").font(.system(size: 9)).foregroundStyle(Theme.text)
+                Text(ref.quote).font(Theme.font(12)).foregroundStyle(hover ? Theme.textStrong : Theme.text).lineLimit(1).truncationMode(.tail)
             }
-            .padding(.leading, 9).padding(.trailing, 11).padding(.vertical, 5)
-            .background(alignment: .leading) {
-                ZStack(alignment: .leading) {
-                    RoundedRectangle(cornerRadius: Theme.radiusMd).fill(Theme.ink1)
-                    Rectangle().fill(Theme.accent.opacity(0.7)).frame(width: 2)
-                }
-                .clipShape(RoundedRectangle(cornerRadius: Theme.radiusMd))
-            }
-            .contentShape(Rectangle())
+            // Aqua redesign: a hairline capsule (it was a tinted bar with an accent edge).
+            .padding(.leading, 10).padding(.trailing, 12).padding(.vertical, 5)
+            .overlay(Capsule().strokeBorder(hover ? Theme.ink : Theme.line))
+            .contentShape(Capsule())
         }
         .buttonStyle(.plain)
+        .onHover { hover = $0 }
+        .motion(Motion.quick, value: hover)
         .help("Show the message this replies to")
         .frame(maxWidth: 420, alignment: .trailing)
     }
@@ -106,14 +104,15 @@ struct ReplyHoverButton: View {
         Button(action: action) {
             Image(systemName: "arrowshape.turn.up.left").font(.system(size: 11, weight: .medium)).foregroundStyle(Theme.text)
                 .frame(width: 26, height: 26)
-                .background(Circle().fill(Theme.ink2))
-                .overlay(Circle().strokeBorder(Theme.lineFaint))
+                .background(Circle().fill(Theme.page))
+                .overlay(Circle().strokeBorder(Theme.line))
                 .contentShape(Circle())
         }
         .buttonStyle(.plain)
         .help("Reply")
+        .accessibilityLabel("Reply")
         .opacity(visible ? 1 : 0)
         .allowsHitTesting(visible)
-        .animation(.easeOut(duration: 0.12), value: visible)
+        .motion(Motion.quick, value: visible)
     }
 }

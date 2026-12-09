@@ -71,15 +71,20 @@ struct JumpSheet: View {
                 List {
                     if rows.isEmpty {
                         Text("Nothing matches “\(query)”").foregroundStyle(Theme.text3).listRowBackground(Color.clear)
+                            .motionTransition(Motion.item)
                     }
                     ForEach(Array(rows.enumerated()), id: \.element.id) { i, row in
                         Button { pick(row) } label: { label(row, highlighted: i == highlighted) }
+                            // Aqua: the highlighted row is the tinted ground; ↑/↓ move it with `Motion.quick`.
                             .listRowBackground(i == highlighted ? Theme.surface3 : Theme.surface1)
                     }
                     if query.isEmpty { keysSection }
                 }
                 .scrollContentBackground(.hidden)
                 .listStyle(.insetGrouped)
+                // Results narrow and reorder as you type.
+                .motion(value: rows.map(\.id))
+                .motion(Motion.quick, value: highlighted)
             }
             .background(Theme.sheet)
             .navigationTitle("Jump to")
@@ -117,8 +122,9 @@ struct JumpSheet: View {
                 .background(Theme.surface3, in: RoundedRectangle(cornerRadius: 5))
                 .accessibilityHidden(true)
         }
-        .padding(.horizontal, 14).frame(height: 44)
-        .background(Theme.surface1, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .padding(.horizontal, 16).frame(height: 44)
+        // Aqua: the field is a capsule on the tinted ground, as the Mac's "Jump to…".
+        .background(Theme.surface2, in: Capsule())
         .padding(.horizontal, Theme.Space.margin).padding(.top, 8).padding(.bottom, 4)
     }
 

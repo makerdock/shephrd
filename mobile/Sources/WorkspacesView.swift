@@ -22,7 +22,7 @@ struct WorkspacesView: View {
     var body: some View {
         List {
             if let error = store.error {
-                Section { Label(error, systemImage: "wifi.exclamationmark").foregroundStyle(Palette.warning).font(.footnote) }
+                Section { Label(error, systemImage: "wifi.exclamationmark").foregroundStyle(HomeTone.warning).font(.footnote) }
             }
             let shown = filtered
             if shown.isEmpty, !query.isEmpty {
@@ -56,7 +56,8 @@ struct WorkspacesView: View {
         .safeAreaInset(edge: .top, spacing: 0) {
             searchField
                 .padding(.horizontal, 14).frame(height: 40)
-                .background(Theme.surface1, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                // Aqua: a capsule on the tinted ground, like the Mac's "Jump to…" field.
+                .background(Theme.surface2, in: Capsule())
                 .padding(.horizontal, Theme.Space.margin).padding(.top, 8).padding(.bottom, 4)
                 .background(Theme.sheet)
         }
@@ -69,6 +70,9 @@ struct WorkspacesView: View {
         }
         .scrollContentBackground(.hidden)
         .background(Theme.sheet)
+        // Rows slide to their new place as the query narrows the list or a refresh reorders it.
+        .motion(value: filtered.map(\.id))
+        .motion(value: store.error)
         .navigationTitle("All projects")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
@@ -145,7 +149,12 @@ private struct WorkspaceRow: View {
             HStack {
                 Text(workspace.displayName).font(.callout.weight(.semibold)).foregroundStyle(Theme.text)
                 Spacer()
-                if needs > 0 { Pill(text: "\(needs) need you", color: Palette.warning) }
+                // Aqua: a row that waits on you carries the aqua count badge.
+                if needs > 0 {
+                    Pill(text: "\(needs) need you", color: Theme.needs)
+                        .contentTransition(.numericText())
+                        .motionTransition(Motion.item)
+                }
             }
             HStack(spacing: 10) {
                 if let a = workspace.workspaceAgent { AgentStatusLabel(status: a.status) }
@@ -154,6 +163,7 @@ private struct WorkspaceRow: View {
             .font(.caption)
         }
         .padding(.vertical, 2)
+        .motion(Motion.quick, value: needs)
     }
 
     private func summary(active: Int, working: Int) -> String {
@@ -175,20 +185,22 @@ struct LiveBadge: View {
 
 /// A 22pt capsule: the status colour at 16% with the status colour as text, optionally with a 12pt leading glyph.
 /// `.secondary` gives the neutral pill: `surface2` with `text2`.
+/// Aqua: `Theme.needs` gives the "needs you" badge, the aqua fill with `onNeeds` text (aqua is a fill, never a tint).
 struct Pill: View {
     let text: String
     let color: Color
     var systemImage: String?
     var body: some View {
         let neutral = color == .secondary
+        let needs = color == Theme.needs
         HStack(spacing: 4) {
             if let systemImage { Image(systemName: systemImage).font(.system(size: 11, weight: .semibold)) }
             Text(text).font(.caption.weight(.semibold)).lineLimit(1)
         }
         .padding(.horizontal, 8)
         .frame(minHeight: 22)
-        .background(neutral ? Theme.surface2 : color.opacity(0.16), in: Capsule())
-        .foregroundStyle(neutral ? Theme.text2 : color)
+        .background(needs ? Theme.needs : neutral ? Theme.surface2 : color.opacity(0.16), in: Capsule())
+        .foregroundStyle(needs ? Theme.onNeeds : neutral ? Theme.text2 : color)
         .fixedSize()
     }
 }
@@ -198,9 +210,9 @@ struct AgentStatusLabel: View {
     var body: some View {
         let (text, color): (String, Color) = switch status {
         case .working: ("Agent working", Theme.working)
-        case .waiting: ("Agent waiting on you", Palette.warning)
+        case .waiting: ("Agent waiting on you", Theme.needsText)
         case .starting: ("Agent starting", Theme.working)
-        case .error: ("Agent error", Palette.destructive)
+        case .error: ("Agent error", Theme.destructive)
         case .idle: ("Agent idle", .secondary)
         default: ("Agent off", .secondary)
         }
@@ -215,18 +227,28 @@ struct AgentStatusLabel: View {
 }
 
 /// The agent's status as words for the project header: secondary ink while it works, amber only when it waits on you.
+/// Aqua: "waiting on you" is `needsText` (deep aqua on paper, aqua on the dark page), no longer amber.
 struct AgentStatusText: View {
     let status: WorkspaceAgentStatus
     var body: some View {
         let (text, color): (String, Color) = switch status {
         case .working: ("Agent working", Theme.text2)
-        case .waiting: ("Agent waiting on you", Theme.needs)
+        case .waiting: ("Agent waiting on you", Theme.needsText)
         case .starting: ("Agent starting", Theme.text2)
         case .error: ("Agent error", Theme.destructive)
         case .idle: ("Agent idle", Theme.text3)
         default: ("Agent off", Theme.text3)
         }
         Text(text).foregroundStyle(color).lineLimit(1)
+            .contentTransition(.opacity)
+            .motion(Motion.quick, value: text)
     }
+}
+
+/// Colours this half of the app needs that `Theme` has no token for (Aqua redesign): a warning that is not "needs
+/// you" (an unreachable Mac, a failed clone, an expiring pairing). Aqua is kept for what waits on you, so these take
+/// the Mac's `Theme.warning` amber, used small: a glyph, a word.
+enum HomeTone {
+    static let warning = Color(light: 0xB45309, dark: 0xF59E0B)
 }
 

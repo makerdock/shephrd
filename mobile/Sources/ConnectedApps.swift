@@ -19,7 +19,7 @@ struct ConnectedAppsSection: View {
                     ForEach(s.sortedConnections) { c in
                         HStack(spacing: 10) {
                             PhoneAppLogo(url: c.logo, name: c.displayName)
-                            Text(c.displayName).foregroundStyle(Theme.text)
+                            Text(c.displayName).fontWeight(.semibold).foregroundStyle(Theme.text)
                             Spacer()
                             if c.isActive { Pill(text: "Connected", color: Theme.done, systemImage: "checkmark") }
                             else { Text(c.statusText).font(.caption).foregroundStyle(Theme.text3) }
@@ -33,14 +33,15 @@ struct ConnectedAppsSection: View {
                     let on = s.workspaces.filter(\.sessions).map(\.name)
                     Text(on.isEmpty ? "The Workspace agents can use them." : "The Workspace agents, and Sessions in \(on.joined(separator: ", ")).")
                         .font(.caption).foregroundStyle(Theme.text2)
-                    if let err = s.error { Label(err, systemImage: "exclamationmark.triangle").font(.caption).foregroundStyle(Palette.warning) }
+                    if let err = s.error { Label(err, systemImage: "exclamationmark.triangle").font(.caption).foregroundStyle(Theme.destructive) }
                 }
             } header: {
                 Text("Connected apps")
             } footer: {
                 Text("Or ask the Workspace agent: \u{201C}connect my Gmail\u{201D}. Sending anything waits for your OK on a Needs-you card.")
             }
-            .listRowBackground(Theme.surface1)
+            // Aqua: flat rows on the page, like every Settings list.
+            .listRowBackground(Color.clear)
         }
     }
 }
@@ -58,12 +59,12 @@ struct ConnectAppView: View {
 
     var body: some View {
         List {
-            if let error { Label(error, systemImage: "exclamationmark.triangle").font(.footnote).foregroundStyle(Palette.warning) }
+            if let error { Label(error, systemImage: "exclamationmark.triangle").font(.footnote).foregroundStyle(Theme.destructive).listRowBackground(Color.clear) }
             ForEach(page?.items ?? []) { t in
                 HStack(spacing: 10) {
                     PhoneAppLogo(url: t.logo, name: t.name)
                     VStack(alignment: .leading, spacing: 2) {
-                        Text(t.name).foregroundStyle(Theme.text)
+                        Text(t.name).fontWeight(.semibold).foregroundStyle(Theme.text)
                         Text(t.authLabel).font(.caption).foregroundStyle(Theme.text3)
                     }
                     Spacer()
@@ -72,21 +73,26 @@ struct ConnectAppView: View {
                     } else if t.noAuth {
                         Text("Ready").font(.caption).foregroundStyle(Theme.text3)
                     } else if opening == t.slug {
-                        ProgressView()
+                        ProgressView().transition(.opacity)
                     } else {
-                        Button("Connect") { connect(t) }.buttonStyle(.borderless)
+                        // Aqua: the row's primary action, an ink capsule.
+                        Button("Connect") { connect(t) }.buttonStyle(CapsuleButtonStyle(filled: true, height: 30))
                     }
                 }
-                .listRowBackground(Theme.surface1)
+                .motion(Motion.quick, value: opening)
+                .listRowBackground(Color.clear)
             }
             if let p = page {
                 Text("\(p.total) apps\(search.isEmpty ? "" : " match")").font(.caption).foregroundStyle(Theme.text3).listRowBackground(Color.clear)
+                    .contentTransition(.numericText())
             }
         }
-        .scrollContentBackground(.hidden)
-        .background(Theme.sheet)
+        .settingsList()
+        // The catalog arriving, a search narrowing it, an error line.
+        .motion(value: page?.items.map(\.slug))
+        .motion(value: error)
         .navigationTitle("Connect an app")
-        .navigationBarTitleDisplayMode(.inline)
+        .navigationBarTitleDisplayMode(.large)
         .searchable(text: $search, prompt: "Gmail, Slack, HubSpot, \u{201C}crm\u{201D}…")
         .task(id: search) {
             try? await Task.sleep(for: .milliseconds(300))

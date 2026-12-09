@@ -22,7 +22,7 @@ struct WorkspaceLogoView: View {
         }
         .frame(width: size, height: size)
         .clipShape(shape)
-        .overlay(shape.strokeBorder(Color.white.opacity(0.08), lineWidth: 0.5))
+        .overlay(shape.strokeBorder(Theme.edge, lineWidth: 0.5))
         .accessibilityLabel(Text("\(workspace.displayName) logo"))
     }
 

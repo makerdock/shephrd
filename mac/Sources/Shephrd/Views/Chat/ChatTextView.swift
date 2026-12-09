@@ -12,9 +12,9 @@ final class ChipAttachment: NSTextAttachment {
     let chipCell: ChipCell
     var label: String { chip.label }
 
-    init(chip: ChatChip, size: CGFloat) {
+    init(chip: ChatChip, size: CGFloat, onInk: Bool = false) {
         self.chip = chip
-        self.chipCell = ChipCell(chip: chip, size: size)
+        self.chipCell = ChipCell(chip: chip, size: size, onInk: onInk)
         super.init(data: nil, ofType: nil)
         attachmentCell = chipCell
     }
@@ -26,12 +26,16 @@ final class ChipCell: NSTextAttachmentCell {
     let chip: ChatChip
     let chipFont: NSFont
     var hovered = false
+    /// The chip sits in your own bubble (ink, Aqua redesign): it is drawn as a paper chip, since the translucent ink
+    /// fills would vanish on the bubble.
+    let onInk: Bool
 
     static let leading: CGFloat = 18
     static let trailing: CGFloat = 7
 
-    init(chip: ChatChip, size: CGFloat) {
+    init(chip: ChatChip, size: CGFloat, onInk: Bool = false) {
         self.chip = chip
+        self.onInk = onInk
         self.chipFont = .systemFont(ofSize: size - 1.5, weight: .medium)
         super.init(textCell: "")
     }
@@ -54,9 +58,9 @@ final class ChipCell: NSTextAttachmentCell {
     override func draw(withFrame cellFrame: NSRect, in controlView: NSView?) {
         let r = cellFrame.insetBy(dx: 1, dy: 0.5)
         let shape = NSBezierPath(roundedRect: r, xRadius: Theme.radiusSm, yRadius: Theme.radiusSm)
-        NSColor(hovered ? Theme.ink4 : Theme.ink2).setFill()
+        NSColor(onInk ? (hovered ? Theme.raised : Theme.page) : (hovered ? Theme.ink4 : Theme.ink2)).setFill()
         shape.fill()
-        NSColor(hovered ? Theme.ink5 : Theme.line).setStroke()
+        NSColor(onInk ? Theme.page : (hovered ? Theme.ink5 : Theme.line)).setStroke()
         shape.lineWidth = 1
         shape.stroke()
 
@@ -237,6 +241,8 @@ struct ChatTextView: NSViewRepresentable {
     var color: Color
     var lineSpacing: CGFloat = 5
     var popoverContent: ((String) -> AnyView)?
+    /// Your own bubble (ink fill): links take the text's colour, underlined, and chips are paper (`ChipCell.onInk`).
+    var onInk = false
     @Environment(\.openURL) private var openURL
     @Environment(\.replyAction) private var replyAction
 
@@ -263,7 +269,9 @@ struct ChatTextView: NSViewRepresentable {
         context.coordinator.onOpen = v.onOpen
         v.popoverContent = popoverContent
         v.onReply = replyAction
-        v.linkTextAttributes = [.foregroundColor: NSColor(Theme.accent), .cursor: NSCursor.pointingHand]
+        v.linkTextAttributes = onInk
+            ? [.foregroundColor: NSColor(color), .underlineStyle: NSUnderlineStyle.single.rawValue, .cursor: NSCursor.pointingHand]
+            : [.foregroundColor: NSColor(Theme.accent), .cursor: NSCursor.pointingHand]
         let s = attributed
         if context.coordinator.last != s {
             context.coordinator.last = s
@@ -330,7 +338,7 @@ struct ChatTextView: NSViewRepresentable {
                 }
             case .chip(let c):
                 var attrs = base
-                attrs[.attachment] = ChipAttachment(chip: c, size: size)
+                attrs[.attachment] = ChipAttachment(chip: c, size: size, onInk: onInk)
                 out.append(NSAttributedString(string: "\u{FFFC}", attributes: attrs))
             }
         }

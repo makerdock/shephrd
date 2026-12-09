@@ -28,7 +28,7 @@ struct IdeasEntryRow: View {
             .padding(.horizontal, Theme.Space.l)
             .padding(.vertical, Theme.Space.m)
             .contentShape(Rectangle())
-            .card(radius: Theme.Radius.group)
+            .card(radius: Theme.Radius.card)
         }
         .buttonStyle(.plain)
         .padding(.horizontal, Theme.Space.margin)
@@ -68,7 +68,7 @@ struct IdeasList: View {
         let archived = Idea.archivedOnly(all)
         Group {
             if store.ideas == nil {
-                ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
+                ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity).motionTransition(Motion.pageSwap)
             } else if all.isEmpty {
                 ContentUnavailableView {
                     Label("No ideas yet", systemImage: "lightbulb")
@@ -78,6 +78,7 @@ struct IdeasList: View {
                     IdeaQuickAddField().frame(maxWidth: 320)
                     Button("New idea") { creating = true }.buttonStyle(CapsuleButtonStyle())
                 }
+                .motionTransition(Motion.pageSwap)
             } else {
                 ScrollView {
                     IdeaQuickAddField()
@@ -87,10 +88,11 @@ struct IdeasList: View {
                     if let archiveError {
                         Text(archiveError).font(.footnote).foregroundStyle(Theme.destructive)
                             .padding(.horizontal, Theme.Space.margin)
+                            .motionTransition(Motion.item)
                     }
                     if !archived.isEmpty {
                         Button {
-                            withAnimation(.snappy) { showArchived.toggle() }
+                            withAnimation(Motion.standard) { showArchived.toggle() }
                         } label: {
                             HStack(spacing: 6) {
                                 Text("\(archived.count) archived")
@@ -106,12 +108,17 @@ struct IdeasList: View {
                         .buttonStyle(.plain)
                         .accessibilityLabel(showArchived ? "Hide \(archived.count) archived ideas" : "Show \(archived.count) archived ideas")
                         if showArchived {
-                            rows(archived).opacity(0.75)
+                            rows(archived).opacity(0.75).motionTransition(Motion.item)
                         }
                     }
                 }
+                .motionTransition(Motion.pageSwap)
             }
         }
+        // Loading → the list (or "No ideas yet"); ideas added, archived and reordered by `updatedAt` move through `Motion`.
+        .motion(value: store.ideas == nil)
+        .motion(value: all.map(\.id))
+        .motion(value: archiveError)
         .background(Theme.bg)
         .navigationTitle("Ideas")
         .navigationBarTitleDisplayMode(.inline)
@@ -196,7 +203,7 @@ struct IdeaQuickAddField: View {
                 TextField("Jot an idea…", text: $text)
                     .submitLabel(.done)
                     .onSubmit(save)
-                if saving > 0 { ProgressView().controlSize(.small) }
+                if saving > 0 { ProgressView().controlSize(.small).motionTransition(Motion.overlay) }
             }
             .padding(.horizontal, Theme.Space.l)
             .padding(.vertical, Theme.Space.m)
@@ -204,8 +211,11 @@ struct IdeaQuickAddField: View {
             if let error {
                 SendFailureRow(message: error, retry: save) { self.error = nil }
                     .padding(.horizontal, Theme.Space.s)
+                    .motionTransition(Motion.item)
             }
         }
+        .motion(Motion.quick, value: saving > 0)
+        .motion(value: error)
     }
 
     private func save() {
@@ -255,7 +265,8 @@ struct IdeaRow: View {
                 }
                 if idea.needsYou != nil {
                     // One of its agents is stuck on a terminal prompt: its card answers it.
-                    Label("Needs you", systemImage: "exclamationmark.bubble.fill").font(.caption.weight(.semibold)).foregroundStyle(Theme.needs).lineLimit(1)
+                    // Aqua: the aqua badge marks the row that waits on you.
+                    Pill(text: "Needs you", color: Theme.needs).motionTransition(Motion.item)
                 } else if let now = idea.underWay {
                     Label(now, systemImage: "circle.dotted").font(.caption).foregroundStyle(Theme.working).lineLimit(1)
                 }
@@ -293,7 +304,7 @@ extension IdeaItem {
     /// then, including on an approved Screens item whose mockups' Codex tab is stuck, so it is not gated on `.working`.
     var stuck: Bool { needsYou == true }
     var phrase: String { stuck ? "needs you" : status.phrase }
-    var color: Color { stuck ? Theme.needs : status.color }
+    var color: Color { stuck ? Theme.needsText : status.color }
     var symbol: String { stuck ? "exclamationmark.bubble.fill" : status.symbol }
 }
 

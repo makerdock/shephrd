@@ -28,9 +28,25 @@ struct RootView: View {
         .accessibilityHidden(covered)
         // The server or this app is too old for the other (`VersionMismatch.swift`).
         .overlay {
-            if covered { VersionMismatchOverlay().ignoresSafeArea().transition(.opacity) }
+            if covered { VersionMismatchOverlay().ignoresSafeArea().motionTransition(Motion.overlay) }
         }
-        .animation(.easeOut(duration: 0.15), value: covered)
+        .motion(Motion.standard, value: covered)
+        // Setup opening into the app (and back): the screens cross over.
+        .motion(Motion.page, value: store.setupScreen)
+    }
+
+    /// The banner under the header row: offline, or the server is up and herdr is not. Nil when all is well.
+    private var bannerKey: String? {
+        if case .offline = store.connection { return "offline" }
+        if store.connection == .online, let state = store.state, !state.herdrConnected { return "herdr" }
+        return nil
+    }
+
+    /// Which header the row shows; its change is a page change, so the headers cross over with the pages.
+    private var headerKey: String {
+        if let idea = store.selectedIdea { return "idea:\(idea.id)" }
+        if store.showMachines { return "machines" }
+        return store.showOverview ? "overview" : "tabs"
     }
 
     @ViewBuilder private var shell: some View {
@@ -44,32 +60,48 @@ struct RootView: View {
                     .frame(maxHeight: .infinity)
                     .floatingPanel()
                     .padding(Theme.panelInset)
-                    .transition(.move(edge: .leading).combined(with: .opacity))
+                    .motionTransition(Motion.panel(.leading))
             }
             VStack(spacing: 0) {
                 HStack(spacing: 0) {
                     // Collapsed, the traffic lights sit over the header row: it makes room for them, then the toggle.
-                    if layout.sidebarCollapsed { CollapsedSidebarControls() }
-                    if let idea = store.selectedIdea { IdeaHeader(idea: idea) } else if store.showMachines { OverviewHeader(title: "Machines") } else if store.showOverview { OverviewHeader() } else { TabStripView() }
+                    if layout.sidebarCollapsed { CollapsedSidebarControls().transition(.opacity) }
+                    // The header of the page shown; a different header fades up with its page.
+                    ZStack {
+                        if let idea = store.selectedIdea { IdeaHeader(idea: idea) } else if store.showMachines { OverviewHeader(title: "Machines") } else if store.showOverview { OverviewHeader() } else { TabStripView() }
+                    }
+                    .modifier(PageSwap(route: headerKey))
                     SideChatHeaderSlot()
                 }
-                if case .offline(let reason) = store.connection { OfflineBanner(reason: reason) }
+                // The banners slide in under the header and out again (`Motion.item`); the page below moves with them.
+                if case .offline(let reason) = store.connection { OfflineBanner(reason: reason).motionTransition(Motion.item) }
                 else if store.connection == .online, let state = store.state, !state.herdrConnected {
-                    HerdrBanner(start: state.herdrStart)
+                    HerdrBanner(start: state.herdrStart).motionTransition(Motion.item)
                 }
-                content
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                // Page motion (Aqua redesign): the pages are keyed on `ShellRoute`, what the store's selection shows.
+                // Whatever the swap, the page now shown fades up (`PageSwap`: the entrance of `Motion.pageSwap` under
+                // `Motion.page`). A page that stays the same view (another Workspace or tab of the same kind) is not
+                // rebuilt for it: its composer, draft and columns stay; only the transcript is keyed by pane (`ChatView`).
+                ZStack {
+                    content
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .modifier(PageSwap(route: ShellRoute.of(store)))
             }
             .frame(minWidth: 0, maxWidth: .infinity)
             .background(Theme.surface)
+            .motion(Motion.standard, value: bannerKey)
             if layout.sideChatOpen {
                 // The side chat's slot, now holding the real panel: the selected Workspace's chats (`SideChatPanel`).
                 // On the Overview or an idea page it keeps showing the last selected Workspace's.
                 SideChatContainer { SideChatPanel() }
-                    .transition(.move(edge: .trailing).combined(with: .opacity))
+                    .motionTransition(Motion.panel(.trailing))
             }
         }
         .background(Theme.canvas)
+        // The panels open and close at the pace of a page (`Motion.page`), whatever animation asked for it.
+        .motion(Motion.page, value: layout.sidebarCollapsed)
+        .motion(Motion.page, value: layout.sideChatOpen)
         // Collapsed: the left edge peeks the sidebar in over the page (its own hover state; the page never relayouts).
         .overlay(alignment: .topLeading) {
             if layout.sidebarCollapsed { SidebarPeek() }
@@ -77,6 +109,7 @@ struct RootView: View {
         .ignoresSafeArea()
         .overlay {
             if store.showPalette {
+                // The whole layer fades (scrim and sheet); the sheet also settles from slightly small, inside it.
                 CommandPalette().transition(.opacity)
             }
         }
@@ -89,7 +122,7 @@ struct RootView: View {
         )) { item in SubagentsSheet(orchestratorId: item.id) }
         // The in-app browser for an HTML artifact (rows, chat chips, `shephrd://artifact/<id>`).
         .sheet(item: $store.viewingArtifact) { a in ArtifactViewer(artifact: a, api: store.api).id(a.id) }
-        .animation(.easeOut(duration: 0.12), value: store.showPalette)
+        .motion(Motion.standard, value: store.showPalette)
         // Keyboard focus goes back to the composer after a switch, when a sheet or the palette closes, and when the
         // app becomes active (each one skipped while another field is being typed into; see `requestComposerFocus`).
         .onChange(of: store.selectedWorkspace?.id) { store.requestComposerFocus(force: true, unlessSideChat: true) }
@@ -106,6 +139,7 @@ struct RootView: View {
 
     @ViewBuilder private var content: some View {
         // An idea's page (the sidebar's Ideas section) covers the Overview and the selected Workspace.
+        // `ShellRoute.of` names what this picks; keep the two in step. The swap itself is `PageSwap`, on the container.
         if let idea = store.selectedIdea {
             IdeaView(idea: idea).id(idea.id)
         } else if store.showMachines {
@@ -163,38 +197,67 @@ struct OverviewHeader: View {
     var title = "Overview"
 
     var body: some View {
+        // Aqua redesign: on paper like the tab strip (it was the canvas tint), everything centred on the row.
         HStack(spacing: 8) {
             Text(title).font(Theme.font(13, .semibold)).foregroundStyle(Theme.textStrong)
-                .padding(.bottom, 12)
-            OverviewTabPicker().padding(.bottom, 7).padding(.leading, 6)
+            OverviewTabPicker().padding(.leading, 6)
             WindowDragArea().frame(maxWidth: .infinity, maxHeight: .infinity)
         }
-        .padding(.leading, 16)
+        .padding(.leading, 24)
         .padding(.trailing, 12)
-        .frame(height: Theme.tabStripHeight, alignment: .bottom)
-        .background(Theme.canvas)
+        .frame(height: Theme.tabStripHeight)
+        .background(Theme.surface)
         .overlay(alignment: .bottom) { Rectangle().fill(Theme.line).frame(height: 1) }
     }
 }
 
 /// Shown when there is no state yet (connecting) or herdr has no Workspaces.
+/// Aqua redesign: a page title in the set's large tight type over one line, at the page's leading edge like every
+/// other page's head; the three states cross over (`Motion.item`).
 struct EmptyFleetView: View {
     @Environment(AppStore.self) private var store
     var body: some View {
-        VStack(spacing: 10) {
-            if store.connection == .connecting {
-                Spinner(size: 18)
-                Text("Connecting to Shephrd…").font(Theme.font(14)).foregroundStyle(Theme.text)
-            } else if store.state == nil {
-                Text("No fleet yet").font(Theme.font(16, .semibold)).foregroundStyle(Theme.textStrong)
+        let state = store.connection == .connecting ? 0 : store.state == nil ? 1 : 2
+        VStack(alignment: .leading, spacing: 14) {
+            if state == 0 {
+                title("Connecting").motionTransition(Motion.item)
+                HStack(spacing: 10) {
+                    Spinner(size: 14)
+                    Text("Connecting to Shephrd…").font(Theme.font(15)).foregroundStyle(Theme.text)
+                }
+                .motionTransition(Motion.item)
+            } else if state == 1 {
+                title("No fleet yet").motionTransition(Motion.item)
                 Text(store.isRemote ? "Waiting for \(store.serverName) to answer." : "Start the server to see your herdr workspaces.")
-                    .font(Theme.font(13)).foregroundStyle(Theme.text)
+                    .font(Theme.font(15)).foregroundStyle(Theme.text)
+                    .motionTransition(Motion.item)
             } else {
-                Text("No workspaces").font(Theme.font(16, .semibold)).foregroundStyle(Theme.textStrong)
-                Text("Open a repo in herdr and it shows up here.").font(Theme.font(13)).foregroundStyle(Theme.text)
+                title("No workspaces").motionTransition(Motion.item)
+                Text("Open a repo in herdr and it shows up here.").font(Theme.font(15)).foregroundStyle(Theme.text)
+                    .motionTransition(Motion.item)
             }
         }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .padding(.horizontal, 40).padding(.top, 34)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .motion(value: state)
+    }
+
+    private func title(_ text: String) -> some View {
+        Text(text).font(Theme.font(56, .bold)).tracking(-3).foregroundStyle(Theme.textStrong)
+            .lineLimit(1).minimumScaleFactor(0.6)
+            .accessibilityAddTraits(.isHeader)
+    }
+}
+
+/// A banner's ground (the mock's `.note`): the tinted `canvas` strip under the header row, over a hairline. The state
+/// is said by the small dot and the words, not by a coloured fill.
+private struct BannerStrip: ViewModifier {
+    func body(content: Content) -> some View {
+        content
+            .padding(.horizontal, 24)
+            .padding(.vertical, 10)
+            .background(Theme.canvas)
+            .overlay(alignment: .bottom) { Rectangle().fill(Theme.line).frame(height: 1) }
     }
 }
 
@@ -221,26 +284,23 @@ struct OfflineBanner: View {
                 Text("Server offline").font(Theme.font(13, .semibold)).foregroundStyle(Theme.textStrong)
                 Text("Start it with").font(Theme.font(13)).foregroundStyle(Theme.text)
                 Text("npm run dev").font(Theme.mono(12, .medium)).foregroundStyle(Theme.textStrong)
-                    .padding(.horizontal, 6).padding(.vertical, 2)
-                    .background(RoundedRectangle(cornerRadius: 4).fill(Theme.ink3))
+                    .padding(.horizontal, 6).padding(.vertical, 1)
+                    .overlay(RoundedRectangle(cornerRadius: 7, style: .continuous).strokeBorder(Theme.line))
                     .textSelection(.enabled)
                 Text("in the repo root. Retrying…").font(Theme.font(13)).foregroundStyle(Theme.text)
             }
             Spacer()
-            Text(reason).font(Theme.font(11)).foregroundStyle(Theme.textFaint).lineLimit(1).truncationMode(.tail)
+            Text(reason).font(Theme.mono(11)).foregroundStyle(Theme.textFaint).lineLimit(1).truncationMode(.tail)
                 .frame(maxWidth: 280, alignment: .trailing)
             // A moved box (new address) or a reinstalled one (new certificate) needs a new code as much as a dead token.
             if store.isRemote {
                 Button("Re-pair…") { showRepair = true }
-                    .controlSize(.small)
+                    .buttonStyle(QuietButtonStyle(size: 12, horizontal: 11, vertical: 4))
                     .disabled(store.demo)
                     .help("Pair \(store.serverName) again with a new code; its Workspaces and windows stay")
             }
         }
-        .padding(.horizontal, 16)
-        .padding(.vertical, 9)
-        .background(Theme.warning.opacity(0.08))
-        .overlay(alignment: .bottom) { Rectangle().fill(Theme.line).frame(height: 1) }
+        .modifier(BannerStrip())
         .sheet(isPresented: $showRepair) { PairServerSheet(replacing: store.server) }
     }
 }
@@ -253,40 +313,49 @@ struct HerdrBanner: View {
         let starting = start?.state == "starting"
         HStack(spacing: 10) {
             if starting {
-                ProgressView().controlSize(.small)
+                Spinner(size: 12).motionTransition(Motion.item)
                 Text("Starting herdr…").font(Theme.font(13, .semibold)).foregroundStyle(Theme.textStrong)
+                    .motionTransition(Motion.item)
             } else {
-                Circle().fill(Theme.warning).frame(width: 7, height: 7)
+                Circle().fill(Theme.warning).frame(width: 7, height: 7).motionTransition(Motion.item)
                 Text("herdr isn't running").font(Theme.font(13, .semibold)).foregroundStyle(Theme.textStrong)
+                    .motionTransition(Motion.item)
                 Text(start?.message ?? "Waiting for it to come back…").font(Theme.font(13)).foregroundStyle(Theme.text)
                     .lineLimit(1).truncationMode(.tail)
+                    .motionTransition(Motion.item)
             }
             Spacer()
         }
-        .padding(.horizontal, 16)
-        .padding(.vertical, 9)
-        .background((starting ? Theme.textFaint : Theme.warning).opacity(0.08))
-        .overlay(alignment: .bottom) { Rectangle().fill(Theme.line).frame(height: 1) }
+        .modifier(BannerStrip())
+        .motion(value: starting)
     }
 }
 
+/// Aqua redesign: an ink capsule with paper text near the window's bottom edge; it settles in and fades out
+/// (`Motion.overlay`), and a new message while one shows crosses over.
 struct ToastView: View {
     @Environment(AppStore.self) private var store
     var body: some View {
-        if let toast = store.toast {
-            Text(toast)
-                .font(Theme.font(13))
-                .foregroundStyle(Theme.textStrong)
-                .padding(.horizontal, 14).padding(.vertical, 9)
-                .background(RoundedRectangle(cornerRadius: Theme.radiusMd).fill(Theme.raised))
-                .overlay(RoundedRectangle(cornerRadius: Theme.radiusMd).strokeBorder(Theme.line))
-                .padding(.bottom, 24)
-                .task(id: toast) {
-                    try? await Task.sleep(nanoseconds: 3_500_000_000)
-                    if store.toast == toast { store.toast = nil }
-                }
-                .onTapGesture { store.toast = nil }
+        ZStack {
+            if let toast = store.toast {
+                Text(toast)
+                    .font(Theme.font(13, .medium))
+                    .foregroundStyle(Theme.onInk)
+                    .lineLimit(3)
+                    .padding(.horizontal, 16).padding(.vertical, 9)
+                    .background(RoundedRectangle(cornerRadius: 18, style: .continuous).fill(Theme.ink))
+                    .padding(.horizontal, 40)
+                    .padding(.bottom, 24)
+                    .task(id: toast) {
+                        try? await Task.sleep(nanoseconds: 3_500_000_000)
+                        if store.toast == toast { store.toast = nil }
+                    }
+                    .onTapGesture { store.toast = nil }
+                    .id(toast)
+                    .motionTransition(Motion.overlay)
+            }
         }
+        .motion(Motion.standard, value: store.toast)
     }
 }
 

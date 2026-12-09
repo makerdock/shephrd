@@ -27,13 +27,15 @@ struct ProdWatchSection: View {
         if !sources.isEmpty || !anomalies.isEmpty {
             VStack(spacing: 0) {
                 Button {
-                    withAnimation(.snappy) { open.toggle() }
+                    withAnimation(Motion.standard) { open.toggle() }
                 } label: {
                     HStack(spacing: 12) {
-                        Image(systemName: "waveform.path.ecg").foregroundStyle(Theme.working)
+                        // Aqua: a section's glyph is muted ink; colour is for status.
+                        Image(systemName: "waveform.path.ecg").foregroundStyle(Theme.text2)
                         Text("Prod watch").font(.callout.weight(.medium)).foregroundStyle(Theme.text)
                         Text(anomalies.isEmpty ? "\(sources.count)" : "\(anomalies.count) open")
                             .font(.callout).foregroundStyle(anomalies.isEmpty ? Theme.text3 : Theme.destructive)
+                            .contentTransition(.numericText())
                         Spacer()
                         Image(systemName: "chevron.down").font(.system(size: 13, weight: .semibold)).foregroundStyle(Theme.text3)
                             .rotationEffect(.degrees(open ? 180 : 0))
@@ -51,17 +53,22 @@ struct ProdWatchSection: View {
                     ForEach(anomalies) { a in
                         Divider().overlay(Theme.line).padding(.leading, 16)
                         AnomalyRow(anomaly: a, source: store.prodWatchState?.sources.first { $0.id == a.sourceId })
+                            .motionTransition(Motion.item)
                     }
                     if !sources.isEmpty { ProdWatchSubhead(text: "Sources") }
                     ForEach(sources) { s in
                         Divider().overlay(Theme.line).padding(.leading, 44)
-                        ProdWatchSourceRow(source: s)
+                        ProdWatchSourceRow(source: s).motionTransition(Motion.item)
                     }
                     Text("Connecting a source is done on the Mac.").font(.caption).foregroundStyle(Theme.text3)
                         .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 16).padding(.vertical, 9)
                 }
             }
-            .card(radius: Theme.Radius.group)
+            .card(radius: Theme.Radius.card)
+            // An anomaly opens or resolves, a source connects (SSE): rows enter and leave through `Motion`.
+            .motion(value: anomalies.map(\.id))
+            .motion(value: sources.map(\.id))
+            .motionTransition(Motion.item)
         }
     }
 }
@@ -70,7 +77,8 @@ private struct ProdWatchSubhead: View {
     let text: String
 
     var body: some View {
-        Text(text.uppercased()).font(.caption.weight(.semibold)).foregroundStyle(Theme.text3)
+        // Aqua: a sentence-case label (it was uppercase).
+        Text(text).font(.footnote.weight(.semibold)).foregroundStyle(Theme.text2)
             .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 16).padding(.top, 10).padding(.bottom, 2)
             .accessibilityAddTraits(.isHeader)
     }

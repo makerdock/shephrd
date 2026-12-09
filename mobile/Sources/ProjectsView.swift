@@ -53,7 +53,7 @@ struct ProjectsHome: View {
                             // Why (expired, revoked, certificate changed, unreachable) and the fix (ServerRepair.swift).
                             ConnectionErrorView()
                         } else if store.state == nil {
-                            ProgressView("Connecting to your Mac…")
+                            ProgressView("Connecting to your Mac…").motionTransition(Motion.item)
                         } else {
                             ContentUnavailableView("No Workspaces", systemImage: "square.stack.3d.up.slash",
                                                    description: Text("Add a Workspace in Shephrd on your Mac."))
@@ -85,18 +85,20 @@ struct ProjectsHome: View {
                                onMove: { order = ProjectOrder.encode($0) },
                                onStandup: { standup = StandupScope(workspaceId: $0) },
                                onRetap: { retaps[$0, default: 0] += 1 }) { showAdd = true }
-                        .transition(.move(edge: .bottom).combined(with: .opacity))
+                        .motionTransition(Motion.panel(.bottom))
                 }
             }
         }
-        .animation(.easeOut(duration: 0.2), value: keyboard)
+        .motion(Motion.quick, value: keyboard)
+        // Connecting → the pages (or the error, or "No Workspaces").
+        .motion(value: list.isEmpty)
         .task {
             guard let fixtureOpen else { return }
             try? await Task.sleep(for: .seconds(1))
             if fixtureOpen == "jump" { showJump = true }
             if fixtureOpen == "search" { searchAll = true; showAll = true }
         }
-        .animation(.easeOut(duration: 0.25), value: keyboardTop)
+        .motion(value: keyboardTop)
         .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillShowNotification)) { note in
             keyboard = true
             keyboardTop = Self.keyboardTop(note)
@@ -139,7 +141,7 @@ struct ProjectsHome: View {
             if let closedId = f.closedId { route = [ProjectRoute.closed(closedId)] }
             paths[f.workspaceId] = route
             overviewPath = []
-            withAnimation(.snappy) { selection = f.workspaceId }
+            withAnimation(Motion.page) { selection = f.workspaceId }
         }
         // "What needs me" from Siri or Shortcuts (`OpenNeedsYouIntent`): the inbox, every project.
         .onChange(of: store.showNeedsYou, initial: true) { _, request in
@@ -155,7 +157,7 @@ struct ProjectsHome: View {
             store.ideaFocus = nil
             inbox = nil
             overviewPath = [.ideas, .idea(f.ideaId)]
-            withAnimation(.snappy) { selection = OverviewPage.id }
+            withAnimation(Motion.page) { selection = OverviewPage.id }
         }
         // The connection error's or the Servers menu's "Edit address" (ServerRepair.swift).
         .sheet(isPresented: Binding(get: { store.editingAddress }, set: { store.editingAddress = $0 })) {
@@ -176,7 +178,8 @@ struct ProjectsHome: View {
         }
         .sheet(isPresented: $showAdd) {
             AddProjectSheet { id in
-                selection = id
+                // The pager slides to the new project as the sheet goes down.
+                withAnimation(Motion.page) { selection = id }
                 showAdd = false
             }
             .escapeDismisses()
@@ -184,7 +187,7 @@ struct ProjectsHome: View {
         .sheet(isPresented: $showAll) {
             NavigationStack {
                 WorkspacesView(startSearching: $searchAll, initialQuery: fixtureOpen == "search" ? fixtureQuery : "") { id in
-                    selection = id
+                    withAnimation(Motion.page) { selection = id }
                     showAll = false
                 }
             }
@@ -232,7 +235,7 @@ struct ProjectsHome: View {
         overviewFocus = f
         overviewPath = []
         inbox = nil
-        withAnimation(.snappy) { selection = OverviewPage.id }
+        withAnimation(Motion.page) { selection = OverviewPage.id }
         // Only this once: coming back to the Overview later doesn't swipe or say "Already handled" again.
         Task {
             try? await Task.sleep(for: .seconds(3))
@@ -241,7 +244,7 @@ struct ProjectsHome: View {
     }
 
     private func endReordering() {
-        withAnimation(.snappy) { reordering = false }
+        withAnimation(Motion.standard) { reordering = false }
     }
 
     private static func keyboardTop(_ note: Notification) -> CGFloat? {
@@ -339,12 +342,12 @@ struct ProjectsHome: View {
 
     private func go(_ page: String?) {
         guard let page else { return }
-        withAnimation(.snappy) { selection = page }
+        withAnimation(Motion.page) { selection = page }
     }
 
     private func stepTab(_ delta: Int, in workspaceId: String?) {
         guard let workspaceId, let mode = ProjectMode.adjacent(to: ProjectMode.stored(workspaceId), by: delta) else { return }
-        withAnimation(.snappy) { ProjectMode.store(mode, for: workspaceId) }
+        withAnimation(Motion.standard) { ProjectMode.store(mode, for: workspaceId) }
     }
 
     /// A Jump sheet pick: that page, back at its root (a Session pushes its plan; an idea opens under the Overview's Ideas).
@@ -426,11 +429,13 @@ struct ProjectPage: View {
     }
 
     var body: some View {
-        Group {
+        // Chat / Todo / Artifacts swap as pages (`Motion.pageSwap`); `ModeSwitch`, ⌘←/→ and the inbox's redirect all
+        // change `mode` inside an animation.
+        ZStack {
             switch mode {
-            case .chat: ChatView(workspaceId: workspaceId)
-            case .todo: WorkspaceView(workspaceId: workspaceId)
-            case .artifacts: ArtifactsList(workspaceId: workspaceId)
+            case .chat: ChatView(workspaceId: workspaceId).motionTransition(Motion.pageSwap)
+            case .todo: WorkspaceView(workspaceId: workspaceId, showInbox: showInbox).motionTransition(Motion.pageSwap)
+            case .artifacts: ArtifactsList(workspaceId: workspaceId).motionTransition(Motion.pageSwap)
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -438,12 +443,16 @@ struct ProjectPage: View {
         .safeAreaInset(edge: .top, spacing: 0) {
             VStack(spacing: 8) {
                 let needs = store.needsYou(workspaceId).count
-                if needs > 0 { NeedsYouStrip(count: needs, action: showInbox) }
+                // Aqua: in Todo the page itself opens with the aqua field (`WorkspaceView`), so the strip is for Chat
+                // and Artifacts only.
+                if needs > 0, mode != .todo { NeedsYouStrip(count: needs, action: showInbox).motionTransition(Motion.item) }
                 ModeSwitch(mode: $mode, badge: todoBadge, artifactCount: store.artifacts[workspaceId]?.count ?? 0)
-                if store.error != nil { ConnectionErrorView(compact: true) }
+                if store.error != nil { ConnectionErrorView(compact: true).motionTransition(Motion.item) }
             }
             .padding(.horizontal, Theme.Space.margin).padding(.top, 2).padding(.bottom, 10)
             .background(Theme.bg)
+            .motion(value: needs(mode))
+            .motion(value: store.error != nil)
         }
         .task(id: workspaceId) { await store.loadArtifacts(workspaceId) }
         .navigationTitle(store.workspace(workspaceId)?.displayName ?? "")
@@ -453,11 +462,13 @@ struct ProjectPage: View {
         // Session (`WorkspaceView`); Chat has nothing to scroll to, so it's cleared here.
         .onChange(of: store.focus?.token, initial: true) { _, _ in
             guard let f = store.focus, f.workspaceId == workspaceId else { return }
-            withAnimation(.snappy) { mode = f.mode }
+            withAnimation(Motion.page) { mode = f.mode }
             if f.mode == .chat { store.focus = nil }
         }
         .toolbar {
             // One centred block: the project's name over "● Live · Agent working" (amber only when it waits on you).
+            // Aqua: in Todo the page opens with the name set large (`WorkspaceView`'s `PageTitle`), so the bar's block
+            // fades out there rather than say it twice.
             ToolbarItem(placement: .principal) {
                 VStack(spacing: 1) {
                     HStack(spacing: 5) {
@@ -474,7 +485,10 @@ struct ProjectPage: View {
                     }
                     .font(.caption)
                 }
+                .opacity(mode == .todo ? 0 : 1)
+                .motion(Motion.quick, value: mode)
                 .accessibilityElement(children: .combine)
+                .accessibilityHidden(mode == .todo)
             }
             // A call with this Workspace's agent (CallIntents.swift).
             ToolbarItem(placement: .topBarTrailing) { CallWorkspaceButton(workspaceId: workspaceId) }
@@ -484,7 +498,11 @@ struct ProjectPage: View {
         }
     }
 
+    /// Whether the strip shows in `mode` (what its appearing and leaving animates on).
+    private func needs(_ mode: ProjectMode) -> Bool { mode != .todo && !store.needsYou(workspaceId).isEmpty }
+
     /// The Todo badge: how many Sessions need you (amber), else how many are open (neutral), else none.
+    /// Aqua: the "need you" badge is the aqua one.
     private var todoBadge: ModeSwitch.Badge? {
         guard let ws = store.workspace(workspaceId) else { return nil }
         let active = WorkspacesView.active(ws)
@@ -495,6 +513,8 @@ struct ProjectPage: View {
 }
 
 /// Chat / Todo: a segmented control drawn by hand, because a stock `Picker(.segmented)` can't carry a coloured badge.
+/// Aqua: capsule tabs as in the Mac's tab strip. The selected one is an ink capsule (`accent` / `onAccent`) that slides
+/// between the tabs; the others are plain text on the page, with no track.
 struct ModeSwitch: View {
     struct Badge: Equatable { var count: Int; var urgent: Bool }
     @Binding var mode: ProjectMode
@@ -508,39 +528,39 @@ struct ModeSwitch: View {
             segment(.todo, "Todo", badge: badge)
             segment(.artifacts, "Artifacts", badge: artifactCount > 0 ? .init(count: artifactCount, urgent: false) : nil)
         }
-        .padding(2)
-        .frame(height: 34)
-        .background(Theme.surface1, in: RoundedRectangle(cornerRadius: Theme.Radius.segmentTrack, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: Theme.Radius.segmentTrack, style: .continuous).strokeBorder(Theme.line, lineWidth: Theme.hairline))
+        .frame(height: 36)
     }
 
     private func segment(_ m: ProjectMode, _ title: String, badge: Badge?) -> some View {
         let selected = mode == m
         return Button {
-            withAnimation(.snappy) { mode = m }
+            withAnimation(Motion.standard) { mode = m }
         } label: {
             HStack(spacing: 6) {
                 Text(title)
                     .font(.subheadline.weight(selected ? .semibold : .medium))
-                    .foregroundStyle(selected ? Theme.text : Theme.text2)
+                    .foregroundStyle(selected ? Theme.onAccent : Theme.text2)
                 if let badge {
                     Text("\(badge.count)")
                         .font(.caption.weight(.semibold).monospacedDigit())
                         .padding(.horizontal, 6)
                         .frame(minWidth: 20, minHeight: 18)
-                        .foregroundStyle(badge.urgent ? Theme.onNeeds : Theme.text2)
-                        .background(badge.urgent ? Theme.needs : Theme.surface3, in: Capsule())
+                        .contentTransition(.numericText(value: Double(badge.count)))
+                        .foregroundStyle(badge.urgent ? Theme.onNeeds : selected ? Theme.accent : Theme.text2)
+                        .background(badge.urgent ? Theme.needs : selected ? Theme.onAccent : Theme.surface3, in: Capsule())
+                        .motionTransition(Motion.overlay)
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .background {
                 if selected {
-                    RoundedRectangle(cornerRadius: Theme.Radius.segmentThumb, style: .continuous)
-                        .fill(Theme.surface3)
+                    Capsule()
+                        .fill(Theme.accent)
                         .matchedGeometryEffect(id: "thumb", in: thumb)
                 }
             }
-            .contentShape(Rectangle())
+            .contentShape(Capsule())
+            .motion(Motion.quick, value: badge)
         }
         .buttonStyle(.plain)
         .accessibilityLabel(title + (badge.map { $0.urgent ? ", \($0.count) need you" : ", \($0.count) open" } ?? ""))
@@ -716,14 +736,15 @@ struct ProjectBar: View {
         if reordering {
             ReorderDoneChip(action: endReordering)
                 .padding(.top, 10).padding(.bottom, 4)
-                .transition(.opacity)
+                .motionTransition(Motion.overlay)
         } else {
             // "Needs you" is pinned left, outside the slider, so it's always one tap away.
             // It opens the Overview (Needs you + standups) and keeps the total count.
             OverviewTile(count: store.needsYouCount, selected: selection == OverviewPage.id) {
-                withAnimation(.snappy) { selection = OverviewPage.id }
+                withAnimation(Motion.page) { selection = OverviewPage.id }
             }
                 .padding(.top, 10).padding(.bottom, 4)
+                .motionTransition(Motion.overlay)
         }
     }
 
@@ -752,6 +773,7 @@ struct ProjectBar: View {
                                 .foregroundStyle(Theme.text2)
                                 .frame(width: 44, height: 44)
                                 .background(Theme.surface2, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                                .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(Theme.line, lineWidth: Theme.hairline))
                             Text("Add").font(.caption).foregroundStyle(Theme.text2).lineLimit(1)
                         }
                         .padding(.top, 4)
@@ -791,8 +813,10 @@ struct ProjectBar: View {
             .onGeometryChange(for: CGFloat.self) { $0.size.width / 3 } action: { tileWidth = $0 }
             .onChange(of: selection, initial: true) { _, id in
                 guard let id else { return }
-                withAnimation(.snappy) { proxy.scrollTo(id, anchor: .center) }
+                withAnimation(Motion.standard) { proxy.scrollTo(id, anchor: .center) }
             }
+            // A project added, closed or reordered on the Mac: its tile enters, leaves or slides over.
+            .motion(value: workspaces.map(\.id))
         }
     }
 
@@ -801,7 +825,7 @@ struct ProjectBar: View {
     private func tile(_ ws: Workspace) -> some View {
         let selected = ws.id == selection
         return Button {
-            if selected { onRetap(ws.id) } else { withAnimation(.snappy) { selection = ws.id } }
+            if selected { onRetap(ws.id) } else { withAnimation(Motion.page) { selection = ws.id } }
         } label: {
             ProjectTileLabel(workspace: ws, selected: selected)
         }
@@ -810,7 +834,7 @@ struct ProjectBar: View {
         .contextMenu {
             Button("Standup", systemImage: "text.badge.checkmark") { onStandup(ws.id) }
             Button("Reorder Projects", systemImage: "arrow.left.arrow.right") {
-                withAnimation(.snappy) { reordering = true }
+                withAnimation(Motion.standard) { reordering = true }
             }
         }
         .accessibilityLabel(ws.displayName + Self.needsLabel(store.needsYou(ws.id).count, fallback: Self.needsYou(ws, agent: store.agents[ws.id])))
@@ -856,7 +880,7 @@ struct ProjectBar: View {
         let to = min(max(0, Int(fingerX / tileWidth)), order.count - 1)
         guard to != from else { return }
         let moved = ProjectOrder.moving(order, from: from, to: to)
-        withAnimation(.snappy(duration: 0.22)) {
+        withAnimation(Motion.standard) {
             live = moved
             keepLeading(from: order, to: moved)
         }
@@ -877,7 +901,7 @@ struct ProjectBar: View {
         edgeScroll = Task { @MainActor in
             try? await Task.sleep(for: .milliseconds(450))
             guard !Task.isCancelled, held != nil else { return }
-            withAnimation(.snappy(duration: 0.3)) { leading = ids[next] }
+            withAnimation(Motion.standard) { leading = ids[next] }
             fingerX += CGFloat(step) * tileWidth
             settle()
             scrollIfAtEdge()
@@ -889,7 +913,7 @@ struct ProjectBar: View {
         edgeScroll?.cancel()
         edgeScroll = nil
         guard held != nil else { return }
-        withAnimation(.snappy(duration: 0.25)) {
+        withAnimation(Motion.standard) {
             if let live, live != workspaces.map(\.id) { onMove(live) }
             held = nil
             live = nil
@@ -901,7 +925,7 @@ struct ProjectBar: View {
         let ids = workspaces.map(\.id)
         guard let from = ids.firstIndex(of: id), ids.indices.contains(from + delta) else { return }
         let order = ProjectOrder.moving(ids, from: from, to: from + delta)
-        withAnimation(.snappy) {
+        withAnimation(Motion.standard) {
             onMove(order)
             keepLeading(from: ids, to: order)
         }
@@ -915,7 +939,7 @@ struct ProjectBar: View {
     }
 
     private func endReordering() {
-        withAnimation(.snappy) { reordering = false }
+        withAnimation(Motion.standard) { reordering = false }
     }
 
     static func needsLabel(_ count: Int, fallback: Bool) -> String {
@@ -960,15 +984,21 @@ struct ProjectIcon: View {
                 ground == "dark" ? Color(white: 0.13) : ground == "light" ? Color(white: 0.94) : Theme.surface2
                 Image(uiImage: image).resizable().scaledToFit()
             } else {
-                Self.color(for: name)
+                // Aqua: the monogram is ink on the tinted ground, hairline-edged: the app has one colour and it means
+                // "needs you", so a project's tile carries none of its own (`color(for:)` is kept for callers).
+                Theme.surface2
                 Text(Self.initials(name))
-                    .font(.system(size: size * 0.38, weight: .semibold, design: .rounded))
-                    .foregroundStyle(Theme.ivory)
+                    .font(.system(size: size * 0.38, weight: .bold))
+                    .tracking(-0.3)
+                    .foregroundStyle(Theme.text)
                     .minimumScaleFactor(0.5)
             }
         }
         .frame(width: size, height: size)
         .clipShape(RoundedRectangle(cornerRadius: size * 0.27, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: size * 0.27, style: .continuous).strokeBorder(Theme.line, lineWidth: Theme.hairline))
+        // The logo fades in over the monogram once it is fetched.
+        .motion(value: image != nil)
         .task(id: imageURL) {
             guard let imageURL else { image = nil; return }
             image = await store.imageData(imageURL).flatMap(UIImage.init(data:))

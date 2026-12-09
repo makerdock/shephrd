@@ -34,7 +34,8 @@ enum CommandPaletteSnapshot {
         let r = ImageRenderer(content: view
             .environment(store)
             .environment(\.renderingSnapshot, true)
-            .environment(\.colorScheme, .dark))
+            // `--light` after the directory renders the light appearance.
+            .environment(\.colorScheme, FloatingShellSnapshot.light ? .light : .dark))
         r.scale = 2
         r.proposedSize = ProposedViewSize(size)
         guard let img = r.nsImage, let tiff = img.tiffRepresentation, let rep = NSBitmapImageRep(data: tiff),

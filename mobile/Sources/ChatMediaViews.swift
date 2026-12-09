@@ -293,7 +293,7 @@ struct ChatMediaViewer: View {
 
     private func step(_ delta: Int) {
         let ids = items.map(\.src)
-        if let next = ShortcutCatalog.adjacent(ids, from: selection, by: delta) { withAnimation(.snappy) { selection = next } }
+        if let next = ShortcutCatalog.adjacent(ids, from: selection, by: delta) { withAnimation(Motion.standard) { selection = next } }
     }
 }
 

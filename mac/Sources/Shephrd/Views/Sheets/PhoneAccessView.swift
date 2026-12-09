@@ -28,11 +28,16 @@ struct PhoneAccessView: View {
     var body: some View {
         // Plain stacks rather than a grouped Form, and no ScrollView in a snapshot: both render blank in `ImageRenderer`
         // (`--render-phone-access`).
-        Group {
-            if snapshot { content } else { ScrollView { content } }
-        }
-        .frame(width: SettingsMetrics.paneWidth)
-        .frame(minHeight: 260)
+        // Aqua redesign: a `SettingsPage` (it leaves the ScrollView out of a snapshot the same way).
+        SettingsPage(status: statusLine) { content }
+        .environment(\.renderingSnapshot, snapshot)
+        // Each step of pairing (no code → the QR → paired), the listener coming up, a device leaving the list.
+        .motion(value: status?.enabled)
+        .motion(value: status?.listening)
+        .motion(value: status?.pairing?.link)
+        .motion(value: status?.devices.map(\.id))
+        .motion(Motion.quick, value: busy)
+        .motion(value: error)
         // Again on a server switch, so the sheet never shows the previous server's devices or code.
         .task(id: store.serverId) {
             guard !snapshot else { return }
@@ -42,59 +47,83 @@ struct PhoneAccessView: View {
         .onReceive(tick) { _ in if !snapshot { Task { await load() } } }
     }
 
-    private var content: some View {
-            VStack(alignment: .leading, spacing: 18) {
-                section(nil) {
+    private var needsRepair: Bool { status?.devices.contains(where: { $0.isActive() && $0.needsRepair }) ?? false }
+
+    /// "On. 2 devices paired." with the phones that have to pair again as the part that needs you.
+    private var statusLine: Text {
+        guard let s = status else { return SettingsStatusText.make("", "Checking phone access…") }
+        let active = s.devices.filter { $0.isActive() }.count
+        let paired = "\(active) device\(active == 1 ? "" : "s") paired."
+        if store.isRemote { return SettingsStatusText.make("Phones pair with \(store.serverName).", paired, needs: needsRepair ? "Some have to pair again." : nil) }
+        if !s.enabled { return SettingsStatusText.make("Off.", "No phone can connect.") }
+        return SettingsStatusText.make("On.", paired, needs: needsRepair ? "Some have to pair again." : nil)
+    }
+
+    @ViewBuilder private var content: some View {
+                section("Access") {
                     if store.isRemote { remoteHeader } else { toggle }
                     if let s = status, s.enabled {
                         if s.listening, let url = s.url {
-                            HStack { Text("Address"); Spacer(); Text(url).font(.system(.body, design: .monospaced)).textSelection(.enabled) }
-                            if !s.tls {
-                                Label("No TLS certificate: traffic on your Wi-Fi is not encrypted.", systemImage: "exclamationmark.triangle")
-                                    .foregroundStyle(.orange).font(.caption)
+                            SettingsRow(title: "Address", subtitle: s.tls ? nil : "No TLS certificate: traffic on your Wi-Fi is not encrypted.") {
+                                SettingsValue(text: url, mono: true)
                             }
+                            .motionTransition(Motion.item)
                         } else if let err = s.error {
-                            Label(err, systemImage: "exclamationmark.triangle").foregroundStyle(.orange)
+                            SettingsRow(title: "Not listening", subtitle: err, tone: Theme.warning).motionTransition(Motion.item)
                         }
                     }
                 }
 
                 if let s = status, s.listening {
                     section("Pair a phone") {
-                        if s.devices.contains(where: { $0.isActive() && $0.needsRepair }) {
-                            Label("The address or certificate changed: phones paired before it have to pair again. Make a code and scan it on each phone; it updates the \(store.serverName) entry in place.", systemImage: "exclamationmark.arrow.triangle.2.circlepath")
-                                .foregroundStyle(.orange).font(.caption).fixedSize(horizontal: false, vertical: true)
+                        if needsRepair {
+                            SettingsNote(text: "The address or certificate changed: phones paired before it have to pair again. Make a code and scan it on each phone; it updates the \(store.serverName) entry in place.", need: true)
+                                .padding(.top, 12)
                         }
                         if let p = s.pairing, p.scope != LanScope.full {
-                            HStack(alignment: .top, spacing: 16) {
+                            SettingsRowFrame {
+                            HStack(alignment: .top, spacing: 18) {
                                 if let qr = QRCode.image(p.link) {
+                                    // A QR code is black on white in both appearances, so a camera can read it.
                                     Image(nsImage: qr).interpolation(.none).resizable().frame(width: 160, height: 160)
+                                        .padding(8).background(Color.white, in: RoundedRectangle(cornerRadius: Theme.radiusLg, style: .continuous))
+                                        .overlay(RoundedRectangle(cornerRadius: Theme.radiusLg, style: .continuous).strokeBorder(Theme.line, lineWidth: 1))
+                                        .accessibilityLabel("Pairing QR code")
                                 }
-                                VStack(alignment: .leading, spacing: 6) {
+                                VStack(alignment: .leading, spacing: 8) {
                                     Text(store.isRemote
                                          ? "Scan with your iPhone camera, or enter this code in the Shephrd app. The phone pairs with \(store.serverName)."
                                          : "Scan with your iPhone camera, or enter this code in the Shephrd app:")
-                                        .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-                                    Text(p.displayCode).font(.system(size: 22, weight: .semibold, design: .monospaced)).textSelection(.enabled)
+                                        .font(Theme.font(12)).foregroundStyle(Theme.text).fixedSize(horizontal: false, vertical: true)
+                                    Text(p.displayCode).font(Theme.mono(22, .semibold)).foregroundStyle(Theme.textStrong).textSelection(.enabled)
                                     Text("Expires \(Date(timeIntervalSince1970: p.expiresAt / 1000), style: .relative). Single use.")
-                                        .font(.caption).foregroundStyle(.secondary)
-                                    HStack {
+                                        .font(Theme.font(12)).foregroundStyle(Theme.text)
+                                    HStack(spacing: 6) {
                                         Button("Copy link") {
                                             NSPasteboard.general.clearContents()
                                             NSPasteboard.general.setString(p.link, forType: .string)
                                         }
                                         Button("New code") { run { try await api.startLanPairing() } }.disabled(busy)
-                                        Button("Cancel") { run { try await api.cancelLanPairing() } }
+                                        Button("Cancel") { run { try await api.cancelLanPairing() } }.buttonStyle(.settingsGhost)
                                     }
+                                    .padding(.top, 4)
                                 }
                             }
-                        } else {
-                            if s.pairing?.scope == LanScope.full {
-                                // One code at a time: a phone code replaces the open Mac (full-scope) one.
-                                Text("A code for pairing a Mac is open. Pairing a phone replaces it.")
-                                    .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                            .padding(.vertical, 6)
                             }
-                            Button(s.devices.contains(where: { $0.isActive() && $0.needsRepair }) ? "Re-pair phones…" : "Pair a phone…") { run { try await api.startLanPairing() } }.disabled(busy)
+                            .motionTransition(Motion.item)
+                        } else {
+                            // One code at a time: a phone code replaces the open Mac (full-scope) one.
+                            SettingsRow(title: needsRepair ? "Re-pair phones" : "Pair a phone",
+                                        subtitle: s.pairing?.scope == LanScope.full ? "A code for pairing a Mac is open. Pairing a phone replaces it." : "A single-use code, as a QR to scan with the iPhone camera") {
+                                // Phones that have to pair again wait on you: the aqua button. Otherwise the page's primary action.
+                                if needsRepair {
+                                    Button("Re-pair phones…") { run { try await api.startLanPairing() } }.buttonStyle(.settingsNeed).disabled(busy)
+                                } else {
+                                    Button("Pair a phone…") { run { try await api.startLanPairing() } }.buttonStyle(.settingsPrimary).disabled(busy)
+                                }
+                            }
+                            .motionTransition(Motion.item)
                         }
                     }
                 }
@@ -103,87 +132,83 @@ struct PhoneAccessView: View {
                     // Another Mac that runs Shephrd as a client only (onboarding's "Connect to a server") pairs here.
                     section("Pair a Mac") {
                         if let p = s.pairing, p.scope == LanScope.full {
-                            VStack(alignment: .leading, spacing: 6) {
+                            SettingsRowFrame {
+                            VStack(alignment: .leading, spacing: 8) {
                                 Text("On the other Mac, open this link or paste it into \"Connect to a server\". It gets full access to \(store.isRemote ? store.serverName : "this server"), like this Mac.")
-                                    .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-                                Text(p.link).font(.system(size: 11, design: .monospaced)).lineLimit(2).truncationMode(.middle).textSelection(.enabled)
+                                    .font(Theme.font(12)).foregroundStyle(Theme.text).fixedSize(horizontal: false, vertical: true)
+                                Text(p.link).font(Theme.mono(11)).foregroundStyle(Theme.textStrong).lineLimit(2).truncationMode(.middle).textSelection(.enabled)
                                 Text("Code \(p.displayCode). Expires \(Date(timeIntervalSince1970: p.expiresAt / 1000), style: .relative). Single use.")
-                                    .font(.caption).foregroundStyle(.secondary)
-                                HStack {
+                                    .font(Theme.font(12)).foregroundStyle(Theme.text)
+                                HStack(spacing: 6) {
                                     Button("Copy link") {
                                         NSPasteboard.general.clearContents()
                                         NSPasteboard.general.setString(p.link, forType: .string)
                                     }
-                                    Button("Cancel") { run { try await api.cancelLanPairing() } }
+                                    Button("Cancel") { run { try await api.cancelLanPairing() } }.buttonStyle(.settingsGhost)
                                 }
                             }
+                            .padding(.vertical, 6)
+                            }
+                            .motionTransition(Motion.item)
                         } else {
-                            Button("Pair a Mac…") { run { try await api.startMacPairing() } }.disabled(busy)
-                                .help("A full-access code for another Mac that connects to this server as a client")
+                            SettingsRow(title: "Pair a Mac", subtitle: "A full-access code for another Mac that connects to this server as a client") {
+                                Button("Pair a Mac…") { run { try await api.startMacPairing() } }.disabled(busy)
+                                    .help("A full-access code for another Mac that connects to this server as a client")
+                            }
+                            .motionTransition(Motion.item)
                         }
                     }
                 }
 
                 if let s = status, !s.devices.isEmpty {
-                    section("Paired devices") {
+                    SettingsSection(title: "Paired devices", detail: "\(s.devices.count)") {
                         ForEach(s.devices) { d in
-                            HStack {
-                                VStack(alignment: .leading) {
-                                    Text(isThisMac(d) ? "\(d.name) (this Mac)" : d.name)
-                                    Text(deviceDetail(d)).font(.caption).foregroundStyle(.secondary)
-                                }
-                                Spacer()
+                            SettingsRow(dot: !d.isActive() ? .off : d.needsRepair ? .need : .ok,
+                                        title: isThisMac(d) ? "\(d.name) (this Mac)" : d.name, subtitle: deviceDetail(d),
+                                        tone: d.isActive() ? Theme.textStrong : Theme.text) {
                                 // Revoking this Mac's own token would cut it off from the server mid-request.
                                 if d.isActive(), !isThisMac(d) {
-                                    Button("Revoke", role: .destructive) { run { try await api.revokeLanDevice(d.id) } }
+                                    Button("Revoke…", role: .destructive) { run { try await api.revokeLanDevice(d.id) } }.buttonStyle(.settingsGhost)
                                 }
                             }
+                            .motionTransition(Motion.item)
                         }
                     }
+                } else if status == nil, error == nil {
+                    SettingsSection(title: "Paired devices") { SettingsSkeleton(rows: 2) }
                 }
 
-                if let error {
-                    Text(error).foregroundStyle(.red).font(.caption)
-                }
-            }
-            .padding(20)
+                if let error { SettingsNotice(text: error) }
     }
 
     /// This Mac's toggle for its own LAN listener.
     @ViewBuilder private var toggle: some View {
-        Toggle("Allow my phone on this Wi-Fi", isOn: Binding(
-            get: { status?.enabled ?? false },
-            set: { on in run { try await api.setLan(enabled: on) } }
-        ))
-        .toggleStyle(.switch)
-        .disabled(status == nil || busy)
-        Text("Off by default. Only phones you pair can connect, and they can only read your Workspaces and Sessions and talk to the Workspace agent.")
-            .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+        SettingsRow(title: "Allow my phone on this Wi-Fi",
+                    subtitle: "Off by default. Only phones you pair can connect, and they can only read your Workspaces and Sessions and talk to the Workspace agent.") {
+            Toggle("Allow my phone on this Wi-Fi", isOn: Binding(
+                get: { status?.enabled ?? false },
+                set: { on in run { try await api.setLan(enabled: on) } }
+            ))
+            .labelsHidden()
+            .toggleStyle(.settingsSwitch)
+            .disabled(status == nil || busy)
+        }
     }
 
     /// A remote server's listener: always on, managed on the box.
     @ViewBuilder private var remoteHeader: some View {
-        HStack {
-            Text("Phones pair with \(store.serverName)")
-            Spacer()
-            Text(store.server.hostLabel).font(.system(.body, design: .monospaced)).foregroundStyle(.secondary)
+        SettingsRow(title: "Phones pair with \(store.serverName)",
+                    subtitle: "Phone access is managed on \(store.serverName): its listener is how this Mac reaches it, so it stays on. Phones you pair here talk to that server and can only read its Workspaces and Sessions and talk to its Workspace agent.") {
+            SettingsValue(text: store.server.hostLabel, mono: true)
         }
-        Text("Phone access is managed on \(store.serverName): its listener is how this Mac reaches it, so it stays on. Phones you pair here talk to that server and can only read its Workspaces and Sessions and talk to its Workspace agent.")
-            .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
     }
 
     private func isThisMac(_ d: LanDevice) -> Bool {
         store.isRemote && d.id == store.server.deviceId
     }
 
-    private func section<C: View>(_ title: String?, @ViewBuilder _ content: () -> C) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
-            if let title { Text(title).font(.headline) }
-            VStack(alignment: .leading, spacing: 10) { content() }
-                .padding(12)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .background(Color.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: 8))
-        }
+    private func section<C: View>(_ title: String?, @ViewBuilder _ content: @escaping () -> C) -> some View {
+        SettingsSection(title: title, content: content)
     }
 
     private func deviceDetail(_ d: LanDevice) -> String {
@@ -231,7 +256,7 @@ enum PhoneAccessSnapshot {
             print("couldn't read GET /api/lan")
             exit(1)
         }
-        let r = ImageRenderer(content: PhoneAccessView(initial: status).environment(AppStore(demo: true)).background(Color(nsColor: .windowBackgroundColor)).environment(\.colorScheme, .dark))
+        let r = ImageRenderer(content: PhoneAccessView(initial: status).environment(AppStore(demo: true)).background(Theme.sheet).environment(\.colorScheme, SnapshotLook.scheme))
         r.scale = 2
         let file = url.appendingPathComponent("phone-access.png")
         guard let img = r.nsImage, let tiff = img.tiffRepresentation, let rep = NSBitmapImageRep(data: tiff),

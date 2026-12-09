@@ -15,9 +15,9 @@ enum SettingsShellSnapshot {
         func draw<P: View>(_ name: String, _ tab: SettingsTab, _ page: P) {
             let root = SettingsShell(selection: .constant(tab)) { _ in page }
                 .environment(store).environment(registry)
-                .environment(\.renderingSnapshot, true).environment(\.colorScheme, .dark)
+                .environment(\.renderingSnapshot, true).environment(\.colorScheme, SnapshotLook.scheme)
             let host = NSHostingView(rootView: root)
-            host.appearance = NSAppearance(named: .darkAqua)
+            host.appearance = SnapshotLook.appearance
             host.frame = NSRect(x: 0, y: 0, width: SettingsMetrics.sidebarWidth + SettingsMetrics.paneWidth, height: SettingsMetrics.windowHeight)
             let window = NSWindow(contentRect: host.frame, styleMask: [.borderless], backing: .buffered, defer: false)
             window.isReleasedWhenClosed = false

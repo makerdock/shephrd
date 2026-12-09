@@ -66,11 +66,11 @@ enum CloneWorkspaceSnapshot {
 
     private static func capture<V: View>(_ view: V, size: NSSize, store: AppStore, to file: URL) throws {
         let host = NSHostingView(rootView: view.environment(store).environment(\.renderingSnapshot, true)
-            .environment(\.colorScheme, .dark).frame(width: size.width, height: size.height).background(Theme.canvas))
+            .environment(\.colorScheme, SnapshotLook.scheme).frame(width: size.width, height: size.height).background(Theme.canvas))
         host.frame = NSRect(origin: .zero, size: size)
         let window = NSWindow(contentRect: host.frame, styleMask: [.borderless], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
-        window.appearance = NSAppearance(named: .darkAqua)
+        window.appearance = SnapshotLook.appearance
         window.contentView = host
         host.layoutSubtreeIfNeeded()
         RunLoop.main.run(until: Date().addingTimeInterval(0.15))

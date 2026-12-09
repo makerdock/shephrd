@@ -63,8 +63,8 @@ enum TerminalSnapshot {
 
     /// The sheet the + menu's "Instabox Session…" opens (an NSMenu itself can't be drawn off screen).
     private static func drawSheet(_ name: String, _ out: URL, _ store: AppStore, _ ws: Workspace) {
-        let host = NSHostingView(rootView: NewProjectSheet(workspace: ws, kind: .instabox).environment(store).environment(\.renderingSnapshot, true).environment(\.colorScheme, .dark).background(Theme.canvas))
-        host.appearance = NSAppearance(named: .darkAqua)
+        let host = NSHostingView(rootView: NewProjectSheet(workspace: ws, kind: .instabox).environment(store).environment(\.renderingSnapshot, true).environment(\.colorScheme, ChatRenderAppearance.scheme).background(Theme.canvas))
+        host.appearance = ChatRenderAppearance.ns
         host.frame = NSRect(x: 0, y: 0, width: 420, height: host.fittingSize.height)
         host.layoutSubtreeIfNeeded()
         guard let rep = host.bitmapImageRepForCachingDisplay(in: host.bounds) else { exit(1) }
@@ -75,8 +75,8 @@ enum TerminalSnapshot {
 
     private static func draw(_ name: String, _ out: URL, _ store: AppStore, _ session: TerminalSession) {
         let page = VStack(spacing: 0) { TabStripView().environment(store); TerminalScreen(session: session) }
-        let host = NSHostingView(rootView: page.environment(\.renderingSnapshot, true).environment(\.colorScheme, .dark))
-        host.appearance = NSAppearance(named: .darkAqua)
+        let host = NSHostingView(rootView: page.environment(\.renderingSnapshot, true).environment(\.colorScheme, ChatRenderAppearance.scheme))
+        host.appearance = ChatRenderAppearance.ns
         host.frame = NSRect(x: 0, y: 0, width: 1700, height: 500)
         let window = NSWindow(contentRect: host.frame, styleMask: [.borderless], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false

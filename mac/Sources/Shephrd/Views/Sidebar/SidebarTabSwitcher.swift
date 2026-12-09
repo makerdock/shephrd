@@ -8,8 +8,9 @@ struct SidebarTabSwitcher: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     var swipe: SidebarSwipe
 
-    private static let height: CGFloat = 26
-    private static let inset: CGFloat = 2
+    // Aqua redesign (the mock's `.seg`): a 32 pt `raised` track, radius 10, with a paper thumb, radius 8, inset 3.
+    private static let height: CGFloat = 32
+    private static let inset: CGFloat = 3
 
     var body: some View {
         let _ = RenderProbe.hit("sidebarTabSwitcher")
@@ -26,15 +27,14 @@ struct SidebarTabSwitcher: View {
         .background(alignment: .leading) {
             GeometryReader { geo in
                 let segment = (geo.size.width - Self.inset * 2) / CGFloat(tabs.count)
-                RoundedRectangle(cornerRadius: Theme.radiusSm - 1)
-                    .fill(Theme.ink4)
-                    .overlay(RoundedRectangle(cornerRadius: Theme.radiusSm - 1).strokeBorder(Theme.edge))
+                RoundedRectangle(cornerRadius: Theme.radiusMd, style: .continuous)
+                    .fill(Theme.page)
                     .frame(width: segment, height: Self.height - Self.inset * 2)
                     .offset(x: Self.inset + segment * min(max(progress, 0), CGFloat(tabs.count - 1)), y: Self.inset)
             }
         }
         .frame(height: Self.height)
-        .background(RoundedRectangle(cornerRadius: Theme.radiusSm + 1).fill(Theme.ink1))
+        .background(RoundedRectangle(cornerRadius: Theme.radiusLg, style: .continuous).fill(Theme.raised))
         .animation(reduceMotion ? nil : SidebarPager.settle, value: tab)
     }
 
@@ -59,11 +59,12 @@ private struct SidebarTabSegment: View {
         } label: {
             HStack(spacing: 5) {
                 Text(tab.title)
-                    .font(Theme.font(12, .medium))
+                    .font(Theme.font(13, .medium))
                     .foregroundStyle(selected ? Theme.textStrong : Theme.text)
                 if needsYou {
-                    Circle().fill(Theme.warning).frame(width: 5, height: 5)
-                        .accessibilityHidden(true)
+                    // Aqua redesign: the dot is the aqua "needs you" mark (it was amber).
+                    NeedsDot(size: 6)
+                        .motionTransition(Motion.overlay)
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)

@@ -43,7 +43,8 @@ struct AttentionCard: View {
                 kindLine(session: session)
                 Text(item.screenPrompt.map { $0.question ?? "Waiting on something in its terminal" }
                      ?? (item.isIdeaCard ? IdeaCards.displayTitle(item, ideaName: item.cardIdeaId.flatMap(store.idea)?.name) : Self.title(item, session: session)))
-                    .font(.body.weight(.semibold)).foregroundStyle(Theme.text)
+                    // Aqua: the card's title is set large and tight, as on the Mac's card.
+                    .font(.title3.weight(.bold)).tracking(-0.4).foregroundStyle(Theme.text)
                     .fixedSize(horizontal: false, vertical: true)
                 Text(Date(timeIntervalSince1970: item.at / 1000), format: .relative(presentation: .named))
                     .font(.caption).foregroundStyle(Theme.text3)
@@ -110,7 +111,8 @@ struct AttentionCard: View {
             } else if item.delivery == nil && !(item.chat?.isDecision ?? false) && item.secret == nil { footer }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .card(radius: Theme.Radius.group)
+        // Aqua: a paper card (the page colour, hairline edge) on the aqua field (`NeedsField`, Inbox.swift).
+        .card(radius: Theme.Radius.card, fill: Theme.bg)
         .sensoryFeedback(.impact(weight: .light), trigger: tapped)
         // Long press: Snooze (the deck's sideways swipe pages, the page scrolls vertically). Not on an idea card: the
         // server snoozes only a Workspace's cards.
@@ -134,13 +136,14 @@ struct AttentionCard: View {
     private var header: some View {
         HStack(spacing: 8) {
             Text("Needs you").font(.subheadline.weight(.semibold)).foregroundStyle(Theme.text)
-            Text("\(index + 1)/\(count)").font(.footnote.monospacedDigit()).foregroundStyle(Theme.text3)
+            Text("\(index + 1)/\(count)").font(.footnote.monospaced()).foregroundStyle(Theme.text3)
+                .contentTransition(.numericText())
             Spacer(minLength: 6)
             if item.isIdeaCard {
                 // An idea card belongs to no project: its idea instead (no ⋯: no Reply, no Session to open).
                 if showsProject {
                     HStack(spacing: 6) {
-                        Image(systemName: "lightbulb.fill").font(.system(size: 11, weight: .semibold)).foregroundStyle(Theme.needs)
+                        Image(systemName: "lightbulb.fill").font(.system(size: 11, weight: .semibold)).foregroundStyle(Theme.needsText)
                         Text(item.cardIdeaId.flatMap(store.idea)?.name ?? IdeaCards.ideaName(item) ?? "Idea")
                             .font(.footnote.weight(.medium)).foregroundStyle(Theme.text2).lineLimit(1)
                     }
@@ -151,7 +154,7 @@ struct AttentionCard: View {
                 // under the deck, where a reply goes.
                 if showsProject {
                     HStack(spacing: 6) {
-                        Image(systemName: "sparkles").font(.system(size: 11, weight: .semibold)).foregroundStyle(Theme.needs)
+                        Image(systemName: "sparkles").font(.system(size: 11, weight: .semibold)).foregroundStyle(Theme.needsText)
                         Text("Supervisor").font(.footnote.weight(.medium)).foregroundStyle(Theme.text2).lineLimit(1)
                     }
                     .padding(.trailing, 8)
@@ -202,19 +205,20 @@ struct AttentionCard: View {
         }
     }
 
+    /// Aqua: Open is the one button that answers, so it is the aqua capsule; Reply and Dismiss are outlined.
     private var footer: some View {
         HStack(spacing: 8) {
-            Button("Reply", action: reply).buttonStyle(CapsuleButtonStyle(filled: false, height: 34))
+            Button("Reply", action: reply).buttonStyle(OutlineCapsuleButtonStyle(height: 34))
             if item.kind == .report {
                 // An agent's feedback report is informational: clear it here (it also clears itself once its fix lands).
-                Button("Dismiss", action: dismiss).buttonStyle(CapsuleButtonStyle(filled: false, height: 34))
+                Button("Dismiss", action: dismiss).buttonStyle(OutlineCapsuleButtonStyle(height: 34))
             }
             Spacer(minLength: 0)
             if let url = item.pr.flatMap({ URL(string: $0.url) }) {
                 Link(destination: url) { Label("PR", systemImage: "arrow.up.right").font(.subheadline.weight(.semibold)) }
                     .tint(Theme.accent).padding(.horizontal, 6)
             }
-            Button("Open", action: open).buttonStyle(CapsuleButtonStyle(filled: true, height: 34))
+            Button("Open", action: open).buttonStyle(AnswerButtonStyle(height: 34))
         }
         .padding(.horizontal, 14).padding(.bottom, 14)
     }
@@ -224,7 +228,7 @@ struct AttentionCard: View {
         HStack(spacing: 8) {
             Spacer(minLength: 0)
             NavigationLink(value: OverviewRoute.idea(id)) { Text("Open idea") }
-                .buttonStyle(CapsuleButtonStyle(filled: true, height: 34))
+                .buttonStyle(AnswerButtonStyle(height: 34))
         }
         .padding(.horizontal, 14).padding(.bottom, 14)
     }
@@ -284,6 +288,7 @@ struct IdeaCardChoices: View {
         VStack(alignment: .leading, spacing: 8) {
             if let failure {
                 Label(failure, systemImage: "exclamationmark.triangle").font(.footnote).foregroundStyle(Theme.destructive)
+                    .motionTransition(Motion.item)
             }
             ForEach(Array(item.options.enumerated()), id: \.offset) { i, opt in
                 Button {
@@ -310,10 +315,12 @@ struct IdeaCardChoices: View {
             // The logo pick has no Redirect option: its free-text redirect is the card's Request changes.
             if !item.options.contains(where: { IdeaCards.needsNote($0.key) }), item.actions.contains("request-changes") {
                 Button(IdeaCards.noteLabel(item)) { noting = true }
-                    .buttonStyle(CapsuleButtonStyle(filled: false, height: 32))
+                    .buttonStyle(OutlineCapsuleButtonStyle(height: 32))
                     .disabled(sending != nil)
             }
         }
+        .motion(value: failure)
+        .motion(Motion.quick, value: sending)
         .alert("What should change?", isPresented: $noting) {
             TextField(item.ideaItem == "brand" ? "Your note on the logos" : "Your note to the planning agent", text: $note, axis: .vertical)
             Button("Cancel", role: .cancel) { noting = false }
@@ -371,6 +378,9 @@ struct PRSummary: View {
 
 /// The items one card at a time, swiped sideways (snapping to whole cards), with page dots under them. A light haptic
 /// on each page change; the card adds one on Open / Reply. The deck is as tall as its tallest card, cards top-aligned.
+/// Aqua: the deck always sits on the aqua field (`NeedsField`), so its dots and its queue are drawn in `onNeeds`.
+/// `showsQueue` adds the queue under the card, as in the Mac's column: up to `queueLimit` items as one line each
+/// (title, how long it has waited), the one on screen marked; tapping a line swipes the deck to that card.
 struct NeedsYouDeck: View {
     @Environment(MobileStore.self) private var store
     let items: [AttentionItem]
@@ -379,6 +389,9 @@ struct NeedsYouDeck: View {
     var focusId: String? = nil
     /// Called with the project to show after Open or Reply (a sheet's owner selects it and closes the sheet).
     var onGo: (String) -> Void = { _ in }
+    /// The queue under the card (the Overview's Standup page and a Workspace's Todo).
+    var showsQueue = false
+    static let queueLimit = 5
     /// Each card's measured height, so the deck is as tall as the card on screen (and animates as you swipe).
     @State private var heights: [String: CGFloat] = [:]
     /// Each card's left edge in the deck, measured. The card on screen is the one nearest 0. Not `scrollPosition(id:)`:
@@ -408,7 +421,7 @@ struct NeedsYouDeck: View {
                                 onGo(item.workspaceId)
                             }
                             .overlay {
-                                RoundedRectangle(cornerRadius: Theme.Radius.group, style: .continuous)
+                                RoundedRectangle(cornerRadius: Theme.Radius.card, style: .continuous)
                                     .strokeBorder(Theme.accent, lineWidth: 2)
                                     .opacity(flashing == item.id ? 1 : 0)
                                     .allowsHitTesting(false)
@@ -417,8 +430,11 @@ struct NeedsYouDeck: View {
                             .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { heights[item.id] = $0 }
                             .onGeometryChange(for: CGFloat.self) { $0.frame(in: .named("needsYouDeck")).minX } action: { lefts[item.id] = $0 }
                             .id(item.id)
+                            .motionTransition(Motion.item)
                         }
                     }
+                    // A card answered (here or on the Mac) leaves, and the next one slides into its place.
+                    .motion(value: items.map(\.id))
                     .scrollTargetLayout()
                 }
                 .scrollTargetBehavior(.viewAligned)
@@ -427,10 +443,12 @@ struct NeedsYouDeck: View {
                 .scrollClipDisabled()
                 // The card on screen sets the height; until it's measured, the tallest card does (the stack's own height).
                 .frame(height: current.flatMap { heights[$0] }, alignment: .top)
-                .animation(.snappy, value: current)
+                .motion(value: current)
                 .sensoryFeedback(.selection, trigger: current)
-                if items.count > 1 { dots }
+                if items.count > 1 { dots.motionTransition(Motion.item) }
+                if showsQueue, items.count > 1 { queue(proxy).motionTransition(Motion.item) }
             }
+            .motion(value: items.count > 1)
             // An item that's gone (decided on the Mac) shouldn't leave the deck on nothing.
             // (`current` falls back to the first card; here only the gone cards' measurements are dropped.)
             .onChange(of: items.map(\.id), initial: true) { _, ids in
@@ -441,27 +459,76 @@ struct NeedsYouDeck: View {
             .task(id: focusId) {
                 guard let focusId, items.contains(where: { $0.id == focusId }) else { return }
                 try? await Task.sleep(for: .milliseconds(350))
-                withAnimation(.snappy) { proxy.scrollTo(focusId, anchor: .leading) }
-                withAnimation(.easeOut(duration: 0.25)) { flashing = focusId }
+                withAnimation(Motion.page) { proxy.scrollTo(focusId, anchor: .leading) }
+                withAnimation(Motion.standard) { flashing = focusId }
                 try? await Task.sleep(for: .seconds(2.4))
-                withAnimation(.easeOut(duration: 0.6)) { flashing = nil }
+                withAnimation(Motion.page) { flashing = nil }
             }
         }
     }
 
+    /// The queue: one line per waiting item (the first `queueLimit`), the card on screen in bold with a dot.
+    private func queue(_ proxy: ScrollViewProxy) -> some View {
+        VStack(alignment: .leading, spacing: 0) {
+            ForEach(items.prefix(Self.queueLimit)) { item in
+                let on = item.id == current
+                Rectangle().fill(Theme.onNeedsLine).frame(height: Theme.hairline)
+                Button {
+                    withAnimation(Motion.page) { proxy.scrollTo(item.id, anchor: .leading) }
+                } label: {
+                    HStack(alignment: .firstTextBaseline, spacing: 8) {
+                        Circle().fill(Theme.onNeeds).frame(width: 6, height: 6).opacity(on ? 1 : 0)
+                            .alignmentGuide(.firstTextBaseline) { $0[.bottom] + 3 }
+                        Text(Self.queueTitle(item, store: store))
+                            .font(.subheadline.weight(on ? .semibold : .medium)).foregroundStyle(Theme.onNeeds)
+                            .lineLimit(1)
+                        Spacer(minLength: 8)
+                        Text(Date(timeIntervalSince1970: item.at / 1000), format: .relative(presentation: .numeric, unitsStyle: .narrow))
+                            .font(.caption.monospaced()).foregroundStyle(Theme.onNeedsMuted).lineLimit(1)
+                    }
+                    .frame(minHeight: 44)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityAddTraits(on ? .isSelected : [])
+                .accessibilityHint("Shows its card")
+                .motionTransition(Motion.item)
+            }
+            if items.count > Self.queueLimit {
+                Rectangle().fill(Theme.onNeedsLine).frame(height: Theme.hairline)
+                Text("\(items.count - Self.queueLimit) more")
+                    .font(.footnote).foregroundStyle(Theme.onNeedsMuted)
+                    .contentTransition(.numericText())
+                    .padding(.top, 10)
+            }
+        }
+        .motion(Motion.quick, value: current)
+    }
+
+    /// A queue line's text: what the card's own title says.
+    static func queueTitle(_ item: AttentionItem, store: MobileStore) -> String {
+        if let sp = item.screenPrompt { return sp.question ?? "Waiting on something in its terminal" }
+        if item.isIdeaCard { return IdeaCards.displayTitle(item, ideaName: item.cardIdeaId.flatMap(store.idea)?.name) }
+        return AttentionCard.title(item, session: store.sessionName(item))
+    }
+
     /// One dot per card, at most 8 (then "i of N"), the current one in the accent.
+    /// Aqua: on the field the current dot is `onNeeds` and the others `onNeedsLine`.
     @ViewBuilder private var dots: some View {
         let i = items.firstIndex { $0.id == current } ?? 0
         if items.count <= 8 {
             HStack(spacing: 6) {
                 ForEach(items.indices, id: \.self) { n in
-                    Circle().fill(n == i ? Theme.accent : Theme.surface3).frame(width: 6, height: 6)
+                    Circle().fill(n == i ? Theme.onNeeds : Theme.onNeedsLine).frame(width: 6, height: 6)
                 }
             }
+            .motion(Motion.quick, value: i)
             .accessibilityElement()
             .accessibilityLabel("Card \(i + 1) of \(items.count)")
         } else {
-            Text("\(i + 1) of \(items.count)").font(.caption.monospacedDigit()).foregroundStyle(Theme.text3)
+            Text("\(i + 1) of \(items.count)").font(.caption.monospacedDigit()).foregroundStyle(Theme.onNeedsMuted)
+                .contentTransition(.numericText())
+                .motion(Motion.quick, value: i)
         }
     }
 }

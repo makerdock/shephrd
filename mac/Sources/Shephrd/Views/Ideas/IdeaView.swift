@@ -45,25 +45,41 @@ struct IdeaView: View {
     static let chatWidth: CGFloat = 440
 
     /// The left column: title, checklist, branding, mockups, estimate.
+    /// (Aqua redesign, mock `app-idea.html`: the huge title and its status sentence, the pitch, then the checklist as
+    /// hairline rows; the step that needs you is an aqua block that answers in place. Sections below it open under a
+    /// bold head with an ink rule, `IdeaSectionHead`.)
     private var details: some View {
-        VStack(alignment: .leading, spacing: 28) {
+        VStack(alignment: .leading, spacing: 0) {
             IdeaTitleBlock(idea: idea)
             // This idea's open approval cards (#90), answered in place: above the checklist they gate.
-            IdeaCardsBlock(idea: idea)
+            // (Aqua redesign: a card for a checklist step is answered in that step's aqua block; only the others,
+            // like a stuck agent's prompt, still show here.)
+            IdeaCardsBlock(idea: idea, inChecklist: false).padding(.top, 20)
             IdeaChecklist(idea: idea, open: open, openPreview: { viewingFile = IdeaFileRef(ideaId: idea.id, url: $0) })
-            if !idea.brandOptions.isEmpty { IdeaBrandOptions(idea: idea) }
+                .padding(.top, 14)
+            if !idea.brandOptions.isEmpty { IdeaBrandOptions(idea: idea).motionTransition(Motion.item) }
             // The landing page's screenshots (desktop and phone), from its Landing page step.
             let shots = idea.items.first { $0.id == .landing }?.media ?? []
-            if !shots.isEmpty { IdeaLandingShots(urls: shots, open: { viewingFile = IdeaFileRef(ideaId: idea.id, url: $0) }) }
+            if !shots.isEmpty {
+                IdeaLandingShots(urls: shots, open: { viewingFile = IdeaFileRef(ideaId: idea.id, url: $0) }).motionTransition(Motion.item)
+            }
             let mockups = idea.items.first { $0.id == .screens }?.media ?? []
-            if !mockups.isEmpty { IdeaMockups(urls: mockups, open: { viewingFile = IdeaFileRef(ideaId: idea.id, url: $0) }) }
-            if let e = idea.estimate { IdeaEstimateView(estimate: e) }
+            if !mockups.isEmpty {
+                IdeaMockups(urls: mockups, open: { viewingFile = IdeaFileRef(ideaId: idea.id, url: $0) }).motionTransition(Motion.item)
+            }
+            if let e = idea.estimate { IdeaEstimateView(estimate: e).motionTransition(Motion.item) }
         }
-        .padding(.horizontal, 32)
-        .padding(.vertical, 26)
+        .padding(.horizontal, IdeaView.margin)
+        .padding(.top, 34)
+        .padding(.bottom, 28)
         .frame(maxWidth: 820, alignment: .leading)
         .frame(maxWidth: .infinity, alignment: .leading)
+        // A section arriving (the first logos, the first mockup, the estimate) settles in rather than jumping.
+        .motion(Motion.standard, value: [idea.brandOptions.isEmpty, idea.items.allSatisfy { $0.media.isEmpty }, idea.estimate == nil])
     }
+
+    /// The idea page's side margin (the mock's 40 px).
+    static let margin: CGFloat = 40
 
     /// A checklist file link: the item's artifact in the artifact viewer, else the file itself (Markdown or image).
     private func open(_ item: IdeaItem, _ file: String?) {
@@ -81,18 +97,21 @@ struct IdeaHeader: View {
     @Environment(\.renderingSnapshot) private var snapshot
     var body: some View {
         HStack(spacing: 8) {
-            HStack(spacing: 6) {
+            // Aqua redesign (the mock's `.crumb`): "Ideas / Name", the name in ink, on paper.
+            HStack(spacing: 8) {
                 Text("Ideas").font(Theme.font(13)).foregroundStyle(Theme.text)
-                Image(systemName: "chevron.right").font(.system(size: 9, weight: .semibold)).foregroundStyle(Theme.iconFaint)
+                Text("/").font(Theme.font(13)).foregroundStyle(Theme.text).accessibilityHidden(true)
                 Text(idea.name).font(Theme.font(13, .semibold)).foregroundStyle(Theme.textStrong).lineLimit(1)
+                    .contentTransition(.opacity)
             }
             .padding(.bottom, 12)
+            .motion(Motion.standard, value: idea.name)
             if snapshot { Spacer() } else { WindowDragArea().frame(maxWidth: .infinity, maxHeight: .infinity) }
         }
-        .padding(.leading, 16)
+        .padding(.leading, 28)
         .padding(.trailing, 12)
         .frame(height: Theme.tabStripHeight, alignment: .bottom)
-        .background(Theme.canvas)
+        .background(Theme.page)
         .overlay(alignment: .bottom) { Rectangle().fill(Theme.line).frame(height: 1) }
     }
 }
@@ -110,52 +129,74 @@ struct IdeaTitleBlock: View {
         var id: String { rawValue }
     }
 
+    /// The idea title's size at each step of the fold (the mock's `h1` is 72 px): huge, then large for a narrower
+    /// page, then the old 23 pt when even the icon-only Graduate leaves little room.
+    static let titleSizes: (huge: CGFloat, large: CGFloat, small: CGFloat) = (64, 40, 23)
+
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
+        VStack(alignment: .leading, spacing: 14) {
             // The name and, on the right, progress and Graduate: the same title line as the Session and Workspace
             // headers (`ProjectHeaderTitleLine`). Graduate folds to an icon before the name is squeezed: the name on one
             // line, else at least `ProjectHeader.titleMinWidth` for a long name, else the icon. Regression: a plain
             // HStack broke the name mid-word ("Strea/mer") and wrapped "Graduate" one letter per line in a narrow window.
+            // (Aqua redesign: the name is huge and steps down in size as the page narrows; progress moved into the
+            // status sentence under it.)
             ViewThatFits(in: .horizontal) {
-                titleLine(titleMinWidth: nil, compact: false)
-                titleLine(titleMinWidth: ProjectHeader.titleMinWidth, compact: false)
-                titleLine(titleMinWidth: 0, compact: true)
+                titleLine(titleMinWidth: nil, compact: false, size: Self.titleSizes.huge)
+                titleLine(titleMinWidth: ProjectHeader.titleMinWidth, compact: false, size: Self.titleSizes.huge)
+                titleLine(titleMinWidth: nil, compact: false, size: Self.titleSizes.large)
+                titleLine(titleMinWidth: ProjectHeader.titleMinWidth, compact: false, size: Self.titleSizes.large)
+                titleLine(titleMinWidth: 0, compact: true, size: Self.titleSizes.small)
             }
-            if !idea.pitch.isEmpty {
-                Text(idea.pitch).font(Theme.font(14.5)).foregroundStyle(Theme.text).lineSpacing(4)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .textSelection(.enabled)
-            }
+            // The status sentence (the mock's `.head p`): "2 of 6 ready." in semibold, what needs you in the accent
+            // colour, then the folder and state, quietly.
             // The folder and state, then the actions; on a narrow page the actions get their own line rather than
             // wrapping a word per line.
-            ViewThatFits(in: .horizontal) {
-                HStack(spacing: 10) {
-                    metaLine
-                    Text("·").foregroundStyle(Theme.textFaint)
-                    actions
+            FlowRow(spacing: 10, lineSpacing: 4) {
+                Text("\(idea.done) of \(IdeaProgressSummary.total(idea)) ready.")
+                    .font(Theme.font(15, .semibold)).foregroundStyle(Theme.textStrong).monospacedDigit()
+                    .contentTransition(.numericText())
+                if let needs = Self.needsYouSentence(idea) {
+                    Text(needs).font(Theme.font(15, .semibold)).foregroundStyle(Theme.accent)
+                        .motionTransition(.opacity)
                 }
-                VStack(alignment: .leading, spacing: 6) {
-                    metaLine
-                    actions
-                }
+                metaLine
             }
-            .buttonStyle(.plain)
-            .font(Theme.font(12, .medium))
-            .foregroundStyle(Theme.text)
+            .lineLimit(1)
+            .motion(Motion.standard, value: idea.done)
+            .motion(Motion.standard, value: Self.needsYouSentence(idea))
+            if !idea.pitch.isEmpty {
+                Text(idea.pitch).font(Theme.font(16)).foregroundStyle(Theme.textStrong).lineSpacing(5)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .frame(maxWidth: 660, alignment: .leading)
+                    .textSelection(.enabled)
+                    .padding(.top, 6)
+            }
+            actions
+                .buttonStyle(PageCapsuleStyle(kind: .quiet, height: 26, horizontal: 10, size: 12))
+                .padding(.leading, -10)
         }
         .sheet(item: $renaming) { start in RenameIdeaSheet(idea: idea, suggestOnAppear: start == .suggest) }
+    }
+
+    /// "Brand needs you." / "Screens and Brand need you.": the steps waiting on you (in review, or their agent stuck
+    /// on a prompt); a stuck planning agent with no step to name says "Its agent needs you.". Nil when nothing waits.
+    static func needsYouSentence(_ idea: Idea) -> String? {
+        let waiting = idea.items.filter { $0.needsYou == true || $0.status == .review }.map(\.label)
+        if waiting.isEmpty { return idea.needsYou != nil ? "Its agent needs you." : nil }
+        return "\(Fmt.list(waiting)) need\(waiting.count == 1 ? "s" : "") you."
     }
 
     /// The idea's folder, "Graduated → Workspace", and why it is archived.
     private var metaLine: some View {
         HStack(spacing: 10) {
-            if let root = idea.root { FileLink(path: root, size: 11.5) }
+            if let root = idea.root { FileLink(path: root, size: 13) }
             if let g = idea.graduatedTo {
                 Text("·").foregroundStyle(Theme.textFaint)
                 Button {
                     if let ws = g.workspaceId { store.select(workspace: ws) }
                 } label: {
-                    Text("Graduated → Workspace").font(Theme.font(12, .medium)).foregroundStyle(Theme.ok)
+                    Text("Graduated → Workspace").font(Theme.font(13, .medium)).foregroundStyle(Theme.ok)
                 }
                 .buttonStyle(.plain)
                 .disabled(g.workspaceId == nil)
@@ -163,21 +204,22 @@ struct IdeaTitleBlock: View {
             }
             if let detail = idea.archiveDetail {
                 Text("·").foregroundStyle(Theme.textFaint)
-                Text(detail).font(Theme.font(12, .medium)).foregroundStyle(Theme.textFaint)
+                Text(detail).font(Theme.font(13, .medium)).foregroundStyle(Theme.text)
             }
         }
+        .font(Theme.font(13))
+        .foregroundStyle(Theme.text)
     }
 
     /// Rename and "Suggest a name" (not once it graduated: it is a Workspace then), and Archive.
     private var actions: some View {
-        HStack(spacing: 10) {
+        HStack(spacing: 2) {
             if idea.graduatedTo == nil {
                 Button("Rename") { renaming = .rename }
                     .help("Change the idea's name. Its folder stays as it is.")
                 Button("Suggest a name", systemImage: "sparkles") { renaming = .suggest }
                     .labelStyle(.titleAndIcon)
                     .help("Ask AI for a short name from the idea's description, then keep or edit it")
-                Text("·").foregroundStyle(Theme.textFaint)
             }
             IdeaArchiveButton(idea: idea)
                 .labelStyle(.titleOnly)
@@ -186,17 +228,17 @@ struct IdeaTitleBlock: View {
         .fixedSize()
     }
 
-    private func titleLine(titleMinWidth: CGFloat?, compact: Bool) -> some View {
-        ProjectHeaderTitleLine(title: idea.name, help: idea.name, titleMinWidth: titleMinWidth) {
+    private func titleLine(titleMinWidth: CGFloat?, compact: Bool, size: CGFloat = 23) -> some View {
+        ProjectHeaderTitleLine(title: idea.name, help: idea.name, titleMinWidth: titleMinWidth, titleSize: size) {
             HStack(spacing: 10) {
-                IdeaProgressRing(idea: idea, size: 14)
-                Text("\(IdeaProgressSummary.label(idea)) ready").font(Theme.font(12.5)).foregroundStyle(Theme.text).monospacedDigit()
+                // (Aqua redesign: the ring and "2/6 ready" that sat here are now the status sentence under the title.)
                 // MARK: Graduate slot (#82)
                 // #82 puts the "Graduate" button here (it turns the idea into a Workspace once every item is done).
                 IdeaGraduateSlot(idea: idea, compact: compact)
             }
             .frame(minHeight: 30)
             .fixedSize()
+            .padding(.top, size >= 30 ? 6 : 0)
         }
     }
 }
@@ -213,13 +255,18 @@ struct IdeaGraduateSlot: View {
     var body: some View {
         if idea.graduatedTo?.workspaceId == nil {
             let ready = idea.isFinished
+            let total = IdeaProgressSummary.total(idea)
+            // Aqua redesign: a disabled outlined capsule that says when it opens ("Graduate at 6 of 6"), and the
+            // primary ink button once every item is done. The change animates (`Motion.standard`).
             Button { confirming = true } label: {
-                Label(idea.graduatedTo == nil ? "Graduate" : "Finish graduating", systemImage: "graduationcap")
+                Label(idea.graduatedTo != nil ? "Finish graduating" : (ready ? "Graduate" : "Graduate at \(total) of \(total)"),
+                      systemImage: "graduationcap")
             }
             .labelStyle(ActionLabelStyle(compact: compact))
-            .buttonStyle(PrimaryButtonStyle())
+            .buttonStyle(PageCapsuleStyle(kind: ready ? .ink : .outline, horizontal: compact ? 8 : 13))
             .disabled(!ready)
-            .opacity(ready ? 1 : 0.45)
+            .motion(Motion.standard, value: ready)
+            .accessibilityLabel(idea.graduatedTo == nil ? "Graduate" : "Finish graduating")
             .help(ready ? "Make it a Workspace: its folder moves to its own repo folder" : "Graduates once every item is done (\(idea.done)/\(IdeaProgressSummary.total(idea)))")
             .sheet(isPresented: $confirming) { IdeaGraduateSheet(idea: idea) }
         }
@@ -239,7 +286,7 @@ struct IdeaGraduateSheet: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
             VStack(alignment: .leading, spacing: 4) {
-                Text("Graduate \(idea.name)").font(Theme.font(17, .semibold)).foregroundStyle(Theme.textStrong)
+                Text("Graduate \(idea.name)").font(Theme.font(22, .bold)).tracking(-0.6).foregroundStyle(Theme.textStrong)
                 Text("It becomes a Workspace of its own. The folder moves out of your ideas folder (one copy, the repo, from now on), everything is committed on main, and its Workspace agent is briefed with what the idea produced: research, PRD, flows, screens, landing page and brand.")
                     .font(Theme.font(12)).foregroundStyle(Theme.textFaint)
                     .fixedSize(horizontal: false, vertical: true)
@@ -265,20 +312,26 @@ struct IdeaGraduateSheet: View {
             }
             HStack {
                 Spacer()
-                Button("Cancel") { dismiss() }.buttonStyle(QuietButtonStyle()).keyboardShortcut(.cancelAction)
+                Button("Cancel") { dismiss() }.buttonStyle(PageCapsuleStyle()).keyboardShortcut(.cancelAction)
                 Button { graduate() } label: {
                     HStack(spacing: 6) {
-                        if busy { ProgressView().controlSize(.mini) }
+                        if busy { Spinner(size: 10, color: Theme.onInk) }
                         Text(busy ? "Graduating…" : "Graduate")
                     }
                 }
-                .buttonStyle(PrimaryButtonStyle())
+                .buttonStyle(PageCapsuleStyle(kind: .ink))
                 .keyboardShortcut(.defaultAction)
                 .disabled(busy || preview?.ready != true)
             }
         }
         .padding(24)
         .frame(width: 480)
+        .background(Theme.sheet)
+        .appAppearance()
+        // The destination arriving, an error appearing, the button going busy.
+        .motion(Motion.standard, value: preview != nil)
+        .motion(Motion.standard, value: error)
+        .motion(Motion.standard, value: busy)
         .task {
             guard !store.demo else {
                 preview = GraduateIdeaPreview(destination: NSHomeDirectory() + "/Documents/code/\(idea.id)", ready: idea.isFinished, reason: nil)
@@ -314,18 +367,35 @@ struct IdeaChecklist: View {
     /// A step's preview image (`IdeaItem.preview`) to open in the file viewer.
     var openPreview: (String) -> Void = { _ in }
 
+    @Environment(AppStore.self) private var store
+
+    /// Aqua redesign (the mock's `.check`): no box and no "Checklist" label, just hairline rows. The step that needs
+    /// you is an aqua block (`IdeaChecklistRow`), which appears and collapses with `Motion.standard` as the step goes
+    /// from waiting to needs-you to done.
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            Text("Checklist").font(Theme.font(13, .semibold)).foregroundStyle(Theme.textStrong)
-            VStack(spacing: 0) {
-                ForEach(Array(idea.items.enumerated()), id: \.offset) { i, item in
-                    if i > 0 { Rectangle().fill(Theme.line).frame(height: 1) }
-                    IdeaChecklistRow(item: item, ideaId: idea.id, derivedBrand: idea.items.contains { $0.id == .landing }, mockupsRunning: idea.items.contains { $0.id == .screens && $0.progress != nil && ($0.progress?.done ?? 0) < ($0.progress?.total ?? 0) }, open: { open(item, $0) }, openPreview: openPreview)
-                }
+        // The open card of each step (#90), answered inside that step's aqua block.
+        let cards = store.ideaCards(for: idea.id)
+        VStack(alignment: .leading, spacing: 0) {
+            ForEach(Array(idea.items.enumerated()), id: \.offset) { i, item in
+                let card = cards.first { $0.ideaItem == item.id.rawValue }
+                let needs = IdeaChecklistRow.needsUser(item, card: card)
+                IdeaChecklistRow(item: item, ideaId: idea.id, derivedBrand: idea.items.contains { $0.id == .landing }, mockupsRunning: idea.items.contains { $0.id == .screens && $0.progress != nil && ($0.progress?.done ?? 0) < ($0.progress?.total ?? 0) }, open: { open(item, $0) }, openPreview: openPreview,
+                                 card: card, brandOptions: item.id == .brand ? idea.brandOptions : [], brandChoice: idea.brandChoice,
+                                 waitingOn: Self.waitingOn(idea.items, at: i))
+                // A hairline under every row but the aqua block, which is its own shape.
+                if !needs { Hairline() }
             }
-            .background(RoundedRectangle(cornerRadius: Theme.radiusLg).fill(Theme.canvas))
-            .overlay(RoundedRectangle(cornerRadius: Theme.radiusLg).strokeBorder(Theme.line))
         }
+        .frame(maxWidth: 700, alignment: .leading)
+        .motion(Motion.standard, value: idea.items)
+        .motion(Motion.standard, value: cards.map(\.id))
+    }
+
+    /// What a step that has not started waits on: the nearest earlier step that is not done ("Waiting on Brand").
+    /// The steps run back to back, in order. Nil for the first step, or when everything before it is done.
+    static func waitingOn(_ items: [IdeaItem], at index: Int) -> String? {
+        guard items.indices.contains(index), items[index].status == .todo else { return nil }
+        return items[..<index].last { $0.status != .done }?.label
     }
 }
 
@@ -343,45 +413,70 @@ struct IdeaChecklistRow: View {
     var open: (String?) -> Void
     /// Its preview image (`item.preview`) to open in the file viewer.
     var openPreview: (String) -> Void = { _ in }
+    /// This step's open card (#90), answered in the aqua block (`IdeaStepAsk`); nil when it has none.
+    var card: AttentionItem? = nil
+    /// The logo directions, for the brand step's option tiles.
+    var brandOptions: [IdeaBrandOption] = []
+    /// The direction already applied (the recommended one): the tile selected at first.
+    var brandChoice: Int? = nil
+    /// The earlier step a step that has not started waits on ("Waiting on Brand"); nil: none.
+    var waitingOn: String? = nil
     @State private var busy = false
 
     /// The server sets `needsYou` only while the item's agent is stuck, including an approved Screens item whose
     /// mockups' Codex tab is stuck, so it is not gated on `.working`.
     private var stuck: Bool { item.needsYou == true }
 
+    /// The step waits on you: its agent is stuck, it is ready for review, or it has an open card. It is drawn as
+    /// the aqua block.
+    static func needsUser(_ item: IdeaItem, card: AttentionItem?) -> Bool {
+        item.needsYou == true || item.status == .review || (card != nil && item.status != .done)
+    }
+
+    private var needs: Bool { Self.needsUser(item, card: card) }
+
+    /// Aqua redesign (the mock's `.check li`): the round check, the step's name, a tag and Open at the right, its
+    /// one-line note under the name. A running step shows a thin ink bar and "2 of 5 · Onboarding" as its tag; a step
+    /// that has not started says what it waits on. The step that needs you is an aqua block: its text is `onField`,
+    /// its tag ink, and its card's options are paper tiles with a primary ink button (`IdeaStepAsk`).
     var body: some View {
         HStack(alignment: .top, spacing: 12) {
-            IdeaItemStatusIcon(status: item.status, needsYou: stuck).padding(.top, 1)
+            IdeaItemStatusIcon(status: item.status, needsYou: needs, onField: needs).padding(.top, 3)
             VStack(alignment: .leading, spacing: 6) {
-                HStack(spacing: 8) {
-                    Text(item.label).font(Theme.font(13.5, .medium)).foregroundStyle(Theme.textStrong)
+                HStack(alignment: .firstTextBaseline, spacing: 6) {
+                    Text(item.label).font(Theme.font(16, .semibold)).tracking(-0.24)
+                        .foregroundStyle(needs ? Theme.onField : Theme.textStrong)
+                    Spacer(minLength: 8)
                     // Its agent is stuck on a terminal prompt: "Needs you", not "Working" (the card above answers it).
-                    Text(stuck ? "Needs you" : Self.statusLabel(item.status)).font(Theme.font(11.5))
-                        .foregroundStyle(stuck ? Theme.warning : Self.statusColor(item.status))
+                    tag
+                    if item.artifactId != nil {
+                        Button("Open") { open(nil) }
+                            .buttonStyle(PageCapsuleStyle(kind: needs ? .quietOnField : .outline))
+                            .help("Open it in the artifact viewer")
+                    }
                 }
                 if stuck {
                     Text("Its agent is stuck on a prompt in its terminal. Answer it on the card above.")
-                        .font(Theme.font(12.5)).foregroundStyle(Theme.text).fixedSize(horizontal: false, vertical: true)
+                        .font(Theme.font(13)).foregroundStyle(needs ? Theme.onField : Theme.text).fixedSize(horizontal: false, vertical: true)
                 } else if let detail = item.detail, !detail.isEmpty {
-                    Text(detail).font(Theme.font(12.5)).foregroundStyle(Theme.text).fixedSize(horizontal: false, vertical: true)
+                    Text(detail).font(Theme.font(13)).foregroundStyle(needs ? Theme.onField : Theme.text).lineSpacing(2)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .contentTransition(.opacity)
                 }
                 if let p = item.progress {
-                    HStack(spacing: 8) {
-                        ThinProgress(value: p.total > 0 ? Double(p.done) / Double(p.total) : 0, fill: Theme.accent, width: 120)
-                        Text(IdeaProgressSummary.itemProgress(item) ?? "").font(Theme.font(11.5)).foregroundStyle(Theme.text).monospacedDigit()
-                    }
+                    // The mock's `.thin`: the run's progress as a thin ink bar that fills as it goes.
+                    InkProgress(value: p.total > 0 ? Double(p.done) / Double(p.total) : 0, height: 4,
+                                fill: needs ? Theme.onField : Theme.ink, track: needs ? Theme.onFieldLine : Theme.line)
+                        .padding(.top, 2)
+                        .motionTransition(.opacity)
                 }
                 let docs = item.files.filter(Self.isViewable)
                 let canRerun = ideaId != nil && (item.status == .done || item.status == .failed)
-                if !docs.isEmpty || item.artifactId != nil || canRerun {
-                    FlowRow(spacing: 6) {
-                        if item.artifactId != nil {
-                            Button { open(nil) } label: { Label("Open", systemImage: "macwindow") }
-                                .buttonStyle(QuietButtonStyle(size: 11.5, horizontal: 8, vertical: 3))
-                        }
+                if !docs.isEmpty || canRerun || (ideaId != nil && item.id == .screens && item.status == .done && !mockupsRunning) {
+                    FlowRow(spacing: 2) {
+                        // ("Open", the artifact, is now the capsule beside the tag above.)
                         ForEach(docs, id: \.self) { f in
                             Button { open(f) } label: { Label((f as NSString).lastPathComponent, systemImage: Self.icon(f)) }
-                                .buttonStyle(QuietButtonStyle(size: 11.5, horizontal: 8, vertical: 3))
                                 .help(f)
                         }
                         // Review is optional: every step ran on its own, and any of them can run again.
@@ -389,27 +484,65 @@ struct IdeaChecklistRow: View {
                             Button { act(item.status == .failed ? "retry" : "rerun", done: "Re-running \(item.label)") } label: {
                                 Label(item.status == .failed ? "Retry" : "Re-run", systemImage: "arrow.clockwise")
                             }
-                            .buttonStyle(QuietButtonStyle(size: 11.5, horizontal: 8, vertical: 3))
                             .disabled(busy)
                             .help(Self.rerunHelp(item, derivedBrand: derivedBrand))
                         }
                         if ideaId != nil, item.id == .screens, item.status == .done, !mockupsRunning {
                             Button { act("mockups", done: "Drawing the screen mockups") } label: { Label("Draw mockups", systemImage: "photo.on.rectangle") }
-                                .buttonStyle(QuietButtonStyle(size: 11.5, horizontal: 8, vertical: 3))
                                 .disabled(busy)
                                 .help("Codex draws one mockup per screen")
                         }
                     }
+                    .buttonStyle(PageCapsuleStyle(kind: needs ? .quietOnField : .quiet, height: 24, horizontal: 9, size: 11.5))
+                    .padding(.leading, -9)
+                }
+                if needs, let card {
+                    IdeaStepAsk(card: card, brandOptions: brandOptions, brandChoice: brandChoice)
+                        .padding(.top, 6)
+                        .motionTransition(Motion.item)
                 }
             }
-            Spacer(minLength: 0)
             // The step's visual proof: its diagram, summary card, screenshot or logo.
             if let url = item.preview {
                 IdeaPreviewThumb(url: url, label: item.label) { openPreview(url) }
+                    .motionTransition(.opacity)
             }
         }
-        .padding(.horizontal, 14)
-        .padding(.vertical, 12)
+        .padding(.horizontal, needs ? 18 : 2)
+        .padding(.vertical, needs ? 18 : 15)
+        .background(RoundedRectangle(cornerRadius: Theme.radiusCard).fill(needs ? Theme.field : .clear))
+        // The block is wider than the rows by its own padding, so its text lines up with theirs (`margin: 10px -16px`).
+        .padding(.horizontal, needs ? -16 : 0)
+        .padding(.vertical, needs ? 10 : 0)
+        .motion(Motion.standard, value: needs)
+        .motion(Motion.standard, value: item.status)
+        .motion(Motion.standard, value: item.progress)
+        .motion(Motion.standard, value: card?.id)
+    }
+
+    /// The tag at the row's right: "Needs you" (ink, on the aqua block), "Done", a run's "2 of 5 · Onboarding",
+    /// "Waiting on Brand" for a step that has not started, "Failed" in the destructive colour.
+    @ViewBuilder private var tag: some View {
+        if needs {
+            PageTag(text: "Needs you", kind: .ink)
+        } else if item.status == .failed {
+            Text("Failed").font(Theme.font(11, .semibold)).foregroundStyle(Theme.destructive)
+                .padding(.horizontal, 8).frame(height: 20).background(Capsule().fill(Theme.raised)).fixedSize()
+        } else {
+            let text = Self.tagText(item, waitingOn: waitingOn)
+            if !text.isEmpty { PageTag(text: text) }
+        }
+    }
+
+    /// The quiet tag's words for a step that does not need you.
+    static func tagText(_ item: IdeaItem, waitingOn: String?) -> String {
+        switch item.status {
+        case .working:
+            guard let p = item.progress else { return "Working" }
+            return "\(p.done) of \(p.total)" + (p.current.map { " · \($0)" } ?? "")
+        case .todo: return waitingOn.map { "Waiting on \($0)" } ?? statusLabel(item.status)
+        default: return statusLabel(item.status)
+        }
     }
 
     private func act(_ choice: String, done: String) {
@@ -466,23 +599,25 @@ struct IdeaItemStatusIcon: View {
     var status: IdeaItemStatus
     /// Its agent is stuck on a terminal prompt: an amber mark in place of the spinner.
     var needsYou = false
+    /// Drawn on the aqua block of the step that needs you.
+    var onField = false
+
+    /// Aqua redesign: the mock's round check (`RoundCheck`). Done is the ink check, working the dashed ring, a step
+    /// that needs you (stuck, or ready for review) the needs-you mark, failed a destructive ✕, to-do an empty ring.
     var body: some View {
-        Group {
-            if needsYou {
-                Image(systemName: "exclamationmark.bubble.fill").foregroundStyle(Theme.warning)
-                    .accessibilityLabel("Needs you")
-            } else {
-            switch status {
-            case .done: Image(systemName: "checkmark.circle.fill").foregroundStyle(Theme.ok)
-            case .working: Spinner(size: 13)
-            case .review: Image(systemName: "eye.circle.fill").foregroundStyle(Theme.warning)
-            case .failed: Image(systemName: "exclamationmark.circle.fill").foregroundStyle(Theme.destructive)
-            case .todo, .unknown: Image(systemName: "circle").foregroundStyle(Theme.iconFaint)
-            }
-            }
+        RoundCheck(mark: mark, onField: onField)
+            .accessibilityLabel(needsYou ? "Needs you" : IdeaChecklistRow.statusLabel(status))
+    }
+
+    private var mark: RoundCheck.Mark {
+        if needsYou { return .needsYou }
+        switch status {
+        case .done: return .done
+        case .working: return .running
+        case .review: return .needsYou
+        case .failed: return .failed
+        case .todo, .unknown: return .open
         }
-        .font(.system(size: 14))
-        .frame(width: 16, height: 16)
     }
 }
 
@@ -491,16 +626,43 @@ struct IdeaItemStatusIcon: View {
 struct IdeaBrandOptions: View {
     var idea: Idea
 
+    @Namespace private var ring
+
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            Text("Logo & branding").font(Theme.font(13, .semibold)).foregroundStyle(Theme.textStrong)
+        VStack(alignment: .leading, spacing: 14) {
+            IdeaSectionHead(title: "Logo & branding", note: Fmt.plural(idea.brandOptions.count, "direction"))
             LazyVGrid(columns: [GridItem(.adaptive(minimum: 170, maximum: 240), spacing: 12, alignment: .top)], alignment: .leading, spacing: 12) {
                 ForEach(idea.brandOptions) { option in
                     IdeaBrandCard(option: option, chosen: idea.brandChoice == option.n,
-                                  ideaId: idea.items.contains { $0.id == .brand && $0.status == .done } ? idea.id : nil)
+                                  ideaId: idea.items.contains { $0.id == .brand && $0.status == .done } ? idea.id : nil,
+                                  ring: ring)
+                        .motionTransition(Motion.item)
                 }
             }
+            // The chosen card's ink ring slides to the new choice; new directions (a re-roll) fade in.
+            .motion(Motion.standard, value: idea.brandChoice)
+            .motion(Motion.standard, value: idea.brandOptions)
         }
+    }
+}
+
+/// A section head on the idea page (the mock's `.sec`): the title in bold over a 1.5 pt ink rule, with a quiet note
+/// beside it, 34 pt under whatever came before.
+struct IdeaSectionHead: View {
+    var title: String
+    var note: String? = nil
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 11) {
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                Text(title).font(Theme.font(20, .bold)).tracking(-0.6).foregroundStyle(Theme.textStrong)
+                if let note {
+                    Text(note).font(Theme.font(13, .medium)).foregroundStyle(Theme.text).contentTransition(.numericText())
+                }
+            }
+            Rectangle().fill(Theme.ink).frame(height: 1.5)
+        }
+        .padding(.top, 34)
     }
 }
 
@@ -511,30 +673,37 @@ struct IdeaBrandCard: View {
     /// Set once the brand step is done: a card that isn't the chosen one offers "Use this" (the recommended option was
     /// applied on its own; you can switch).
     var ideaId: String? = nil
+    /// The grid's namespace, so the chosen card's ink ring slides from one card to the next (nil: it just appears).
+    var ring: Namespace.ID? = nil
 
+    /// Aqua redesign: a paper card with a hairline (radius 18, no shadow). The chosen one carries a clear ink ring
+    /// and an ink "Chosen" tag; the others offer "Use this" as an outlined capsule.
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             ZStack {
-                RoundedRectangle(cornerRadius: Theme.radiusMd).fill(Theme.ink1)
+                RoundedRectangle(cornerRadius: Theme.radiusLg).fill(Theme.canvas)
                 if let url = option.logoUrl, let image = store.ideaImage(url) {
                     Image(nsImage: image).resizable().aspectRatio(contentMode: .fit).padding(10)
+                        .motionTransition(.opacity)
                 } else {
                     Text("\(option.n)").font(Theme.font(22, .semibold)).foregroundStyle(Theme.iconFaint)
                 }
             }
             .frame(height: 120)
             HStack(spacing: 6) {
-                Text(option.name).font(Theme.font(13, .medium)).foregroundStyle(Theme.textStrong).lineLimit(1)
+                Text(option.name).font(Theme.font(14, .semibold)).foregroundStyle(Theme.textStrong).lineLimit(1)
                 Spacer(minLength: 0)
                 if chosen {
-                    Label("Chosen", systemImage: "checkmark").font(Theme.font(11, .semibold)).foregroundStyle(Theme.ok)
+                    PageTag(text: "Chosen", kind: .ink).motionTransition(.opacity)
                 } else if let ideaId {
                     Button("Use this") {
                         Task { await store.ideaStep(ideaId, item: .brand, choice: String(option.n), done: "Switched the brand to \(option.name)") }
                     }
-                    .buttonStyle(QuietButtonStyle(size: 11, horizontal: 6, vertical: 2))
+                    .buttonStyle(PageCapsuleStyle(height: 22, horizontal: 9, size: 11.5))
+                    .motionTransition(.opacity)
                 }
             }
+            .frame(minHeight: 22)
             if !option.tagline.isEmpty {
                 Text(option.tagline).font(Theme.font(12)).foregroundStyle(Theme.text).lineLimit(2)
                     .fixedSize(horizontal: false, vertical: true)
@@ -550,9 +719,21 @@ struct IdeaBrandCard: View {
                 }
             }
         }
-        .padding(10)
-        .background(RoundedRectangle(cornerRadius: Theme.radiusLg).fill(Theme.canvas))
-        .overlay(RoundedRectangle(cornerRadius: Theme.radiusLg).strokeBorder(chosen ? Theme.ok : Theme.line, lineWidth: chosen ? 1.5 : 1))
+        .padding(12)
+        .background(RoundedRectangle(cornerRadius: Theme.radiusCard).fill(Theme.page))
+        .overlay(RoundedRectangle(cornerRadius: Theme.radiusCard).strokeBorder(Theme.line, lineWidth: 1))
+        .overlay {
+            if chosen {
+                if let ring {
+                    RoundedRectangle(cornerRadius: Theme.radiusCard).strokeBorder(Theme.ink, lineWidth: 2)
+                        .matchedGeometryEffect(id: "chosen", in: ring)
+                } else {
+                    RoundedRectangle(cornerRadius: Theme.radiusCard).strokeBorder(Theme.ink, lineWidth: 2)
+                }
+            }
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityAddTraits(chosen ? .isSelected : [])
     }
 }
 
@@ -579,29 +760,49 @@ struct IdeaMockups: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            Text("Screens").font(Theme.font(13, .semibold)).foregroundStyle(Theme.textStrong)
+        VStack(alignment: .leading, spacing: 14) {
+            IdeaSectionHead(title: "Screens", note: "\(urls.count)")
             LazyVGrid(columns: [GridItem(.adaptive(minimum: 150, maximum: 220), spacing: 12, alignment: .top)], alignment: .leading, spacing: 12) {
                 ForEach(urls, id: \.self) { url in
                     let image = store.ideaImage(url)
                     Button { open(url) } label: {
                         ZStack {
-                            RoundedRectangle(cornerRadius: Theme.radiusMd).fill(Theme.ink1)
+                            RoundedRectangle(cornerRadius: Theme.radiusLg).fill(Theme.canvas)
                             if let image {
                                 Image(nsImage: image).resizable().aspectRatio(contentMode: .fit)
+                                    .motionTransition(.opacity)
                             } else {
                                 Image(systemName: "photo").font(.system(size: 18)).foregroundStyle(Theme.iconFaint)
                             }
                         }
                         // Each mockup at its own aspect ratio (#96: phone portrait 2:3, desktop landscape 3:2).
                         .aspectRatio(Self.ratio(image), contentMode: .fit)
-                        .clipShape(RoundedRectangle(cornerRadius: Theme.radiusMd))
-                        .overlay(RoundedRectangle(cornerRadius: Theme.radiusMd).strokeBorder(Theme.line))
+                        .clipShape(RoundedRectangle(cornerRadius: Theme.radiusLg))
+                        .overlay(RoundedRectangle(cornerRadius: Theme.radiusLg).strokeBorder(Theme.line))
+                        // Loading → loaded: the image fades in.
+                        .motion(Motion.standard, value: image != nil)
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(IdeaThumbButtonStyle())
                     .help((url as NSString).lastPathComponent)
+                    .motionTransition(Motion.item)
                 }
             }
+            // A new mockup arriving as it is drawn.
+            .motion(Motion.standard, value: urls)
+        }
+    }
+}
+
+/// An image you can open (a mockup, a landing shot, a step's preview): it lifts a little on hover and dims while
+/// pressed (the mocks' `translate` on hover), through `Motion.quick`.
+struct IdeaThumbButtonStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        HoverWrap { hovering in
+            configuration.label
+                .offset(y: hovering ? -2 : 0)
+                .opacity(configuration.isPressed ? 0.7 : 1)
+                .motion(Motion.quick, value: hovering)
+                .motion(Motion.quick, value: configuration.isPressed)
         }
     }
 }
@@ -610,10 +811,11 @@ struct IdeaEstimateView: View {
     var estimate: IdeaEstimate
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Text("Estimate").font(Theme.font(13, .semibold)).foregroundStyle(Theme.textStrong)
-            Text(Self.summary(estimate)).font(Theme.font(13)).foregroundStyle(Theme.text)
+        VStack(alignment: .leading, spacing: 12) {
+            IdeaSectionHead(title: "Estimate")
+            Text(Self.summary(estimate)).font(Theme.font(14)).foregroundStyle(Theme.text)
                 .fixedSize(horizontal: false, vertical: true)
+                .contentTransition(.numericText())
         }
     }
 
@@ -640,9 +842,12 @@ struct IdeaAgentColumn: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            HStack(spacing: 8) {
-                BotIcon(size: 13, color: Theme.icon)
+            // Aqua redesign (the mock's `.sidechat .tabs`): "Planning agent" in ink and its state beside it, quietly,
+            // on a strip as tall as the page's breadcrumb strip would be, over a hairline.
+            HStack(spacing: 10) {
                 Text("Planning agent").font(Theme.font(13, .semibold)).foregroundStyle(Theme.textStrong)
+                Text(Self.stateWord(idea, busy: busy)).font(Theme.font(13)).foregroundStyle(Theme.text)
+                    .contentTransition(.opacity)
                 Spacer()
                 if idea.agentPaneId != nil && !snapshot {
                     Menu {
@@ -656,10 +861,12 @@ struct IdeaAgentColumn: View {
                     .disabled(busy)
                 }
             }
-            .padding(.horizontal, 20)
-            .padding(.top, 18)
-            .padding(.bottom, 4)
+            .padding(.horizontal, 22)
+            .frame(height: 44)
+            .overlay(alignment: .bottom) { Hairline() }
+            .motion(Motion.standard, value: Self.stateWord(idea, busy: busy))
 
+            // The chat itself (transcript, composer) belongs to `ChatView`; this column only places it.
             if let pane = idea.agentPaneId, snapshot {
                 // Off screen: the same transcript rows, without the scroll view and composer `ImageRenderer` can't draw.
                 TranscriptView(messages: store.messages(for: pane))
@@ -682,22 +889,37 @@ struct IdeaAgentColumn: View {
                         .fixedSize(horizontal: false, vertical: true)
                     Button { start(restart: false) } label: {
                         HStack(spacing: 6) {
-                            if busy { ProgressView().controlSize(.mini) }
+                            if busy { Spinner(size: 10, color: Theme.onInk) }
                             Text(busy ? "Starting…" : "Start agent")
                         }
                     }
-                    .buttonStyle(PrimaryButtonStyle())
+                    .buttonStyle(PageCapsuleStyle(kind: .ink, height: 34, horizontal: 16))
                     .disabled(busy)
                     if let error {
                         Label(error, systemImage: "exclamationmark.triangle").font(Theme.font(12)).foregroundStyle(Theme.warning)
                             .fixedSize(horizontal: false, vertical: true)
+                            .motionTransition(Motion.item)
                     }
                 }
-                .padding(20)
+                .padding(22)
+                .motion(Motion.standard, value: busy)
+                .motion(Motion.standard, value: error)
+                .motionTransition(Motion.pageSwap)
                 Spacer()
             }
         }
-        .background(Theme.surface)
+        .background(Theme.page)
+        // The agent starting (or stopping) swaps "Start agent" for its chat.
+        .motion(Motion.page, value: idea.agentPaneId)
+    }
+
+    /// The word beside "Planning agent": "starting…" while it starts, "needs you" when it is stuck on a prompt,
+    /// "working" while a step runs, "idle" when it is up and quiet, "not running" without a pane.
+    static func stateWord(_ idea: Idea, busy: Bool) -> String {
+        if busy { return "starting…" }
+        guard idea.agentPaneId != nil else { return "not running" }
+        if idea.needsYou != nil { return "needs you" }
+        return IdeaProgressSummary.isWorking(idea) ? "working" : "idle"
     }
 
     private func start(restart: Bool) {
@@ -735,31 +957,36 @@ struct IdeaFileSheet: View {
     var body: some View {
         VStack(spacing: 0) {
             HStack {
-                Text(ref.title).font(Theme.font(14, .semibold)).foregroundStyle(Theme.textStrong).lineLimit(1)
+                Text(ref.title).font(Theme.font(16, .bold)).tracking(-0.3).foregroundStyle(Theme.textStrong).lineLimit(1)
                 Spacer()
-                Button("Done") { dismiss() }.keyboardShortcut(.cancelAction)
+                Button("Done") { dismiss() }.buttonStyle(PageCapsuleStyle(kind: .ink)).keyboardShortcut(.cancelAction)
             }
-            .padding(.horizontal, 20).padding(.vertical, 12)
+            .padding(.horizontal, 22).padding(.vertical, 12)
             .overlay(alignment: .bottom) { Rectangle().fill(Theme.line).frame(height: 1) }
 
             ScrollView {
                 Group {
                     if let error {
                         Label(error, systemImage: "exclamationmark.triangle").font(Theme.font(12.5)).foregroundStyle(Theme.warning)
+                            .motionTransition(.opacity)
                     } else if let image {
                         Image(nsImage: image).resizable().aspectRatio(contentMode: .fit).frame(maxWidth: .infinity)
+                            .motionTransition(.opacity)
                     } else if let text {
-                        IdeaMarkdownDoc(text: text)
+                        IdeaMarkdownDoc(text: text).motionTransition(.opacity)
                     } else {
-                        ProgressView().controlSize(.small).frame(maxWidth: .infinity)
+                        Spinner(size: 14, color: Theme.text).frame(maxWidth: .infinity).motionTransition(.opacity)
                     }
                 }
                 .padding(24)
                 .frame(maxWidth: .infinity, alignment: .leading)
+                // Loading → loaded (or failed): the content fades in.
+                .motion(Motion.standard, value: [text != nil, image != nil, error != nil])
             }
         }
         .frame(minWidth: 680, idealWidth: 860, minHeight: 480, idealHeight: 720)
-        .background(Theme.surface)
+        .background(Theme.sheet)
+        .appAppearance()
         .task(id: ref.url) {
             do {
                 let data = try await store.api.logo(ref.url)

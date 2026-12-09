@@ -15,7 +15,7 @@ struct ServerWindow: View {
         if registry.needsOnboarding {
             MacModeView()
                 .frame(minWidth: 1180, minHeight: 720)
-                .preferredColorScheme(.dark)
+                .appAppearance()
                 .navigationTitle("Shephrd")
                 .onOpenURL { [registry] url in
                     if url.host?.lowercased() == "pair", let link = ServerPairLink(url) { registry.pendingPairLink = link }
@@ -63,7 +63,9 @@ struct ServerWindowContent: View {
                 .environment(\.windowServer, actions)
                 // A new server is a new page: no scroll position, popover or sheet carries over from the old one.
                 .id(id)
+                // Aqua redesign: the new server's page fades up (`PageSwap` on the container below).
         }
+            .modifier(PageSwap(route: id))
             .environment(layout)
             .focusedSceneValue(\.appStore, store)
             .focusedSceneValue(\.windowLayout, layout)
@@ -75,7 +77,7 @@ struct ServerWindowContent: View {
                 becameKey: { [registry, windowId] in registry.becameKey(windowId) }
             ).frame(width: 0, height: 0))
             .frame(minWidth: 1180, minHeight: 720)
-            .preferredColorScheme(.dark)
+            .appAppearance()
             .onAppear {
                 registry.requestWindow = { [openWindow] in openWindow(value: $0) }
                 registry.register(windowId, server: id)
@@ -119,7 +121,7 @@ struct SettingsRoot: View {
             SettingsPage { MacModeSettings() }
                 .frame(width: SettingsMetrics.paneWidth, height: 360, alignment: .top)
                 .background(Theme.canvas)
-                .preferredColorScheme(.dark)
+                .appAppearance()
         } else {
             serverSettings
         }
@@ -130,7 +132,7 @@ struct SettingsRoot: View {
         SettingsView()
             .id(id)
             .environment(registry.store(for: id))
-            .preferredColorScheme(.dark)
+            .appAppearance()
             // Settings keeps its server's store alive like a window does, without becoming a routing target.
             .onAppear { registry.register(holder, server: id) }
             .onChange(of: id) { _, new in registry.register(holder, server: new) }

@@ -81,7 +81,7 @@ struct ShellCommandView: View, Equatable {
             }
             if shown.count < parsed.rows.count {
                 Text("… \(parsed.rows.count - shown.count) more")
-                    .font(Theme.mono(10.5)).foregroundStyle(Theme.textFaint)
+                    .font(Theme.mono(10.5)).foregroundStyle(Theme.text)
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -95,11 +95,15 @@ struct ShellCommandView: View, Equatable {
         } label: {
             Image(systemName: copied ? "checkmark" : "doc.on.doc").font(.system(size: 10))
                 .foregroundStyle(copied ? Theme.ok : Theme.icon)
-                .padding(4).background(RoundedRectangle(cornerRadius: 4).fill(Theme.raised))
+                .contentTransition(.symbolEffect(.replace))
+                .padding(5).background(RoundedRectangle(cornerRadius: Theme.radiusSm).fill(Theme.page))
+                .overlay(RoundedRectangle(cornerRadius: Theme.radiusSm).strokeBorder(Theme.line))
         }
         .buttonStyle(.plain).help(copied ? "Copied" : "Copy command")
+        .accessibilityLabel(copied ? "Copied" : "Copy command")
         .opacity(hovering || copied || hoverPreview ? 1 : 0)
-        .animation(.easeOut(duration: 0.12), value: hovering)
+        .motion(Motion.quick, value: hovering)
+        .motion(Motion.quick, value: copied)
     }
 
     /// `$ ` for the first row; two spaces of indent and the operator padded to three columns for the rest.

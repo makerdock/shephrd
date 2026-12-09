@@ -30,49 +30,53 @@ struct BookMeetingSheet: View {
             [("", "Workspace agent")] +
                 store.projects(in: w).map { ($0.id, store.plan(for: $0)?.title ?? $0.displayName) }
         } ?? []
+        // Aqua redesign: the kit's hairline rows and controls instead of a grouped `Form`.
         VStack(alignment: .leading, spacing: 18) {
-            Text("Book time with an agent").font(Theme.font(17, .semibold)).foregroundStyle(Theme.textStrong)
-            Form {
-                Picker("Agent", selection: $orchestratorId) {
-                    ForEach(agents, id: \.0) { Text($0.1).tag($0.0) }
+            SheetHeading(title: "Book time with an agent")
+            VStack(spacing: 0) {
+                Rectangle().fill(Theme.ink).frame(height: 1.5)
+                SettingsRow(title: "Agent") {
+                    SettingsMenuPicker("Agent", selection: $orchestratorId, options: agents.map { ($0.0, $0.1) })
                 }
-                Picker("Kind", selection: $kind) {
-                    Text("Alignment").tag(MeetingKind.alignment)
-                    Text("Run").tag(MeetingKind.run)
-                    Text("Review").tag(MeetingKind.review)
+                SettingsRow(title: "Kind") {
+                    SettingsSegmented("Kind", selection: $kind, options: [(MeetingKind.alignment, "Alignment"), (.run, "Run"), (.review, "Review")])
                 }
-                .pickerStyle(.segmented)
-                TextField("Title", text: $title, prompt: Text(kind == .alignment ? "What to align on" : "Wave 4 sign-off"))
-                DatePicker("Time", selection: $startsAt, displayedComponents: [.date, .hourAndMinute])
-                Picker("Duration", selection: $duration) {
-                    ForEach([10, 15, 20, 30, 45, 60], id: \.self) { Text("\($0) min").tag($0) }
+                SettingsRow(title: "Title") {
+                    TextField("Title", text: $title, prompt: Text(kind == .alignment ? "What to align on" : "Wave 4 sign-off")).frame(width: 280)
                 }
-                Picker("Repeat", selection: $repeatRule) {
-                    ForEach(Self.repeats, id: \.0) { Text($0.1).tag($0.0) }
+                SettingsRow(title: "Time") {
+                    DatePicker("Time", selection: $startsAt, displayedComponents: [.date, .hourAndMinute]).labelsHidden()
                 }
-                VStack(alignment: .leading, spacing: 6) {
-                    Text(promptLabel).font(Theme.font(12)).foregroundStyle(Theme.text)
-                    TextEditor(text: $prompt)
-                        .font(Theme.font(13))
-                        .frame(height: 80)
-                        .scrollContentBackground(.hidden)
-                        .padding(6)
-                        .background(RoundedRectangle(cornerRadius: Theme.radiusSm).fill(Theme.ink2))
+                SettingsRow(title: "Duration", subtitle: "Minutes") {
+                    SettingsSegmented("Duration in minutes", selection: $duration, options: [10, 15, 20, 30, 45, 60].map { ($0, "\($0)") })
+                }
+                SettingsRow(title: "Repeat") {
+                    SettingsMenuPicker("Repeat", selection: $repeatRule, options: Self.repeats.map { ($0.0, $0.1) })
                 }
             }
-            .formStyle(.grouped)
-            .scrollContentBackground(.hidden)
-            HStack {
+            VStack(alignment: .leading, spacing: 6) {
+                Text(promptLabel).font(Theme.font(13, .semibold)).foregroundStyle(Theme.textStrong).contentTransition(.opacity)
+                TextEditor(text: $prompt)
+                    .font(Theme.font(13))
+                    .foregroundStyle(Theme.textStrong)
+                    .frame(height: 80)
+                    .scrollContentBackground(.hidden)
+                    .padding(6)
+                    .overlay(RoundedRectangle(cornerRadius: Theme.radiusLg, style: .continuous).strokeBorder(Theme.line, lineWidth: 1))
+            }
+            HStack(spacing: 6) {
                 Spacer()
                 Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
                 Button("Book") { book(ws) }
+                    .buttonStyle(.settingsPrimary)
                     .keyboardShortcut(.defaultAction)
                     .disabled(ws == nil || title.trimmingCharacters(in: .whitespaces).isEmpty)
             }
         }
-        .padding(22)
-        .frame(width: 500)
-        .background(Theme.surface)
+        .padding(24)
+        .frame(width: 520)
+        .motion(Motion.quick, value: kind)
+        .settingsSheet()
         .onAppear {
             orchestratorId = store.selectedTabOrchestratorId ?? ""
         }
@@ -124,42 +128,56 @@ struct SubagentsSheet: View {
     @Environment(\.dismiss) private var dismiss
     var orchestratorId: String
     @State private var selected: String?
+    @Namespace private var pill
 
     var body: some View {
         let workers = store.workers[orchestratorId] ?? []
         let o = store.orchestrator(orchestratorId)
         VStack(spacing: 0) {
             HStack {
-                Text("Subagents").font(Theme.font(16, .semibold)).foregroundStyle(Theme.textStrong)
+                Text("Subagents").font(Theme.font(20, .bold)).tracking(-0.6).foregroundStyle(Theme.textStrong)
                 Text(o?.name ?? "").font(Theme.font(13)).foregroundStyle(Theme.text)
                 Spacer()
-                Button("Done") { dismiss() }.keyboardShortcut(.cancelAction)
+                Button("Done") { dismiss() }.buttonStyle(.settingsPrimary).keyboardShortcut(.cancelAction)
             }
-            .padding(16)
+            .padding(.horizontal, 20).padding(.vertical, 16)
             Rectangle().fill(Theme.line).frame(height: 1)
             HStack(spacing: 0) {
                 ScrollView {
                     VStack(spacing: 2) {
                         ForEach(workers) { w in
+                            // The shown Worker (the selected one, else the first) is the ink row.
+                            let on = (selected ?? workers.first?.paneId) == w.paneId
                             Button { selected = w.paneId } label: {
                                 HStack(spacing: 10) {
-                                    workerMark(w.status)
+                                    workerMark(w.status, on: on)
                                     VStack(alignment: .leading, spacing: 2) {
-                                        Text(topic(w)).font(Theme.font(13, .medium)).foregroundStyle(Theme.textStrong).lineLimit(1)
-                                        Text("\(w.kind) · \(w.status.rawValue)").font(Theme.font(11.5)).foregroundStyle(Theme.text)
+                                        Text(topic(w)).font(Theme.font(13, .medium)).foregroundStyle(on ? Theme.onInk : Theme.textStrong).lineLimit(1)
+                                        Text("\(w.kind) · \(w.status.rawValue)").font(Theme.font(11.5)).foregroundStyle(on ? Theme.onInk.opacity(0.7) : Theme.text)
                                     }
                                     Spacer()
                                 }
                                 .padding(8)
+                                .background {
+                                    if on {
+                                        RoundedRectangle(cornerRadius: Theme.radiusLg, style: .continuous).fill(Theme.ink)
+                                            .matchedGeometryEffect(id: "selected", in: pill)
+                                    }
+                                }
+                                .contentShape(Rectangle())
                             }
-                            .buttonStyle(RowButtonStyle(selected: selected == w.paneId))
+                            .buttonStyle(.plain)
+                            .accessibilityAddTraits(on ? .isSelected : [])
                             .contextMenu { OpenInSideChatMenuItem(paneId: w.paneId) { dismiss() } }
+                            .motionTransition(Motion.item)
                         }
                         if workers.isEmpty {
-                            Text(store.demo ? "No Workers" : "Loading Workers…").font(Theme.font(12.5)).foregroundStyle(Theme.textFaint).padding(12)
+                            Text(store.demo ? "No Workers" : "Loading Workers…").font(Theme.font(12.5)).foregroundStyle(Theme.text).padding(12)
                         }
                     }
                     .padding(8)
+                    .motion(Motion.quick, value: selected)
+                    .motion(value: workers.map(\.paneId))
                 }
                 .frame(width: 240)
                 .background(Theme.canvas)
@@ -167,13 +185,12 @@ struct SubagentsSheet: View {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 16) {
                         if let w = workers.first(where: { $0.paneId == selected }) ?? workers.first {
-                            HStack {
-                                Text(topic(w)).font(Theme.font(14, .semibold)).foregroundStyle(Theme.textStrong)
+                            HStack(spacing: 6) {
+                                Text(topic(w)).font(Theme.font(15, .semibold)).foregroundStyle(Theme.textStrong)
                                 Spacer()
                                 Button("Open in side chat") { dismiss(); store.openInSideChat(paneId: w.paneId) }
-                                    .buttonStyle(QuietButtonStyle())
                                     .help("Chat with this Worker in the side panel, beside the page")
-                                Button("Open in herdr") { store.focus(paneId: w.paneId) }.buttonStyle(QuietButtonStyle())
+                                Button("Open in herdr") { store.focus(paneId: w.paneId) }
                             }
                             if w.status == .blocked { PromptCard(paneId: w.paneId, agentName: topic(w)) }
                             if let messages = w.messages, !messages.isEmpty {
@@ -181,17 +198,21 @@ struct SubagentsSheet: View {
                             } else if let t = w.terminal {
                                 TerminalBlock(text: t)
                             } else {
-                                Text("No transcript yet.").font(Theme.font(13)).foregroundStyle(Theme.textFaint)
+                                Text("No transcript yet.").font(Theme.font(13)).foregroundStyle(Theme.text)
                             }
                         }
                     }
-                    .padding(18)
+                    .padding(20)
                     .frame(maxWidth: .infinity, alignment: .leading)
+                    // The Worker's page swaps when another row is picked (the transcript itself is not animated).
+                    .id(selected ?? workers.first?.paneId)
+                    .motionTransition(Motion.pageSwap)
                 }
+                .motion(Motion.page, value: selected ?? workers.first?.paneId)
             }
         }
         .frame(width: 860, height: 580)
-        .background(Theme.surface)
+        .settingsSheet()
         .task {
             // Opened from a todo or a `shephrd://agent/<pane>` link: start on that Worker.
             if let s = store.subagentSelection { selected = s; store.subagentSelection = nil }
@@ -205,11 +226,12 @@ struct SubagentsSheet: View {
             ?? w.paneId
     }
 
-    @ViewBuilder private func workerMark(_ s: AgentStatus) -> some View {
+    /// A blocked Worker waits on you: the aqua dot. `on`: the row is the ink (selected) one.
+    @ViewBuilder private func workerMark(_ s: AgentStatus, on: Bool = false) -> some View {
         switch s {
-        case .working: Spinner(size: 11)
-        case .blocked: Circle().fill(Theme.warning).frame(width: 7, height: 7).frame(width: 11)
-        default: Circle().fill(Theme.textFaint).frame(width: 7, height: 7).frame(width: 11)
+        case .working: Spinner(size: 11, color: on ? Theme.onInk : Theme.textStrong)
+        case .blocked: Circle().fill(Theme.field).frame(width: 8, height: 8).frame(width: 11)
+        default: Circle().fill(on ? Theme.onInk.opacity(0.5) : Theme.iconFaint).frame(width: 7, height: 7).frame(width: 11)
         }
     }
 }
@@ -225,12 +247,12 @@ struct CoverageSheet: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             HStack {
-                Text("Coverage").font(Theme.font(16, .semibold)).foregroundStyle(Theme.textStrong)
+                Text("Coverage").font(Theme.font(20, .bold)).tracking(-0.6).foregroundStyle(Theme.textStrong)
                 Spacer()
-                Button("Re-check") { Task { await store.loadAudit() } }.buttonStyle(QuietButtonStyle())
-                Button("Done") { dismiss() }.keyboardShortcut(.cancelAction)
+                Button("Re-check") { Task { await store.loadAudit() } }
+                Button("Done") { dismiss() }.buttonStyle(.settingsPrimary).keyboardShortcut(.cancelAction)
             }
-            .padding(16)
+            .padding(.horizontal, 20).padding(.vertical, 16)
             Rectangle().fill(Theme.line).frame(height: 1)
             ScrollView {
                 VStack(alignment: .leading, spacing: 22) {
@@ -276,12 +298,14 @@ struct CoverageSheet: View {
                         }
                     }
                 }
-                .padding(18)
+                .padding(20)
                 .frame(maxWidth: .infinity, alignment: .leading)
+                .motion(value: store.audit?.checkedAt)
+                .motion(value: store.decodeFailureCount)
             }
         }
         .frame(width: 640, height: 520)
-        .background(Theme.surface)
+        .settingsSheet()
     }
 
     private func fmt(_ c: Counts) -> String {
@@ -290,14 +314,15 @@ struct CoverageSheet: View {
 
     private func countsRow(_ label: String, _ value: String) -> some View {
         HStack(alignment: .firstTextBaseline, spacing: 10) {
-            Text(label).font(Theme.font(12.5)).foregroundStyle(Theme.textFaint).frame(width: 64, alignment: .leading)
-            Text(value).font(Theme.font(13)).foregroundStyle(Theme.textStrong)
+            Text(label).font(Theme.font(12.5)).foregroundStyle(Theme.text).frame(width: 64, alignment: .leading)
+            Text(value).font(Theme.mono(12)).foregroundStyle(Theme.textStrong)
         }
     }
 
     private func section<C: View>(_ title: String, @ViewBuilder _ content: () -> C) -> some View {
         VStack(alignment: .leading, spacing: 8) {
-            Text(title).font(Theme.font(13.5, .semibold)).foregroundStyle(Theme.textStrong)
+            Text(title).font(Theme.font(15, .semibold)).foregroundStyle(Theme.textStrong).accessibilityAddTraits(.isHeader)
+            Rectangle().fill(Theme.line).frame(height: 1)
             content()
         }
     }

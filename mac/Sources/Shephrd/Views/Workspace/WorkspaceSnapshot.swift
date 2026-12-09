@@ -81,7 +81,7 @@ enum WorkspaceSnapshot {
         let r = ImageRenderer(content: view
             .environment(store)
             .environment(\.renderingSnapshot, true)
-            .environment(\.colorScheme, .dark))
+            .environment(\.colorScheme, RenderAppearance.scheme))
         r.scale = 2
         r.proposedSize = size
         guard let img = r.nsImage, let tiff = img.tiffRepresentation, let rep = NSBitmapImageRep(data: tiff),
@@ -157,9 +157,9 @@ struct WorkspaceTabSnapshot: View {
             Color.clear
                 .overlay(alignment: .top) {
                     WorkspaceColumnSnapshot(workspace: workspace)
-                        .padding(.horizontal, 12).padding(.top, 8)
                 }
                 .frame(width: Theme.rightPanelWidth)
+                .background(Theme.chrome)
                 .clipped()
         }
         .background(Theme.surface)
@@ -169,7 +169,7 @@ struct WorkspaceTabSnapshot: View {
                     Color.black.opacity(0.32)
                     WorkspaceDrawer(workspace: workspace, prodWatch: prodWatch, close: {}, openOverride: [DrawerSection.scheduled.rawValue, DrawerSection.prodwatch.rawValue])
                         .frame(width: WorkspaceDrawer.width).frame(maxHeight: .infinity, alignment: .top)
-                        .floatingPanel(overPage: true)
+                        .drawerPanel()
                         .padding(.vertical, Theme.panelInset).padding(.trailing, Theme.panelInset)
                 }
             }
@@ -184,15 +184,9 @@ struct WorkspaceColumnSnapshot: View {
     var workspace: Workspace
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            NeedsYouBarHeader(count: store.attentionItems(workspace.id).count + store.systemCards.count)
-                .padding(.horizontal, 2).padding(.top, 8).padding(.bottom, 12)
-            VStack(alignment: .leading, spacing: 22) {
-                NeedsYouView(workspace: workspace, titled: false)
-                WorkspacePullRequestsSection(workspaceId: workspace.id)
-                WorkspaceArtifactsSection(workspace: workspace)
-            }
-        }
+        // Aqua redesign: the column's own content (`WorkspaceColumnContent`): the aqua field with the numeral, the
+        // card and the queue, then the PRs and Artifacts on paper.
+        WorkspaceColumnContent(workspace: workspace)
     }
 }
 
@@ -235,7 +229,8 @@ struct ComposerMock: View {
             .padding(.leading, 16).padding(.trailing, 9).padding(.vertical, 9)
             .background(RoundedRectangle(cornerRadius: Theme.radiusWindow).fill(Theme.raised.opacity(0.75)))
             .overlay(RoundedRectangle(cornerRadius: Theme.radiusWindow).strokeBorder(Theme.lineFaint))
-            Text("@ a session to point the agent at it").font(Theme.font(12)).foregroundStyle(Theme.textFaint).padding(.leading, 16)
+            // The hint under the composer ("@ a session to point the agent at it") was removed in the Aqua redesign at
+            // the user's request; nothing is drawn here now.
         }
     }
 }

@@ -11,7 +11,7 @@ Codex generated it (through `acpx`). The masters are hand-written SVG; every ras
 
 | File | What it is |
 |---|---|
-| `shephrd-icon.svg` | Full-bleed 1024 app icon: evergreen `#173F38` background, ivory `#F4F1DE` crook, lime `#C7E88B` dots. The iOS icon master (iOS applies its own mask). |
+| `shephrd-icon.svg` | Full-bleed 1024 app icon: ink `#0A1112` background, white `#FFFFFF` crook, aqua `#85CED1` dots (the Aqua redesign; it was evergreen `#173F38`, ivory `#F4F1DE` and lime `#C7E88B`). Aqua is the app's one colour, "needs you", so only the flock carries it. The iOS icon master (iOS applies its own mask). |
 | `shephrd-macos.svg` | The macOS icon: the same artwork clipped to an 824pt rounded body inset 100pt (Apple's icon grid), transparent around it. |
 | `shephrd-mark.svg` | Monochrome template mark (`#000000` on transparent, 128×128) for small UI use. In Swift it is `ShephrdMark` (`mac/Sources/Shephrd/Views/Components/ShephrdMark.swift`), the same geometry as a `Shape`. |
 | `png/` | 1024 renders of the three masters. |

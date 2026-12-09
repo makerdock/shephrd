@@ -18,7 +18,8 @@ struct CardCheckLine: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
         }
         .padding(.horizontal, 10).padding(.vertical, 7)
-        .background(RoundedRectangle(cornerRadius: Theme.radiusSm).fill(Theme.warning.opacity(0.12)))
+        // Aqua: the warning stays small (its icon); the line itself is a hairline box.
+        .background(RoundedRectangle(cornerRadius: Theme.radiusLg).strokeBorder(Theme.line))
         .accessibilityElement(children: .combine)
         .accessibilityLabel("Check: \(text)")
     }
@@ -49,7 +50,7 @@ struct CardDetailsDisclosure: View {
         if !blocks.isEmpty {
             VStack(alignment: .leading, spacing: 8) {
                 Button {
-                    withAnimation(.easeOut(duration: 0.18)) { open.toggle() }
+                    withAnimation(Motion.standard) { open.toggle() }
                 } label: {
                     HStack(spacing: 5) {
                         Image(systemName: "chevron.right").font(.system(size: 9, weight: .bold))
@@ -71,7 +72,7 @@ struct CardDetailsDisclosure: View {
                         }
                     }
                     .padding(.leading, 14)
-                    .transition(.opacity)
+                    .motionTransition(Motion.item)
                 }
             }
         }

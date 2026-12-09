@@ -53,7 +53,9 @@ struct WorkspaceAgentView: View {
                             paneId: pane,
                             orchestrator: nil,
                             placeholder: "Ask for anything in \(workspace.displayName)…",
-                            hint: "@ a session to point the agent at it",
+                            // The hint under the composer ("@ a session to point the agent at it") was removed in the
+                            // Aqua redesign at the user's request; @-mentions themselves still work.
+                            hint: "",
                             mentionables: store.projects(in: workspace).map {
                                 Mentionable(id: $0.id, label: $0.displayName, detail: ProjectSummary.subtitle($0, plan: store.plan(for: $0), prompt: store.prompts[$0.leadPaneId]), paneId: pane)
                             },
@@ -64,7 +66,7 @@ struct WorkspaceAgentView: View {
                                 WorkspaceNeedsYouPill(workspaceId: workspace.id)
                                     .padding(.top, 6)
                                     .padding(.trailing, 16)
-                                    .transition(.opacity.combined(with: .scale(scale: 0.9, anchor: .topTrailing)))
+                                    .motionTransition(Motion.overlay)
                             }
                         }
                     }
@@ -110,9 +112,15 @@ struct AgentStatusLabel: View {
             }
             Text(text)
         }
+        .motion(Motion.quick, value: state.status)
     }
 
-    private var text: String {
+    /// Who the words are about: "agent" ("agent idle"), or "Workspace agent" in the header's status sentence.
+    var subject = "agent"
+
+    private var text: String { subject == "agent" ? words : subject + words.dropFirst("agent".count) }
+
+    private var words: String {
         let queued = (state.queued ?? 0) > 0 ? " · \(state.queued!) queued" : ""
         switch state.status {
         case .off: return "agent asleep"
@@ -131,45 +139,166 @@ struct AgentStatusLabel: View {
 ///
 /// #177: the floating Needs-you bar's content: its title row (count, collapse button), Needs you, then Artifacts. The
 /// Projects `TodoList` is gone from here (TodoListView.swift stays: `WorkspaceSnapshot` still draws it).
+///
+/// Aqua redesign: the column is the design's centrepiece. While anything waits it opens with a solid aqua field
+/// (`Theme.field`): a huge count numeral with "need you" beside it, the current card as a paper card, the rest as a
+/// hairline queue (`NeedsYouView(queue: true)`), then "N more · Cleared N". Below the field, on the sidebar's tinted
+/// paper, sit the PRs and Artifacts. When nothing waits the field is paper too, with a calm empty state.
 struct WorkspaceRightColumn: View {
     @Environment(AppStore.self) private var store
     var workspace: Workspace
 
     var body: some View {
         let _ = RenderProbe.hit("needsYouBar")
-        VStack(alignment: .leading, spacing: 0) {
-            NeedsYouBarHeader(count: store.attentionItems(workspace.id).count + store.systemCards.count)
-                .padding(.horizontal, 14)
-                .padding(.top, 16)
-                .padding(.bottom, 12)
-            ScrollViewReader { proxy in
-                ScrollView {
-                    VStack(alignment: .leading, spacing: 22) {
-                        // The load guard's cards (#181) concern every Workspace on this Mac: shown above this one's.
-                        SystemNeedsYouGroup()
-                        // The bar header above carries the title and count: the card shows only "1 of N".
-                        NeedsYouView(workspace: workspace, titled: false).id("needs-you")
-                        // Projects, Sessions and closed ones as one nested todo list, Archived below (TodoListView.swift).
-                        // #177: no longer here; the tab strip and ⌘K reach the Sessions.
-                        // Scheduled, Prod watch, Standup, Requests and the Playbook: the side drawer (WorkspaceDrawer.swift).
-                        WorkspacePullRequestsSection(workspaceId: workspace.id)
-                        WorkspaceArtifactsSection(workspace: workspace)
-                    }
-                    // On the column, not the section: the section draws nothing (so runs no task) until the first read is in.
-                    .loadsWorkspacePullRequests(workspace.id)
-                    .padding(.horizontal, 12)
-                    .padding(.top, 2)
-                    .padding(.bottom, 20)
-                }
-                .scrollIndicators(.never)
-                .onChange(of: store.focusNeedsYou) { withAnimation { proxy.scrollTo("needs-you", anchor: .top) } }
-                .onChange(of: store.needsYouFocus?.token, initial: true) {
-                    guard store.needsYouFocus?.workspaceId == workspace.id else { return }
-                    withAnimation { proxy.scrollTo("needs-you", anchor: .top) }
-                }
+        // The bar's title row (`NeedsYouBarHeader`) is now the field's own header: the numeral, or the empty state.
+        ScrollViewReader { proxy in
+            ScrollView {
+                WorkspaceColumnContent(workspace: workspace)
+            }
+            .scrollIndicators(.never)
+            .onChange(of: store.focusNeedsYou) { withAnimation(Motion.standard) { proxy.scrollTo("needs-you", anchor: .top) } }
+            .onChange(of: store.needsYouFocus?.token, initial: true) {
+                guard store.needsYouFocus?.workspaceId == workspace.id else { return }
+                withAnimation(Motion.standard) { proxy.scrollTo("needs-you", anchor: .top) }
             }
         }
+        .background(Theme.chrome)
         .task(id: workspace.id) { await store.loadAttention(workspaceId: workspace.id) }
+    }
+}
+
+/// The right column's content, without its scroll view (the off-screen renders draw it as is): the field, then the
+/// PRs and Artifacts on paper.
+struct WorkspaceColumnContent: View {
+    @Environment(AppStore.self) private var store
+    var workspace: Workspace
+
+    var body: some View {
+        let system = store.systemCards.count
+        let count = store.attentionItems(workspace.id).count + system
+        let waiting = count > 0
+        let ink = NeedsInk(onField: waiting)
+        VStack(alignment: .leading, spacing: 0) {
+            VStack(alignment: .leading, spacing: 0) {
+                NeedsYouFieldHeader(count: count)
+                // The load guard's cards (#181) concern every Workspace on this Mac: shown above this one's.
+                // (`SystemNeedsYouGroup` draws its heading in the page's inks; on the field the same group is
+                // drawn here with the field's.)
+                if system > 0 {
+                    VStack(alignment: .leading, spacing: 10) {
+                        HStack(alignment: .firstTextBaseline, spacing: 8) {
+                            Text("This Mac").font(Theme.font(18, .bold)).tracking(-0.5).foregroundStyle(ink.strong)
+                            Text("\(system) waiting").font(Theme.font(12)).foregroundStyle(ink.muted)
+                                .contentTransition(.numericText())
+                            Spacer(minLength: 0)
+                        }
+                        NeedsYouView(scope: SystemCards.scope)
+                    }
+                    .padding(.top, 22)
+                    .motionTransition(Motion.item)
+                }
+                // The bar header above carries the title and count: the card shows only "1 of N".
+                NeedsYouView(workspace: workspace, titled: false, queue: true).id("needs-you")
+                    .padding(.top, waiting ? 22 : 14)
+            }
+            .padding(.horizontal, 20)
+            .padding(.top, 16)
+            .padding(.bottom, 22)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .environment(\.onNeedsField, waiting)
+            // Solid aqua while anything waits, paper when nothing does. It reaches up past the top so a pull
+            // on the scroll view never shows a strip of the ground above it.
+            .background((waiting ? Theme.field : Theme.page).padding(.top, -800))
+            // Projects, Sessions and closed ones as one nested todo list, Archived below (TodoListView.swift).
+            // #177: no longer here; the tab strip and ⌘K reach the Sessions.
+            // Scheduled, Prod watch, Standup, Requests and the Playbook: the side drawer (WorkspaceDrawer.swift).
+            // Below the field, on paper (never inside the aqua): the Session PRs and the Artifacts.
+            VStack(alignment: .leading, spacing: 26) {
+                WorkspacePullRequestsSection(workspaceId: workspace.id)
+                WorkspaceArtifactsSection(workspace: workspace)
+            }
+            // On the column, not the section: the section draws nothing (so runs no task) until the first read is in.
+            .loadsWorkspacePullRequests(workspace.id)
+            .padding(.horizontal, 20)
+            .padding(.top, 26)
+            .padding(.bottom, 24)
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        // The column changing between the aqua field and the empty paper state, and the count's own change.
+        .motion(Motion.standard, value: waiting)
+        .motion(Motion.standard, value: count)
+    }
+}
+
+/// The top of the "Needs you" field: the count as a huge numeral with "need you" beside it, and the collapse button
+/// (⌥⌘N) at the top-trailing corner. With nothing waiting it is the calm empty state on paper: "All clear".
+struct NeedsYouFieldHeader: View {
+    @Environment(LayoutPrefs.self) private var layout: LayoutPrefs?
+    @Environment(\.onNeedsField) private var onField
+    var count: Int
+
+    var body: some View {
+        let ink = NeedsInk(onField: onField)
+        ZStack(alignment: .topTrailing) {
+            Group {
+                if count > 0 {
+                    HStack(alignment: .lastTextBaseline, spacing: 10) {
+                        Text("\(count)").font(Theme.font(132, .bold)).tracking(-9).monospacedDigit()
+                            .foregroundStyle(ink.strong)
+                            .lineLimit(1).minimumScaleFactor(0.4)
+                            .contentTransition(.numericText())
+                            // The numeral's own side bearing and line box: pull it to the field's edge and tighten it.
+                            .padding(.leading, -6).padding(.vertical, -22)
+                        Text(count == 1 ? "needs\nyou" : "need\nyou").font(Theme.font(24, .bold)).tracking(-0.7)
+                            .lineSpacing(-4)
+                            .foregroundStyle(ink.strong)
+                            .fixedSize()
+                        Spacer(minLength: 0)
+                    }
+                    .padding(.top, 8)
+                    .accessibilityElement(children: .ignore)
+                    .accessibilityLabel(count == 1 ? "1 needs you" : "\(count) need you")
+                    .accessibilityAddTraits(.isHeader)
+                    .motionTransition(Motion.item)
+                } else {
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text("All clear").font(Theme.font(34, .bold)).tracking(-1.4).foregroundStyle(ink.strong)
+                            .accessibilityAddTraits(.isHeader)
+                        Text("Nothing needs you. A question, a PR to merge or a decision shows up here the moment an agent has one.")
+                            .font(Theme.font(13.5)).foregroundStyle(ink.muted).lineSpacing(3)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    .padding(.top, 34).padding(.trailing, 8)
+                    .motionTransition(Motion.item)
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            // The same action, shortcut and labels as `NeedsYouCollapseButton`, in the field's ink.
+            Button { layout?.toggleNeedsYou() } label: {
+                Image(systemName: "sidebar.right").font(.system(size: 12))
+                    .frame(width: 28, height: 24)
+            }
+            .buttonStyle(FieldIconButtonStyle(ink: ink))
+            .focusEffectDisabled()
+            .help("Collapse Needs you (⌥⌘N)")
+            .accessibilityLabel("Collapse Needs you")
+        }
+    }
+}
+
+/// A small icon button on the field or on paper: `NeedsInk`'s muted tone, a soft capsule ground on hover.
+private struct FieldIconButtonStyle: ButtonStyle {
+    var ink: NeedsInk
+
+    func makeBody(configuration: Configuration) -> some View {
+        HoverWrap { hovering in
+            configuration.label
+                .foregroundStyle(hovering ? ink.strong : ink.muted)
+                .background(Capsule().fill(hovering ? ink.hover : .clear))
+                .opacity(configuration.isPressed ? 0.6 : 1)
+                .contentShape(Rectangle())
+                .animation(Motion.quick, value: hovering)
+        }
     }
 }
 

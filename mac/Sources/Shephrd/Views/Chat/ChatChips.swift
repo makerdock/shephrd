@@ -420,6 +420,8 @@ struct ChipTextRenderer: TextRenderer {
     var hits: ChipHits
     /// False on the layer under selectable text: chips only, the glyphs come from the layer on top.
     var drawsGlyphs = true
+    /// In your own bubble (ink): paper chips, as `ChipCell.onInk`.
+    var onInk = false
 
     /// Space the chip's padding characters leave for the dot or glyph, from the chip's leading edge.
     static let iconInset: CGFloat = 6
@@ -445,8 +447,8 @@ struct ChipTextRenderer: TextRenderer {
         for c in chips {
             let hover = c.id == hovered
             let shape = Path(roundedRect: c.rect, cornerRadius: Theme.radiusSm)
-            ctx.fill(shape, with: .color(hover ? Theme.ink4 : Theme.ink2))
-            ctx.stroke(shape, with: .color(hover ? Theme.ink5 : Theme.line), lineWidth: 1)
+            ctx.fill(shape, with: .color(onInk ? (hover ? Theme.raised : Theme.page) : (hover ? Theme.ink4 : Theme.ink2)))
+            ctx.stroke(shape, with: .color(onInk ? Theme.page : (hover ? Theme.ink5 : Theme.line)), lineWidth: 1)
             let mid = c.rect.midY
             let x = c.rect.minX + Self.iconInset
             switch c.style {
@@ -477,7 +479,8 @@ enum ChipPalette {
     static func color(_ mark: ProjectMark?) -> Color {
         switch mark {
         case .running?, .handedOff?: return Theme.accent
-        case .needsYou?: return Theme.warning
+        // Aqua redesign: what waits on you is the one colour (it was `Theme.warning`).
+        case .needsYou?: return Theme.field
         case .review?: return Theme.ok
         case .draft?: return Theme.text
         case .done?, .idle?, nil: return Theme.textFaint
@@ -504,6 +507,8 @@ struct ChipText: View {
     var size: CGFloat
     var color: Color
     var lineSpacing: CGFloat = 5
+    /// Your own bubble (ink fill): paper chips and links in the text's colour (`ChatTextView.onInk`).
+    var onInk = false
 
     /// Kerning on zero-width word joiners makes room for the icon and padding in the off-screen `Text`; spaces would
     /// let the line break between the icon and the label. The label's spaces become no-break spaces.
@@ -527,9 +532,9 @@ struct ChipText: View {
     var body: some View {
         if !snapshot {
             ChatTextView(segments: segments, size: size, color: color, lineSpacing: lineSpacing,
-                         popoverContent: { [store] url in AnyView(PRPopoverContent(url: url).environment(store)) })
+                         popoverContent: { [store] url in AnyView(PRPopoverContent(url: url).environment(store)) }, onInk: onInk)
         } else if #available(macOS 15, *) {
-            text.textRenderer(ChipTextRenderer(hovered: nil, hits: ChipHits()))
+            text.textRenderer(ChipTextRenderer(hovered: nil, hits: ChipHits(), onInk: onInk))
         } else {
             Text(flattened)
         }

@@ -52,6 +52,9 @@ struct ChatView: View {
     @State private var pasteUpload: PasteUpload?
     /// Pasted texts the user chose to keep in the field after an upload failure (never yanked out again).
     @State private var refusedPastes: Set<String> = []
+    /// The newest row the transcript has already shown (Aqua motion): a row that becomes the newest after it fades in
+    /// once (`FreshRow`). Nil until the chat has loaded, so opening a chat animates nothing.
+    @State private var settledLast: String?
 
     private var chat: ChatTarget { target ?? .workspaceAgent(workspaceId) }
     private var key: String { chat.key }
@@ -127,7 +130,7 @@ struct ChatView: View {
                         Button(store.loadingOlder.contains(key) ? "Loading…" : "Show earlier messages") {
                             Task { await store.loadOlder(chat) }
                         }
-                        .font(.footnote.weight(.semibold)).tint(Theme.accent).frame(maxWidth: .infinity)
+                        .font(.footnote.weight(.semibold)).tint(Theme.text2).frame(maxWidth: .infinity)
                     }
                     if store.chats[key] == nil {
                         ProgressView().frame(maxWidth: .infinity).padding(.top, 40)
@@ -149,11 +152,16 @@ struct ChatView: View {
                             SystemChipRow(chip: c).id(c.id)
                         case .message(let m):
                             MessageView(message: m, workspaceId: target == nil ? workspaceId : nil, showsTime: timed.contains(m.id)) { ref in showReplied(ref, proxy: proxy) }
+                                // Aqua motion: a row fades in when it is inserted as the newest, never again (not per
+                                // streamed token, not on scrolling back to it). Your own echo replaces its pending
+                                // bubble, so it doesn't fade a second time.
+                                .freshRow(settledLast != nil && m.id == entries.last?.id && m.id != settledLast
+                                          && !(m.role == .user && ReportRow.notice(for: m) == nil))
                                 .replyable(!chat.isClosed && ReportRow.notice(for: m) == nil, text: m.text) {
                                     store.startReply(to: m, in: key, author: m.role == .user ? "You" : agentName)
                                     focused = true
                                 }
-                                .background(highlighted == m.id ? Theme.accent.opacity(0.12) : .clear,
+                                .background(highlighted == m.id ? Theme.accentSoft : .clear,
                                             in: RoundedRectangle(cornerRadius: 14, style: .continuous))
                                 .id(m.id)
                         }
@@ -165,20 +173,21 @@ struct ChatView: View {
                             if p.failed {
                                 PendingFailedRow(retry: { Task { await store.retry(p.id, in: chat) } },
                                                  dismiss: { store.dismissPending(p.id, in: chat) })
+                                    .motionTransition(Motion.item)
                             }
                         }
+                        .motion(value: p.failed)
+                        .freshRow(true)
                         .id(p.id)
                     }
                     // A Session's AskUserQuestion or permission prompt, held by the plugin's hook: answer it here.
+                    // Aqua: the card is the aqua "ask" block itself, with who is asking as its title; it fades in when
+                    // the prompt arrives and out when it is answered.
                     if let prompt = heldPrompt {
-                        VStack(alignment: .leading, spacing: 10) {
-                            Label(prompt.kind == .permission ? "\(agentName) needs your permission" : "\(agentName) is asking you",
-                                  systemImage: "exclamationmark.bubble.fill")
-                                .font(.footnote.weight(.semibold)).foregroundStyle(Theme.needs)
-                            PendingPromptCard(prompt: prompt)
-                        }
-                        .padding(14).card()
-                        .id(prompt.id)
+                        PendingPromptCard(prompt: prompt,
+                                          heading: prompt.kind == .permission ? "\(agentName) needs your permission" : "\(agentName) is asking you")
+                            .motionTransition(Motion.item)
+                            .id(prompt.id)
                     }
                     if working {
                         HStack(spacing: 8) {
@@ -186,6 +195,7 @@ struct ChatView: View {
                             ProgressView().controlSize(.small)
                             Text("Working…").font(.footnote).foregroundStyle(Theme.text2)
                         }
+                        .motionTransition(Motion.item)
                     }
                     Color.clear.frame(height: 1).id("bottom")
                         // Where the end of the transcript is, for the ↓ button (ScrollToBottom.swift).
@@ -194,6 +204,9 @@ struct ChatView: View {
                 .scrollTargetLayout()
                 .padding(.horizontal, Theme.Space.margin)
                 .padding(.vertical, 10)
+                // Only these two state changes animate the stack; a streaming reply changes neither.
+                .motion(value: heldPrompt?.id)
+                .motion(value: working)
             }
             .scrollPosition(id: $scrollAnchor)
             .measuresScrollViewport($bottom)
@@ -211,8 +224,10 @@ struct ChatView: View {
                     .padding(.trailing, Theme.Space.margin).padding(.bottom, 12)
                 }
             }
-            .animation(.snappy, value: atBottom)
+            .motion(value: atBottom)
             .onChange(of: atBottom) { _, now in countWhenLeft = now ? nil : shown.count }
+            // After the body that inserted the newest row: it has started its fade-in, later rows are compared to it.
+            .onChange(of: entries.last?.id) { _, now in if settledLast != nil { settledLast = now } }
             // Drag the transcript down to put the keyboard away, or tap it (buttons in it still work: the tap is
             // simultaneous, not exclusive).
             .scrollDismissesKeyboard(.interactively)
@@ -264,6 +279,7 @@ struct ChatView: View {
             // Gone with text still in it: not "typing" any more for the home's ⌘-arrows.
             .onDisappear { store.setComposer(key, workspaceId: workspaceId, hasText: false) }
             .task(id: key) {
+                settledLast = nil
                 bottom.follow()
                 await store.loadChat(chat)
                 // Open on the newest message. `proxy.scrollTo("bottom")` alone left a long transcript part-way up (the
@@ -275,6 +291,8 @@ struct ChatView: View {
                 // At the end now: let go of that row, or the scroll position holds it in place as a reply streams in
                 // (measured: 13 s into a reply the chat jumped 221pt up and stopped following).
                 scrollAnchor = nil
+                // Loaded: rows that arrive from now on fade in (`settledLast`).
+                settledLast = ChatEntry.build((store.chats[key] ?? []).filter(\.showsOnPhone)).last?.id ?? ""
             }
         }
         .safeAreaInset(edge: .bottom) {
@@ -357,22 +375,28 @@ struct ChatView: View {
             withAnimation(.snappy) { proxy.scrollTo(ref.id, anchor: .center) }
             highlighted = ref.id
             try? await Task.sleep(for: .seconds(1.2))
-            withAnimation(.easeOut) { if highlighted == ref.id { highlighted = nil } }
+            withAnimation(Motion.standard) { if highlighted == ref.id { highlighted = nil } }
         }
     }
 
     /// A 44pt capsule with "+" (attach images) and the send button inside it: send is grey and disabled while there is
     /// nothing to send or an image is still uploading, the accent once there's text or images. Attached images sit in a
     /// row above the field.
+    ///
+    /// Aqua redesign: the capsule has a 1.5pt ink border on the page (the mock's `.field`) and the send button is an ink
+    /// circle. Nothing to send: the button is `surface3` with a `text3` arrow. Something typed but an attachment or a
+    /// pasted text still uploading: a spinner in the grey button. A failed send: the border turns `destructive` under
+    /// the "Not sent" line until you retry or dismiss it.
     private var composer: some View {
         let empty = draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && tray.isEmpty
         let blocked = empty || !tray.ready || pasteUpload?.uploading == true
+        let waiting = !empty && blocked
         let replying = store.replyDrafts[key]
         return VStack(alignment: .leading, spacing: 6) {
             if let sendFailure {
                 SendFailureRow(message: sendFailure, retry: blocked ? nil : submit) { self.sendFailure = nil }
                     .padding(.horizontal, 16).padding(.top, 6)
-                    .transition(.move(edge: .bottom).combined(with: .opacity))
+                    .motionTransition(Motion.panel(.bottom))
             }
             if let pasteUpload {
                 PasteUploadRow(upload: pasteUpload,
@@ -380,17 +404,18 @@ struct ChatView: View {
                                keep: { keepPaste() },
                                dismiss: { self.pasteUpload = nil })
                     .padding(.horizontal, 16).padding(.top, 6)
-                    .transition(.move(edge: .bottom).combined(with: .opacity))
+                    .motionTransition(Motion.panel(.bottom))
             }
             if let replying {
                 PhoneReplyBar(draft: replying) { store.replyDrafts[key] = nil }
                     .padding(.horizontal, 16).padding(.top, 6)
-                    .transition(.move(edge: .bottom).combined(with: .opacity))
+                    .motionTransition(Motion.panel(.bottom))
             }
             VStack(alignment: .leading, spacing: 0) {
                 if !tray.isEmpty {
                     AttachmentStrip(tray: tray) { id in tray.retry(id, workspaceId: workspaceId, store: store) }
                         .padding(.leading, 12).padding(.trailing, 4)
+                        .motionTransition(Motion.item)
                 }
                 HStack(alignment: .bottom, spacing: 4) {
                     attachMenu.padding(.bottom, 4)
@@ -428,12 +453,22 @@ struct ChatView: View {
                             }
                         }
                     Button(action: submit) {
-                        Image(systemName: "arrow.up")
-                            .font(.system(size: 17, weight: .heavy))
-                            .foregroundStyle(blocked ? Theme.text3 : Theme.onAccent)
-                            .frame(width: 36, height: 36)
-                            .background(blocked ? Theme.surface3 : Theme.accent, in: Circle())
+                        ZStack {
+                            if waiting {
+                                ProgressView().controlSize(.small).tint(Theme.text2).transition(.opacity)
+                            } else {
+                                Image(systemName: "arrow.up")
+                                    .font(.system(size: 17, weight: .heavy))
+                                    .foregroundStyle(blocked ? Theme.text3 : Theme.onAccent)
+                                    .transition(.opacity)
+                            }
+                        }
+                        .frame(width: 36, height: 36)
+                        .background(blocked ? Theme.surface3 : Theme.accent, in: Circle())
+                        .motion(Motion.quick, value: blocked)
+                        .motion(Motion.quick, value: waiting)
                     }
+                    .buttonStyle(SendPressStyle())
                     .disabled(blocked)
                     // ⌘Return, only from the composer being typed in (a pushed Session's chat sits over its
                     // project's, and both are built).
@@ -445,12 +480,16 @@ struct ChatView: View {
             }
             .padding(.leading, 4).padding(.trailing, 4)
             .frame(minHeight: 44)
-            .background(Theme.surface1, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: 22, style: .continuous).strokeBorder(Theme.line, lineWidth: Theme.hairline))
+            .background(Theme.bg, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 22, style: .continuous)
+                .strokeBorder(sendFailure != nil ? Theme.destructive : Theme.text, lineWidth: 1.5))
             .padding(.horizontal, 16).padding(.top, 6).padding(.bottom, 10)
         }
-        .animation(.snappy, value: replying?.ref)
-        .animation(.snappy, value: sendFailure)
+        .motion(value: replying?.ref)
+        .motion(value: sendFailure)
+        .motion(value: pasteUpload)
+        // Attachment chips arriving and leaving, and the composer growing for them.
+        .motion(value: tray.items.map(\.id))
         .background(Theme.bg)
     }
 
@@ -571,10 +610,10 @@ private struct PasteUploadRow: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
                 Button("Retry", action: retry)
                     .font(.footnote.weight(.semibold))
-                    .tint(Theme.accent)
+                    .tint(Theme.text)
                 Button("Keep as text", action: keep)
                     .font(.footnote.weight(.semibold))
-                    .tint(Theme.accent)
+                    .tint(Theme.text2)
                 Button("Dismiss", systemImage: "xmark", action: dismiss)
                     .labelStyle(.iconOnly)
                     .font(.footnote.weight(.semibold))
@@ -584,6 +623,39 @@ private struct PasteUploadRow: View {
         .fixedSize(horizontal: false, vertical: true)
         .accessibilityElement(children: .contain)
     }
+}
+
+/// The send button's press: it dips a little (`Motion.quick`), as the mock's `.send` grows on hover.
+private struct SendPressStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .scaleEffect(configuration.isPressed ? 0.92 : 1)
+            .animation(Motion.quick, value: configuration.isPressed)
+    }
+}
+
+/// A transcript row that fades up once when it is inserted as the newest (`fresh` at the moment it is built), and
+/// never again: not while its text streams in, not when the lazy stack rebuilds it on scrolling back (by then
+/// `fresh` is false). With Reduce Motion it only fades.
+private struct FreshRow: ViewModifier {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var settled: Bool
+
+    init(fresh: Bool) { _settled = State(initialValue: !fresh) }
+
+    func body(content: Content) -> some View {
+        content
+            .opacity(settled ? 1 : 0)
+            .offset(y: settled || reduceMotion ? 0 : 8)
+            .onAppear {
+                guard !settled else { return }
+                withAnimation(reduceMotion ? Motion.reduced : Motion.standard) { settled = true }
+            }
+    }
+}
+
+private extension View {
+    func freshRow(_ fresh: Bool) -> some View { modifier(FreshRow(fresh: fresh)) }
 }
 
 struct MessageView: View {
@@ -713,7 +785,7 @@ struct UserBubble: View {
                 if let time { Text(ChatTime.label(time)) }
                 if time != nil && state != nil { Text("·") }
                 if ack?.state == .working { ProgressView().controlSize(.mini).tint(Theme.text3) }
-                if let state { Text(state).foregroundStyle(ack?.state == .error ? Palette.destructive : Theme.text3) }
+                if let state { Text(state).foregroundStyle(ack?.state == .error ? Theme.destructive : Theme.text3) }
             }
             .font(.caption).foregroundStyle(Theme.text3).lineLimit(2).multilineTextAlignment(.trailing)
             .accessibilityElement(children: .combine)
@@ -764,15 +836,15 @@ struct AckReaction: View {
         Group {
             switch ack.state {
             case .working: Text("…").font(.caption.weight(.semibold))
-            case .error: Image(systemName: "exclamationmark").font(.caption2.weight(.bold)).foregroundStyle(Palette.destructive)
+            case .error: Image(systemName: "exclamationmark").font(.caption2.weight(.bold)).foregroundStyle(Theme.destructive)
             default: Text("👍").font(.caption)
             }
         }
         .frame(minWidth: 24, minHeight: 22)
         .padding(.horizontal, 2)
         // The theme's raised surface and hairline, as the Mac's `AckBadge` (not the system grey, off-palette here).
-        .background(Theme.surface3, in: Capsule())
-        .overlay(Capsule().strokeBorder(ack.state == .error ? Palette.destructive.opacity(0.6) : Theme.line, lineWidth: 1))
+        .background(Theme.surface2, in: Capsule())
+        .overlay(Capsule().strokeBorder(ack.state == .error ? Theme.destructive.opacity(0.6) : Theme.line, lineWidth: 1))
         .accessibilityLabel(ack.state == .working ? "Seen" : ack.state == .error ? "Didn't finish" : "Handled")
     }
 }
@@ -786,7 +858,7 @@ struct SystemChipRow: View {
     var body: some View {
         VStack(spacing: 10) {
             Button {
-                withAnimation(.snappy) { open.toggle() }
+                withAnimation(Motion.standard) { open.toggle() }
             } label: {
                 HStack(spacing: 5) {
                     Text(chip.label).fontWeight(.medium).lineLimit(1).truncationMode(.tail)
@@ -797,7 +869,8 @@ struct SystemChipRow: View {
                 .foregroundStyle(Theme.text2)
                 .padding(.horizontal, 12)
                 .frame(minHeight: 30)
-                .background(Theme.surface1, in: Capsule())
+                // Aqua: a hairline capsule on the page, no fill.
+                .overlay(Capsule().strokeBorder(Theme.line, lineWidth: 1))
                 .contentShape(Capsule())
             }
             .buttonStyle(.plain)
@@ -812,9 +885,10 @@ struct SystemChipRow: View {
                         MarkdownText(text: chip.body)
                             .padding(12)
                             .frame(maxWidth: .infinity, alignment: .leading)
-                            .background(Theme.surface1, in: RoundedRectangle(cornerRadius: Theme.Radius.row, style: .continuous))
+                            .background(Theme.surface2, in: RoundedRectangle(cornerRadius: Theme.Radius.row, style: .continuous))
                     }
                 }
+                .motionTransition(Motion.item)
             }
         }
         .frame(maxWidth: .infinity)
@@ -850,11 +924,11 @@ struct ReportRow: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             Button {
-                withAnimation(.snappy) { open.toggle() }
+                withAnimation(Motion.standard) { open.toggle() }
             } label: {
                 HStack(spacing: 8) {
                     Image(systemName: reminder ? "bell.fill" : "arrow.turn.down.right").font(.system(size: 13, weight: .semibold))
-                        .foregroundStyle(reminder ? Theme.accent : Theme.text3)
+                        .foregroundStyle(reminder ? Theme.text : Theme.text3)
                     // The name and the summary as one line of text that truncates at its end, as the Mac reads
                     // ("↳ name summary"). Two `Text`s with the name at a higher layout priority let a long Session name
                     // take the whole row: the summary shrank to a clipped letter, and the time wrapped one glyph per
@@ -875,9 +949,11 @@ struct ReportRow: View {
             if open {
                 MarkdownText(text: notice.body)
                     .padding(.horizontal, 12).padding(.bottom, 10)
+                    .motionTransition(Motion.item)
             }
         }
-        .background(Theme.surface1, in: RoundedRectangle(cornerRadius: Theme.Radius.row, style: .continuous))
+        // Aqua: a fold is a hairline row on the page, not a filled one.
+        .overlay(RoundedRectangle(cornerRadius: Theme.Radius.row, style: .continuous).strokeBorder(Theme.line, lineWidth: 1))
     }
 }
 
@@ -901,6 +977,8 @@ struct MarkdownText: View {
                 }
             }
         }
+        // Links read as `Theme.link` (deep aqua on paper, aqua on the dark page).
+        .tint(Theme.link)
         .textSelection(.enabled)
     }
 
@@ -1064,7 +1142,7 @@ struct NodeView: View {
     private func tone(_ t: UiTone) -> Color {
         switch t {
         case .success: return Theme.done
-        case .warning: return Theme.needs
+        case .warning: return Theme.needsText
         case .error: return Theme.destructive
         case .info: return Theme.working
         default: return Theme.text2
@@ -1085,7 +1163,7 @@ struct NodeView: View {
         switch s {
         case .done: return Theme.done
         case .running, .pending: return Theme.working
-        case .warning: return Theme.needs
+        case .warning: return Theme.needsText
         case .error: return Theme.destructive
         default: return Theme.idle
         }

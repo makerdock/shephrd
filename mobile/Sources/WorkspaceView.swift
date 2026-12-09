@@ -5,6 +5,8 @@ import SwiftUI
 struct WorkspaceView: View {
     @Environment(MobileStore.self) private var store
     let workspaceId: String
+    /// Opens the inbox filtered to this project (the aqua field's "See all").
+    var showInbox: () -> Void = {}
     /// The Session the inbox jumped to, tinted for a moment so the eye finds it.
     @State private var highlight: String?
     @State private var target: String?
@@ -13,6 +15,8 @@ struct WorkspaceView: View {
         if let ws = store.workspace(workspaceId) {
             let groups = Self.groups(ws)
             let needs = groups.first { $0.title == "Needs you" }
+            // The project's Needs-you cards (the attention feed): the aqua field at the top of the page.
+            let cards = store.needsYou(workspaceId)
             // The Mac's "Closed & archived" (ClosedArchived.entries): every closed Session plus the live ones that
             // were archived away, newest first by when each was archived or closed.
             let entries = (ws.closedSessions.map(ClosedEntry.closed) +
@@ -21,13 +25,31 @@ struct WorkspaceView: View {
             ScrollViewReader { proxy in
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 22) {
+                    // Aqua: the Workspace's name set large and tight, and one status sentence under it.
+                    VStack(alignment: .leading, spacing: 4) {
+                        PageTitle(ws.displayName)
+                        StatusSentence(Self.sentence(ws), needs: cards.count,
+                                       trailing: Self.agentWords((store.agents[workspaceId] ?? ws.workspaceAgent)?.status ?? .off))
+                    }
+                    // Aqua: what needs you is the full-width aqua field: the count, the current card as a paper card,
+                    // then the queue. Nothing waiting: no field, no aqua.
+                    if !cards.isEmpty {
+                        NeedsField(count: cards.count) {
+                            Button("See all", action: showInbox).buttonStyle(OnNeedsButtonStyle())
+                        } content: {
+                            NeedsYouDeck(items: cards, showsQueue: true)
+                        }
+                        .padding(.horizontal, -Theme.Space.margin)
+                        .motionTransition(Motion.item)
+                    }
                     if groups.isEmpty {
                         Text("No open Sessions. Ask the Workspace agent in Chat to start one.")
                             .font(.callout).foregroundStyle(Theme.text2)
                             .padding(.top, 24)
+                            .motionTransition(Motion.item)
                     }
                     // "Needs you" is a card of its own, first: whose turn it is matters more than anything below it.
-                    if let needs { NeedsYouCard(items: needs.items, highlight: highlight) }
+                    if let needs { NeedsYouCard(items: needs.items, highlight: highlight).motionTransition(Motion.item) }
                     // What the Sessions raised, open or merged (PullRequestsSection.swift): right under what needs you.
                     PullRequestsSection(workspaceId: workspaceId)
                     ForEach(groups.filter { $0.title != "Needs you" }, id: \.title) { g in
@@ -38,12 +60,15 @@ struct WorkspaceView: View {
                                     if i > 0 { Divider().overlay(Theme.line).padding(.leading, 36) }
                                     NavigationLink(value: ProjectRoute.session(o.id)) { SessionRow(orchestrator: o) }
                                         .buttonStyle(.plain)
-                                        .background(highlight == o.id ? Theme.needs.opacity(0.14) : .clear)
+                                        // Aqua: the "found it" tint is ink (`accentSoft`); aqua is kept for what waits on you.
+                                        .background(highlight == o.id ? Theme.accentSoft : .clear)
                                         .id(o.id)
+                                        .motionTransition(Motion.item)
                                 }
                             }
-                            .card(radius: Theme.Radius.group)
+                            .card(radius: Theme.Radius.card)
                         }
+                        .motionTransition(Motion.item)
                     }
                     // Reminders and routines watching this project (read-only; snooze/cancel stay on the Mac).
                     if let scheduled = ws.scheduled, !scheduled.reminders.isEmpty || !scheduled.routines.isEmpty || !scheduled.finishedReminders.isEmpty || !scheduled.finishedRoutines.isEmpty {
@@ -59,13 +84,19 @@ struct WorkspaceView: View {
                             Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(Theme.text3)
                         }
                         .padding(.horizontal, 14).frame(minHeight: 44)
-                        .card(radius: Theme.Radius.group)
+                        .card(radius: Theme.Radius.card)
                     }
                     .buttonStyle(.plain)
                     if !entries.isEmpty {
                         ClosedSessionsGroup(entries: Array(entries.prefix(15)))
+                            .motionTransition(Motion.item)
                     }
                 }
+                // Sessions change group (working → needs you → done), cards arrive and are answered: rows and
+                // groups move, enter and leave through `Motion`.
+                .motion(value: groups.map { $0.title + ":" + $0.items.map(\.id).joined(separator: ",") })
+                .motion(value: cards.isEmpty)
+                .motion(Motion.quick, value: highlight)
                 .padding(.horizontal, Theme.Space.margin)
                 .padding(.top, 6)
                 .padding(.bottom, 20)
@@ -90,10 +121,10 @@ struct WorkspaceView: View {
                 guard let id = target else { return }
                 // Let the page finish switching to Todo before scrolling the lazy list.
                 try? await Task.sleep(for: .milliseconds(250))
-                withAnimation(.snappy) { proxy.scrollTo(id, anchor: .center) }
-                highlight = id
+                withAnimation(Motion.page) { proxy.scrollTo(id, anchor: .center) }
+                withAnimation(Motion.standard) { highlight = id }
                 try? await Task.sleep(for: .seconds(1.6))
-                withAnimation(.easeOut(duration: 0.4)) { if highlight == id { highlight = nil } }
+                withAnimation(Motion.page) { if highlight == id { highlight = nil } }
                 target = nil
             }
             }
@@ -103,6 +134,26 @@ struct WorkspaceView: View {
     }
 
     struct Group { var title: String; var items: [Orchestrator] }
+
+    /// The status sentence's first part: "10 Sessions, 2 working." ("none working" when idle, "No open Sessions.").
+    static func sentence(_ ws: Workspace) -> String {
+        let active = WorkspacesView.active(ws)
+        guard !active.isEmpty else { return "No open Sessions." }
+        let working = active.filter { $0.status == .working }.count
+        return "\(active.count) \(active.count == 1 ? "Session" : "Sessions"), \(working == 0 ? "none" : "\(working)") working."
+    }
+
+    /// The sentence's last part: the Workspace agent in words ("Workspace agent idle").
+    static func agentWords(_ status: WorkspaceAgentStatus) -> String {
+        switch status {
+        case .working: return "Workspace agent working"
+        case .waiting: return "Workspace agent waiting on you"
+        case .starting: return "Workspace agent starting"
+        case .error: return "Workspace agent error"
+        case .idle: return "Workspace agent idle"
+        default: return "Workspace agent off"
+        }
+    }
 
     static func groups(_ ws: Workspace) -> [Group] {
         let sessions = ws.orchestrators.filter { !$0.isWorkspaceAgent && $0.archivedAt == nil }
@@ -167,10 +218,13 @@ struct ProgressMeter: View {
         HStack(spacing: 6) {
             Capsule().fill(Theme.surface3).frame(width: 32, height: 4)
                 .overlay(alignment: .leading) {
-                    Capsule().fill(Theme.working).frame(width: 32 * CGFloat(min(done, total)) / CGFloat(max(total, 1)), height: 4)
+                    // Aqua: progress is ink, not a colour.
+                    Capsule().fill(Theme.accent).frame(width: 32 * CGFloat(min(done, total)) / CGFloat(max(total, 1)), height: 4)
                 }
-            Text("\(done)/\(total)").font(.caption.monospacedDigit()).foregroundStyle(Theme.text2)
+            Text("\(done)/\(total)").font(.caption.monospaced()).foregroundStyle(Theme.text2)
+                .contentTransition(.numericText())
         }
+        .motion(value: done)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("\(done) of \(total) done")
     }
@@ -191,21 +245,83 @@ struct PRPill: View {
 }
 
 /// A section's title with its count: "Working 2".
+/// Aqua: the title is ink, semibold and tight (the mocks' section heads); the count is muted and rolls when it changes.
 struct SectionHeader: View {
     let title: String
     var count: Int?
     var body: some View {
-        HStack(spacing: 6) {
-            Text(title).font(.subheadline.weight(.semibold)).foregroundStyle(Theme.text2)
-            if let count { Text("\(count)").font(.subheadline).foregroundStyle(Theme.text3) }
+        HStack(alignment: .firstTextBaseline, spacing: 6) {
+            Text(title).font(.headline.weight(.bold)).tracking(-0.3).foregroundStyle(Theme.text)
+            if let count {
+                Text("\(count)").font(.subheadline.monospacedDigit()).foregroundStyle(Theme.text3)
+                    .contentTransition(.numericText(value: Double(count)))
+                    .motion(Motion.quick, value: count)
+            }
         }
         .padding(.leading, 4)
         .accessibilityAddTraits(.isHeader)
     }
 }
 
+/// A page's name, set very large and tight (the Aqua mocks' h1, at phone size): "Overview", a Workspace's name.
+/// It shrinks to fit one line rather than wrap or truncate.
+struct PageTitle: View {
+    let title: String
+    var size: CGFloat = 40
+
+    init(_ title: String, size: CGFloat = 40) {
+        self.title = title
+        self.size = size
+    }
+
+    var body: some View {
+        Text(title)
+            .font(.system(size: size, weight: .bold))
+            .tracking(-size * 0.05)
+            .foregroundStyle(Theme.text)
+            .lineLimit(1).minimumScaleFactor(0.5)
+            .accessibilityAddTraits(.isHeader)
+    }
+}
+
+/// The one-line status sentence under a `PageTitle`: what is going on in ink, then "N need you." in `needsText` (left
+/// out when nothing does, so the page has no aqua), then a muted tail ("Workspace agent idle").
+struct StatusSentence: View {
+    let text: String
+    let needs: Int
+    var trailing: String?
+
+    init(_ text: String, needs: Int, trailing: String? = nil) {
+        self.text = text
+        self.needs = needs
+        self.trailing = trailing
+    }
+
+    var body: some View {
+        (Text(text).foregroundStyle(Theme.text).fontWeight(.medium)
+         + Text(needs > 0 ? "  \(needs) \(needs == 1 ? "needs" : "need") you." : "").foregroundStyle(Theme.needsText).fontWeight(.semibold)
+         + Text(trailing.map { "  " + $0 } ?? "").foregroundStyle(Theme.text2))
+            .font(.subheadline)
+            .fixedSize(horizontal: false, vertical: true)
+            .contentTransition(.numericText())
+            .motion(Motion.quick, value: needs)
+            .motion(Motion.quick, value: text)
+    }
+}
+
+/// A plain button whose label dims while pressed, eased with `Motion.quick` (cards and round icon buttons).
+struct PressFadeButtonStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .opacity(configuration.isPressed ? 0.7 : 1)
+            .animation(Motion.quick, value: configuration.isPressed)
+    }
+}
+
 /// The Sessions waiting on you, each with what it is waiting on, its branch and how long it has waited. The phone
 /// can't type into a Session, so the footer says how to answer.
+/// Aqua: a hairline paper card like any other; what marks it is the aqua count badge in its header, each row's aqua
+/// dot and its aqua kind badge (it no longer has an amber wash or edge).
 struct NeedsYouCard: View {
     let items: [Orchestrator]
     /// A Session the inbox just jumped to.
@@ -214,21 +330,23 @@ struct NeedsYouCard: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 8) {
-                Text("Needs you").font(.headline).foregroundStyle(Theme.text)
+                Text("Needs you").font(.headline.weight(.bold)).tracking(-0.3).foregroundStyle(Theme.text)
                 Text("\(items.count)")
                     .font(.footnote.weight(.bold).monospacedDigit())
                     .padding(.horizontal, 7)
                     .frame(minWidth: 22, minHeight: 22)
                     .foregroundStyle(Theme.onNeeds)
                     .background(Theme.needs, in: Capsule())
+                    .contentTransition(.numericText(value: Double(items.count)))
             }
             .padding(.top, 14).padding(.horizontal, 16).padding(.bottom, 10)
             .accessibilityAddTraits(.isHeader)
             ForEach(items) { o in
                 Rectangle().fill(Theme.line).frame(height: Theme.hairline)
                 NavigationLink(value: ProjectRoute.session(o.id)) { item(o) }.buttonStyle(.plain)
-                    .background(highlight == o.id ? Theme.needs.opacity(0.16) : .clear)
+                    .background(highlight == o.id ? Theme.accentSoft : .clear)
                     .id(o.id)
+                    .motionTransition(Motion.item)
             }
             Rectangle().fill(Theme.line).frame(height: Theme.hairline)
             Text("Answer in Chat: the Workspace agent passes it on.")
@@ -236,11 +354,8 @@ struct NeedsYouCard: View {
                 .padding(.top, 10).padding(.horizontal, 16).padding(.bottom, 12)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background {
-            RoundedRectangle(cornerRadius: Theme.Radius.card, style: .continuous).fill(Theme.surface1)
-                .overlay(RoundedRectangle(cornerRadius: Theme.Radius.card, style: .continuous).fill(Theme.needs.opacity(0.09)))
-        }
-        .overlay(RoundedRectangle(cornerRadius: Theme.Radius.card, style: .continuous).strokeBorder(Theme.needs.opacity(0.28), lineWidth: 1))
+        .card(radius: Theme.Radius.card)
+        .motion(value: items.map(\.id))
     }
 
     private func item(_ o: Orchestrator) -> some View {
@@ -320,7 +435,7 @@ struct ClosedSessionsGroup: View {
     var body: some View {
         VStack(spacing: 0) {
             Button {
-                withAnimation(.snappy) { open.toggle() }
+                withAnimation(Motion.standard) { open.toggle() }
             } label: {
                 HStack(spacing: 12) {
                     Image(systemName: "checkmark.circle.fill").foregroundStyle(Theme.done)
@@ -337,11 +452,11 @@ struct ClosedSessionsGroup: View {
             if open {
                 ForEach(entries) { e in
                     Divider().overlay(Theme.line).padding(.leading, 44)
-                    row(e)
+                    row(e).motionTransition(Motion.item)
                 }
             }
         }
-        .card(radius: Theme.Radius.group)
+        .card(radius: Theme.Radius.card)
     }
 
     /// A closed row opens its read-only transcript (ClosedSessionView); an archived live one opens its Session page.
@@ -388,6 +503,8 @@ struct StatusDot: View {
         Circle().fill(color).frame(width: 8, height: 8)
             // Working gets a soft halo: the only "live" cue, and it needs no animation.
             .background { if working { Circle().fill(Theme.working.opacity(0.24)).padding(-3) } }
+            // The dot changes colour with the Session's state (Aqua: eased, `Motion.quick`).
+            .motion(Motion.quick, value: color)
     }
 }
 
@@ -493,7 +610,7 @@ struct ClosedSessionView: View {
             }
             Spacer(minLength: 8)
             Button(asked ? "Asked" : "Reopen") {
-                asked = true
+                withAnimation(Motion.quick) { asked = true }
                 Task { await store.askToReopen(closed) }
             }
             .buttonStyle(CapsuleButtonStyle())
@@ -572,7 +689,7 @@ struct SessionPlanList: View {
         case .merged: return Theme.done
         case .running: return Theme.working
         case .review: return Theme.review
-        case .blocked, .failed: return Palette.destructive
+        case .blocked, .failed: return Theme.destructive
         default: return Theme.text3
         }
     }

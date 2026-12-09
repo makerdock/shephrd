@@ -70,25 +70,25 @@ struct SchedulerLogsPanel: View {
                         Text("Scheduled").font(Theme.font(12.5, .medium))
                     }
                 }
-                .buttonStyle(QuietButtonStyle(fill: Theme.ink2, foreground: Theme.text, size: 12.5, horizontal: 8, vertical: 5))
+                .buttonStyle(OutlineCapsuleButtonStyle(horizontal: 11))
                 .help("Back to Scheduled (Esc)")
                 .accessibilityLabel("Back to Scheduled")
                 Spacer(minLength: 4)
-                Button(action: close) { Image(systemName: "xmark").font(.system(size: 11, weight: .semibold)) }
-                    .buttonStyle(QuietButtonStyle(fill: Theme.ink2, foreground: Theme.text, horizontal: 8, vertical: 5))
+                Button(action: close) { Image(systemName: "xmark").font(.system(size: 11, weight: .semibold)).frame(width: 26, height: 26) }
+                    .buttonStyle(CardIconButtonStyle())
                     .help("Close")
                     .accessibilityLabel("Close drawer")
             }
             VStack(alignment: .leading, spacing: 3) {
-                Text("Logs").font(Theme.font(12, .semibold)).foregroundStyle(Theme.textFaint).textCase(.uppercase)
-                Text(target.title).font(Theme.font(15, .semibold)).foregroundStyle(Theme.textStrong)
+                Text("Logs").font(Theme.font(12, .medium)).foregroundStyle(Theme.text)
+                Text(target.title).font(Theme.font(20, .bold)).tracking(-0.6).foregroundStyle(Theme.textStrong)
                     .lineLimit(3).fixedSize(horizontal: false, vertical: true)
                 if !target.detail.isEmpty {
                     Text(target.detail).font(Theme.font(12.5)).foregroundStyle(Theme.textFaint).lineLimit(2)
                 }
             }
         }
-        .padding(.horizontal, 16).padding(.top, 16).padding(.bottom, 12)
+        .padding(.horizontal, 20).padding(.top, 20).padding(.bottom, 12)
     }
 
     // MARK: Body
@@ -101,7 +101,7 @@ struct SchedulerLogsPanel: View {
         case .failed(let message) where model.runs.isEmpty:
             stateMessage(icon: "exclamationmark.triangle", title: "Couldn't load the log", detail: message) {
                 Button("Retry") { Task { await model.retry() } }
-                    .buttonStyle(QuietButtonStyle(size: 12.5, horizontal: 10, vertical: 5))
+                    .buttonStyle(OutlineCapsuleButtonStyle())
             }
         case .loaded, .failed:
             if model.runs.isEmpty {
@@ -127,18 +127,19 @@ struct SchedulerLogsPanel: View {
 
     private func list(_ model: SchedulerLogModel) -> some View {
         let rows = VStack(alignment: .leading, spacing: 0) {
-            Rectangle().fill(Theme.lineFaint).frame(height: 1)
+            Rectangle().fill(Theme.line).frame(height: 1)
             ForEach(model.runs) { run in
                 SchedulerRunRow(run: run, open: expanded.contains(run.id)) {
                     withAnimation(DrawerMotion.content) {
                         if expanded.contains(run.id) { expanded.remove(run.id) } else { expanded.insert(run.id) }
                     }
                 }
-                Rectangle().fill(Theme.lineFaint).frame(height: 1)
+                Rectangle().fill(Theme.line).frame(height: 1)
             }
             footer(model)
         }
-        .padding(.horizontal, 6).padding(.bottom, 16)
+        .padding(.horizontal, 12).padding(.bottom, 16)
+        .motion(Motion.standard, value: model.runs.map(\.id))
         return Group {
             if snapshot { rows } else { ScrollView { rows }.scrollIndicators(.never) }
         }
@@ -198,14 +199,15 @@ private struct SchedulerRunRow: View {
                 }
                 .padding(.vertical, 9).padding(.horizontal, 8)
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .background(RoundedRectangle(cornerRadius: Theme.radiusSm).fill(hovering ? Theme.ink1 : .clear))
+                .background(RoundedRectangle(cornerRadius: Theme.radiusLg).fill(hovering ? Theme.ink1 : .clear))
                 .contentShape(Rectangle())
+                .motion(Motion.quick, value: hovering)
             }
             .buttonStyle(.plain)
             .onHover { hovering = $0 }
             .accessibilityElement(children: .combine)
             .accessibilityValue(open ? "expanded" : "collapsed")
-            if open { detail.transition(.opacity) }
+            if open { detail.motionTransition(Motion.item) }
         }
     }
 
@@ -226,8 +228,7 @@ private struct SchedulerRunRow: View {
         Group {
             if long { ScrollView { block }.frame(height: 220) } else { block }
         }
-        .background(RoundedRectangle(cornerRadius: Theme.radiusSm).fill(Theme.ink1))
-        .overlay(RoundedRectangle(cornerRadius: Theme.radiusSm).strokeBorder(Theme.lineFaint))
+        .background(RoundedRectangle(cornerRadius: Theme.radiusLg).fill(Theme.ink1))
     }
 
     private var detail: some View {
@@ -259,7 +260,8 @@ struct SchedulerStatusPill: View {
         case .ok: return Theme.ok
         case .failed: return Theme.destructive
         case .cancelled: return Theme.warning
-        case .fired: return Theme.accent
+        // Aqua: "fired" is not "needs you": plain ink, not the accent.
+        case .fired: return Theme.textStrong
         case .skipped, .unknown: return Theme.textFaint
         }
     }
@@ -270,7 +272,8 @@ struct SchedulerStatusPill: View {
             Text(SchedulerRunText.status(status)).font(Theme.font(11, .semibold)).foregroundStyle(tint == Theme.textFaint ? Theme.text : tint).lineLimit(1)
         }
         .padding(.horizontal, 7).padding(.vertical, 2.5)
-        .background(Capsule().fill(tint.opacity(0.15)))
+        // Aqua: a status colour stays small (the dot and the word); the badge itself is a hairline capsule.
+        .background(Capsule().strokeBorder(Theme.line))
         .fixedSize()
     }
 }

@@ -62,8 +62,7 @@ struct RichPendingView: View {
         }
         .padding(.horizontal, 14)
         .frame(maxWidth: .infinity, minHeight: 52, alignment: .leading)
-        .background(RoundedRectangle(cornerRadius: Theme.radiusLg).fill(Theme.ink1.opacity(0.6)))
-        .overlay(RoundedRectangle(cornerRadius: Theme.radiusLg).strokeBorder(Theme.line, style: StrokeStyle(lineWidth: 1, dash: [4, 3])))
+        .overlay(RoundedRectangle(cornerRadius: Theme.radiusCard).strokeBorder(Theme.line, style: StrokeStyle(lineWidth: 1, dash: [4, 3])))
         .accessibilityLabel("Rendering a block")
     }
 }

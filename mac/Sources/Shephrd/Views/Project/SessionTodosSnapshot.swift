@@ -40,7 +40,7 @@ enum SessionTodosSnapshot {
                 SessionTodosSection(todos: todos, showsEmpty: showsEmpty)
                 TodosSection(plan: plan)
             }
-            .padding(.horizontal, 24).padding(.top, 24)
+            .padding(.horizontal, DetailColumnMetrics.side)
             .frame(width: 380, height: 900, alignment: .topLeading)
             .clipped()
             .background(Theme.canvas)
@@ -51,7 +51,7 @@ enum SessionTodosSnapshot {
         let r = ImageRenderer(content: view
             .environment(store)
             .environment(\.renderingSnapshot, true)
-            .environment(\.colorScheme, .dark))
+            .environment(\.colorScheme, SnapshotScheme.current))
         r.scale = 2
         r.proposedSize = ProposedViewSize(width: 380, height: 900)
         guard let img = r.nsImage, let tiff = img.tiffRepresentation, let rep = NSBitmapImageRep(data: tiff),

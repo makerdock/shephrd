@@ -65,7 +65,7 @@ struct DetailColumn {
 
     /// Wide: hide or show the column (kept). Narrow: open or close it over the chat.
     func toggle(total: CGFloat) {
-        withAnimation(.easeOut(duration: 0.16)) {
+        withAnimation(Motion.standard) {
             if ChatDetailLayout.isNarrow(total: total) { narrowOpen.wrappedValue.toggle() } else { hidden.wrappedValue.toggle() }
         }
     }
@@ -98,7 +98,7 @@ struct ChatDetailSplit<Chat: View, Detail: View>: View {
                 detail
                     .frame(width: width)
                     .frame(maxHeight: .infinity, alignment: .top)
-                    .transition(.move(edge: .trailing).combined(with: .opacity))
+                    .motionTransition(Motion.panel(.trailing))
             }
         }
         .overlay(alignment: .topTrailing) {
@@ -109,8 +109,8 @@ struct ChatDetailSplit<Chat: View, Detail: View>: View {
                 }
                 .frame(maxHeight: .infinity, alignment: .top)
                 .background(Theme.surface)
-                .shadow(color: .black.opacity(0.35), radius: 18, x: -6)
-                .transition(.move(edge: .trailing))
+                .shadow(color: Color(hex: 0x000000, opacity: 0.24), radius: 18, x: -6)
+                .motionTransition(Motion.panel(.trailing))
             }
         }
         .clipped()

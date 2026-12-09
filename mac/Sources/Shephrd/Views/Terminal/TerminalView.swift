@@ -3,6 +3,11 @@ import SwiftUI
 
 /// A Terminal tab's page: a shell on the machine running the Shephrd server: scrollback, the folder in the prompt, history on ↑/↓, Return runs,
 /// ⌃C (or ⌘.) stops. Quiet on purpose: the app's own surfaces and type, no fake retro chrome.
+///
+/// Aqua redesign: for that same reason it has no dark ground of its own. It is paper and ink like the rest of the app
+/// (white in light, near-black in dark), with a mono face throughout and hairlines between its three bands. Its phase
+/// changes (connecting, failed, the shell ending, a command running) animate through `Motion`; the scrollback itself
+/// never does.
 struct TerminalScreen: View {
     let session: TerminalSession
     @FocusState private var focused: Bool
@@ -12,14 +17,16 @@ struct TerminalScreen: View {
     var body: some View {
         VStack(spacing: 0) {
             header
-            Divider().overlay(Theme.line)
+            Rectangle().fill(Theme.line).frame(height: 1)
             TerminalTextView(session: session)
                 .overlay { stateOverlay }
-            Divider().overlay(Theme.line)
-            if case .closed(let reason) = session.phase { closedBar(reason) }
+            if case .closed(let reason) = session.phase { closedBar(reason).motionTransition(Motion.panel(.bottom)) }
             inputBar
         }
-        .background(Theme.canvas)
+        .background(Theme.page)
+        .motion(value: session.phase)
+        .motion(Motion.quick, value: session.running)
+        .motion(Motion.quick, value: session.reconnecting)
         .frame(minWidth: 560, minHeight: 320)
         .task {
             guard !rendering else { return }
@@ -37,13 +44,14 @@ struct TerminalScreen: View {
         HStack(spacing: 10) {
             Image(systemName: "terminal").font(.system(size: 12, weight: .medium)).foregroundStyle(Theme.icon)
             Text(session.cwd.isEmpty ? "Server machine" : session.cwd)
-                .font(Theme.mono(11.5)).foregroundStyle(Theme.text)
+                .font(Theme.mono(12)).foregroundStyle(Theme.textStrong)
                 .lineLimit(1).truncationMode(.head)
                 .help("The folder this shell is in, on the machine running the Shephrd server.")
             statusChip
             Spacer(minLength: 8)
             if let note = session.reconnecting {
-                Text("Reconnecting… \(note)").font(Theme.font(11)).foregroundStyle(Theme.warning).lineLimit(1)
+                Text("Reconnecting… \(note)").font(Theme.font(11.5)).foregroundStyle(Theme.warning).lineLimit(1)
+                    .transition(.opacity)
             }
             iconButton("stop.fill", help: "Stop the running command (⌃C or ⌘.)", tint: session.running ? Theme.destructive : Theme.iconFaint) { Task { await session.interrupt() } }
                 .keyboardShortcut(".", modifiers: .command)
@@ -53,27 +61,34 @@ struct TerminalScreen: View {
             iconButton("trash", help: "Clear the screen (⌃L)", tint: Theme.icon) { session.clear() }
             iconButton("arrow.clockwise", help: "Start a new shell: ends this one and anything it started", tint: Theme.icon) { Task { await session.newShell() } }
         }
-        .padding(.horizontal, 14).padding(.vertical, 8)
-        .background(Theme.chrome)
+        .padding(.horizontal, 20).padding(.vertical, 9)
+        .background(Theme.page)
     }
 
     @ViewBuilder private var statusChip: some View {
         if session.running {
             HStack(spacing: 5) {
                 ProgressView().controlSize(.mini).scaleEffect(0.8)
-                Text("Running").font(Theme.font(11, .medium)).foregroundStyle(Theme.accent)
+                Text("Running").font(Theme.font(11.5, .medium)).foregroundStyle(Theme.textStrong)
             }
+            .padding(.horizontal, 9).padding(.vertical, 3)
+            .overlay(Capsule().strokeBorder(Theme.line))
+            .motionTransition(Motion.item)
         } else if let code = session.lastExit, code != 0 {
-            Text(code == 130 ? "Stopped" : "exit \(code)").font(Theme.font(11, .medium)).foregroundStyle(Theme.warning)
+            Text(code == 130 ? "Stopped" : "exit \(code)").font(Theme.mono(11, .medium)).foregroundStyle(Theme.warning)
+                .padding(.horizontal, 9).padding(.vertical, 3)
+                .overlay(Capsule().strokeBorder(Theme.line))
+                .motionTransition(Motion.item)
         }
     }
 
     private func iconButton(_ symbol: String, help: String, tint: Color, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Image(systemName: symbol).font(.system(size: 11.5, weight: .medium)).foregroundStyle(tint)
-                .frame(width: 26, height: 24).contentShape(Rectangle())
+                .contentTransition(.symbolEffect(.replace))
+                .frame(width: 28, height: 28).contentShape(Circle())
         }
-        .buttonStyle(.plain).help(help)
+        .buttonStyle(ComposerIconButtonStyle()).help(help).accessibilityLabel(help)
     }
 
     private func copy() {
@@ -88,15 +103,17 @@ struct TerminalScreen: View {
     @ViewBuilder private var stateOverlay: some View {
         switch session.phase {
         case .connecting:
-            if session.output.isEmpty { ProgressView().controlSize(.small) }
+            if session.output.isEmpty { ProgressView().controlSize(.small).transition(.opacity) }
         case .failed(let message):
-            VStack(spacing: 10) {
-                Image(systemName: "lock.slash").font(.system(size: 20)).foregroundStyle(Theme.iconFaint)
-                Text("Can't open a terminal").font(Theme.font(13, .medium)).foregroundStyle(Theme.textStrong)
-                Text(message).font(Theme.font(12)).foregroundStyle(Theme.text).multilineTextAlignment(.center).frame(maxWidth: 360)
-                Button("Try again") { Task { await session.retry() } }.buttonStyle(.bordered).controlSize(.small)
+            // Aqua redesign: set like a page's empty state, a tight title, one sentence, one ink button.
+            VStack(alignment: .leading, spacing: 10) {
+                Text("Can't open a terminal").font(Theme.font(24, .bold)).tracking(-0.8).foregroundStyle(Theme.textStrong)
+                Text(message).font(Theme.font(14)).foregroundStyle(Theme.text).frame(maxWidth: 420, alignment: .leading)
+                    .fixedSize(horizontal: false, vertical: true)
+                Button("Try again") { Task { await session.retry() } }.buttonStyle(ChatButtonStyle(kind: .ink)).padding(.top, 6)
             }
-            .padding(24).frame(maxWidth: .infinity, maxHeight: .infinity).background(Theme.canvas)
+            .padding(40).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading).background(Theme.page)
+            .motionTransition(Motion.pageSwap)
         case .ready, .closed:
             EmptyView()
         }
@@ -105,12 +122,14 @@ struct TerminalScreen: View {
     private func closedBar(_ reason: String) -> some View {
         HStack(spacing: 10) {
             Image(systemName: "exclamationmark.circle").foregroundStyle(Theme.warning)
-            Text(reason).font(Theme.font(12)).foregroundStyle(Theme.text).lineLimit(2)
+            Text(reason).font(Theme.font(13)).foregroundStyle(Theme.textStrong).lineLimit(2)
             Spacer()
-            Button("New shell") { Task { await session.newShell() } }.buttonStyle(.bordered).controlSize(.small)
+            Button("New shell") { Task { await session.newShell() } }.buttonStyle(ChatButtonStyle(kind: .ink, size: 12.5, horizontal: 13, vertical: 6))
         }
-        .padding(.horizontal, 14).padding(.vertical, 8)
-        .background(Theme.surface)
+        // The mocks' `.note`: the sidebar's ground, radius 12, no border.
+        .padding(.horizontal, 14).padding(.vertical, 10)
+        .background(RoundedRectangle(cornerRadius: 12).fill(Theme.canvas))
+        .padding(.horizontal, 20).padding(.bottom, 10)
     }
 
     // MARK: Input
@@ -118,12 +137,12 @@ struct TerminalScreen: View {
     private var inputBar: some View {
         @Bindable var session = session
         return HStack(spacing: 6) {
-            Text(session.prompt).font(Theme.mono(12.5, .medium)).foregroundStyle(Theme.accent).lineLimit(1).truncationMode(.head)
+            Text(session.prompt).font(Theme.mono(13, .semibold)).foregroundStyle(Theme.textStrong).lineLimit(1).truncationMode(.head)
                 .frame(maxWidth: 260, alignment: .leading).fixedSize(horizontal: true, vertical: false)
-            Text("$").font(Theme.mono(12.5)).foregroundStyle(Theme.textFaint)
-            TextField("", text: $session.input, prompt: Text(session.running ? "Running. ⌃C to stop" : "Command").foregroundStyle(Theme.textFaint))
+            Text("$").font(Theme.mono(13)).foregroundStyle(Theme.text)
+            TextField("", text: $session.input, prompt: Text(session.running ? "Running. ⌃C to stop" : "Command").foregroundStyle(Theme.text))
                 .textFieldStyle(.plain)
-                .font(Theme.mono(12.5)).foregroundStyle(Theme.textStrong)
+                .font(Theme.mono(13)).foregroundStyle(Theme.textStrong)
                 .autocorrectionDisabled()
                 .focused($focused)
                 .disabled(session.phase != .ready)
@@ -137,8 +156,14 @@ struct TerminalScreen: View {
                     return .ignored
                 }
         }
-        .padding(.horizontal, 14).padding(.vertical, 10)
-        .background(Theme.surface)
+        // Aqua redesign: the composer's shape, a capsule with a 1.5 pt ink border (a hairline while the shell isn't
+        // ready), so the place you type looks the same in a chat and in a terminal.
+        .padding(.horizontal, 18).frame(minHeight: 46)
+        .overlay(Capsule().strokeBorder(session.phase == .ready ? Theme.ink : Theme.line, lineWidth: 1.5))
+        .contentShape(Capsule())
+        .onTapGesture { focused = true }
+        .padding(.horizontal, 20).padding(.top, 4).padding(.bottom, 16)
+        .background(Theme.page)
     }
 }
 
@@ -159,7 +184,7 @@ struct TerminalTextView: NSViewRepresentable {
         text.isSelectable = true
         text.drawsBackground = false
         text.isRichText = false
-        text.textContainerInset = NSSize(width: 14, height: 10)
+        text.textContainerInset = NSSize(width: 20, height: 12)
         text.setAccessibilityLabel("Terminal output")
         let c = context.coordinator
         c.text = text
@@ -180,7 +205,9 @@ struct TerminalTextView: NSViewRepresentable {
             style.lineHeightMultiple = 1.18
             style.lineBreakMode = .byCharWrapping
             return [.font: NSFont(name: "JetBrains Mono", size: 12) ?? NSFont.monospacedSystemFont(ofSize: 12, weight: .regular),
-                    .foregroundColor: NSColor(Theme.textStrong).withAlphaComponent(0.9), .paragraphStyle: style]
+                    // The theme's own dynamic colour, so the scrollback follows a light/dark switch (an alpha copy
+                    // of it was resolved once, for whichever appearance was current when the tab opened).
+                    .foregroundColor: NSColor(Theme.textStrong), .paragraphStyle: style]
         }()
 
         func apply(_ change: TerminalSession.Change) {

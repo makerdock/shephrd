@@ -64,7 +64,7 @@ enum CardMediaSnapshot {
         let r = ImageRenderer(content: view.padding(16).frame(width: width).background(Theme.surface)
             .environment(store)
             .environment(\.renderingSnapshot, true)
-            .environment(\.colorScheme, .dark))
+            .environment(\.colorScheme, RenderAppearance.scheme))
         r.scale = 2
         r.proposedSize = ProposedViewSize(width: width, height: nil)
         guard let img = r.nsImage, let tiff = img.tiffRepresentation, let rep = NSBitmapImageRep(data: tiff),

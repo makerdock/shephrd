@@ -199,7 +199,7 @@ enum OutcomeCardsSnapshot {
     }
 
     private static func writeView(_ view: some View, store: AppStore, to dir: URL, _ name: String, width: CGFloat) -> Bool {
-        let r = ImageRenderer(content: view.environment(store).environment(\.renderingSnapshot, true).environment(\.colorScheme, .dark))
+        let r = ImageRenderer(content: view.environment(store).environment(\.renderingSnapshot, true).environment(\.colorScheme, RenderAppearance.scheme))
         r.scale = 2
         r.proposedSize = ProposedViewSize(width: width, height: nil)
         let file = dir.appendingPathComponent(name)
@@ -214,7 +214,7 @@ enum OutcomeCardsSnapshot {
         let r = ImageRenderer(content: card.padding(16).frame(width: 380).background(Theme.surface)
             .environment(store)
             .environment(\.renderingSnapshot, true)
-            .environment(\.colorScheme, .dark))
+            .environment(\.colorScheme, RenderAppearance.scheme))
         r.scale = 2
         r.proposedSize = ProposedViewSize(width: 380, height: nil)
         let file = dir.appendingPathComponent(name)

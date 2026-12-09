@@ -19,19 +19,22 @@ struct ClosedSessionsSection: View {
             if !entries.isEmpty {
                 let open = expanded
                 VStack(alignment: .leading, spacing: 0) {
-                    Button { expanded.toggle() } label: {
+                    // Aqua redesign (the mock's "Closed and archived   100"): a sidebar row, the count in mono; the
+                    // chevron trails the title and the list opens and closes with `Motion.standard`.
+                    Button { withAnimation(Motion.standard) { expanded.toggle() } } label: {
                         HStack(spacing: 6) {
-                            Image(systemName: "chevron.right").font(.system(size: 9, weight: .semibold))
+                            Text("Closed and archived").font(Theme.font(13)).foregroundStyle(Theme.text).lineLimit(1)
+                            Image(systemName: "chevron.right").font(.system(size: 8, weight: .semibold))
                                 .foregroundStyle(Theme.icon)
                                 .rotationEffect(.degrees(open ? 90 : 0))
-                            Text("Closed & archived").font(Theme.font(12.5)).foregroundStyle(Theme.text)
                             Spacer()
-                            Text("\(entries.count)").font(Theme.font(12)).foregroundStyle(Theme.text)
+                            Text("\(entries.count)").font(Theme.mono(11.5)).foregroundStyle(Theme.text)
+                                .contentTransition(.numericText())
                         }
-                        .padding(.horizontal, 18).padding(.vertical, 8)
-                        .contentShape(Rectangle())
+                        .padding(.horizontal, 10).padding(.vertical, 8)
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(RowButtonStyle())
+                    .padding(.horizontal, 10)
                     .help(open ? "Hide closed and archived Sessions" : "Closed and archived Sessions in \(ws.displayName): reopen or restore them")
                     .accessibilityLabel("Closed and archived, \(entries.count)")
 
@@ -40,20 +43,25 @@ struct ClosedSessionsSection: View {
                             VStack(spacing: 2) {
                                 ForEach(entries) { e in
                                     ClosedSessionRow(entry: e, act: act).frame(height: Self.rowHeight)
+                                        .motionTransition(Motion.item)
                                 }
                             }
                             .padding(.horizontal, 10)
+                            .motion(value: entries.map(\.id))
                         }
                         .scrollIndicators(.never)
                         .frame(height: CGFloat(min(entries.count, Self.maxRows)) * (Self.rowHeight + 2))
+                        .motionTransition(Motion.item)
                         if let error {
                             Text(error).font(Theme.font(11.5)).foregroundStyle(Theme.destructive).lineLimit(2)
-                                .padding(.horizontal, 18).padding(.top, 4)
+                                .padding(.horizontal, 20).padding(.top, 4)
+                                .motionTransition(Motion.item)
                         }
                     }
                 }
-                .padding(.bottom, 6)
-                .overlay(alignment: .top) { Rectangle().fill(Theme.line).frame(height: 1) }
+                .padding(.top, 6)
+                .overlay(alignment: .top) { Rectangle().fill(Theme.line).frame(height: 1).padding(.horizontal, 10) }
+                .motion(value: error)
             }
         }
     }

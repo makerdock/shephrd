@@ -5,6 +5,11 @@ import SwiftUI
 /// mark as progress (`FoldView`), each ready tool walking in under the crook. Right: what is required, a button that
 /// installs it on the server and signs it in, and the optional tools. The server switcher stays
 /// in reach, so a box that can't be set up never traps the window.
+///
+/// Aqua redesign (`design/redesign/mock/app-settings-setup.html`): the headline is large and tight on the tinted
+/// ground; the groups are section heads over hairline rows (a dot plus words, "Ready" as a quiet word); the row's
+/// button is a capsule, ink when it is the next thing to do. A sign-in opening under a row, a tool turning ready and
+/// the screen handing over to the app all move through `Motion`.
 struct SetupView: View {
     @Environment(AppStore.self) private var store
     @Environment(\.renderingSnapshot) private var rendering
@@ -50,13 +55,13 @@ struct SetupView: View {
             Spacer(minLength: 20)
             VStack(alignment: .leading, spacing: 12) {
                 Text("Bring \(store.serverName) into the fold")
-                    .font(Theme.font(34, .semibold)).tracking(-0.8)
+                    .font(Theme.font(46, .bold)).tracking(-2.1)
                     .foregroundStyle(Theme.textStrong)
                     .lineLimit(3).minimumScaleFactor(0.7)
                     .fixedSize(horizontal: false, vertical: true)
                     .accessibilityAddTraits(.isHeader)
                 Text("Agents need GitHub and one coding agent on this \(store.isRemote ? "server" : "Mac"). Shephrd installs them there. You only sign in.")
-                    .font(Theme.font(14)).foregroundStyle(Theme.text).lineSpacing(3)
+                    .font(Theme.font(15)).foregroundStyle(Theme.text).lineSpacing(3)
                     .fixedSize(horizontal: false, vertical: true)
             }
             .padding(.bottom, 44)
@@ -76,14 +81,16 @@ struct SetupView: View {
     private var footer: some View {
         HStack(spacing: 12) {
             Text(store.setup?.missing ?? "Ready. Add the optional tools now or later.")
-                .font(Theme.font(12.5)).foregroundStyle(Theme.text)
+                .font(Theme.font(13)).foregroundStyle(Theme.text)
+                .motion(Motion.standard, value: store.setup?.missing)
             Spacer()
             let ready = store.setup?.ready == true
+            // (`FolioButtonStyle` dims a disabled button itself; the old 0.35 opacity is gone.)
             Button("Continue", action: enter)
-                .buttonStyle(PrimaryButtonStyle())
+                .buttonStyle(FolioButtonStyle(kind: .ink, height: 34))
                 .keyboardShortcut(.defaultAction)
                 .disabled(!ready || entering)
-                .opacity(ready ? 1 : 0.35)
+                .motion(Motion.standard, value: ready)
         }
         .frame(maxWidth: 560)
         .padding(.horizontal, 40)
@@ -99,7 +106,7 @@ struct SetupView: View {
         Task {
             // The walk, and a beat on the finished mark.
             try? await Task.sleep(for: .milliseconds(1500))
-            withAnimation(.easeOut(duration: 0.35)) { store.finishSetup() }
+            withAnimation(Motion.page) { store.finishSetup() }
             entering = false
         }
     }
@@ -111,10 +118,11 @@ struct SetupCheckingView: View {
     var body: some View {
         VStack(spacing: 0) {
             SetupChrome().padding(.horizontal, 40)
-            VStack(spacing: 10) {
+            VStack(spacing: 12) {
                 Spinner(size: 18)
                 Text(store.connection == .online ? "Checking what's installed on \(store.serverName)…" : "Connecting to \(store.serverName)…")
-                    .font(Theme.font(14)).foregroundStyle(Theme.text)
+                    .font(Theme.font(15)).foregroundStyle(Theme.text)
+                    .motion(Motion.standard, value: store.connection == .online)
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
@@ -156,29 +164,43 @@ struct SetupGroups: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 24) {
+        VStack(alignment: .leading, spacing: 34) {
             if let s = store.setup {
                 group("GitHub", note: "Required") { rows(s.listed("github"), next: s.next) }
+                    .motionTransition(Motion.pageSwap)
                 group("Coding agent", note: "At least one") { rows(s.listed("harness"), next: s.next) }
+                    .motionTransition(Motion.pageSwap)
                 group("Optional", note: "You can add these later in Settings") {
                     instaboxRow
-                    Rectangle().fill(Theme.lineFaint).frame(height: 1)
+                    // (Each row draws its own hairline now; the separator that stood here is not needed.)
                     rows(s.listed("extra"), next: nil)
                 }
+                .motionTransition(Motion.pageSwap)
             } else if store.missingRoutes.contains(.setup) {
                 if let mismatch = store.mismatch {
                     VersionMismatchCard(mismatch: mismatch)
                 } else {
-                    Text("This server's build has no Setup.").font(Theme.font(12.5)).foregroundStyle(Theme.text)
+                    Text("This server's build has no Setup.").font(Theme.font(14)).foregroundStyle(Theme.text)
                 }
             } else if problem == nil {
-                Spinner(size: 16)
+                // Not read yet: the groups' skeleton, then the groups fade up in its place.
+                VStack(alignment: .leading, spacing: 34) {
+                    ForEach(0..<2, id: \.self) { _ in FolioSkeleton(lines: 3) }
+                }
+                .accessibilityElement().accessibilityLabel("Checking what's installed…")
+                .motionTransition(Motion.item)
             }
             if let problem {
                 Text(problem).font(Theme.font(12)).foregroundStyle(Theme.destructive)
                     .fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
+                    .motionTransition(Motion.item)
             }
         }
+        // Loading → the groups; a problem appearing; a tool starting, asking for a sign-in, turning ready.
+        .motion(Motion.page, value: store.setup == nil)
+        .motion(Motion.standard, value: problem)
+        .motion(Motion.standard, value: store.setup?.tools.map { "\($0.id):\($0.ready):\($0.phase != nil):\($0.login != nil):\($0.error ?? "")" })
+        .motion(Motion.standard, value: [instabox?.ready == true, instabox?.installing == true, instabox?.login != nil, instabox?.account != nil])
         .task(id: store.serverId) {
             guard !rendering, !store.demo else { return }
             instabox = nil
@@ -195,7 +217,7 @@ struct SetupGroups: View {
                 InstaboxSettingsView()
                 HStack {
                     Spacer()
-                    Button("Done") { showInstabox = false }.keyboardShortcut(.defaultAction)
+                    Button("Done") { showInstabox = false }.keyboardShortcut(.defaultAction).buttonStyle(FolioButtonStyle(kind: .ink))
                 }
                 .padding([.horizontal, .bottom], 20)
             }
@@ -204,22 +226,15 @@ struct SetupGroups: View {
     }
 
     private func group<C: View>(_ title: String, note: String, @ViewBuilder _ content: () -> C) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack(alignment: .firstTextBaseline) {
-                Text(title).font(Theme.font(13, .semibold)).foregroundStyle(Theme.textStrong)
-                    .accessibilityAddTraits(.isHeader)
-                Spacer()
-                Text(note).font(Theme.font(12)).foregroundStyle(Theme.text)
-            }
+        // (Was a small title over a filled card; now the section head over hairline rows, the note beside the name.)
+        VStack(alignment: .leading, spacing: 0) {
+            FolioSectionHead(title: title, note: note.prefix(1).lowercased() + note.dropFirst())
             VStack(spacing: 0) { content() }
-                .background(RoundedRectangle(cornerRadius: Theme.radiusWindow).fill(Theme.chrome))
-                .overlay(RoundedRectangle(cornerRadius: Theme.radiusWindow).strokeBorder(Theme.line))
         }
     }
 
     @ViewBuilder private func rows(_ tools: [SetupTool], next: String?) -> some View {
-        ForEach(Array(tools.enumerated()), id: \.element.id) { i, t in
-            if i > 0 { Rectangle().fill(Theme.lineFaint).frame(height: 1) }
+        ForEach(Array(tools.enumerated()), id: \.element.id) { _, t in
             SetupRow(
                 name: t.name, detail: t.detail, ready: t.ready, running: t.phase != nil, login: t.login, error: t.error,
                 action: t.actionTitle, primary: t.id == next, disabled: busy.contains(t.id),
@@ -346,6 +361,8 @@ struct SetupGroups: View {
 }
 
 /// One tool: its state, what it is for or who it is signed in as, and its button. A sign-in opens up beneath it.
+/// Aqua redesign: a hairline row. The state is a dot (ink when ready, dim when not) or the spinner; a ready tool with
+/// nothing to press says "Ready" at the end. Its button is a capsule: ink when it is the next step, outlined otherwise.
 struct SetupRow: View {
     var name: String
     var detail: String
@@ -364,47 +381,59 @@ struct SetupRow: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            HStack(spacing: 12) {
-                state.frame(width: 18)
+            HStack(spacing: 14) {
+                state.frame(width: 14)
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(name).font(Theme.font(13.5, .medium)).foregroundStyle(Theme.textStrong)
+                    Text(name).font(Theme.font(14, .semibold)).tracking(-0.14).foregroundStyle(Theme.textStrong)
                     Text(detail).font(Theme.font(12)).foregroundStyle(Theme.text)
                         .fixedSize(horizontal: false, vertical: true)
                 }
                 Spacer(minLength: 12)
                 if running {
-                    Button("Cancel", action: cancel).buttonStyle(QuietButtonStyle(foreground: Theme.text)).disabled(disabled)
+                    Button("Cancel", action: cancel).buttonStyle(FolioButtonStyle(kind: .ghost)).disabled(disabled)
+                        .motionTransition(Motion.item)
                 } else if let action {
                     if primary {
-                        Button(action, action: start).buttonStyle(PrimaryButtonStyle()).disabled(disabled)
+                        Button(action, action: start).buttonStyle(FolioButtonStyle(kind: .ink)).disabled(disabled)
                             .accessibilityLabel("\(action) \(name)")
+                            .motionTransition(Motion.item)
                     } else {
-                        Button(action, action: start).buttonStyle(QuietButtonStyle()).disabled(disabled)
+                        Button(action, action: start).buttonStyle(FolioButtonStyle()).disabled(disabled)
                             .accessibilityLabel("\(action) \(name)")
+                            .motionTransition(Motion.item)
                     }
+                } else if ready {
+                    Text("Ready").font(Theme.font(12)).foregroundStyle(Theme.text).accessibilityHidden(true)
+                        .motionTransition(Motion.item)
                 }
             }
             .accessibilityElement(children: .contain)
-            if let login { signIn(login).padding(.leading, 30) }
+            if let login { signIn(login).padding(.leading, 28).motionTransition(Motion.item) }
             if let error, !running {
                 Text(error).font(Theme.font(12)).foregroundStyle(Theme.warning)
                     .fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
-                    .padding(.leading, 30)
+                    .padding(.leading, 28)
+                    .motionTransition(Motion.item)
             }
         }
-        .padding(.horizontal, 14)
+        .padding(.horizontal, 2)
         .padding(.vertical, 12)
+        .frame(minHeight: 56)
+        .overlay(alignment: .bottom) { Rectangle().fill(Theme.line).frame(height: 1) }
     }
 
     @ViewBuilder private var state: some View {
         if running {
             Spinner(size: 14)
         } else if ready {
-            Image(systemName: "checkmark.circle.fill").font(.system(size: 15)).foregroundStyle(Theme.ok)
+            // (Was a green check; the ready state is the ink dot now.)
+            FolioDot(kind: .ok).accessibilityHidden(false)
                 .accessibilityLabel("Ready")
+                .motionTransition(Motion.item)
         } else {
-            Image(systemName: "circle.dashed").font(.system(size: 15)).foregroundStyle(Theme.icon)
+            FolioDot(kind: .idle).accessibilityHidden(false)
                 .accessibilityLabel("Not set up")
+                .motionTransition(Motion.item)
         }
     }
 
@@ -415,23 +444,19 @@ struct SetupRow: View {
                     .font(Theme.font(12)).foregroundStyle(Theme.text)
                 HStack(spacing: 8) {
                     SecureField("Code", text: $pasted)
-                        .textFieldStyle(.plain)
-                        .font(Theme.mono(12)).foregroundStyle(Theme.textStrong)
-                        .padding(.horizontal, 10).padding(.vertical, 6)
-                        .background(RoundedRectangle(cornerRadius: Theme.radiusSm).fill(Theme.ink1))
-                        .overlay(RoundedRectangle(cornerRadius: Theme.radiusSm).strokeBorder(Theme.line))
+                        .font(Theme.mono(12))
+                        .folioField()
                         .onSubmit(send)
-                    Button("Submit", action: send).buttonStyle(PrimaryButtonStyle())
+                    Button("Submit", action: send).buttonStyle(FolioButtonStyle(kind: .ink))
                         .disabled(disabled || code.isEmpty)
-                        .opacity(code.isEmpty ? 0.35 : 1)
-                    Button("Open page") { SetupGroups.open(l.url) }.buttonStyle(QuietButtonStyle())
+                    Button("Open page") { SetupGroups.open(l.url) }.buttonStyle(FolioButtonStyle())
                 }
             }
         } else if let c = l.code {
             HStack(spacing: 10) {
                 VStack(alignment: .leading, spacing: 3) {
                     Text("Enter this code on the page that opened").font(Theme.font(12)).foregroundStyle(Theme.text)
-                    Text(c).font(Theme.mono(20, .semibold)).foregroundStyle(Theme.textStrong).textSelection(.enabled)
+                    Text(c).font(Theme.mono(22, .semibold)).foregroundStyle(Theme.textStrong).textSelection(.enabled)
                 }
                 Spacer()
                 Button(copied ? "Copied" : "Copy code") {
@@ -439,8 +464,9 @@ struct SetupRow: View {
                     NSPasteboard.general.setString(c, forType: .string)
                     copied = true
                 }
-                .buttonStyle(QuietButtonStyle())
-                Button("Open page") { SetupGroups.open(l.url) }.buttonStyle(QuietButtonStyle())
+                .buttonStyle(FolioButtonStyle())
+                .motion(Motion.quick, value: copied)
+                Button("Open page") { SetupGroups.open(l.url) }.buttonStyle(FolioButtonStyle())
             }
             .onChange(of: c) { copied = false }
         }

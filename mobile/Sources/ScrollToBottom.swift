@@ -13,9 +13,9 @@ struct JumpToBottomButton: View {
                 .font(.system(size: 16, weight: .bold))
                 .foregroundStyle(Theme.text)
                 .frame(width: 40, height: 40)
-                .background(Theme.surface3, in: Circle())
-                .overlay(Circle().strokeBorder(Theme.line, lineWidth: Theme.hairline))
-                .shadow(color: .black.opacity(0.3), radius: 6, y: 2)
+                // Aqua: paper with an ink ring, no shadow (the composer's border family).
+                .background(Theme.bg, in: Circle())
+                .overlay(Circle().strokeBorder(Theme.text, lineWidth: 1.5))
                 .overlay(alignment: .topTrailing) {
                     if newCount > 0 { CountBadge(count: newCount).offset(x: 6, y: -6) }
                 }
@@ -23,7 +23,7 @@ struct JumpToBottomButton: View {
         }
         .buttonStyle(.plain)
         .accessibilityLabel(newCount > 0 ? "Jump to the newest message, \(newCount) new" : "Jump to the newest message")
-        .transition(.scale(scale: 0.6).combined(with: .opacity))
+        .motionTransition(Motion.overlay)
     }
 }
 

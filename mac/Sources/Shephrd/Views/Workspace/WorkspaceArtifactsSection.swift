@@ -24,6 +24,9 @@ final class WorkspaceArtifactsModel {
 /// "Artifacts" in a Workspace's right column, under Prod watch: every page the Workspace's agents published, newest first,
 /// with who published it, when, and how many public-host comments it has. A row opens the same viewer the chat chips use;
 /// its menu copies or opens the public link while the public host runs.
+///
+/// Aqua redesign: it sits on paper below the aqua "Needs you" field, never inside it (the mock's `.below`): a 20 pt bold
+/// head with the count beside it, then hairline-separated rows (title, one muted line).
 struct WorkspaceArtifactsSection: View {
     @Environment(AppStore.self) private var store
     @Environment(\.renderingSnapshot) private var rendering
@@ -41,23 +44,30 @@ struct WorkspaceArtifactsSection: View {
         let shown = model.expanded ? list : Array(list.prefix(Self.collapsedCount))
         VStack(alignment: .leading, spacing: 0) {
             HStack(alignment: .firstTextBaseline, spacing: 8) {
-                Text("Artifacts").font(Theme.font(15, .semibold)).foregroundStyle(Theme.textStrong)
-                if !list.isEmpty { Text("\(list.count)").font(Theme.font(13)).foregroundStyle(Theme.text).monospacedDigit() }
+                Text("Artifacts").font(Theme.font(20, .bold)).tracking(-0.6).foregroundStyle(Theme.textStrong)
+                if !list.isEmpty {
+                    Text("\(list.count)").font(Theme.font(13, .medium)).foregroundStyle(Theme.text).monospacedDigit()
+                        .contentTransition(.numericText())
+                }
                 Spacer()
             }
             .padding(.bottom, 12)
-            Rectangle().fill(Theme.lineFaint).frame(height: 1)
+            Rectangle().fill(Theme.line).frame(height: 1)
             if list.isEmpty {
                 Text("No artifacts yet. Pages the Workspace agent or a Session publishes land here.")
                     .font(Theme.font(12.5)).foregroundStyle(Theme.textFaint)
                     .fixedSize(horizontal: false, vertical: true).padding(.vertical, 14)
+                    .motionTransition(Motion.item)
             } else {
                 ForEach(shown) { a in
-                    WorkspaceArtifactRow(artifact: a, extra: model.extras[a.id])
-                    Rectangle().fill(Theme.lineFaint).frame(height: 1)
+                    VStack(spacing: 0) {
+                        WorkspaceArtifactRow(artifact: a, extra: model.extras[a.id])
+                        Rectangle().fill(Theme.line).frame(height: 1)
+                    }
+                    .motionTransition(Motion.item)
                 }
                 if list.count > Self.collapsedCount {
-                    Button { model.expanded.toggle() } label: {
+                    Button { withAnimation(Motion.standard) { model.expanded.toggle() } } label: {
                         Text(model.expanded ? "Show fewer" : "Show all \(list.count)")
                             .font(Theme.font(12.5, .medium)).foregroundStyle(Theme.accent)
                             .frame(maxWidth: .infinity, alignment: .leading).padding(.vertical, 10).contentShape(Rectangle())
@@ -66,6 +76,7 @@ struct WorkspaceArtifactsSection: View {
                 }
             }
         }
+        .motion(Motion.standard, value: list.map(\.id))
         .task(id: workspace.id) { if !rendering { await store.loadArtifacts(workspace.id) } }
         .task(id: (store.artifacts[workspace.id] ?? []).map { "\($0.id)@\($0.version)" }) {
             if !rendering { await model.load(store, workspaceId: workspace.id) }
@@ -86,12 +97,16 @@ struct WorkspaceArtifactRow: View {
     var body: some View {
         Button(action: open) {
             HStack(alignment: .top, spacing: 10) {
-                Image(systemName: missing ? "exclamationmark.triangle" : ArtifactGlyph.symbol)
-                    .font(.system(size: 13, weight: .medium)).foregroundStyle(missing ? Theme.warning : Theme.accent)
-                    .frame(width: 16).padding(.top, 2)
+                // Aqua: no glyph on a healthy row (the mock's rows are text only); a missing page keeps its warning.
+                if missing {
+                    Image(systemName: "exclamationmark.triangle")
+                        .font(.system(size: 13, weight: .medium)).foregroundStyle(Theme.warning)
+                        .frame(width: 16).padding(.top, 2)
+                }
                 VStack(alignment: .leading, spacing: 3) {
-                    Text(artifact.title).font(Theme.font(13.5, .medium)).foregroundStyle(Theme.textStrong).lineLimit(2)
+                    Text(artifact.title).font(Theme.font(13.5, .semibold)).foregroundStyle(Theme.textStrong).lineLimit(2)
                         .multilineTextAlignment(.leading)
+                        .offset(x: hover ? 6 : 0)
                     Text(subtitle).font(Theme.font(12)).foregroundStyle(missing ? Theme.warning : Theme.text).lineLimit(1)
                 }
                 Spacer(minLength: 6)
@@ -104,13 +119,13 @@ struct WorkspaceArtifactRow: View {
                     .help(comments == 1 ? "1 comment on the public host" : "\(comments) comments on the public host")
                 }
             }
-            .padding(.vertical, 10)
-            .padding(.horizontal, 6)
-            .background(RoundedRectangle(cornerRadius: 8).fill(hover ? Theme.ink2 : .clear))
+            .padding(.vertical, 11)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .onHover { hover = $0 }
+        // Hover: the title moves 6 pt (the mock's rows), no filled ground.
+        .motion(Motion.quick, value: hover)
         .contextMenu {
             Button("Open", action: open)
             if let url = publicUrl.flatMap(URL.init(string:)) {
@@ -187,9 +202,9 @@ enum WorkspaceArtifactsSnapshot {
         let view = WorkspaceArtifactsSection(workspace: ws, extras: extras)
             .padding(14).frame(width: width, alignment: .topLeading)
             .environment(store).environment(\.renderingSnapshot, true)
-            .background(Theme.surface).environment(\.colorScheme, .dark)
+            .background(Theme.surface).environment(\.colorScheme, RenderAppearance.scheme)
         let host = NSHostingView(rootView: view)
-        host.appearance = NSAppearance(named: .darkAqua)
+        host.appearance = RenderAppearance.ns
         host.frame = NSRect(origin: .zero, size: host.fittingSize)
         let window = NSWindow(contentRect: host.frame, styleMask: [.borderless], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false

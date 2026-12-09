@@ -102,7 +102,8 @@ struct ProdWatchConnectSheet: View {
             }
             Spacer()
             Button(name == "Composio" ? "Sign in" : "Ask for key") { Task { await go() } }
-                .controlSize(.small).buttonStyle(.borderedProminent).tint(primary ? Theme.accent : Theme.textFaint)
+                // Aqua redesign: the primary choice is an ink capsule, the other an outlined one (it was a tinted system button).
+                .buttonStyle(QuietButtonStyle(fill: primary ? Theme.ink : Theme.ink2, size: 12, horizontal: 11, vertical: 4))
                 .disabled(working)
         }
         .padding(10)

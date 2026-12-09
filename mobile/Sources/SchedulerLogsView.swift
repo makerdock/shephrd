@@ -80,17 +80,24 @@ struct SchedulerLogsView: View {
     @ViewBuilder private func content(_ model: SchedulerLogModel) -> some View {
         switch model.phase {
         case .loading:
-            ProgressView().frame(maxWidth: .infinity).padding(.top, 40)
+            ProgressView().frame(maxWidth: .infinity).padding(.top, 40).motionTransition(Motion.pageSwap)
         case .failed(let message) where model.runs.isEmpty:
             stateView(icon: "exclamationmark.triangle", title: "Couldn't load the log", detail: message) {
-                Button("Retry") { Task { await model.retry() } }.buttonStyle(.bordered).tint(Theme.accent)
+                Button("Retry") { Task { await model.retry() } }.buttonStyle(OutlineCapsuleButtonStyle())
             }
+            .motionTransition(Motion.pageSwap)
         case .loaded, .failed:
             if model.runs.isEmpty {
                 stateView(icon: "text.append", title: "No runs yet",
                         detail: live.next.map { "It hasn't fired yet. Next run: \($0)." } ?? "It hasn't fired yet.") { EmptyView() }
+                    .motionTransition(Motion.pageSwap)
             } else {
                 runs(model)
+                    .motionTransition(Motion.pageSwap)
+                    // Older runs loaded, a live run arriving: rows ease in.
+                    .motion(value: model.runs.map(\.id))
+                    .motion(Motion.quick, value: model.loadingMore)
+                    .motion(value: model.moreError)
             }
         }
     }
@@ -111,7 +118,7 @@ struct SchedulerLogsView: View {
                 ForEach(Array(model.runs.enumerated()), id: \.element.id) { i, run in
                     if i > 0 { Divider().overlay(Theme.line) }
                     SchedulerRunRow(run: run, open: expanded.contains(run.id)) {
-                        withAnimation(.snappy(duration: 0.2)) {
+                        withAnimation(Motion.quick) {
                             if expanded.contains(run.id) { expanded.remove(run.id) } else { expanded.insert(run.id) }
                         }
                     }
@@ -121,6 +128,7 @@ struct SchedulerLogsView: View {
                     VStack(spacing: 6) {
                         if let error = model.moreError {
                             Text("Couldn't load older runs: \(error)").font(.caption).foregroundStyle(Theme.destructive).lineLimit(3)
+                                .motionTransition(Motion.item)
                         }
                         Button { Task { await model.loadMore() } } label: {
                             HStack(spacing: 8) {
@@ -134,7 +142,7 @@ struct SchedulerLogsView: View {
                     .padding(.horizontal, 14)
                 }
             }
-            .card(radius: Theme.Radius.group)
+            .card(radius: Theme.Radius.card)
             if model.nextBefore == nil {
                 Text("The last \(SchedulerRunText.keptRuns) runs are kept.").font(.caption).foregroundStyle(Theme.text3)
             }
@@ -173,7 +181,7 @@ private struct SchedulerRunRow: View {
             .buttonStyle(.plain)
             .accessibilityElement(children: .combine)
             .accessibilityValue(open ? "expanded" : "collapsed")
-            if open { detail }
+            if open { detail.motionTransition(Motion.item) }
         }
     }
 
@@ -211,7 +219,7 @@ struct SchedulerStatusPill: View {
         switch status {
         case .ok: return Theme.done
         case .failed: return Theme.destructive
-        case .cancelled: return Theme.needs
+        case .cancelled: return HomeTone.warning
         case .fired: return Theme.working
         case .skipped, .unknown: return Theme.idle
         }

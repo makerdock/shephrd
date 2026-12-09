@@ -102,6 +102,9 @@ struct SkillsView: View {
 
     var body: some View {
         List {
+            // Aqua: the status sentence under the large title.
+            SettingsLede(text: lede, loaded: load != nil)
+                .listRowBackground(Color.clear).listRowSeparator(.hidden)
             switch load {
             case .loaded(let ws, let installed):
                 section("Project skills", rows: SkillRows.project(ws),
@@ -110,22 +113,32 @@ struct SkillsView: View {
                         empty: "No user skills.")
             case .unavailable:
                 Text("Skills aren't available from this server.").font(.footnote).foregroundStyle(Theme.text2)
-                    .listRowBackground(Theme.surface1)
+                    .listRowBackground(Color.clear)
             case .failed(let message):
-                Label(message, systemImage: "exclamationmark.triangle").font(.footnote).foregroundStyle(Palette.warning)
-                    .listRowBackground(Theme.surface1)
+                Label(message, systemImage: "exclamationmark.triangle").font(.footnote).foregroundStyle(Theme.destructive)
+                    .listRowBackground(Color.clear)
             case nil:
                 ProgressView().frame(maxWidth: .infinity).listRowBackground(Color.clear)
             }
             Section {} footer: { Text(Self.footer).frame(maxWidth: .infinity) }
         }
-        .scrollContentBackground(.hidden)
-        .background(Theme.sheet)
+        .settingsList()
+        // Rows arriving after the load, and the list narrowing as you search.
+        .motion(value: load)
+        .motion(value: search)
         .searchable(text: $search, prompt: "Search skills")
         .navigationTitle("Skills")
-        .navigationBarTitleDisplayMode(.inline)
+        .navigationBarTitleDisplayMode(.large)
         .refreshable { await reload() }
         .task { await reload() }
+    }
+
+    /// "3 project skills, 12 user skills. 1 needs review on your Mac."
+    private var lede: String {
+        guard case .loaded(let ws, let installed) = load else { return load == nil ? "2 project skills, 12 user skills." : "Read-only on the phone." }
+        let p = ws.project.count, u = ws.user.count
+        let review = SkillRows.user(ws, installed: installed).filter(\.needsReview).count
+        return "\(p) project skill\(p == 1 ? "" : "s"), \(u) user skill\(u == 1 ? "" : "s")." + (review > 0 ? " \(review) need\(review == 1 ? "s" : "") review on your Mac." : "")
     }
 
     @ViewBuilder
@@ -137,19 +150,19 @@ struct SkillsView: View {
         } header: {
             Text(title) + Text("  \(rows.count)").foregroundStyle(Theme.text3)
         }
-        .listRowBackground(Theme.surface1)
+        .listRowBackground(Color.clear)
     }
 
     private func row(_ r: SkillRow) -> some View {
         VStack(alignment: .leading, spacing: 4) {
-            Text(r.name).foregroundStyle(Theme.text).lineLimit(1).truncationMode(.middle)
+            Text(r.name).fontWeight(.semibold).foregroundStyle(Theme.text).lineLimit(1).truncationMode(.middle)
             if !r.detail.isEmpty { Text(r.detail).font(.caption).foregroundStyle(Theme.text2).lineLimit(2) }
-            Text(r.source).font(.caption).foregroundStyle(Theme.text3).lineLimit(1).truncationMode(.middle)
+            Text(r.source).font(.caption.monospaced()).foregroundStyle(Theme.text3).lineLimit(1).truncationMode(.middle)
             HStack(spacing: 6) {
-                if r.needsReview { Pill(text: "Needs review on your Mac", color: Theme.needs, systemImage: "eye") }
+                if r.needsReview { Pill(text: "Needs review on your Mac", color: Theme.needsText, systemImage: "eye") }
                 if r.disabled { Pill(text: "Disabled", color: .secondary) }
                 if r.hidden { Pill(text: "Hidden here", color: .secondary) }
-                if r.untracked { Pill(text: "Untracked: not in cloud boxes", color: Theme.needs, systemImage: "icloud.slash") }
+                if r.untracked { Pill(text: "Untracked: not in cloud boxes", color: .secondary, systemImage: "icloud.slash") }
             }
         }
         .font(.subheadline)

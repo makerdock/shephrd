@@ -38,7 +38,7 @@ enum NotificationOpenSnapshot {
         let r = ImageRenderer(content: view.frame(width: size.width, height: size.height)
             .environment(store)
             .environment(\.renderingSnapshot, true)
-            .environment(\.colorScheme, .dark))
+            .environment(\.colorScheme, RenderAppearance.scheme))
         r.scale = 2
         r.proposedSize = ProposedViewSize(size)
         guard let img = r.nsImage, let tiff = img.tiffRepresentation, let rep = NSBitmapImageRep(data: tiff),

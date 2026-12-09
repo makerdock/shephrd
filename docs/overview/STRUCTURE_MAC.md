@@ -554,3 +554,53 @@ Set `SHEPHRD_URL` to the server under test; its preferences and connection vault
 `.github/workflows/mac-release.yml` (macos runner: `bundle.sh`, optional Developer ID sign + notarize + staple, `Shephrd-<v>.zip`, `.sha256`, `.dSYM.zip`,
 a GitHub Release with notes from merged PRs). Signing secrets (all optional; without them the app is ad hoc signed): `APPLE_DEVELOPER_ID_P12`,
 `APPLE_DEVELOPER_ID_P12_PASSWORD`, `NOTARY_KEY_ID`, `NOTARY_ISSUER_ID`, `NOTARY_KEY_P8`. Actions needs working billing on the account.
+
+## Aqua redesign (light and dark, one colour, shared motion)
+
+The app was restyled to the Aqua design (`design/redesign/DESIGN.md`, round 4; mocks in `design/redesign/mock/app-*.html`).
+The rows above still describe what each file is for; this section is what changed in how things look and move.
+
+- **Colour rule.** Paper and ink, and one colour: the aqua `Theme.field` marks only what needs you (the "Needs you"
+  column, a card or row waiting on you, the count badge, the one button that answers). A selected or primary thing that
+  is not "needs you" is ink (`Theme.ink` / `onInk`). `Theme.accent` is for coloured text and links only; never put
+  `.white` on it.
+- **Appearance.** Every `Theme` colour has a light and a dark value (`Color(light:dark:)`). Windows and sheets follow
+  Settings → General → Appearance (System / Light / Dark, UserDefaults `appearance`) through `.appAppearance()`; nothing
+  forces dark any more. Surfaces that are dark on purpose: media viewers and scrims over photos.
+- **Motion.** `Theme/Motion.swift`: `Motion.quick` / `standard` / `page` (one curve), transitions `pageSwap`, `item`,
+  `overlay`, `panel(edge)`, and `.motion(_:value:)` / `.motionTransition(_:)`, which fall back to a short fade with
+  Reduce Motion. Use these; do not write new curves or durations. Not animated on purpose: streaming chat text,
+  transcript scrolling, streaming log rows.
+- **Logo.** `assets/logo/`: ink tile, white crook, aqua flock; `make-icons.sh` regenerated the `.icns` and the iOS icon.
+
+| File | What it adds |
+|---|---|
+| `Theme/Theme.swift` | Aqua values, light and dark. New: `field`, `onField`, `onFieldMuted`, `onFieldLine`, `ink`, `onInk`, `onAccent`, `sheet`, `radiusCard` (18), `radiusSheet` (22). |
+| `Theme/Motion.swift` | `Motion`, `.motion`, `.motionTransition`, `Appearance`, `.appAppearance()`. |
+| `Views/Shell/ShellRoute.swift` | `ShellRoute.of(store)` (the page's identity: Workspace, tab, Overview, idea, Machines, closed Session, terminal), `ShellRoute.sidebarSelection`, and `PageSwap`: a route change replays the page entrance (fade up 8 pt, `Motion.page`) on the page container. It is not a keyed `.transition`: that kept the outgoing page alive and broke the side chat's hand-over (`SideChatMountTests`), and an `.id` would reset the composer draft. |
+| `Views/Sidebar/SidebarRowStyle.swift` | `SidebarRowStyle`, `SidebarRowInk`, `SidebarSelectionMotion` (the ink selection slides between rows by matched geometry). |
+| `Views/Components/Components.swift` | Capsule `QuietButtonStyle` / `PrimaryButtonStyle`, the look derived from `fill` (`Theme.field` = needs you, `Theme.ink` or `Theme.accent` = primary, `.clear` = ghost, else outlined); `RowButtonStyle` radius 10; `Spinner` defaults to ink; `NeedsDot`; `.onInk(_:)`. |
+| `Views/Tabs/TabStripView.swift` | Capsule tabs with a sliding ink selection, a dot per tab (aqua only when it needs you), `TabOverflow` "N more", `AttentionBadge` as the aqua count pill. |
+| `Views/Sheets/CommandPalette.swift` | The palette as a raised sheet (radius 22, `Theme.sheet`), sliding highlight, key-hint footer. |
+| `Views/Workspace/WorkspaceAgentView.swift` | `WorkspaceColumnContent`, `NeedsYouFieldHeader`: the right column is the aqua field (count numeral, current card, queue), then Pull requests and Artifacts on paper; an "All clear" paper state when nothing waits. `AgentStatusLabel(subject:)`. The composer hint was removed. |
+| `Views/Workspace/NeedsYouView.swift` | `queue:` mode and `NeedsYouQueueRow`, `NeedsInk`, `EnvironmentValues.onNeedsField`, `CardIconButtonStyle`, `CardPressStyle`, `AppStore.cardTitle(_:)`. |
+| `Views/Workspace/WorkspaceDrawer.swift` | `drawerPanel()`, `OutlineCapsuleButtonStyle`, `InkCapsuleButtonStyle`; `DrawerMotion` aliases `Motion`. |
+| `Views/Workspace/WorkspaceHeader.swift` | 60 pt title and a status sentence; no logo; no longer uses `ProjectHeaderTitleLine`. |
+| `Views/Overview/FolioKit.swift` | Page pieces for Overview, Machines, Move, Setup and Dev: `FolioHead`, `FolioSentence`, `FolioButtonStyle`, `FolioTag`, `FolioDot`, `FolioSectionHead`, `FolioRow`, `FolioRowText`, `FolioMeter`, `FolioSkeleton`, `folioCard()`, `folioField()`, `RenderAppearance`. |
+| `Views/Overview/OverviewView.swift` | `OverviewNeedsYouTotal`, `OverviewQueueGroup`, `OverviewQueueRow`: the right column shows one current card and a per-Workspace queue (a queue row makes its card current). Standup and Slack cards put the name and tag on line one and the meta on its own second line. |
+| `Views/Machines/MachinesView.swift` | `MachinesSpend`, `MachinesNote`; `MachinesRow(dot:tone:)`; two columns from about 980 pt. |
+| `Views/Chat/ChatAqua.swift` | The chat's kit: `ChatButtonStyle` / `ChatButtonKind`, `chatCard()`, `chatWell()`, `askBlock()` (anything that asks you to decide is an aqua block), `\.onField`, `AskPalette`, `FoldChevron`, `chatAnimate`, `ChatRenderAppearance`. |
+| `Views/Chat/Composer.swift` | Capsule composer with an ink border and an ink send button: `Composer.boxHeight`, `SendButtonStyle`, `ComposerIconButtonStyle`; no space is kept for an empty hint. |
+| `Views/Chat/Transcript.swift`, `ChatView.swift`, `ChatMediaViews.swift` | `UserBubbleShape` (ink bubble), `MarkdownText.readingSize`; `ChatMotion.row` (a row fades in on insertion only); `MediaShape`, `ViewerInk`. |
+| `Views/Terminal/TerminalView.swift` | Paper and ink in both appearances (no fixed dark ground). |
+| `Views/Project/SessionPageParts.swift` | `RoundCheck`, `PageCapsuleStyle`, `PageTag`, `DetailHead`, `Hairline`, `InkProgress`, `SnapshotScheme`. The Session page: crumb line, 44 pt title, status sentence, wave bars, hairline detail sections. |
+| `Views/Ideas/IdeaView.swift`, `IdeaCardViews.swift`, `IdeasSection.swift` | Huge title stepping down as the page narrows (`IdeaTitleBlock.titleSizes`), status sentence, hairline checklist, `IdeaStepAsk` (the step that needs you is an aqua block with paper tiles; `IdeaCardsBlock(inChecklist:)`), `IdeaRowButtonStyle`. |
+| `Views/Call/CallView.swift`, `Views/Voice/VoiceViews.swift` | Follow the window appearance; ink "End call" / "End and save"; outlined `CircleButton`. |
+| `Views/Sheets/SettingsKit.swift` | The Settings kit: `SettingsShell` / `SettingsSidebar` (groups This Mac / Server / Agents, aqua badges from `SettingsBadges`), `SettingsPage(status:lead:controls:)`, `SettingsSection`, `SettingsRow` / `SettingsRowFrame`, `SettingsSegmented`, `SettingsMenuPicker`, `SettingsStepper`, `SettingsMoreMenu`, `SettingsNote`, `SettingsTag`, `SettingsDot`, `SettingsMeter`, `SettingsCapsuleEdge`, the `.settings*` styles, `.settingsSheet()` and `SheetHeading` for every sheet, `SnapshotLook`. Settings is a real macOS Settings scene, so there is no Done button. |
+| `App/ShephrdApp.swift` | Settings → General starts with Appearance (System / Light / Dark). |
+| `Store/LayoutPrefs.swift` | `animation` is `Motion.page`. |
+
+Snapshots in light: the off-screen renders draw dark by default. Light is `--light` for the shell, palette and
+`Views/Sheets` renders, `SHEPHRD_RENDER_APPEARANCE=light` for chat, side chat, terminal, Workspace, Overview, Machines,
+Move, Setup and Dev, and `SHEPHRD_SNAPSHOT_SCHEME=light` for Project, Ideas and Call. (Three switches for one thing:
+worth folding into one.)

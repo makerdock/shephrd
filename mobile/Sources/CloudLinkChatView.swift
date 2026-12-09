@@ -15,7 +15,7 @@ struct CloudLinkChatView: View {
         let kept = CloudLinkNotice.kept(screen)
         let icon = Image(systemName: link.state == "reconnecting" ? "arrow.triangle.2.circlepath" : "icloud.slash")
             .font(.footnote.weight(.medium))
-            .foregroundStyle(link.state == "detached" ? Theme.needs : Theme.text3)
+            .foregroundStyle(link.state == "detached" ? Theme.needsText : Theme.text3)
             .padding(8)
             .accessibilityLabel(CloudLinkNotice.label(link, hasCache: kept != nil, now: now))
         if let kept {

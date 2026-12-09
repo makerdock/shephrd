@@ -115,9 +115,9 @@ enum SchedulerLogsSnapshot {
         let view = content()
             .frame(width: WorkspaceDrawer.width, height: 820, alignment: .topLeading)
             .environment(store).environment(\.renderingSnapshot, true)
-            .background(Theme.surface).environment(\.colorScheme, .dark)
+            .background(Theme.surface).environment(\.colorScheme, RenderAppearance.scheme)
         let host = NSHostingView(rootView: view)
-        host.appearance = NSAppearance(named: .darkAqua)
+        host.appearance = RenderAppearance.ns
         host.frame = NSRect(origin: .zero, size: host.fittingSize)
         let window = NSWindow(contentRect: host.frame, styleMask: [.borderless], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false

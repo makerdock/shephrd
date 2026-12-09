@@ -17,13 +17,17 @@ struct DevRoot: View {
             let id = registry.lastServer
             DevScreen(store: registry.store(for: id))
                 .id(id)
-                .preferredColorScheme(.dark)
+                .appAppearance()
         }
     }
 }
 
 /// Dev mode: this app's log, its HTTP calls to the server, and the server's own log, with the request id tying a failed
 /// call to the server's lines. Dense and monospaced; colour by level; nothing here holds a body or a secret.
+///
+/// Aqua redesign: paper ground, capsule tabs (the picked one ink) in place of the segmented control, hairline search
+/// fields, quiet text buttons. Switching tabs swaps the page (`Motion.pageSwap`). The log lines themselves do not
+/// animate: they stream.
 struct DevScreen: View {
     let store: AppStore
     var trace: DevTrace = .shared
@@ -36,14 +40,18 @@ struct DevScreen: View {
     var body: some View {
         VStack(spacing: 0) {
             header
-            Divider().overlay(Theme.line)
-            switch tab {
-            case .app: AppLogsTab(trace: trace)
-            case .requests: RequestsTab(trace: trace) { id in focus = id; tab = .server }
-            case .server: ServerLogsTab(tail: tail, focus: $focus)
+            Rectangle().fill(Theme.line).frame(height: 1)
+            ZStack {
+                switch tab {
+                case .app: AppLogsTab(trace: trace).motionTransition(Motion.pageSwap)
+                case .requests: RequestsTab(trace: trace) { id in focus = id; tab = .server }.motionTransition(Motion.pageSwap)
+                case .server: ServerLogsTab(tail: tail, focus: $focus).motionTransition(Motion.pageSwap)
+                }
             }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .motion(Motion.page, value: tab)
         }
-        .background(Theme.canvas)
+        .background(Theme.page)
         .frame(minWidth: 640, minHeight: 360)
         .task(id: tab) {
             guard !rendering else { return }
@@ -54,12 +62,8 @@ struct DevScreen: View {
 
     private var header: some View {
         HStack(spacing: 12) {
-            Picker("", selection: $tab) {
-                ForEach(DevTab.allCases) { Text($0.rawValue).tag($0) }
-            }
-            .pickerStyle(.segmented)
-            .labelsHidden()
-            .frame(maxWidth: 380)
+            // (Was a segmented `Picker`; capsule tabs now, the picked one ink.)
+            DevTabs(tab: $tab)
             Spacer()
             Text(store.serverName)
                 .font(Theme.mono(11))
@@ -68,6 +72,36 @@ struct DevScreen: View {
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 8)
+    }
+}
+
+/// "App logs | Requests | Server logs" as capsule tabs; the ink capsule slides to the tab picked.
+private struct DevTabs: View {
+    @Binding var tab: DevTab
+    @Namespace private var pill
+
+    var body: some View {
+        HStack(spacing: 4) {
+            ForEach(DevTab.allCases) { t in
+                let selected = tab == t
+                Button { tab = t } label: {
+                    HoverWrap { hovering in
+                        Text(t.rawValue).font(Theme.font(13, .medium))
+                            .foregroundStyle(selected ? Theme.onInk : hovering ? Theme.textStrong : Theme.text)
+                            .padding(.horizontal, 12).frame(height: 26)
+                            .background {
+                                if selected { Capsule().fill(Theme.ink).matchedGeometryEffect(id: "tab", in: pill) }
+                            }
+                            .contentShape(Capsule())
+                            .motion(Motion.quick, value: hovering)
+                    }
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(t.rawValue)
+                .accessibilityAddTraits(selected ? .isSelected : [])
+            }
+        }
+        .motion(Motion.standard, value: tab)
     }
 }
 
@@ -126,8 +160,8 @@ private struct DevBar<Extra: View>: View {
             TextField("Search", text: $query)
                 .textFieldStyle(.plain)
                 .font(Theme.mono(12))
-                .padding(.horizontal, 8).padding(.vertical, 4)
-                .background(Theme.ink1, in: RoundedRectangle(cornerRadius: Theme.radiusSm))
+                .padding(.horizontal, 11).frame(height: 26)
+                .overlay(Capsule().strokeBorder(Theme.line))
             extra
             Text(count == total ? "\(total)" : "\(count) of \(total)")
                 .font(Theme.mono(11))
@@ -195,7 +229,7 @@ private struct DevFollow<Row: Identifiable, Content: View>: View where Row.ID: H
 private struct DevEmpty: View {
     let text: String
     var body: some View {
-        Text(text).font(Theme.font(12)).foregroundStyle(Theme.textFaint).multilineTextAlignment(.center)
+        Text(text).font(Theme.font(14)).foregroundStyle(Theme.text).multilineTextAlignment(.center)
             .frame(maxWidth: .infinity, maxHeight: .infinity).padding(24)
     }
 }
@@ -217,7 +251,7 @@ struct AppLogsTab: View {
         VStack(spacing: 0) {
             DevBar(minimum: $minimum, query: $query, count: rows.count, total: trace.lines.count) {
                 Toggle("Follow", isOn: $follow).toggleStyle(.checkbox).font(Theme.font(11))
-                Button("Clear") { trace.clear() }.buttonStyle(.plain).font(Theme.font(11)).foregroundStyle(Theme.textFaint)
+                Button("Clear") { trace.clear() }.buttonStyle(FolioButtonStyle(kind: .ghost, height: 22))
             }
             if rows.isEmpty {
                 DevEmpty(text: trace.lines.isEmpty ? "Nothing logged yet." : "No line matches.")
@@ -246,8 +280,8 @@ struct RequestsTab: View {
             HStack(spacing: 8) {
                 TextField("Search method, path, status, id", text: $query)
                     .textFieldStyle(.plain).font(Theme.mono(12))
-                    .padding(.horizontal, 8).padding(.vertical, 4)
-                    .background(Theme.ink1, in: RoundedRectangle(cornerRadius: Theme.radiusSm))
+                    .padding(.horizontal, 11).frame(height: 26)
+                    .overlay(Capsule().strokeBorder(Theme.line))
                 Toggle("Failures only (\(failures))", isOn: $failuresOnly).toggleStyle(.checkbox).font(Theme.font(11))
                 Toggle("Follow", isOn: $follow).toggleStyle(.checkbox).font(Theme.font(11))
             }
@@ -317,22 +351,29 @@ struct ServerLogsTab: View {
                     }
                     .buttonStyle(.plain).foregroundStyle(Theme.accent)
                     .help("Showing one request. Click to show everything.")
+                    .motionTransition(Motion.item)
                 }
                 Toggle("Follow", isOn: $follow).toggleStyle(.checkbox).font(Theme.font(11))
+                // Paused is the state that wants you back: the outlined capsule turns ink while it holds the log.
                 Button(tail.paused ? "Resume" : "Pause") { tail.paused.toggle() }
-                    .buttonStyle(.plain).font(Theme.font(11, .medium)).foregroundStyle(tail.paused ? Theme.warning : Theme.accent)
+                    .buttonStyle(FolioButtonStyle(kind: tail.paused ? .ink : .outline, height: 22))
+                    .motion(Motion.quick, value: tail.paused)
             }
+            .motion(Motion.standard, value: focus)
             if tail.restarts > 0 || tail.gap {
                 Text(tail.restarts > 0 ? "The server restarted \(tail.restarts)× while this was open; the log starts over each time." : "Some lines were dropped before this caught up.")
                     .font(Theme.font(11)).foregroundStyle(Theme.warning)
                     .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 12).padding(.bottom, 4)
+                    .motionTransition(Motion.item)
             }
             if let error = tail.error {
                 Text(error).font(Theme.font(11)).foregroundStyle(Theme.destructive)
                     .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 12).padding(.bottom, 4)
+                    .motionTransition(Motion.item)
             }
             if rows.isEmpty {
                 DevEmpty(text: tail.entries.isEmpty ? (tail.error == nil ? "Waiting for the server's log…" : "") : "No line matches.")
+                    .motionTransition(Motion.item)
             } else {
                 DevFollow(rows: Array(rows.suffix(DevStyle.window)), follow: $follow) { e in
                     DevLogRow(at: DevStyle.time.string(from: Date(timeIntervalSince1970: e.ts / 1000)), level: e.level, text: e.text,

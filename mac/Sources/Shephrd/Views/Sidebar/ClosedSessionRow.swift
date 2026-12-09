@@ -60,7 +60,8 @@ struct ClosedSessionRow: View {
             }
         }
         .frame(maxHeight: .infinity)
-        .background(RoundedRectangle(cornerRadius: Theme.radiusSm).fill(selected ? Theme.ink2 : .clear))
+        .background(RoundedRectangle(cornerRadius: Theme.radiusLg, style: .continuous).fill(selected ? Theme.raised : .clear))
+        .motion(Motion.quick, value: selected)
         .contextMenu { menu }
     }
 

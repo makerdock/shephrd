@@ -125,13 +125,27 @@ struct OrchestratorSettingsView: View {
     }
 
     var body: some View {
-        SettingsPage(lead: "Which model the Workspace agents run on, and the harness that drives it.") { content }
+        SettingsPage(status: statusLine, lead: "Which model the Workspace agents run on, and the harness that drives it.") { content }
         .environment(\.renderingSnapshot, snapshot)
+        // Skeleton → the form, a driver or provider revealing its fields, Save turning live, an error.
+        .motion(value: status == nil && harnessStatus == nil && error == nil)
+        .motion(value: driver)
+        .motion(value: provider)
+        .motion(Motion.quick, value: dirty)
+        .motion(Motion.quick, value: busy)
+        .motion(value: error)
         .task(id: store.serverId) {
             guard !snapshot else { return }
             status = nil
             await load()
         }
+    }
+
+    /// "Claude Code (Agent SDK) on Anthropic." and whether an edit is waiting to be saved.
+    private var statusLine: Text {
+        if status == nil && harnessStatus == nil && error == nil && !snapshot { return SettingsStatusText.make("", "Reading the orchestrator's settings…") }
+        let on = driver == .sdk ? " on \(provider.label)" : ""
+        return SettingsStatusText.make("\(driver.label)\(on).", busy ? "Saving…" : dirty ? "Not saved yet." : "")
     }
 
     @ViewBuilder private var content: some View {
@@ -141,51 +155,52 @@ struct OrchestratorSettingsView: View {
         } else {
             SettingsSection(title: "Harness", footer: driver.note + (driver != .sdk ? " Switching carries recent conversation, plans and memory into a new harness session. Original transcripts remain saved." : "")) {
                 SettingsRow(icon: "cpu", title: "Driver") {
-                    Picker("Driver", selection: Binding(get: { driver }, set: { choice in
+                    SettingsMenuPicker("Driver", selection: Binding(get: { driver }, set: { choice in
                         driver = choice
                         harnessModel = ""
-                    })) {
-                        ForEach(DriverChoice.allCases) { d in Text(d.label).tag(d) }
-                    }
-                    .labelsHidden().frame(width: 240)
+                    }), options: DriverChoice.allCases.map { ($0, $0.label) })
                 }
                 if driver != .sdk {
                     SettingsRow(icon: "textformat", title: "Model") {
-                        TextField("harness default", text: $harnessModel).textFieldStyle(.roundedBorder).frame(width: 240)
+                        TextField("harness default", text: $harnessModel).frame(width: 300)
                     }
+                    .motionTransition(Motion.item)
                 }
             }
 
             if driver == .sdk {
+                Group {
                 SettingsSection(title: "Claude endpoint", footer: provider == .anthropic
                     ? "The Workspace agents run on Anthropic with your local Claude login."
                     : "Sent to the agent as ANTHROPIC_BASE_URL, ANTHROPIC_MODEL and ANTHROPIC_AUTH_TOKEN.") {
                     SettingsRow(icon: "network", title: "Provider") {
-                        Picker("Provider", selection: $provider) {
-                            ForEach(Provider.allCases) { p in Text(p.label).tag(p) }
-                        }
-                        .labelsHidden().frame(width: 240)
+                        SettingsMenuPicker("Provider", selection: $provider, options: Provider.allCases.map { ($0, $0.label) })
                         .onChange(of: provider) { _, p in
                             if let url = p.baseUrl { baseUrl = url }
                             if p != .custom { model = "" }
                         }
                     }
                     if provider != .anthropic {
+                        Group {
                         SettingsRow(icon: "link", title: "Endpoint") {
-                            TextField("https://…", text: $baseUrl).textFieldStyle(.roundedBorder).frame(width: 300)
+                            TextField("https://…", text: $baseUrl).frame(width: 300)
                                 .disabled(status?.envOverrides?.baseUrl == true)
                         }
                         SettingsRow(icon: "textformat", title: "Model") {
-                            TextField(provider.modelPlaceholder, text: $model).textFieldStyle(.roundedBorder).frame(width: 300)
+                            TextField(provider.modelPlaceholder, text: $model).frame(width: 300)
                                 .disabled(status?.envOverrides?.model == true)
                         }
                         SettingsRow(icon: "key", title: "Token") {
-                            SecureField(tokenHint, text: $token).textFieldStyle(.roundedBorder).frame(width: 300)
+                            SecureField(tokenHint, text: $token).frame(width: 300)
                                 .disabled(status?.envOverrides?.token == true)
                                 .onChange(of: token) { _, _ in tokenEdited = true }
                         }
+                        }
+                        .motionTransition(Motion.item)
                     }
                 }
+                }
+                .motionTransition(Motion.item)
             }
 
             if let s = status, s.envOverrides.map({ $0.baseUrl || $0.model || $0.token }) == true {
@@ -194,14 +209,14 @@ struct OrchestratorSettingsView: View {
             if let error { SettingsNotice(text: error) }
 
             // The save bar is always here, so the page is the same height before and after an edit.
-            HStack {
+            HStack(spacing: 6) {
                 Text("Applies to Workspace chats at the end of the current turn, without restarting Shephrd. General → Primary agent also migrates open local sessions when idle.")
-                    .font(Theme.font(12)).foregroundStyle(Theme.textFaint).fixedSize(horizontal: false, vertical: true)
+                    .font(Theme.font(12)).foregroundStyle(Theme.text).fixedSize(horizontal: false, vertical: true)
                 Spacer(minLength: 16)
                 if driver == .sdk, provider != .anthropic, status?.tokenSource != nil, status?.envOverrides?.token != true {
-                    Button("Clear token") { Task { await save(clearToken: true) } }.disabled(busy)
+                    Button("Clear token…") { Task { await save(clearToken: true) } }.buttonStyle(.settingsGhost).disabled(busy)
                 }
-                Button("Save") { Task { await save() } }.disabled(busy || !dirty).keyboardShortcut(.defaultAction)
+                Button(busy ? "Saving…" : "Save") { Task { await save() } }.buttonStyle(.settingsPrimary).disabled(busy || !dirty).keyboardShortcut(.defaultAction)
             }
         }
     }

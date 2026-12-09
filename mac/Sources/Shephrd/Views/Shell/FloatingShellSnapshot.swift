@@ -137,14 +137,15 @@ enum FloatingShellSnapshot {
             .environment(layout)
             .environment(\.shellPeekOpen, peek)
             .environment(\.renderingSnapshot, true)
-            .environment(\.colorScheme, .dark)
+            // `--light` after the directory renders the light appearance (Aqua redesign: both are checked).
+            .environment(\.colorScheme, light ? .light : .dark)
             .frame(width: windowSize.width, height: windowSize.height)
         let host = NSHostingView(rootView: view)
-        host.appearance = NSAppearance(named: .darkAqua)
+        host.appearance = NSAppearance(named: light ? .aqua : .darkAqua)
         host.frame = NSRect(origin: .zero, size: windowSize)
         let window = NSWindow(contentRect: host.frame, styleMask: [.borderless], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
-        window.appearance = NSAppearance(named: .darkAqua)
+        window.appearance = NSAppearance(named: light ? .aqua : .darkAqua)
         window.contentView = host
         defer { window.contentView = nil; window.close() }
         host.layoutSubtreeIfNeeded()
@@ -158,6 +159,9 @@ enum FloatingShellSnapshot {
         print("\(file.path)  \(Int(windowSize.width))×\(Int(windowSize.height)) pt")
         return true
     }
+
+    /// `--light` on the command line: render the light appearance.
+    static var light: Bool { ProcessInfo.processInfo.arguments.contains("--light") }
 
     /// Stand-ins for the close / minimize / zoom buttons, at the hidden title bar's position.
     private struct TrafficLights: View {

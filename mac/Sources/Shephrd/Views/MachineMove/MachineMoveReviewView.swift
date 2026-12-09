@@ -2,23 +2,28 @@ import SwiftUI
 
 /// Review: what each project brings, what stays behind and why, what blocks it, and whether the destination has room.
 /// Nothing is written to the destination before Start.
+/// Aqua redesign: hairline cards; Start is the ink capsule; a card's scan result swaps in through `Motion`.
 struct MoveReviewStage: View {
     var store: MachineMoveStore
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             Text("From \(store.sourceName) to \(store.destinationName). \(store.sourceName) stays as it is until \(store.destinationName) has verified a project. Uncommitted work arrives unstaged. Sessions and reminders still on \(store.sourceName) keep running there after the move.")
-                .font(Theme.font(13)).foregroundStyle(Theme.text).fixedSize(horizontal: false, vertical: true)
-            ForEach(store.reviewing) { p in MoveReviewCard(store: store, project: p) }
-            if store.reviewing.isEmpty { Text("Nothing to review.").font(Theme.font(13)).foregroundStyle(Theme.text) }
+                .font(Theme.font(14)).foregroundStyle(Theme.text).lineSpacing(2).fixedSize(horizontal: false, vertical: true)
+            ForEach(store.reviewing) { p in MoveReviewCard(store: store, project: p).motionTransition(Motion.item) }
+            if store.reviewing.isEmpty { Text("Nothing to review.").font(Theme.font(14)).foregroundStyle(Theme.text).motionTransition(Motion.item) }
             MoveSpaceCard(disk: store.disk, destination: store.destinationName, source: store.sourceName)
             HStack(spacing: 10) {
-                Button("Back") { store.stage = store.projects.contains { $0.phase != .review } ? .progress : .select }.buttonStyle(QuietButtonStyle())
+                Button("Back") { store.stage = store.projects.contains { $0.phase != .review } ? .progress : .select }.buttonStyle(FolioButtonStyle())
                 Spacer()
                 Text(why).font(Theme.font(12)).foregroundStyle(store.disk.isShort ? Theme.destructive : Theme.text)
-                Button("Start") { store.start() }.buttonStyle(PrimaryButtonStyle()).moveEnabled(store.canStart)
+                    .contentTransition(.numericText()).motion(Motion.quick, value: why)
+                Button("Start") { store.start() }.buttonStyle(FolioButtonStyle(kind: .ink)).moveEnabled(store.canStart)
             }
         }
+        // Projects removed from the review, and each one's scan finishing.
+        .motion(Motion.standard, value: store.reviewing.map(\.id))
+        .motion(Motion.standard, value: store.reviewing.map(\.isScanning))
     }
 
     private var why: String {
@@ -41,13 +46,13 @@ private struct MoveReviewCard: View {
                     Image(systemName: project.isReady ? "checkmark.circle.fill" : "exclamationmark.triangle.fill").font(.system(size: 12))
                         .foregroundStyle(project.isReady ? Theme.ok : Theme.warning)
                 }
-                Text(project.name).font(Theme.font(13, .semibold)).foregroundStyle(Theme.textStrong)
+                Text(project.name).font(Theme.font(16, .bold)).tracking(-0.3).foregroundStyle(Theme.textStrong).lineLimit(1)
                 if let repo = project.export?.repo { Text("\(repo.owner)/\(repo.repo)").font(Theme.mono(11.5)).foregroundStyle(Theme.text) }
                 Spacer(minLength: 8)
-                Text(scanning ? "Scanning…" : (MoveWords.scanned(project) ?? "")).font(Theme.font(11.5)).foregroundStyle(Theme.textFaint)
-                if !scanning { Button("Scan again") { Task { await store.scanAgain(project.id) } }.buttonStyle(QuietButtonStyle(size: 12, horizontal: 9, vertical: 4)) }
+                Text(scanning ? "Scanning…" : (MoveWords.scanned(project) ?? "")).font(Theme.font(12)).foregroundStyle(Theme.textFaint)
+                if !scanning { Button("Scan again") { Task { await store.scanAgain(project.id) } }.buttonStyle(FolioButtonStyle(height: 26)) }
                 Button("Remove") { Task { await store.perform(.cancel, on: project.id) } }
-                    .buttonStyle(QuietButtonStyle(fill: .clear, foreground: Theme.text, size: 12, horizontal: 6, vertical: 4))
+                    .buttonStyle(FolioButtonStyle(kind: .ghost, height: 26))
             }
             if project.isReady, let export = project.export {
                 line("Moves", moves(export))

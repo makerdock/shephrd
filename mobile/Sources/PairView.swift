@@ -9,6 +9,10 @@ import UIKit
 /// to say there is more. The fingerprint (only for an https address typed by hand) sits under Advanced.
 /// Re-pairing (`MobileStore.repairingId`, from the connection error or ⋯ → Servers) names the server it replaces and
 /// swaps the new pairing into that entry; a code for another server replaces nothing and offers to add it instead.
+///
+/// Aqua redesign: a large tight title, leading-aligned, over the steps; flat rows on the page; Pair is an ink capsule
+/// (`InkCapsuleButtonStyle`); a failure is quiet red text. The two steps (enter a link / confirm a scanned one) swap
+/// with `Motion.pageSwap`, and the hint over Pair and the failure line fade through `Motion`.
 struct PairView: View {
     @Environment(MobileStore.self) private var store
     @State private var linkText = ""
@@ -32,26 +36,30 @@ struct PairView: View {
                 Form {
                     // The mark leads: the app icon, one title, then numbered steps to get a pairing code.
                     Section {
-                        VStack(spacing: 8) {
+                        VStack(alignment: .leading, spacing: 10) {
                             if !typeSize.isAccessibilitySize {
-                                AppMarkTile(size: 84).padding(.bottom, 12)
+                                AppMarkTile(size: 56).padding(.bottom, 10)
                             }
-                            Text(title).font(.title.weight(.bold)).foregroundStyle(Theme.text)
-                                .multilineTextAlignment(.center)
+                            Text(title).font(.system(size: 40, weight: .bold)).tracking(-1.6).foregroundStyle(Theme.text)
+                                .lineSpacing(-4)
+                                .multilineTextAlignment(.leading)
+                                .fixedSize(horizontal: false, vertical: true)
                             if let target = repairTarget {
                                 Text("Replaces \(target.displayName)'s address, certificate and token with a new code from it. Its projects and this phone's settings stay.")
                                     .font(.callout).foregroundStyle(Theme.text2)
-                                    .multilineTextAlignment(.center)
+                                    .multilineTextAlignment(.leading)
                             }
                             if store.pendingLink == nil {
                                 PairSteps().padding(.top, 4)
+                                    .motionTransition(Motion.pageSwap)
                             } else {
                                 Text("Your phone follows this server's Workspaces and talks to their Workspace agents.")
                                     .font(.callout).foregroundStyle(Theme.text2)
-                                    .multilineTextAlignment(.center)
+                                    .multilineTextAlignment(.leading)
+                                    .motionTransition(Motion.pageSwap)
                             }
                         }
-                        .frame(maxWidth: .infinity)
+                        .frame(maxWidth: .infinity, alignment: .leading)
                         .padding(.top, typeSize.isAccessibilitySize ? 0 : 20)
                         // At the largest sizes an uncapped header filled the whole first screen and hid every field.
                         .dynamicTypeSize(...DynamicTypeSize.accessibility1)
@@ -78,7 +86,7 @@ struct PairView: View {
                             Label("Pairing link read from the QR code", systemImage: "checkmark")
                                 .font(.footnote.weight(.semibold)).foregroundStyle(Theme.done).textCase(nil)
                         }
-                        .listRowBackground(Theme.surface1)
+                        .listRowBackground(Color.clear)
                     } else {
                         Section("Pairing link") {
                             TextField("shephrd-mobile://pair?…", text: $linkText, axis: .vertical)
@@ -88,6 +96,7 @@ struct PairView: View {
                                 .focused($focus, equals: .link).id(Field.link)
                             Button("Paste from clipboard") { linkText = UIPasteboard.general.string ?? "" }
                         }
+                        .listRowBackground(Color.clear)
                         Section {
                             TextField("Server address (https://192.168.1.5:4849)", text: $address)
                                 .textInputAutocapitalization(.never).autocorrectionDisabled().keyboardType(.URL)
@@ -116,6 +125,7 @@ struct PairView: View {
                         } header: {
                             Text("Or enter by hand")
                         }
+                        .listRowBackground(Color.clear)
                     }
 
                     Section {
@@ -127,16 +137,16 @@ struct PairView: View {
                                 // Same as the Pair button, which is disabled while busy or without a usable link.
                                 if !busy && resolvedLink != nil { Task { await pair() } }
                             }
-                            .listRowBackground(Theme.surface1)
+                            .listRowBackground(Color.clear)
                     } header: {
                         Text("This phone")
                     } footer: {
                         VStack(alignment: .leading, spacing: 8) {
-                            if let failure { Text(failure).foregroundStyle(Theme.destructive) }
+                            if let failure { Text(failure).foregroundStyle(Theme.destructive).motionTransition(Motion.item) }
                             // The re-pair's code was for another server: keep it as one of its own, or try another code.
                             if let other = store.otherServer {
                                 Button("Add \(other.displayName) as another server") { store.adoptOtherServer() }
-                                    .font(.callout.weight(.semibold)).tint(Theme.accent)
+                                    .buttonStyle(NeedsButtonStyle(answers: true, height: 34))
                             }
                             // A Mac (full-access) link pasted here: say why Pair stays off.
                             if failure == nil, let refusal = pastedRefusal { Text(refusal).foregroundStyle(Theme.destructive) }
@@ -146,6 +156,10 @@ struct PairView: View {
                 }
                 .scrollContentBackground(.hidden)
                 .background(Theme.bg)
+                .tint(Theme.accent)
+                // The step change (a scanned link arriving, "Use a different link") and the failure line.
+                .motion(Motion.page, value: store.pendingLink == nil)
+                .motion(value: failure)
                 // Drag the form down to put the keyboard away; the focused field is kept above the keyboard and the Pair
                 // button (which rides on the keyboard, in the bottom inset).
                 .scrollDismissesKeyboard(.interactively)
@@ -183,22 +197,24 @@ struct PairView: View {
                         } label: {
                             HStack(spacing: 8) {
                                 Text("Pair")
-                                if busy { ProgressView().tint(Theme.onAccent) }
+                                if busy { ProgressView().tint(Theme.text3).transition(.opacity) }
                             }
                         }
-                        .buttonStyle(PrimaryButtonStyle())
+                        .buttonStyle(InkCapsuleButtonStyle())
                         .disabled(busy || resolvedLink == nil)
                         if store.pendingLink != nil {
-                            Button("Use a different link") { store.pendingLink = nil }
-                                .font(.callout.weight(.medium)).tint(Theme.accent)
+                            Button("Use a different link") { withAnimation(Motion.page) { store.pendingLink = nil } }
+                                .font(.callout.weight(.medium)).tint(Theme.text2)
                                 .frame(minHeight: 44)
                         } else if store.addingServer {
                             // Pairing another server (or re-pairing one) from the Servers menu: back to the active one.
                             Button("Cancel") { store.cancelRepair() }
-                                .font(.callout.weight(.medium)).tint(Theme.accent)
+                                .font(.callout.weight(.medium)).tint(Theme.text2)
                                 .frame(minHeight: 44)
                         }
                     }
+                    .motion(value: pairHint)
+                    .motion(Motion.quick, value: busy)
                     .padding(.horizontal, Theme.Space.margin).padding(.top, 8).padding(.bottom, 4)
                     // The pinned bar stays a bar at the largest text, so the form above keeps room to scroll.
                     .dynamicTypeSize(...DynamicTypeSize.accessibility1)
@@ -252,7 +268,7 @@ struct PairView: View {
     /// Opens Advanced and moves to the fingerprint field.
     private func showFingerprint() {
         guard !showAdvanced else { focus = .fingerprint; return }
-        withAnimation { showAdvanced = true }
+        withAnimation(Motion.standard) { showAdvanced = true }
         // The field only exists once the group has opened.
         Task {
             try? await Task.sleep(for: .milliseconds(350))

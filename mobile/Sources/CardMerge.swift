@@ -52,9 +52,11 @@ struct CardMergeRow: View {
                 Text(fixError).font(.footnote).foregroundStyle(Theme.text2).fixedSize(horizontal: false, vertical: true)
             }
         }
-        .animation(.snappy(duration: 0.2), value: armed)
-        .animation(.snappy(duration: 0.2), value: progress)
-        .animation(.snappy(duration: 0.2), value: item.mergeBlocker)
+        .motion(Motion.quick, value: armed)
+        .motion(Motion.quick, value: progress)
+        .motion(Motion.quick, value: item.mergeBlocker)
+        .motion(value: fixError)
+        .motion(value: item.prSettled)
         .sensoryFeedback(.success, trigger: progress == .merged)
     }
 
@@ -69,12 +71,12 @@ struct CardMergeRow: View {
     private func failureLine(_ f: CardMergeFailure) -> some View {
         VStack(alignment: .leading, spacing: 6) {
             HStack(alignment: .firstTextBaseline, spacing: 6) {
-                Image(systemName: "exclamationmark.triangle.fill").font(.footnote).foregroundStyle(Theme.needs)
+                Image(systemName: "exclamationmark.triangle.fill").font(.footnote).foregroundStyle(HomeTone.warning)
                 Text(f.message).font(.footnote.weight(.medium)).foregroundStyle(Theme.text)
                     .fixedSize(horizontal: false, vertical: true)
                 Spacer(minLength: 4)
                 if f.detail != nil {
-                    Button(showDetail ? "Hide" : "Details") { showDetail.toggle() }
+                    Button(showDetail ? "Hide" : "Details") { withAnimation(Motion.standard) { showDetail.toggle() } }
                         .font(.footnote).foregroundStyle(Theme.text3).buttonStyle(.plain)
                 }
             }
@@ -82,8 +84,10 @@ struct CardMergeRow: View {
                 Text(d).font(.caption.monospaced()).foregroundStyle(Theme.text2)
                     .lineLimit(8).fixedSize(horizontal: false, vertical: true)
                     .textSelection(.enabled)
+                    .motionTransition(Motion.item)
             }
         }
+        .motionTransition(Motion.item)
     }
 
     /// "✓ Merged #n" (or "Closed #n") and Dismiss: the PR is finished, the card is yours to clear.

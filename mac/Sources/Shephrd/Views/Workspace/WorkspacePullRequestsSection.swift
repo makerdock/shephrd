@@ -10,7 +10,8 @@ enum SessionPrStyle {
         case .draft: return Theme.textFaint
         case .ready: return Theme.ok
         case .fix: return Theme.warning
-        case .wait: return Theme.accent
+        // Aqua: waiting on checks is not "needs you", so it is plain ink, not the accent.
+        case .wait: return Theme.text
         }
     }
 
@@ -53,26 +54,34 @@ struct WorkspacePullRequestsSection: View {
         if Self.shows(loaded: all != nil, sessionColumn: orchestratorId != nil, count: list.count) {
             VStack(alignment: .leading, spacing: 0) {
                 HStack(alignment: .firstTextBaseline, spacing: 8) {
-                    Text("Pull requests").font(Theme.font(15, .semibold)).foregroundStyle(Theme.textStrong)
-                    if !list.isEmpty { Text("\(list.count)").font(Theme.font(13)).foregroundStyle(Theme.text).monospacedDigit() }
+                    // Aqua: the section head of the mock (20 pt bold, the count beside it), hairline rows under it.
+                    Text("Pull requests").font(Theme.font(20, .bold)).tracking(-0.6).foregroundStyle(Theme.textStrong)
+                    if !list.isEmpty {
+                        Text("\(list.count)").font(Theme.font(13, .medium)).foregroundStyle(Theme.text).monospacedDigit()
+                            .contentTransition(.numericText())
+                    }
                     Spacer()
                     if ready > 0 {
                         Text("\(ready) ready").font(Theme.font(12, .medium)).foregroundStyle(Theme.ok).monospacedDigit()
+                            .contentTransition(.numericText())
                     }
                 }
                 .padding(.bottom, 12)
-                Rectangle().fill(Theme.lineFaint).frame(height: 1)
+                Rectangle().fill(Theme.line).frame(height: 1)
                 if list.isEmpty {
                     Text("No pull requests yet. PRs your Sessions open, and their state, land here.")
                         .font(Theme.font(12.5)).foregroundStyle(Theme.textFaint)
                         .fixedSize(horizontal: false, vertical: true).padding(.vertical, 14)
                 } else {
                     ForEach(shown) { pr in
-                        SessionPrRow(pr: pr, showSession: orchestratorId == nil)
-                        Rectangle().fill(Theme.lineFaint).frame(height: 1)
+                        VStack(spacing: 0) {
+                            SessionPrRow(pr: pr, showSession: orchestratorId == nil)
+                            Rectangle().fill(Theme.line).frame(height: 1)
+                        }
+                        .motionTransition(Motion.item)
                     }
                     if list.count > Self.collapsedCount {
-                        Button { expanded.toggle() } label: {
+                        Button { withAnimation(Motion.standard) { expanded.toggle() } } label: {
                             Text(expanded ? "Show fewer" : "Show all \(list.count)")
                                 .font(Theme.font(12.5, .medium)).foregroundStyle(Theme.accent)
                                 .frame(maxWidth: .infinity, alignment: .leading).padding(.vertical, 10).contentShape(Rectangle())
@@ -81,6 +90,9 @@ struct WorkspacePullRequestsSection: View {
                     }
                 }
             }
+            // Rows entering and leaving (a PR opened, merged away) and the section itself arriving after the first read.
+            .motion(Motion.standard, value: list.map(\.url))
+            .motionTransition(Motion.item)
         }
     }
 
@@ -147,7 +159,7 @@ struct SessionPrRow: View {
                     .font(.system(size: 13, weight: .medium)).foregroundStyle(SessionPrStyle.color(pr))
                     .frame(width: 16).padding(.top, 2)
                 VStack(alignment: .leading, spacing: 3) {
-                    Text(pr.displayTitle).font(Theme.font(13.5, .medium)).foregroundStyle(pr.isSettled ? Theme.text : Theme.textStrong)
+                    Text(pr.displayTitle).font(Theme.font(13.5, .semibold)).foregroundStyle(pr.isSettled ? Theme.text : Theme.textStrong)
                         .lineLimit(2).multilineTextAlignment(.leading).truncationMode(.tail)
                     HStack(spacing: 0) {
                         Text(pr.number.map { "#\($0)" } ?? "PR").monospacedDigit().foregroundStyle(Theme.text)
@@ -162,7 +174,7 @@ struct SessionPrRow: View {
                 }
                 Spacer(minLength: 0)
             }
-            .padding(.vertical, 10)
+            .padding(.vertical, 11)
             .padding(.horizontal, 6)
             .contentShape(Rectangle())
         }
@@ -264,9 +276,9 @@ enum WorkspacePullRequestsSnapshot {
         let view = content
             .frame(width: width, alignment: .topLeading)
             .environment(store).environment(\.renderingSnapshot, true)
-            .background(Theme.surface).environment(\.colorScheme, .dark)
+            .background(Theme.surface).environment(\.colorScheme, RenderAppearance.scheme)
         let host = NSHostingView(rootView: view)
-        host.appearance = NSAppearance(named: .darkAqua)
+        host.appearance = RenderAppearance.ns
         host.frame = NSRect(origin: .zero, size: host.fittingSize)
         let window = NSWindow(contentRect: host.frame, styleMask: [.borderless], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false

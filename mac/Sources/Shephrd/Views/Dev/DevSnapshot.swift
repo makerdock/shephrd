@@ -71,8 +71,8 @@ enum DevSnapshot {
     }
 
     private static func draw<V: View>(_ name: String, _ out: URL, width: CGFloat, height: CGFloat?, _ view: V) {
-        let host = NSHostingView(rootView: view.environment(\.renderingSnapshot, true).environment(\.colorScheme, .dark))
-        host.appearance = NSAppearance(named: .darkAqua)
+        let host = NSHostingView(rootView: view.environment(\.renderingSnapshot, true).environment(\.colorScheme, RenderAppearance.scheme))
+        host.appearance = RenderAppearance.ns
         host.frame = NSRect(origin: .zero, size: NSSize(width: width, height: height ?? 100))
         if height == nil { host.frame.size.height = host.fittingSize.height }
         let window = NSWindow(contentRect: host.frame, styleMask: [.borderless], backing: .buffered, defer: false)

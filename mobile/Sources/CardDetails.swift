@@ -19,14 +19,15 @@ struct CardCheckLine: View {
 
     var body: some View {
         HStack(alignment: .firstTextBaseline, spacing: 7) {
-            Image(systemName: "exclamationmark.triangle.fill").font(.footnote).foregroundStyle(Theme.needs)
+            Image(systemName: "exclamationmark.triangle.fill").font(.footnote).foregroundStyle(HomeTone.warning)
             (Text(text.lowercased().hasPrefix("check") ? "" : "Check: ").fontWeight(.semibold) + Text(text))
                 .font(.subheadline).foregroundStyle(Theme.text)
                 .fixedSize(horizontal: false, vertical: true)
                 .frame(maxWidth: .infinity, alignment: .leading)
         }
         .padding(.horizontal, 10).padding(.vertical, 8)
-        .background(Theme.needs.opacity(0.14), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+        // Aqua: a neutral inset with the warning glyph (it was an amber wash).
+        .background(Theme.surface2, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
         .accessibilityElement(children: .combine)
         .accessibilityLabel("Check: \(text)")
     }
@@ -49,7 +50,7 @@ struct CardDetailsDisclosure: View {
         if !blocks.isEmpty {
             VStack(alignment: .leading, spacing: 8) {
                 Button {
-                    withAnimation(.snappy) { open.toggle() }
+                    withAnimation(Motion.standard) { open.toggle() }
                 } label: {
                     HStack(spacing: 5) {
                         Image(systemName: "chevron.right").font(.caption2.weight(.bold))
@@ -68,6 +69,7 @@ struct CardDetailsDisclosure: View {
                             .textSelection(.enabled)
                             .fixedSize(horizontal: false, vertical: true)
                             .frame(maxWidth: .infinity, alignment: .leading)
+                            .motionTransition(Motion.item)
                     }
                 }
             }

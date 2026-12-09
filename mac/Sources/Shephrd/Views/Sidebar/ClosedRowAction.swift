@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// Reopen / Restore on a row: an icon in a quiet rounded square, named for VoiceOver, what it does in its tooltip.
+/// Reopen / Restore on a row: an icon in a quiet rounded square (an outlined circle since the Aqua redesign), named for VoiceOver, what it does in its tooltip.
 struct ClosedRowAction: View {
     var symbol: String
     var label: String
@@ -11,7 +11,8 @@ struct ClosedRowAction: View {
         Button(action: action) {
             Image(systemName: symbol).font(.system(size: 11, weight: .medium)).foregroundStyle(Theme.textStrong)
                 .frame(width: 26, height: 26)
-                .background(RoundedRectangle(cornerRadius: 7).fill(Theme.raised))
+                .background(Circle().strokeBorder(Theme.line))
+                .contentShape(Circle())
         }
         .buttonStyle(.plain)
         .help(help)

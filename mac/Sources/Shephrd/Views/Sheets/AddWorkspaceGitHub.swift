@@ -54,14 +54,19 @@ struct AddWorkspaceGitHub: View {
             } else if error == nil {
                 HStack(spacing: 8) {
                     Spinner(size: 14)
-                    Text("Checking GitHub…").font(Theme.font(12)).foregroundStyle(Theme.textFaint)
+                    Text("Checking GitHub…").font(Theme.font(12)).foregroundStyle(Theme.text)
                 }
+                .motionTransition(.opacity)
             }
-            if let error = error ?? clone.error {
-                Label(error, systemImage: "exclamationmark.triangle").font(Theme.font(12)).foregroundStyle(Theme.warning)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
+            if let error = error ?? clone.error { SettingsNotice(text: error) }
         }
+        // Each step of this tab: checking → the owners, an owner's repos loading in, the clone's states, an error.
+        .motion(value: owners?.status)
+        .motion(Motion.quick, value: owner)
+        .motion(value: repos.map(\.id))
+        .motion(value: job?.state)
+        .motion(value: job?.percent)
+        .motion(value: error ?? clone.error)
         .task {
             guard !snapshot else { return }
             await loadOwners()
@@ -86,16 +91,16 @@ struct AddWorkspaceGitHub: View {
             }
         }
         if let job {
-            progress(job)
+            progress(job).motionTransition(Motion.pageSwap)
         } else if let o = owner.flatMap(ownerInfo) {
             if o.canList {
                 searchField
                 list(o)
             } else {
-                needsAccess(o)
+                needsAccess(o).motionTransition(Motion.item)
             }
         }
-        Text(footnote(owners)).font(Theme.font(11.5)).foregroundStyle(Theme.textFaint).fixedSize(horizontal: false, vertical: true)
+        Text(footnote(owners)).font(Theme.font(12)).foregroundStyle(Theme.text).fixedSize(horizontal: false, vertical: true)
     }
 
     private func footnote(_ owners: GithubOwners) -> String {
@@ -121,8 +126,7 @@ struct AddWorkspaceGitHub: View {
             }
         } else {
             HStack(spacing: 6) {
-                Image(systemName: "magnifyingglass").font(.system(size: 11)).foregroundStyle(Theme.textFaint)
-                TextField("Search repos", text: $query).textFieldStyle(.roundedBorder)
+                TextField("Search repos", text: $query).textFieldStyle(.settingsTextField)
             }
         }
     }
@@ -143,7 +147,7 @@ struct AddWorkspaceGitHub: View {
                         Text(query.isEmpty ? "\(o.login) has no repos this login can see." : "No repos match “\(query)”.")
                     }
                 }
-                .font(Theme.font(12)).foregroundStyle(Theme.textFaint)
+                .font(Theme.font(12)).foregroundStyle(Theme.text)
                 .frame(maxWidth: .infinity, minHeight: 80)
             } else if renderingSnapshot {
                 // A scroll view renders blank off screen: draw the first rows plainly.
@@ -161,11 +165,11 @@ struct AddWorkspaceGitHub: View {
                 .frame(height: 320)
             }
         }
-        .background(RoundedRectangle(cornerRadius: Theme.radiusMd).fill(Theme.surface))
-        .overlay(RoundedRectangle(cornerRadius: Theme.radiusMd).strokeBorder(Theme.line))
+        .clipShape(RoundedRectangle(cornerRadius: Theme.radiusCard, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: Theme.radiusCard, style: .continuous).strokeBorder(Theme.line))
         if let page, !repos.isEmpty {
             Text(Self.count(page))
-                .font(Theme.font(11)).foregroundStyle(Theme.textFaint)
+                .font(Theme.font(11.5)).foregroundStyle(Theme.text).contentTransition(.numericText())
         }
     }
 
@@ -192,21 +196,23 @@ struct AddWorkspaceGitHub: View {
     }
 
     private func needsAccess(_ o: GithubOwner) -> some View {
+        // Aqua redesign: this org waits on you (grant the login access), so it is the aqua field with an ink button.
         VStack(alignment: .leading, spacing: 10) {
-            Label("Needs access", systemImage: "lock.trianglebadge.exclamationmark").font(Theme.font(13, .semibold)).foregroundStyle(Theme.warning)
-            Text(o.accessHint ?? "This login can’t list \(o.login)’s repos.").font(Theme.font(12)).foregroundStyle(Theme.text)
+            Label("Needs access", systemImage: "lock.trianglebadge.exclamationmark").font(Theme.font(14, .semibold)).foregroundStyle(Theme.onField)
+            Text(o.accessHint ?? "This login can’t list \(o.login)’s repos.").font(Theme.font(12.5)).foregroundStyle(Theme.onFieldMuted)
                 .fixedSize(horizontal: false, vertical: true)
-            HStack {
+            HStack(spacing: 6) {
                 if let s = o.accessUrl, let u = URL(string: s), u.scheme == "https" {
-                    Button("Open GitHub") { NSWorkspace.shared.open(u) }
+                    Button("Open GitHub") { NSWorkspace.shared.open(u) }.buttonStyle(.settingsOnNeed)
                 }
                 Button("Check again") { Task { await loadOwners() } }
+                    .buttonStyle(.plain).font(Theme.font(13, .medium)).foregroundStyle(Theme.onField)
+                    .padding(.horizontal, 13).frame(height: 30).overlay(SettingsCapsuleEdge().strokeBorder(Theme.onFieldLine, lineWidth: 1))
             }
         }
-        .padding(14)
+        .padding(16)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(RoundedRectangle(cornerRadius: Theme.radiusMd).fill(Theme.surface))
-        .overlay(RoundedRectangle(cornerRadius: Theme.radiusMd).strokeBorder(Theme.line))
+        .background(Theme.field, in: RoundedRectangle(cornerRadius: Theme.radiusCard, style: .continuous))
     }
 
     // MARK: Clone progress
@@ -221,12 +227,12 @@ struct AddWorkspaceGitHub: View {
                 } else {
                     Spinner(size: 14)
                 }
-                Text(Self.title(job)).font(Theme.font(13, .semibold)).foregroundStyle(Theme.textStrong)
+                Text(Self.title(job)).font(Theme.font(14, .semibold)).foregroundStyle(Theme.textStrong).contentTransition(.opacity)
             }
             if job.state == .cloning || job.state == .opening {
                 CloneBar(fraction: min(max((job.percent ?? 0) / 100, 0), 1))
-                Text(Self.detail(job, home: home)).font(Theme.font(11.5)).foregroundStyle(Theme.textFaint)
-                Text("You can close this: the Workspace opens when it’s done.").font(Theme.font(11.5)).foregroundStyle(Theme.textFaint)
+                Text(Self.detail(job, home: home)).font(Theme.mono(11.5)).foregroundStyle(Theme.text)
+                Text("You can close this: the Workspace opens when it’s done.").font(Theme.font(12)).foregroundStyle(Theme.text)
             }
             if job.state == .failed {
                 Text(job.error ?? "The clone didn’t finish.").font(Theme.font(12)).foregroundStyle(Theme.text)
@@ -234,10 +240,9 @@ struct AddWorkspaceGitHub: View {
                 Button("Back to repos") { clone.job = nil }
             }
         }
-        .padding(14)
+        .padding(16)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(RoundedRectangle(cornerRadius: Theme.radiusMd).fill(Theme.surface))
-        .overlay(RoundedRectangle(cornerRadius: Theme.radiusMd).strokeBorder(Theme.line))
+        .overlay(RoundedRectangle(cornerRadius: Theme.radiusCard, style: .continuous).strokeBorder(Theme.line))
     }
 
     static func title(_ job: GithubCloneJob) -> String {

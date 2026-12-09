@@ -14,23 +14,28 @@ struct IdeaPreviewThumb: View {
     static let size = CGSize(width: 92, height: 72)
 
     var body: some View {
+        // Aqua redesign: the sidebar's ground behind it while it loads, a hairline, radius 10; it lifts on hover and
+        // the image fades in once loaded.
+        let image = store.ideaImage(url)
         Button(action: open) {
             ZStack(alignment: .top) {
-                RoundedRectangle(cornerRadius: Theme.radiusMd).fill(Theme.ink1)
-                if let image = store.ideaImage(url) {
+                RoundedRectangle(cornerRadius: Theme.radiusLg).fill(Theme.canvas)
+                if let image {
                     Image(nsImage: image).resizable().aspectRatio(contentMode: .fill)
                         .frame(width: Self.size.width, height: Self.size.height, alignment: .top)
+                        .motionTransition(.opacity)
                 } else {
                     Image(systemName: "photo").font(.system(size: 15)).foregroundStyle(Theme.iconFaint)
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
             }
             .frame(width: Self.size.width, height: Self.size.height)
-            .clipShape(RoundedRectangle(cornerRadius: Theme.radiusMd))
-            .overlay(RoundedRectangle(cornerRadius: Theme.radiusMd).strokeBorder(Theme.line))
+            .clipShape(RoundedRectangle(cornerRadius: Theme.radiusLg))
+            .overlay(RoundedRectangle(cornerRadius: Theme.radiusLg).strokeBorder(Theme.edge))
             .contentShape(Rectangle())
+            .motion(Motion.standard, value: image != nil)
         }
-        .buttonStyle(.plain)
+        .buttonStyle(IdeaThumbButtonStyle())
         .help("Open the \(label) preview")
         .accessibilityLabel("\(label) preview")
         .accessibilityHint("Opens the image")

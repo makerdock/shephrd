@@ -39,47 +39,52 @@ struct AddWorkspaceSheet: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 18) {
-            VStack(alignment: .leading, spacing: 4) {
-                Text("Reopen or add a Workspace").font(Theme.font(17, .semibold)).foregroundStyle(Theme.textStrong)
-                if store.isRemote {
-                    Text("On \(store.serverName)").font(Theme.font(12)).foregroundStyle(Theme.textFaint)
+            SheetHeading(title: "Reopen or add a Workspace", subtitle: store.isRemote ? "On \(store.serverName)" : nil)
+
+            SettingsSegmented("Source", selection: $source, options: [(Source.local, "Folder or URL"), (.github, "GitHub")])
+                .disabled(flow.busy != nil)
+
+            // The sheet's two sources swap as pages.
+            Group {
+                if source == .github {
+                    github ?? AddWorkspaceGitHub(home: known?.home, flow: flow, clone: clone)
+                } else {
+                    VStack(alignment: .leading, spacing: 18) {
+                        localSource
+                        GithubCloneLine(clone: clone)
+                    }
                 }
             }
-
-            Picker("Source", selection: $source) {
-                Text("Folder or URL").tag(Source.local)
-                Text("GitHub").tag(Source.github)
-            }
-            .pickerStyle(.segmented).labelsHidden().fixedSize().disabled(flow.busy != nil)
-
-            if source == .github {
-                github ?? AddWorkspaceGitHub(home: known?.home, flow: flow, clone: clone)
-            } else {
-                localSource
-                GithubCloneLine(clone: clone)
-            }
+            .id(source)
+            .motionTransition(Motion.pageSwap)
 
             if let phase = flow.phase {
                 HStack(spacing: 8) {
                     Spinner(size: 14)
-                    Text(phase).font(Theme.font(12, .medium)).foregroundStyle(Theme.textStrong)
-                    Text("The Workspace agent starts automatically.").font(Theme.font(11.5)).foregroundStyle(Theme.textFaint)
+                    Text(phase).font(Theme.font(12, .medium)).foregroundStyle(Theme.textStrong).contentTransition(.opacity)
+                    Text("The Workspace agent starts automatically.").font(Theme.font(11.5)).foregroundStyle(Theme.text)
                 }
+                .motionTransition(Motion.item)
             }
 
-            if let error = flow.error {
-                Label(error, systemImage: "exclamationmark.triangle").font(Theme.font(12)).foregroundStyle(Theme.warning)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
+            if let error = flow.error { SettingsNotice(text: error) }
 
             HStack {
                 Spacer()
-                Button("Done") { dismiss() }.keyboardShortcut(.cancelAction).disabled(flow.busy != nil)
+                Button("Done") { dismiss() }.buttonStyle(.settingsPrimary).keyboardShortcut(.cancelAction).disabled(flow.busy != nil)
             }
         }
         .padding(24)
         .frame(width: source == .github ? 580 : 520)
-        .background(Theme.canvas)
+        // Each step of the sheet: the source, the known list loading, a URL revealing "Clone into", opening, an error.
+        .motion(Motion.page, value: source)
+        .motion(value: known == nil)
+        .motion(value: WorkspaceOpenFlow.isRepoURL(flow.input))
+        .motion(value: flow.phase)
+        .motion(value: flow.error)
+        .motion(Motion.quick, value: flow.busy)
+        .motion(value: clone.job?.id)
+        .settingsSheet()
         .interactiveDismissDisabled(flow.busy != nil)
         // One tab's error is not the other's.
         .onChange(of: source) { flow.error = nil }
@@ -106,55 +111,64 @@ struct AddWorkspaceSheet: View {
     private var localSource: some View {
         @Bindable var flow = flow
         VStack(alignment: .leading, spacing: 8) {
-            Text("Reopen").font(Theme.font(13, .semibold)).foregroundStyle(Theme.textStrong)
+            SettingsSection(title: "Reopen", detail: known.map { "\($0.known.count)" }) {
             if let known {
                 if known.known.isEmpty {
-                    Text("Nothing to reopen: every repo that had a Workspace is open.").font(Theme.font(12)).foregroundStyle(Theme.textFaint)
+                    SettingsRow(dot: .off, title: "Nothing to reopen", subtitle: "Every repo that had a Workspace is open.", tone: Theme.text)
                 }
                 ForEach(known.known.prefix(12)) { k in
+                    SettingsRowFrame(minHeight: 48) {
                     HStack(spacing: 10) {
                         VStack(alignment: .leading, spacing: 2) {
-                            Text(k.name).font(Theme.font(13, .medium)).foregroundStyle(Theme.textStrong)
-                            Text(Self.tilde(k.root, home: known.home)).font(Theme.mono(11)).foregroundStyle(Theme.textFaint).lineLimit(1)
+                            Text(k.name).font(Theme.font(14, .semibold)).tracking(-0.14).foregroundStyle(Theme.textStrong).lineLimit(1)
+                            Text(Self.tilde(k.root, home: known.home)).font(Theme.mono(11)).foregroundStyle(Theme.text).lineLimit(1).truncationMode(.middle)
                         }
                         Spacer()
                         Button(flow.busy == k.root ? "Opening…" : "Reopen") { open(k.root) }.disabled(flow.busy != nil)
                     }
-                    .padding(.vertical, 4)
+                    }
+                    .motionTransition(Motion.item)
                 }
             } else {
-                ProgressView().controlSize(.small)
+                SettingsSkeleton(rows: 2)
+            }
             }
         }
 
-        Rectangle().fill(Theme.line).frame(height: 1)
-
         VStack(alignment: .leading, spacing: 8) {
-            Text("Add a repo").font(Theme.font(13, .semibold)).foregroundStyle(Theme.textStrong)
-            HStack {
-                TextField("Folder path or git URL", text: $flow.input).textFieldStyle(.roundedBorder).onSubmit { open(flow.input) }
+            SettingsSection(title: "Add a repo") {
+            VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 6) {
+                TextField("Folder path or git URL", text: $flow.input).textFieldStyle(.settingsField).onSubmit { open(flow.input) }
                     .disabled(flow.busy != nil)
                 // A file panel only browses this Mac's disk.
                 if !store.isRemote && !WorkspaceOpenFlow.isRepoURL(flow.input) {
                     Button("Choose…") { choose(parent: false) }.disabled(flow.busy != nil)
                 }
                 Button(WorkspaceOpenFlow.isRepoURL(flow.input) ? "Clone & Open" : "Open") { open(flow.input) }
+                    .buttonStyle(.settingsPrimary)
                     .disabled(flow.input.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || flow.busy != nil ||
                               (WorkspaceOpenFlow.isRepoURL(flow.input) && flow.parentDir.isEmpty))
             }
             if WorkspaceOpenFlow.isRepoURL(flow.input) {
-                Text("Clone into").font(Theme.font(12, .medium)).foregroundStyle(Theme.textStrong)
-                HStack {
-                    TextField("Absolute parent folder", text: $flow.parentDir).textFieldStyle(.roundedBorder)
+                VStack(alignment: .leading, spacing: 8) {
+                Text("Clone into").font(Theme.font(13, .semibold)).foregroundStyle(Theme.textStrong)
+                HStack(spacing: 6) {
+                    TextField("Absolute parent folder", text: $flow.parentDir).textFieldStyle(.settingsField)
                         .disabled(flow.busy != nil)
                     if !store.isRemote { Button("Choose…") { choose(parent: true) }.disabled(flow.busy != nil) }
                 }
+                }
+                .motionTransition(Motion.item)
             }
             Text(store.isRemote
                  ? "Open a repo on \(store.serverName), or clone an HTTPS or SSH URL into a new folder inside its home."
                  : "Open a local repo, or clone an HTTPS or SSH URL into a new folder inside your home.")
-                .font(Theme.font(11.5)).foregroundStyle(Theme.textFaint)
+                .font(Theme.font(12)).foregroundStyle(Theme.text)
                 .fixedSize(horizontal: false, vertical: true)
+            }
+            .padding(.top, 12)
+            }
         }
     }
 
@@ -204,7 +218,7 @@ enum AddWorkspaceSnapshot {
             print("couldn't read GET /api/workspaces/known")
             exit(1)
         }
-        let r = ImageRenderer(content: AddWorkspaceSheet(initial: known).environment(AppStore(demo: true)).environment(\.colorScheme, .dark))
+        let r = ImageRenderer(content: AddWorkspaceSheet(initial: known).environment(AppStore(demo: true)).environment(\.colorScheme, SnapshotLook.scheme))
         r.scale = 2
         let file = url.appendingPathComponent("add-workspace.png")
         guard let img = r.nsImage, let tiff = img.tiffRepresentation, let rep = NSBitmapImageRep(data: tiff),

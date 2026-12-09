@@ -54,7 +54,7 @@ enum ChatSnapshot {
                 .environment(store)
                 .environment(\.expandAllWork, expand)
                 .environment(\.renderingSnapshot, true)
-                .environment(\.colorScheme, .dark)
+                .environment(\.colorScheme, ChatRenderAppearance.scheme)
             let r = ImageRenderer(content: view)
             r.scale = 2
             r.proposedSize = ProposedViewSize(width: 840, height: nil)

@@ -9,7 +9,8 @@ struct SidebarPager: View {
     var swipe: SidebarSwipe
 
     /// A swipe's release and a switch from the keyboard or the switcher: quick, barely any overshoot.
-    static let settle: Animation = .spring(response: 0.32, dampingFraction: 0.88)
+    /// Aqua redesign: it is `Motion.standard` now (it was a spring of its own), so the sidebar moves like the rest.
+    static let settle: Animation = Motion.standard
     /// The gutter between the pages, seen mid-swipe; a page's step is its width plus this.
     static let gap: CGFloat = 16
     static var pitch: CGFloat { Theme.sidebarWidth + gap }

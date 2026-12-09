@@ -150,11 +150,13 @@ struct AttachmentStrip: View {
     var body: some View {
         AttachmentFlow {
             ForEach(items) { a in
-                if a.isImage { AttachmentThumb(a: a, onRemove: onRemove, onRetry: onRetry, onPreview: onPreview) }
-                else { AttachmentChip(a: a, onRemove: onRemove, onRetry: onRetry) }
+                if a.isImage { AttachmentThumb(a: a, onRemove: onRemove, onRetry: onRetry, onPreview: onPreview).motionTransition(Motion.item) }
+                else { AttachmentChip(a: a, onRemove: onRemove, onRetry: onRetry).motionTransition(Motion.item) }
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
+        // A chip added or removed: the others slide to their new places.
+        .motion(value: items.map(\.id))
     }
 }
 
@@ -162,8 +164,8 @@ private struct RemoveBadge: View {
     var action: () -> Void
     var body: some View {
         Button(action: action) {
-            Image(systemName: "xmark").font(.system(size: 7, weight: .bold)).foregroundStyle(Theme.textStrong)
-                .frame(width: 16, height: 16).background(Circle().fill(Theme.ink3)).overlay(Circle().strokeBorder(Theme.line))
+            Image(systemName: "xmark").font(.system(size: 7, weight: .bold)).foregroundStyle(Theme.onInk)
+                .frame(width: 16, height: 16).background(Circle().fill(Theme.ink)).overlay(Circle().strokeBorder(Theme.page, lineWidth: 1.5))
         }
         .buttonStyle(.plain).help("Remove").accessibilityLabel("Remove attachment")
     }
@@ -187,14 +189,15 @@ struct AttachmentThumb: View {
 
     var body: some View {
         ZStack {
-            RoundedRectangle(cornerRadius: AttachmentMetrics.radius).fill(Theme.ink3)
+            RoundedRectangle(cornerRadius: AttachmentMetrics.radius).fill(Theme.canvas)
             if let image { Image(nsImage: image).resizable().scaledToFill() }
+            // A dark scrim with white marks over the photo, in both appearances (text over a photo stays on a scrim).
             if a.isUploading {
-                Color.black.opacity(0.4)
+                Color.black.opacity(0.4).transition(.opacity)
                 ProgressView().controlSize(.small).tint(.white)
             }
             if let why = a.failure {
-                Color.black.opacity(0.55)
+                Color.black.opacity(0.55).transition(.opacity)
                 Button { onRetry(a.id) } label: {
                     Image(systemName: "arrow.clockwise").font(.system(size: 13, weight: .semibold)).foregroundStyle(.white)
                 }
@@ -203,8 +206,10 @@ struct AttachmentThumb: View {
         }
         .frame(width: AttachmentMetrics.height, height: AttachmentMetrics.height)
         .clipShape(RoundedRectangle(cornerRadius: AttachmentMetrics.radius))
-        .overlay(RoundedRectangle(cornerRadius: AttachmentMetrics.radius).strokeBorder(a.failure == nil ? Theme.line : Color.red.opacity(0.8), lineWidth: 1))
+        .overlay(RoundedRectangle(cornerRadius: AttachmentMetrics.radius).strokeBorder(a.failure == nil ? Theme.line : Theme.destructive, lineWidth: 1))
         .contentShape(RoundedRectangle(cornerRadius: AttachmentMetrics.radius))
+        .motion(Motion.quick, value: a.isUploading)
+        .motion(Motion.quick, value: a.failure)
         .onTapGesture { if a.failure == nil { onPreview(a) } }
         .overlay(alignment: .topTrailing) { RemoveBadge { onRemove(a.id) }.offset(x: 5, y: -5) }
         .help(a.name)
@@ -245,21 +250,23 @@ struct AttachmentChip: View {
         HStack(spacing: 8) {
             ZStack {
                 if a.isUploading { ProgressView().controlSize(.small) }
-                else if a.failure != nil { Image(systemName: "exclamationmark.triangle").foregroundStyle(Color.red.opacity(0.9)) }
+                else if a.failure != nil { Image(systemName: "exclamationmark.triangle").foregroundStyle(Theme.destructive) }
                 else { Image(systemName: a.symbol).foregroundStyle(Theme.text) }
             }
             .font(.system(size: 15)).frame(width: 22)
             VStack(alignment: .leading, spacing: 1) {
                 Text(a.shortName).font(Theme.font(12, .medium)).foregroundStyle(Theme.textStrong).lineLimit(1)
-                Text(a.failure ?? a.sizeLabel).font(Theme.font(11)).foregroundStyle(a.failure == nil ? Theme.textFaint : Color.red.opacity(0.9)).lineLimit(1)
+                Text(a.failure ?? a.sizeLabel).font(Theme.font(11)).foregroundStyle(a.failure == nil ? Theme.text : Theme.destructive).lineLimit(1)
             }
             if a.failure != nil {
-                Button("Retry") { onRetry(a.id) }.buttonStyle(.plain).font(Theme.font(11.5, .medium)).foregroundStyle(Theme.accent)
+                Button("Retry") { onRetry(a.id) }.buttonStyle(.plain).font(Theme.font(11.5, .semibold)).foregroundStyle(Theme.textStrong).underline()
             }
         }
         .padding(.horizontal, 12).frame(height: AttachmentMetrics.height).frame(maxWidth: AttachmentMetrics.chipMaxWidth)
-        .background(RoundedRectangle(cornerRadius: AttachmentMetrics.radius).fill(Theme.ink3))
-        .overlay(RoundedRectangle(cornerRadius: AttachmentMetrics.radius).strokeBorder(a.failure == nil ? Theme.line : Color.red.opacity(0.8)))
+        .background(RoundedRectangle(cornerRadius: AttachmentMetrics.radius).fill(Theme.page))
+        .overlay(RoundedRectangle(cornerRadius: AttachmentMetrics.radius).strokeBorder(a.failure == nil ? Theme.line : Theme.destructive))
+        .motion(Motion.quick, value: a.isUploading)
+        .motion(Motion.quick, value: a.failure)
         .overlay(alignment: .topTrailing) { RemoveBadge { onRemove(a.id) }.offset(x: 5, y: -5) }
         .help(a.name)
         .padding(.top, AttachmentMetrics.badgeRoom).padding(.trailing, AttachmentMetrics.badgeRoom)

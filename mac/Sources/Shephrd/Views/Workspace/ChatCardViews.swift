@@ -78,7 +78,8 @@ struct ChatRefChips: View {
                     }
                     .foregroundStyle(Theme.textStrong)
                     .padding(.horizontal, 8).padding(.vertical, 3)
-                    .background(Capsule().fill(ref.kind == "pr" ? Theme.accent.opacity(0.14) : Theme.ink2))
+                    // Aqua: aqua marks only what needs you, so a PR chip is the same quiet ink as the others.
+                    .background(Capsule().fill(Theme.ink2))
                 }
                 .buttonStyle(.plain)
                 .help(ref.url ?? ref.id ?? ref.label)
@@ -105,11 +106,12 @@ struct ShowInChatButton: View {
     var body: some View {
         if let a = anchor ?? item.chat?.anchor {
             Button { store.showInChat(a, orchestratorId: item.orchestratorId) } label: {
-                Image(systemName: "text.bubble").font(.system(size: 12)).foregroundStyle(Theme.text)
-                    .frame(width: 22, height: 22).contentShape(Rectangle())
+                Image(systemName: "text.bubble").font(.system(size: 12))
+                    .frame(width: 24, height: 24)
             }
-            .buttonStyle(.plain)
+            .buttonStyle(CardIconButtonStyle())
             .help("Show in chat")
+            .accessibilityLabel("Show in chat")
         }
     }
 }
@@ -129,7 +131,7 @@ struct AnswerGroupList: View {
                 AnswerGroupRow(item: item, entry: e)
             }
             if entries.count > 3 {
-                Button { withAnimation(.easeOut(duration: 0.15)) { expanded.toggle() } } label: {
+                Button { withAnimation(Motion.standard) { expanded.toggle() } } label: {
                     Text(expanded ? "Show fewer" : "+\(entries.count - 3) more")
                         .font(Theme.font(12, .medium)).foregroundStyle(Theme.accent)
                 }
@@ -139,8 +141,7 @@ struct AnswerGroupList: View {
         }
         .padding(.horizontal, 11).padding(.vertical, 10)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(RoundedRectangle(cornerRadius: Theme.radiusMd).fill(Theme.ink1))
-        .overlay(RoundedRectangle(cornerRadius: Theme.radiusMd).strokeBorder(Theme.lineFaint))
+        .background(RoundedRectangle(cornerRadius: Theme.radiusLg).strokeBorder(Theme.line))
     }
 }
 
@@ -158,7 +159,7 @@ struct AnswerGroupRow: View {
                 Text(Fmt.ago(entry.at)).font(Theme.font(11)).foregroundStyle(Theme.textFaint)
                 ShowInChatButton(item: item, anchor: entry.chat.anchor)
             }
-            Button { open.toggle() } label: {
+            Button { withAnimation(Motion.standard) { open.toggle() } } label: {
                 Text(entry.summary).font(Theme.font(12.5)).foregroundStyle(Theme.text).lineSpacing(2)
                     .lineLimit(open ? nil : 3)
                     .multilineTextAlignment(.leading)

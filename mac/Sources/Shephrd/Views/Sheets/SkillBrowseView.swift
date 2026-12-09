@@ -38,44 +38,52 @@ struct SkillBrowseView: View {
     private var canWrite: Bool { SkillsLogic.canWrite(remote: api.isRemote) }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            HStack {
-                Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
-                TextField("Search skills.sh", text: $query).textFieldStyle(.roundedBorder)
-                if searching { ProgressView().controlSize(.small) }
-            }
-            Text("Audits are third-party signals, not a guarantee. Read what a skill does before you enable it.")
-                .font(.caption).foregroundStyle(.secondary)
-
-            if let r = result {
-                if r.stale == true {
-                    Label("skills.sh could not be reached; showing the last results.", systemImage: "wifi.exclamationmark")
-                        .font(.caption).foregroundStyle(.orange)
+        VStack(alignment: .leading, spacing: SettingsMetrics.sectionGap) {
+            SettingsSection(title: "skills.sh", detail: result.map { "\($0.skills.count)" }, footer: "Audits are third-party signals, not a guarantee. Read what a skill does before you enable it.", trailing: {
+                HStack(spacing: 8) {
+                    if searching { ProgressView().controlSize(.small).transition(.opacity) }
+                    TextField("Search skills.sh", text: $query).textFieldStyle(.settingsTextField).frame(width: 240)
                 }
-                if r.skills.isEmpty {
-                    Text(query.isEmpty ? "Type to search." : "Nothing found. You can still paste an owner/repo below.").foregroundStyle(.secondary)
-                } else {
-                    VStack(spacing: 0) {
-                        ForEach(r.skills) { s in
-                            resultRow(s)
-                            if s.id != r.skills.last?.id { Divider() }
-                        }
+            }) {
+                if let r = result {
+                    if r.stale == true {
+                        SettingsRow(title: "skills.sh could not be reached", subtitle: "Showing the last results.", tone: Theme.warning)
+                            .motionTransition(Motion.item)
                     }
-                    .background(Color.primary.opacity(0.04), in: RoundedRectangle(cornerRadius: 8))
+                    if r.skills.isEmpty {
+                        SettingsRow(dot: .off, title: query.isEmpty ? "Type to search." : "Nothing found", subtitle: query.isEmpty ? nil : "You can still paste an owner/repo below.", tone: Theme.text)
+                    } else {
+                        ForEach(r.skills) { s in resultRow(s).motionTransition(Motion.item) }
+                    }
+                } else {
+                    SettingsRow(dot: .off, title: "Type to search.", tone: Theme.text)
                 }
             }
 
             if canWrite {
-                Divider()
-                HStack {
-                    TextField("Import from owner/repo (or owner/repo/skill)", text: $paste).textFieldStyle(.roundedBorder)
-                        .onSubmit { Task { await importPasted() } }
-                    Button("Import") { Task { await importPasted() } }
-                        .disabled(SkillsLogic.parseImport(paste) == nil || importing != nil)
+                SettingsSection(title: "Import") {
+                    SettingsRowFrame {
+                        HStack(spacing: 6) {
+                            TextField("Import from owner/repo (or owner/repo/skill)", text: $paste)
+                                .onSubmit { Task { await importPasted() } }
+                            Button(importing == "paste" ? "Importing…" : "Import") { Task { await importPasted() } }
+                                .buttonStyle(.settingsPrimary)
+                                .disabled(SkillsLogic.parseImport(paste) == nil || importing != nil)
+                        }
+                    }
                 }
             }
-            if let error { Text(error).foregroundStyle(.red).font(.caption).textSelection(.enabled) }
+            if let error { SettingsNotice(text: error) }
         }
+        .buttonStyle(.settings)
+        .textFieldStyle(.settingsField)
+        // Results arriving, a result's details unfolding, an import running, an error.
+        .motion(value: result?.skills.map(\.id))
+        .motion(value: open)
+        .motion(value: details.count)
+        .motion(Motion.quick, value: importing)
+        .motion(Motion.quick, value: searching)
+        .motion(value: error)
         .task(id: query) {
             guard !snapshot else { return }
             // Debounce: a new keystroke cancels this task before the search starts.
@@ -86,25 +94,31 @@ struct SkillBrowseView: View {
     }
 
     private func resultRow(_ s: CatalogSkill) -> some View {
-        VStack(alignment: .leading, spacing: 6) {
+        SettingsRowFrame {
+        VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 8) {
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(s.name).font(.body.weight(.medium)).lineLimit(1)
-                    Text("\(s.source) · \(s.skillId)").font(.caption).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
+                    Text(s.name).font(Theme.font(14, .semibold)).tracking(-0.14).foregroundStyle(Theme.textStrong).lineLimit(1)
+                    Text("\(s.source) · \(s.skillId)").font(Theme.mono(11.5)).foregroundStyle(Theme.text).lineLimit(1).truncationMode(.middle)
                 }
                 Spacer(minLength: 8)
-                Label(Self.count(s.installs), systemImage: "arrow.down.circle").font(.caption).foregroundStyle(.secondary)
+                Text("\(Self.count(s.installs)) installs").font(Theme.mono(11.5)).foregroundStyle(Theme.text)
                     .help("\(s.installs) installs")
-                Button { toggle(s) } label: { Image(systemName: open == s.id ? "chevron.up" : "chevron.down") }
-                    .buttonStyle(.borderless).help("Stars, first seen and audits")
+                Button { toggle(s) } label: {
+                    Image(systemName: "chevron.down").font(.system(size: 10, weight: .semibold)).foregroundStyle(Theme.text)
+                        .rotationEffect(.degrees(open == s.id ? 180 : 0))
+                        .frame(width: 28, height: 28).contentShape(Circle())
+                }
+                    .buttonStyle(.plain).help("Stars, first seen and audits")
+                    .accessibilityLabel(open == s.id ? "Hide details" : "Show details")
                 if canWrite {
                     Button(importing == s.id ? "Importing…" : "Import") { Task { await importSkill(.repo(repo: s.source, skillId: s.skillId, path: nil, ref: nil), key: s.id) } }
-                        .controlSize(.small).disabled(importing != nil)
+                        .disabled(importing != nil)
                 }
             }
-            if open == s.id { detail(s) }
+            if open == s.id { detail(s).motionTransition(Motion.item) }
         }
-        .padding(10)
+        }
     }
 
     @ViewBuilder private func detail(_ s: CatalogSkill) -> some View {
@@ -114,7 +128,7 @@ struct SkillBrowseView: View {
                 if let first = d.firstSeen { Text("First seen \(first)") }
                 SkillAuditChips(audits: d.audits)
             }
-            .font(.caption).foregroundStyle(.secondary)
+            .font(Theme.font(12)).foregroundStyle(Theme.text)
         } else {
             ProgressView().controlSize(.small)
         }
@@ -175,10 +189,9 @@ struct SkillAuditChips: View {
     private func chip(_ name: String, _ v: SkillAuditVerdict?) -> some View {
         let verdict = v?.verdict ?? "—"
         let bad = (v?.alerts ?? 0) > 0 || ["fail", "high", "critical", "malicious"].contains(verdict.lowercased())
-        let color: Color = v == nil ? .secondary : (bad ? .orange : .green)
+        // Aqua redesign: a quiet tag; the verdict's status colour is the word, never the fill.
+        let color: Color = v == nil ? Theme.text : (bad ? Theme.warning : Theme.ok)
         let alerts = (v?.alerts ?? 0) > 0 ? " (\(v?.alerts ?? 0))" : ""
-        return Text("\(name) \(verdict)\(alerts)").font(.caption2.weight(.medium))
-            .padding(.horizontal, 6).padding(.vertical, 2)
-            .background(color.opacity(0.15), in: Capsule()).foregroundStyle(color)
+        return SettingsTag(text: "\(name) \(verdict)\(alerts)", tone: color)
     }
 }

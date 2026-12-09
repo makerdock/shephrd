@@ -44,17 +44,22 @@ struct StandupSheetContent: View {
             VStack(alignment: .leading, spacing: Theme.Space.m) {
                 if let standup {
                     ProjectStandupCard(standup: standup, workspace: workspace) { onOpen(standup) }
+                        .motionTransition(Motion.pageSwap)
                     Text("Updated \(Date(timeIntervalSince1970: standup.generatedAt / 1000), format: .relative(presentation: .named))")
                         .font(.caption).foregroundStyle(Theme.text3)
                         .frame(maxWidth: .infinity, alignment: .center)
                 } else if loading {
                     ProgressView("Asking the agents…").frame(maxWidth: .infinity).padding(.top, 40)
+                        .motionTransition(Motion.pageSwap)
                 } else {
                     ContentUnavailableView("Nothing to report", systemImage: "text.badge.checkmark",
                                            description: Text("No live agents or recent work in \(workspace?.displayName ?? "this project")."))
                 }
             }
             .padding(Theme.Space.margin)
+            // "Asking the agents…" → the standup (or "Nothing to report"), and a refresh's new one.
+            .motion(value: standup?.generatedAt)
+            .motion(value: loading)
         }
         .background(Theme.sheet)
         .navigationTitle("Standup")

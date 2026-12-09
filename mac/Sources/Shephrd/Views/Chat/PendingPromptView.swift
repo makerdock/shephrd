@@ -17,6 +17,9 @@ import SwiftUI
 struct PendingPromptView: View {
     @Environment(AppStore.self) private var store
     @Environment(\.renderingSnapshot) private var snapshot
+    /// Aqua redesign: on an aqua block in a chat (`PendingPromptBlock`), on paper inside a Needs-you card.
+    @Environment(\.onField) private var onField
+    private var ink: AskPalette { AskPalette(onField: onField) }
     var prompt: PendingPrompt
     /// The chat's "X is asking" header row; the Needs-you card has its own header.
     var agentName: String? = nil
@@ -40,11 +43,10 @@ struct PendingPromptView: View {
         VStack(alignment: .leading, spacing: 12) {
             if let agentName {
                 HStack(spacing: 8) {
-                    Circle().fill(Theme.warning).frame(width: 7, height: 7)
                     Text(prompt.kind == .permission ? "\(agentName) needs your permission" : "\(agentName) is asking you")
-                        .font(Theme.font(12.5, .medium)).foregroundStyle(Theme.warning)
+                        .font(Theme.font(12, .semibold)).foregroundStyle(ink.muted)
                     Spacer()
-                    if sending { Spinner(size: 11, color: Theme.text) }
+                    if sending { Spinner(size: 11, color: ink.strong).motionTransition(Motion.overlay) }
                 }
             }
             if prompt.kind == .permission {
@@ -56,6 +58,8 @@ struct PendingPromptView: View {
         }
         .disabled(sending)
         .opacity(sending ? 0.7 : 1)
+        .motion(Motion.quick, value: sending)
+        .motion(Motion.quick, value: picks)
     }
 
     // MARK: Question
@@ -63,9 +67,12 @@ struct PendingPromptView: View {
     private func question(_ i: Int, _ q: PendingPromptQuestion) -> some View {
         VStack(alignment: .leading, spacing: 8) {
             if let header = q.header { PromptChip(text: header) }
-            Text(q.question).font(Theme.font(14, .medium)).foregroundStyle(Theme.textStrong)
+            Text(q.question).font(Theme.font(onField ? 18 : 14, onField ? .bold : .medium)).tracking(onField ? -0.36 : 0)
+                .foregroundStyle(ink.strong)
                 .fixedSize(horizontal: false, vertical: true)
-            if q.multiSelect { Text(pickedLine(i)).font(Theme.font(11.5)).foregroundStyle(Theme.textFaint) }
+            if q.multiSelect {
+                Text(pickedLine(i)).font(Theme.font(11.5)).foregroundStyle(ink.muted).contentTransition(.numericText())
+            }
             if q.layout == .buttons {
                 FlowRow(spacing: 6) {
                     ForEach(q.options, id: \.n) { opt in
@@ -109,19 +116,20 @@ struct PendingPromptView: View {
         VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 6) {
                 if let tool = prompt.tool { PromptChip(text: tool, system: "lock.shield") }
-                Text(prompt.title).font(Theme.font(14, .medium)).foregroundStyle(Theme.textStrong)
+                Text(prompt.title).font(Theme.font(onField ? 18 : 14, onField ? .bold : .medium)).tracking(onField ? -0.36 : 0)
+                    .foregroundStyle(ink.strong)
             }
             if !prompt.body.isEmpty {
-                Text(prompt.body).font(Theme.font(12.5)).foregroundStyle(Theme.text).fixedSize(horizontal: false, vertical: true)
+                Text(prompt.body).font(Theme.font(13)).foregroundStyle(ink.strong).fixedSize(horizontal: false, vertical: true)
             }
             if let command = prompt.command {
-                Text(command).font(Theme.mono(12)).foregroundStyle(Theme.textStrong).textSelection(.enabled)
+                Text(command).font(Theme.mono(12)).foregroundStyle(ink.strong).textSelection(.enabled)
                     .lineLimit(snapshot ? 6 : 12)
                     .fixedSize(horizontal: false, vertical: true)
-                    .padding(.horizontal, 10).padding(.vertical, 8)
+                    .padding(.horizontal, 12).padding(.vertical, 9)
                     .frame(maxWidth: .infinity, alignment: .leading)
-                    .background(RoundedRectangle(cornerRadius: Theme.radiusMd).fill(Theme.page))
-                    .overlay(RoundedRectangle(cornerRadius: Theme.radiusMd).strokeBorder(Theme.line))
+                    .background(RoundedRectangle(cornerRadius: 12).fill(ink.well))
+                    .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(ink.line))
             }
             VStack(alignment: .leading, spacing: 6) {
                 ForEach(prompt.options, id: \.n) { opt in
@@ -138,22 +146,23 @@ struct PendingPromptView: View {
         return HStack(spacing: 8) {
             if snapshot {
                 Text(texts[i].isEmpty ? placeholder : texts[i]).font(Theme.font(13))
-                    .foregroundStyle(!texts[i].isEmpty ? Theme.textStrong : Theme.textFaint)
+                    .foregroundStyle(!texts[i].isEmpty ? ink.strong : ink.muted)
                     .frame(maxWidth: .infinity, alignment: .leading)
             } else {
-                TextField(placeholder, text: $texts[i])
-                    .textFieldStyle(.plain).font(Theme.font(13)).foregroundStyle(Theme.textStrong)
+                TextField("", text: $texts[i], prompt: Text(placeholder).foregroundStyle(ink.muted))
+                    .textFieldStyle(.plain).font(Theme.font(13)).foregroundStyle(ink.strong)
                     .onSubmit { if oneTap || prompt.questions.count == 1 { sendText(i) } }
                     .onChange(of: texts[i]) { _, typed in if !typed.isEmpty { picks[i] = nil } }
             }
             if oneTap || prompt.questions.count == 1 {
                 Button("Send") { sendText(i) }
-                    .buttonStyle(QuietButtonStyle(fill: Theme.ink3, size: 12))
+                    .buttonStyle(ChatButtonStyle(kind: ink.primaryButton, size: 12, horizontal: 12, vertical: 5))
                     .disabled(texts[i].trimmingCharacters(in: .whitespaces).isEmpty)
             }
         }
-        .padding(.horizontal, 12).padding(.vertical, 6)
-        .background(RoundedRectangle(cornerRadius: Theme.radiusSm).strokeBorder(Theme.line))
+        .padding(.leading, 14).padding(.trailing, 5).padding(.vertical, 5)
+        .frame(minHeight: 36)
+        .background(Capsule().strokeBorder(ink.line))
     }
 
     private var footer: some View {
@@ -161,15 +170,15 @@ struct PendingPromptView: View {
             Button { send(.init(cancel: true)) } label: {
                 HStack(spacing: 4) {
                     Text("Cancel")
-                    Text("esc").font(Theme.mono(10)).foregroundStyle(Theme.textFaint)
+                    Text("esc").font(Theme.mono(10)).opacity(0.7)
                 }
             }
-            .buttonStyle(QuietButtonStyle(fill: .clear, foreground: Theme.text, size: 12, horizontal: 8, vertical: 3))
+            .buttonStyle(ChatButtonStyle(kind: ink.quietButton, size: 12, horizontal: 10, vertical: 4))
             .help(prompt.kind == .permission ? "Deny it and stop the turn (Esc)" : "Dismiss the question without answering (Esc)")
             Spacer()
             if !oneTap, prompt.questions.count > 0 {
                 Button(prompt.questions.count > 1 ? "Submit answers" : "Submit") { submit() }
-                    .buttonStyle(QuietButtonStyle(fill: Theme.accent, foreground: .white, size: 12.5))
+                    .buttonStyle(ChatButtonStyle(kind: ink.primaryButton, size: 13))
                     .disabled(!complete)
             }
         }
@@ -209,11 +218,10 @@ struct PendingPromptBlock: View {
     var picks: [Int: Set<Int>] = [:]
 
     var body: some View {
+        // Aqua redesign: it waits on you, so it is an aqua block (the mocks' `.ask`); it was a grey card with an amber edge.
         PendingPromptView(prompt: prompt, agentName: agentName, picks: picks)
-            .padding(14)
             .frame(maxWidth: 620, alignment: .leading)
-            .background(RoundedRectangle(cornerRadius: Theme.radiusLg).fill(Theme.ink1))
-            .overlay(RoundedRectangle(cornerRadius: Theme.radiusLg).strokeBorder(Theme.warning.opacity(0.35)))
+            .askBlock()
             .id(prompt.id)
     }
 }
@@ -222,15 +230,16 @@ struct PendingPromptBlock: View {
 struct PromptChip: View {
     var text: String
     var system: String? = nil
+    @Environment(\.onField) private var onField
     var body: some View {
+        let ink = AskPalette(onField: onField)
         HStack(spacing: 4) {
             if let system { Image(systemName: system).font(.system(size: 9.5, weight: .semibold)) }
-            Text(text).font(Theme.font(11, .medium)).lineLimit(1).truncationMode(.middle)
+            Text(text).font(Theme.mono(11, .medium)).lineLimit(1).truncationMode(.middle)
         }
-        .foregroundStyle(Theme.text)
+        .foregroundStyle(ink.muted)
         .padding(.horizontal, 8).padding(.vertical, 2)
-        .background(Capsule().fill(Theme.ink2))
-        .overlay(Capsule().strokeBorder(Theme.line))
+        .overlay(Capsule().strokeBorder(ink.line))
     }
 }
 
@@ -243,40 +252,49 @@ struct PromptOptionButton: View {
     var multi = false
     var action: () -> Void
     @State private var hover = false
+    @Environment(\.onField) private var onField
 
     private var recommended: Bool { option.label.localizedCaseInsensitiveContains("(recommended)") }
 
     var body: some View {
+        let ink = AskPalette(onField: onField)
+        let strong = selected ? ink.onPrimary : ink.strong
+        let muted = selected ? ink.onPrimary.opacity(0.8) : ink.muted
         Button(action: action) {
             HStack(alignment: .firstTextBaseline, spacing: 10) {
                 if multi {
                     Image(systemName: selected ? "checkmark.square.fill" : "square").font(.system(size: 11))
-                        .foregroundStyle(selected ? Theme.accent : Theme.textFaint)
+                        .foregroundStyle(muted)
                 } else {
-                    Text("\(option.n)").font(Theme.mono(11, .medium)).foregroundStyle(selected ? Theme.accent : Theme.textFaint).frame(width: 12)
+                    Text("\(option.n)").font(Theme.mono(11, .medium)).foregroundStyle(muted).frame(width: 12)
                 }
                 VStack(alignment: .leading, spacing: 2) {
                     HStack(spacing: 5) {
-                        if recommended { Image(systemName: "star.fill").font(.system(size: 9)).foregroundStyle(Theme.accent) }
-                        Text(option.label).font(Theme.font(13, .medium)).foregroundStyle(Theme.textStrong)
+                        if recommended { Image(systemName: "star.fill").font(.system(size: 9)).foregroundStyle(strong) }
+                        Text(option.label).font(Theme.font(13, recommended ? .semibold : .medium)).foregroundStyle(strong)
                             .fixedSize(horizontal: false, vertical: true)
                     }
                     if let d = option.description {
-                        Text(d).font(Theme.font(11.5)).foregroundStyle(Theme.text)
+                        Text(d).font(Theme.font(11.5)).foregroundStyle(muted)
                             .fixedSize(horizontal: false, vertical: true)
                     }
                 }
                 Spacer(minLength: 0)
             }
-            .padding(.horizontal, 12).padding(.vertical, 8)
-            .background(RoundedRectangle(cornerRadius: Theme.radiusLg).fill(hover ? Theme.ink4 : Theme.ink2))
+            .padding(.horizontal, 14).padding(.vertical, 9)
             // Picked: a faint accent tint over the same surface and an accent border, never a solid fill.
-            .overlay(RoundedRectangle(cornerRadius: Theme.radiusLg).fill(selected ? Theme.accent.opacity(0.10) : .clear).allowsHitTesting(false))
-            .overlay(RoundedRectangle(cornerRadius: Theme.radiusLg).strokeBorder(selected ? Theme.accent : (recommended ? Theme.accent.opacity(0.6) : Theme.line), lineWidth: selected ? 1.5 : 1))
-            .contentShape(RoundedRectangle(cornerRadius: Theme.radiusLg))
+            // Aqua redesign: that rule was for the dark-only theme. Now a picked option is the block's ink fill with the
+            // block's colour as its text (the mocks' `.go`), the recommended one has a full-strength 1.5 pt edge and a
+            // star, the rest a hairline; nothing is tinted in the accent.
+            .background(RoundedRectangle(cornerRadius: 12).fill(selected ? ink.primaryFill : (hover ? ink.hover : .clear)))
+            .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(selected ? Color.clear : (recommended ? ink.strong : ink.line), lineWidth: recommended ? 1.5 : 1))
+            .contentShape(RoundedRectangle(cornerRadius: 12))
         }
         .buttonStyle(.plain)
         .onHover { hover = $0 }
+        .motion(Motion.quick, value: hover)
+        .motion(Motion.quick, value: selected)
+        .accessibilityAddTraits(selected ? .isSelected : [])
         .help(option.description ?? option.label)
     }
 }
@@ -288,26 +306,33 @@ struct PromptCompactButton: View {
     var selected = false
     var action: () -> Void
     @State private var hover = false
+    @Environment(\.onField) private var onField
 
     private var recommended: Bool { option.label.localizedCaseInsensitiveContains("(recommended)") }
 
     var body: some View {
+        let ink = AskPalette(onField: onField)
+        let strong = selected ? ink.onPrimary : ink.strong
         Button(action: action) {
             HStack(alignment: .firstTextBaseline, spacing: 6) {
-                Text("\(option.n)").font(Theme.mono(10.5, .medium)).foregroundStyle(selected ? Theme.accent : Theme.textFaint)
-                if recommended { Image(systemName: "star.fill").font(.system(size: 9)).foregroundStyle(Theme.accent) }
-                Text(option.label).font(Theme.font(12.5, .medium)).foregroundStyle(Theme.textStrong)
+                Text("\(option.n)").font(Theme.mono(10.5, .medium)).foregroundStyle(selected ? ink.onPrimary.opacity(0.8) : ink.muted)
+                if recommended { Image(systemName: "star.fill").font(.system(size: 9)).foregroundStyle(strong) }
+                Text(option.label).font(Theme.font(12.5, recommended ? .semibold : .medium)).foregroundStyle(strong)
                     .fixedSize(horizontal: false, vertical: true)
             }
-            .padding(.horizontal, 12).padding(.vertical, 6)
-            .background(RoundedRectangle(cornerRadius: Theme.radiusLg).fill(hover ? Theme.ink4 : Theme.ink2))
+            .padding(.horizontal, 14).padding(.vertical, 7)
             // Picked: a faint accent tint over the same surface and an accent border, never a solid fill.
-            .overlay(RoundedRectangle(cornerRadius: Theme.radiusLg).fill(selected ? Theme.accent.opacity(0.10) : .clear).allowsHitTesting(false))
-            .overlay(RoundedRectangle(cornerRadius: Theme.radiusLg).strokeBorder(selected ? Theme.accent : (recommended ? Theme.accent.opacity(0.6) : Theme.line), lineWidth: selected ? 1.5 : 1))
-            .contentShape(RoundedRectangle(cornerRadius: Theme.radiusLg))
+            // Aqua redesign: as `PromptOptionButton`: picked is the block's ink fill, recommended a 1.5 pt edge and a star.
+            // Radius 16 rather than a capsule, because a long label wraps inside the button.
+            .background(RoundedRectangle(cornerRadius: 16).fill(selected ? ink.primaryFill : (hover ? ink.hover : .clear)))
+            .overlay(RoundedRectangle(cornerRadius: 16).strokeBorder(selected ? Color.clear : (recommended ? ink.strong : ink.line), lineWidth: recommended ? 1.5 : 1))
+            .contentShape(RoundedRectangle(cornerRadius: 16))
         }
         .buttonStyle(.plain)
         .onHover { hover = $0 }
+        .motion(Motion.quick, value: hover)
+        .motion(Motion.quick, value: selected)
+        .accessibilityAddTraits(selected ? .isSelected : [])
         .help(option.label)
     }
 }
@@ -319,6 +344,10 @@ struct PermissionOptionButton: View {
     var rule: String?
     var action: () -> Void
     @State private var hover = false
+    /// Aqua redesign: on an aqua block Yes is `onField` with aqua text, the lasting grant a dashed `onField` edge (amber
+    /// has no contrast on aqua), No a hairline. On paper Yes is ink, the lasting grant keeps its amber, No a hairline.
+    @Environment(\.onField) private var onField
+    private var ink: AskPalette { AskPalette(onField: onField) }
 
     var body: some View {
         let effect = option.effect ?? .unknown
@@ -336,13 +365,14 @@ struct PermissionOptionButton: View {
                 Text("\(option.n)").font(Theme.mono(10.5)).opacity(0.6)
             }
             .foregroundStyle(foreground(effect))
-            .padding(.horizontal, 12).padding(.vertical, 8)
-            .background(RoundedRectangle(cornerRadius: Theme.radiusLg).fill(fill(effect)))
-            .overlay(RoundedRectangle(cornerRadius: Theme.radiusLg).strokeBorder(stroke(effect), style: StrokeStyle(lineWidth: effect == .allowAlways ? 1.5 : 1, dash: effect == .allowAlways ? [5, 3] : [])))
-            .contentShape(RoundedRectangle(cornerRadius: Theme.radiusLg))
+            .padding(.horizontal, 14).padding(.vertical, 9)
+            .background(RoundedRectangle(cornerRadius: 12).fill(fill(effect)))
+            .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(stroke(effect), style: StrokeStyle(lineWidth: effect == .allowAlways ? 1.5 : 1, dash: effect == .allowAlways ? [5, 3] : [])))
+            .contentShape(RoundedRectangle(cornerRadius: 12))
         }
         .buttonStyle(.plain)
         .onHover { hover = $0 }
+        .motion(Motion.quick, value: hover)
         .help(effect == .allowAlways ? "Allow it now and add \(rule ?? "a rule") so Claude doesn't ask again" : option.description ?? option.label)
     }
 
@@ -357,25 +387,25 @@ struct PermissionOptionButton: View {
 
     private func foreground(_ e: PendingPromptOption.Effect) -> Color {
         switch e {
-        case .allow: return .white
-        case .allowAlways: return Theme.warning
-        default: return Theme.textStrong
+        case .allow: return ink.onPrimary
+        case .allowAlways: return onField ? Theme.onField : Theme.warning
+        default: return ink.strong
         }
     }
 
     private func fill(_ e: PendingPromptOption.Effect) -> Color {
         switch e {
-        case .allow: return Theme.accent.opacity(hover ? 0.9 : 1)
-        case .allowAlways: return Theme.warning.opacity(hover ? 0.16 : 0.08)
-        default: return hover ? Theme.ink4 : Theme.ink2
+        case .allow: return ink.primaryFill.opacity(hover ? 0.88 : 1)
+        case .allowAlways: return onField ? (hover ? Theme.onFieldLine : .clear) : Theme.warning.opacity(hover ? 0.16 : 0.08)
+        default: return hover ? ink.hover : .clear
         }
     }
 
     private func stroke(_ e: PendingPromptOption.Effect) -> Color {
         switch e {
         case .allow: return .clear
-        case .allowAlways: return Theme.warning.opacity(0.7)
-        default: return Theme.line
+        case .allowAlways: return onField ? Theme.onField : Theme.warning.opacity(0.7)
+        default: return ink.line
         }
     }
 }

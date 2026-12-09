@@ -51,14 +51,17 @@ struct AgentToolsChip: View {
                     }
                     .foregroundStyle(summary.warnings > 0 ? Theme.warning : Theme.text)
                 }
-                .buttonStyle(compact ? QuietButtonStyle(fill: Theme.ink2, foreground: Theme.text, horizontal: 9)
-                             : QuietButtonStyle(fill: Theme.ink2, foreground: Theme.text, size: 12, horizontal: 10, vertical: 5))
+                // Aqua redesign: a hairline capsule (it was a filled grey chip).
+                .buttonStyle(compact ? ChatButtonStyle(kind: .outline, size: 13, horizontal: 9, vertical: 6)
+                             : ChatButtonStyle(kind: .outline, size: 12, horizontal: 11, vertical: 5))
                 .help(compact ? "This agent's MCP servers and skills: \(summary.text)" : "This agent's MCP servers and skills")
                 .accessibilityLabel("MCP servers and skills: \(summary.text)")
                 .popover(isPresented: $open, arrowEdge: .bottom) { AgentToolsPopover(caps: caps) }
                 .onChange(of: open) { if !open { store.requestComposerFocus(force: true) } }
             }
         }
+        // The chip arriving once its counts are read.
+        .motion(value: store.agentCapabilities[paneId] != nil)
         .task(id: paneId) {
             guard store.agentCapabilities[paneId] == nil else { return }
             // A failed read leaves the chip hidden; the next `capabilities` event fills it in.
@@ -85,6 +88,8 @@ struct AgentToolsChipText: View {
             }
         }
         .monospacedDigit()
+        .contentTransition(.numericText())
+        .motion(Motion.quick, value: summary)
     }
 }
 

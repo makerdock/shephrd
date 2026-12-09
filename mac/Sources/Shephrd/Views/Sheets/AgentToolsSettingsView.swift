@@ -37,11 +37,27 @@ struct AgentToolsSettingsView: View {
 
     var body: some View {
         // Plain stacks, and no ScrollView in a snapshot (it renders blank off screen).
-        Group {
-            if snapshot { content } else { ScrollView { content } }
-        }
-        .frame(width: SettingsMetrics.paneWidth)
-        .frame(minHeight: 360)
+        // Aqua redesign: a `SettingsPage`; the Workspace picker and Rescan are the header's controls.
+        SettingsPage(status: SettingsStatusText.make("", "What each coding agent gets, per Workspace."),
+                     lead: "What the Workspace agent and Sessions get. By default each gets what its harness loads, except sensitive MCP servers, which Sessions only get once you opt in. Shephrd never edits a harness's own config.",
+                     controls: {
+                         HStack(spacing: 8) {
+                             Text("Workspace").font(Theme.font(12)).foregroundStyle(Theme.text)
+                             workspacePicker
+                             Button("Rescan") { Task { await load(refresh: true) } }
+                                 .disabled(busy || workspaceId == nil)
+                                 .help("Read every harness's config again")
+                         }
+                     }) { content }
+        .environment(\.renderingSnapshot, snapshot)
+        // A Workspace's matrix loading in, a policy save landing, the link plan opening and closing, the filter.
+        .motion(value: caps?.workspaceId)
+        .motion(Motion.quick, value: caps?.policy)
+        .motion(value: plan != nil)
+        .motion(value: link?.linked)
+        .motion(value: filter)
+        .motion(value: error)
+        .motion(Motion.quick, value: busy)
         .task {
             guard !snapshot else { return }
             if workspaceId == nil { workspaceId = store.selectedWorkspaceId ?? store.workspaces.first?.id }
@@ -50,91 +66,91 @@ struct AgentToolsSettingsView: View {
         .task(id: workspaceId) { if !snapshot { await load() } }
     }
 
-    private var content: some View {
-        VStack(alignment: .leading, spacing: 18) {
-            HStack {
-                Picker("Workspace", selection: $workspaceId) {
-                    ForEach(store.workspaces) { w in Text(w.displayName).tag(Optional(w.id)) }
-                    // A Workspace the fleet state doesn't list (yet): still name it rather than show a blank picker.
-                    if let id = workspaceId, !store.workspaces.contains(where: { $0.id == id }) { Text(id).tag(Optional(id)) }
-                }
-                .frame(maxWidth: 320)
-                Spacer()
-                Button { Task { await load(refresh: true) } } label: { Label("Rescan", systemImage: "arrow.clockwise") }
-                    .disabled(busy || workspaceId == nil)
-                    .help("Read every harness's config again")
-            }
-            Text("What the Workspace agent and Sessions get. By default each gets what its harness loads, except sensitive MCP servers, which Sessions only get once you opt in. Shephrd never edits a harness's own config.")
-                .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+    /// Segments for a few Workspaces (as the mock), a menu for more.
+    @ViewBuilder private var workspacePicker: some View {
+        var options: [(value: String?, title: String)] = store.workspaces.map { (Optional($0.id), $0.displayName) }
+        // A Workspace the fleet state doesn't list (yet): still name it rather than show a blank picker.
+        let _ = { if let id = workspaceId, !store.workspaces.contains(where: { $0.id == id }) { options.append((Optional(id), id)) } }()
+        if options.count <= 3 {
+            SettingsSegmented("Workspace", selection: $workspaceId, options: options)
+        } else {
+            SettingsMenuPicker("Workspace", selection: $workspaceId, options: options)
+        }
+    }
 
+    @ViewBuilder private var content: some View {
             if let c = caps {
-                ForEach(c.inventory.driftLines(), id: \.self) { line in
-                    Label(line, systemImage: "arrow.left.arrow.right")
-                        .font(.callout)
-                        .padding(10)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .background(Color.orange.opacity(0.12), in: RoundedRectangle(cornerRadius: 8))
+                let drift = c.inventory.driftLines()
+                if !drift.isEmpty || !c.inventory.errors.isEmpty {
+                    VStack(alignment: .leading, spacing: 8) {
+                        ForEach(drift, id: \.self) { line in SettingsNote(text: line + ".") }
+                        ForEach(c.inventory.errors, id: \.self) { e in SettingsNotice(text: e) }
+                    }
+                    .padding(.top, -10)
                 }
-                ForEach(c.inventory.errors, id: \.self) { e in
-                    Label(e, systemImage: "exclamationmark.triangle").foregroundStyle(.orange).font(.caption)
-                }
-                section("MCP servers · \(c.inventory.mcps.count)") { mcpSection(c) }
-                section("Skills · \(c.inventory.skills.count)") { skillSection(c) }
+                SettingsSection(title: "MCP servers", detail: "\(c.inventory.mcps.count)") { mcpSection(c) }
+                SettingsSection(title: "Skills", detail: "\(c.inventory.skills.count)", trailing: {
+                    if !c.inventory.skills.isEmpty {
+                        TextField("Filter \(c.inventory.skills.count) skills", text: $filter).textFieldStyle(.settingsTextField).frame(width: 200)
+                    }
+                }) { skillSection(c) }
             } else if workspaceId == nil {
-                Text("No Workspaces open.").foregroundStyle(.secondary)
+                SettingsSection(title: "MCP servers") { SettingsRow(dot: .off, title: "No Workspaces open", tone: Theme.text) }
             } else if error == nil {
-                ProgressView().controlSize(.small)
+                SettingsSection(title: "MCP servers") { SettingsSkeleton(rows: 3) }
             }
 
             section("Skills for Codex and Devin") { linkSection }
 
-            if let error {
-                Text(error).foregroundStyle(.red).font(.caption).textSelection(.enabled)
-            }
-        }
-        .padding(20)
+            if let error { SettingsNotice(text: error) }
     }
 
     // MARK: Sections
 
     private static let columns: [CapabilityHarness] = [.claude, .codex, .devin]
+    /// The matrix's column widths (`.mx`): a harness column, a switch column.
+    private static let harnessWidth: CGFloat = 84
+    private static let toggleWidth: CGFloat = 70
 
-    private func headerRow(toggles: [String]) -> some View {
+    private func headerRow(_ first: String = "Name", toggles: [String]) -> some View {
         HStack(spacing: 0) {
-            Text("Name").frame(maxWidth: .infinity, alignment: .leading)
-            ForEach(Self.columns, id: \.self) { h in Text(h.rawValue.capitalized).frame(width: 58) }
-            ForEach(toggles, id: \.self) { t in Text(t).frame(width: 76) }
+            Text(first).frame(maxWidth: .infinity, alignment: .leading)
+            ForEach(Self.columns, id: \.self) { h in Text(TabAgentKind.displayName(h.rawValue)).frame(width: Self.harnessWidth) }
+            ForEach(toggles, id: \.self) { t in Text(t).frame(width: Self.toggleWidth, alignment: .trailing) }
         }
-        .font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+        .font(Theme.font(12, .medium)).foregroundStyle(Theme.text)
+        .padding(.horizontal, SettingsMetrics.rowInsetX).padding(.top, 12).padding(.bottom, 6)
+        .overlay(alignment: .bottom) { Rectangle().fill(Theme.line).frame(height: 1) }
     }
 
     @ViewBuilder private func mcpSection(_ c: WorkspaceCapabilities) -> some View {
         if c.inventory.mcps.isEmpty {
-            Text("No MCP servers in any harness's config.").foregroundStyle(.secondary)
+            SettingsRow(dot: .off, title: "No MCP servers in any harness's config", tone: Theme.text)
         } else {
-            headerRow(toggles: ["Allowed", "Sessions"])
+            headerRow("Server", toggles: ["Allowed", "Sessions"])
             ForEach(c.inventory.mcps.sorted { $0.name < $1.name }) { m in
+                SettingsRowFrame(minHeight: 48) {
                 HStack(spacing: 0) {
                     VStack(alignment: .leading, spacing: 2) {
                         HStack(spacing: 6) {
-                            Text(m.name).lineLimit(1).truncationMode(.middle)
+                            Text(m.name).font(Theme.font(14, .semibold)).tracking(-0.14).foregroundStyle(Theme.textStrong).lineLimit(1).truncationMode(.middle)
                             if m.sensitive { SensitiveTag(reasons: m.sensitiveReasons) }
                         }
                         if m.sensitive {
                             Text(m.sensitiveReasons.map(\.words).joined(separator: " · "))
-                                .font(.caption2).foregroundStyle(.secondary).lineLimit(1)
+                                .font(Theme.font(12)).foregroundStyle(Theme.text).lineLimit(1)
                         }
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
                     ForEach(Self.columns, id: \.self) { h in
-                        HarnessCellMark(mark: mcpMark(m, h, c.workspaceId)).frame(width: 58)
+                        HarnessCellMark(mark: mcpMark(m, h, c.workspaceId)).frame(width: Self.harnessWidth)
                     }
                     policyToggle("Allow \(m.name)", on: !c.policy.mcp.deny.contains(m.name)) { on in
                         var p = c.policy
                         p.mcp.deny = AgentToolsPolicy.set(p.mcp.deny, m.name, present: !on)
                         return p
                     }
-                    .frame(width: 76)
+                    .frame(width: Self.toggleWidth, alignment: .trailing)
                     Group {
                         if m.sensitive {
                             policyToggle("Sessions may use \(m.name)", on: c.policy.mcp.optIn.contains(m.name)) { on in
@@ -144,108 +160,117 @@ struct AgentToolsSettingsView: View {
                             }
                             .disabled(busy || c.policy.mcp.deny.contains(m.name))
                         } else {
-                            Text("always").font(.caption).foregroundStyle(.tertiary)
+                            Text("always").font(Theme.font(12)).foregroundStyle(Theme.textFaint)
                         }
                     }
-                    .frame(width: 76)
+                    .frame(width: Self.toggleWidth, alignment: .trailing)
+                }
                 }
             }
+            legend
             Text("Allowed off hides a server from every orchestrator in this Workspace. Sessions on lets this Workspace's Sessions use a sensitive one (the Workspace agent always can); each opt-in is recorded in the audit log.")
-                .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                .font(Theme.font(12)).foregroundStyle(Theme.text).fixedSize(horizontal: false, vertical: true)
+                .padding(.horizontal, 2).padding(.top, 6)
         }
+    }
+
+    /// What the marks in a harness column mean (`.legend`).
+    private var legend: some View {
+        Text("✓ present · off switched off in that agent's config · — missing · ⚠ an agent reported it failed or needs sign-in")
+            .font(Theme.font(12)).foregroundStyle(Theme.text).fixedSize(horizontal: false, vertical: true)
+            .padding(.horizontal, 2).padding(.top, 10)
     }
 
     @ViewBuilder private func skillSection(_ c: WorkspaceCapabilities) -> some View {
         if c.inventory.skills.isEmpty {
-            Text("No skills in any harness.").foregroundStyle(.secondary)
+            SettingsRow(dot: .off, title: "No skills in any harness", tone: Theme.text)
         } else {
-            HStack {
-                Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
-                TextField("Filter \(c.inventory.skills.count) skills", text: $filter).textFieldStyle(.roundedBorder)
-            }
-            headerRow(toggles: ["Shown"])
+            headerRow("Skill", toggles: ["Shown"])
             let shown = c.inventory.skills
                 .filter { filter.isEmpty || $0.name.localizedCaseInsensitiveContains(filter) }
                 .sorted { $0.name < $1.name }
-            if shown.isEmpty { Text("No skill matches \u{201C}\(filter)\u{201D}.").foregroundStyle(.secondary) }
+            if shown.isEmpty { SettingsRow(dot: .off, title: "No skill matches \u{201C}\(filter)\u{201D}.", tone: Theme.text) }
             ForEach(shown) { s in
+                SettingsRowFrame(minHeight: 44) {
                 HStack(spacing: 0) {
-                    Text(s.name).lineLimit(1).truncationMode(.middle).frame(maxWidth: .infinity, alignment: .leading)
+                    Text(s.name).font(Theme.font(14, .semibold)).tracking(-0.14).foregroundStyle(Theme.textStrong)
+                        .lineLimit(1).truncationMode(.middle).frame(maxWidth: .infinity, alignment: .leading)
                     ForEach(Self.columns, id: \.self) { h in
-                        HarnessCellMark(mark: s.harnesses.value(h) != nil ? .present : .missing).frame(width: 58)
+                        HarnessCellMark(mark: s.harnesses.value(h) != nil ? .present : .missing).frame(width: Self.harnessWidth)
                     }
                     policyToggle("Show \(s.name)", on: !c.policy.skills.deny.contains(s.name)) { on in
                         var p = c.policy
                         p.skills.deny = AgentToolsPolicy.set(p.skills.deny, s.name, present: !on)
                         return p
                     }
-                    .frame(width: 76)
+                    .frame(width: Self.toggleWidth, alignment: .trailing)
                 }
+                }
+                .motionTransition(Motion.item)
             }
             Text("A hidden skill isn't offered to this Workspace's orchestrators; its files stay readable.")
-                .font(.caption).foregroundStyle(.secondary)
+                .font(Theme.font(12)).foregroundStyle(Theme.text).padding(.horizontal, 2).padding(.top, 10)
         }
     }
 
     @ViewBuilder private var linkSection: some View {
-        // Verbatim: two `~` in one string literal would render as Markdown strikethrough.
-        Text(verbatim: "Codex and Devin read skills from ~/.agents/skills. Linking puts a symlink there for each of your Claude skills (~/.claude/skills), once; nothing is copied or overwritten.")
-            .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
         if let plan {
+            SettingsRowFrame {
+            VStack(alignment: .leading, spacing: 8) {
             if plan.toLink.isEmpty {
-                Text("Nothing to link: every Claude skill is already in ~/.agents/skills.").foregroundStyle(.secondary)
+                Text("Nothing to link: every Claude skill is already in ~/.agents/skills.").font(Theme.font(13)).foregroundStyle(Theme.text)
             } else {
-                Text("This will link \(Fmt.plural(plan.toLink.count, "skill")):").font(.callout.weight(.medium))
+                Text("This will link \(Fmt.plural(plan.toLink.count, "skill")):").font(Theme.font(14, .semibold)).foregroundStyle(Theme.textStrong)
                 VStack(alignment: .leading, spacing: 3) {
                     ForEach(plan.toLink) { e in
                         Text("\(Self.tilde(e.target))  →  \(Self.tilde(e.source))")
-                            .font(.system(size: 11, design: .monospaced)).lineLimit(1).truncationMode(.middle)
+                            .font(Theme.mono(11)).foregroundStyle(Theme.textStrong).lineLimit(1).truncationMode(.middle)
                     }
                 }
                 .textSelection(.enabled)
             }
             if !plan.skipped.isEmpty {
                 Text(verbatim: "Skipped (already in ~/.agents/skills): \(plan.skipped.joined(separator: ", "))")
-                    .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                    .font(Theme.font(12)).foregroundStyle(Theme.text).fixedSize(horizontal: false, vertical: true)
             }
-            HStack {
+            HStack(spacing: 6) {
                 Spacer()
                 Button("Cancel") { self.plan = nil }.disabled(busy)
                 if !plan.toLink.isEmpty {
                     Button("Link \(Fmt.plural(plan.toLink.count, "skill"))") { runLink { try await api.linkSkills() } }
-                        .buttonStyle(.borderedProminent).disabled(busy)
+                        .buttonStyle(.settingsPrimary).disabled(busy)
                 }
             }
+            }
+            .padding(.vertical, 4)
+            }
+            .motionTransition(Motion.item)
         } else {
-            HStack {
-                if let link, link.linked {
-                    Label("Linked \(Fmt.plural(link.made.count, "skill"))", systemImage: "link").foregroundStyle(.green)
-                } else {
-                    Text("Not linked").foregroundStyle(.secondary)
+            SettingsRow(dot: link?.linked == true ? .ok : .off,
+                        title: link.flatMap { $0.linked ? "Linked \(Fmt.plural($0.made.count, "skill"))" : nil } ?? "Not linked") {
+                HStack(spacing: 6) {
+                    if link?.linked == true {
+                        Button("Unlink…", role: .destructive) { runLink { try await api.unlinkSkills() } }.buttonStyle(.settingsGhost).disabled(busy)
+                    }
+                    Button(link?.linked == true ? "Link new skills…" : "Link my Claude skills for Codex/Devin…") { showPlan() }
+                        .disabled(busy)
                 }
-                Spacer()
-                if link?.linked == true {
-                    Button("Unlink", role: .destructive) { runLink { try await api.unlinkSkills() } }.disabled(busy)
-                }
-                Button(link?.linked == true ? "Link new skills…" : "Link my Claude skills for Codex/Devin…") { showPlan() }
-                    .disabled(busy)
             }
+            .motionTransition(Motion.item)
         }
+        // Verbatim: two `~` in one string literal would render as Markdown strikethrough.
+        Text(verbatim: "Codex and Devin read skills from ~/.agents/skills. Linking puts a symlink there for each of your Claude skills (~/.claude/skills), once; nothing is copied or overwritten.")
+            .font(Theme.font(12)).foregroundStyle(Theme.text).fixedSize(horizontal: false, vertical: true)
+            .padding(.horizontal, 2).padding(.top, 10)
     }
 
     private func policyToggle(_ label: String, on: Bool, _ change: @escaping (Bool) -> WorkspaceCapabilityPolicy) -> some View {
         Toggle(label, isOn: Binding(get: { on }, set: { save(change($0)) }))
-            .toggleStyle(.switch).controlSize(.mini).labelsHidden().disabled(busy)
+            .toggleStyle(.settingsSwitch).labelsHidden().disabled(busy)
     }
 
-    private func section<C: View>(_ title: String, @ViewBuilder _ content: () -> C) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Text(title).font(.headline)
-            VStack(alignment: .leading, spacing: 8) { content() }
-                .padding(12)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .background(Color.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: 8))
-        }
+    private func section<C: View>(_ title: String, @ViewBuilder _ content: @escaping () -> C) -> some View {
+        SettingsSection(title: title, content: content)
     }
 
     /// One harness's cell for one MCP server: what its config says, or ⚠ when one of this Workspace's agents of that
@@ -336,11 +361,13 @@ private struct HarnessCellMark: View {
     var mark: Mark
 
     var body: some View {
+        // Aqua redesign: ink marks in mono (`.mx`); only the failure keeps a colour, small.
         switch mark {
-        case .present: Image(systemName: "checkmark").foregroundStyle(.green).help("Present")
-        case .off: Text("off").font(.caption).foregroundStyle(.secondary).help("Listed, but switched off in that harness's config")
-        case .missing: Text("—").foregroundStyle(.tertiary).help("Missing")
-        case .failed: Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange).help("An agent reported it failed or needs sign-in")
+        case .present: Image(systemName: "checkmark").font(.system(size: 11, weight: .semibold)).foregroundStyle(Theme.textStrong).help("Present").accessibilityLabel("Present")
+        case .off: Text("off").font(Theme.mono(12)).foregroundStyle(Theme.text).help("Listed, but switched off in that harness's config")
+        case .missing: Text("—").font(Theme.mono(13)).foregroundStyle(Theme.textFaint).help("Missing").accessibilityLabel("Missing")
+        case .failed: Image(systemName: "exclamationmark.triangle.fill").font(.system(size: 11)).foregroundStyle(Theme.warning).help("An agent reported it failed or needs sign-in")
+                .accessibilityLabel("Failed or needs sign-in")
         }
     }
 }
@@ -351,10 +378,10 @@ private struct SensitiveTag: View {
 
     var body: some View {
         Label("sensitive", systemImage: "lock.fill")
-            .font(.caption2.weight(.medium))
-            .foregroundStyle(.orange)
-            .padding(.horizontal, 6).padding(.vertical, 1)
-            .background(Color.orange.opacity(0.14), in: Capsule())
+            .font(Theme.font(11, .semibold))
+            .foregroundStyle(Theme.warning)
+            .padding(.horizontal, 8).frame(height: 20)
+            .background(Theme.ink3, in: Capsule())
             .help(reasons.map(\.words).joined(separator: "; "))
     }
 }
@@ -489,12 +516,12 @@ enum AgentToolsSnapshot {
     }
 
     private static func render<V: View>(_ view: V, to file: URL) {
-        let root = view.background(Color(nsColor: .windowBackgroundColor)).environment(\.colorScheme, .dark)
+        let root = view.background(Theme.sheet).environment(\.colorScheme, SnapshotLook.scheme)
         let host = NSHostingView(rootView: root)
-        host.appearance = NSAppearance(named: .darkAqua)
+        host.appearance = SnapshotLook.appearance
         let size = host.fittingSize
         let window = NSWindow(contentRect: NSRect(origin: .zero, size: size), styleMask: [.borderless], backing: .buffered, defer: false)
-        window.appearance = NSAppearance(named: .darkAqua)
+        window.appearance = SnapshotLook.appearance
         window.contentView = host
         host.frame = NSRect(origin: .zero, size: size)
         host.layoutSubtreeIfNeeded()

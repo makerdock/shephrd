@@ -30,15 +30,16 @@ struct ReplyQuote: View {
             HStack(spacing: 7) {
                 // The accent rule is its own capsule, inset from the strip's corners: clipped to the strip's 12 pt
                 // corners, a 2.5 pt rule at its very edge was cut into a curved sliver.
-                Capsule().fill(Theme.accent.opacity(0.7)).frame(width: 2.5).padding(.vertical, 1)
-                Image(systemName: "arrowshape.turn.up.left.fill").font(.system(size: 10, weight: .semibold)).foregroundStyle(Theme.accent)
+                Capsule().fill(Theme.text3).frame(width: 2.5).padding(.vertical, 1)
+                Image(systemName: "arrowshape.turn.up.left.fill").font(.system(size: 10, weight: .semibold)).foregroundStyle(Theme.text2)
                 Text(ref.quote).font(.footnote).foregroundStyle(Theme.text2).lineLimit(1).truncationMode(.tail)
             }
             .fixedSize(horizontal: false, vertical: true)
             .frame(maxWidth: fills ? .infinity : nil, alignment: .leading)
             .padding(.leading, 7).padding(.trailing, 12).padding(.vertical, 6)
             // The Mac's `ReplyQuoteView`: a quiet strip one step above the background, with the bubble's corner family.
-            .background(Theme.surface1, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+            // Aqua: `surface2`, the tinted ground (`surface1` is the page itself in light).
+            .background(Theme.surface2, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -88,16 +89,16 @@ struct PhoneReplyBar: View {
 
     var body: some View {
         HStack(spacing: 10) {
-            Capsule().fill(Theme.accent).frame(width: 3)
+            Capsule().fill(Theme.text).frame(width: 3)
             VStack(alignment: .leading, spacing: 2) {
-                Text("Replying to \(draft.author)").font(.caption.weight(.semibold)).foregroundStyle(Theme.accent)
+                Text("Replying to \(draft.author)").font(.caption.weight(.semibold)).foregroundStyle(Theme.text)
                     .lineLimit(1).truncationMode(.tail)
                 Text(draft.ref.quote).font(.footnote).foregroundStyle(Theme.text2).lineLimit(1).truncationMode(.tail)
             }
             Spacer(minLength: 4)
             Button(action: cancel) {
                 Image(systemName: "xmark").font(.system(size: 12, weight: .bold)).foregroundStyle(Theme.text2)
-                    .frame(width: 30, height: 30).background(Theme.surface2, in: Circle())
+                    .frame(width: 30, height: 30).background(Theme.surface3, in: Circle())
             }
             .buttonStyle(.plain)
             .accessibilityLabel("Cancel reply")
@@ -108,7 +109,6 @@ struct PhoneReplyBar: View {
         .fixedSize(horizontal: false, vertical: true)
         .padding(.leading, 12).padding(.trailing, 6).padding(.vertical, 8)
         .frame(minHeight: 44)
-        .background(Theme.surface1, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(Theme.line, lineWidth: Theme.hairline))
+        .background(Theme.surface2, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
     }
 }

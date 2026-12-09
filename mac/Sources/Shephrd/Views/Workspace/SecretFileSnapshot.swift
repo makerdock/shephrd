@@ -41,7 +41,7 @@ enum SecretFileSnapshot {
             let r = ImageRenderer(content: form.frame(width: 360).padding(12).background(Theme.surface)
                 .environment(store)
                 .environment(\.renderingSnapshot, true)
-                .environment(\.colorScheme, .dark))
+                .environment(\.colorScheme, RenderAppearance.scheme))
             r.scale = 2
             r.proposedSize = ProposedViewSize(width: 384, height: nil)
             let file = url.appendingPathComponent("secret-file-\(name).png")

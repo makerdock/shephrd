@@ -21,28 +21,32 @@ struct PhoneKeysView: View {
             VStack(alignment: .leading, spacing: 10) {
                 if let s = status {
                     summary(s.keys)
-                    group("Set", Palette.ok, s.keys.filter { $0.set == true && !$0.isFileKey })
-                    group("Saved by agents", Palette.ok, s.keys.filter(\.isFileKey))
-                    group("Can't tell", Palette.warning, s.keys.filter { $0.set == nil })
+                    group("Set", Theme.done, s.keys.filter { $0.set == true && !$0.isFileKey })
+                    group("Saved by agents", Theme.done, s.keys.filter(\.isFileKey))
+                    group("Can't tell", Theme.needsText, s.keys.filter { $0.set == nil })
                     group("Not set", Theme.text3, s.keys.filter { $0.set == false && !$0.isFileKey })
                     devices(s.devices.filter { $0.isActive() })
                     Label("Read-only here. Set, replace, remove and revoke keys, and revoke devices, on the Mac: Settings → Keys.", systemImage: "lock")
-                        .font(.footnote).foregroundStyle(Theme.text3).padding(.horizontal, 6).padding(.top, 4)
+                        .font(.footnote).foregroundStyle(Theme.text2).padding(.top, 8)
                 } else if let error {
                     VStack(alignment: .leading, spacing: 10) {
-                        Label(error, systemImage: "wifi.exclamationmark").foregroundStyle(Palette.warning).font(.footnote)
-                        Button("Try again") { Task { await load() } }
+                        Label(error, systemImage: "wifi.exclamationmark").foregroundStyle(Theme.text).font(.footnote)
+                        Button("Try again") { Task { await load() } }.buttonStyle(CapsuleButtonStyle(filled: true, height: 32))
                     }
-                    .padding(14).frame(maxWidth: .infinity, alignment: .leading).background(Theme.surface1, in: RoundedRectangle(cornerRadius: 16))
+                    .padding(14).frame(maxWidth: .infinity, alignment: .leading).background(Theme.surface2, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                    .motionTransition(Motion.item)
                 } else {
                     ProgressView().frame(maxWidth: .infinity).padding(.top, 40)
                 }
             }
-            .padding(.horizontal, 16).padding(.vertical, 8)
+            .padding(.horizontal, 20).padding(.vertical, 8)
+            // Loaded, or the load failed: the rows fade in through `Motion`.
+            .motion(value: status == nil)
+            .motion(value: error)
         }
         .background(Theme.sheet)
         .navigationTitle("Keys & secrets")
-        .navigationBarTitleDisplayMode(.inline)
+        .navigationBarTitleDisplayMode(.large)
         .refreshable { await load() }
         .task { if fixture == nil { await load() } }
     }
@@ -50,11 +54,13 @@ struct PhoneKeysView: View {
     /// "5 of 12 set" over a meter of set / can't tell / not set.
     private func summary(_ keys: [KeyEntry]) -> some View {
         let on = keys.filter { $0.set == true }.count, unknown = keys.filter { $0.set == nil }.count, off = keys.filter { $0.set == false }.count
-        let parts: [(Int, Color)] = [(on, Palette.ok), (unknown, Palette.warning), (off, Theme.surface3)]
+        // Aqua: the meter is ink for what is set; the needs colour only for what the server couldn't tell.
+        let parts: [(Int, Color)] = [(on, Theme.text), (unknown, Theme.needsText), (off, Theme.surface3)]
         return VStack(alignment: .leading, spacing: 10) {
-            HStack(alignment: .firstTextBaseline, spacing: 4) {
-                Text("\(on)").font(.system(size: 26, weight: .semibold)).foregroundStyle(Theme.text)
-                Text("of \(keys.count) set").foregroundStyle(Theme.text2)
+            HStack(alignment: .firstTextBaseline, spacing: 6) {
+                Text("\(on)").font(.system(size: 44, weight: .bold)).tracking(-2).foregroundStyle(Theme.text)
+                    .contentTransition(.numericText())
+                Text("of \(keys.count) set").font(.callout).foregroundStyle(Theme.text)
             }
             GeometryReader { g in
                 let w = g.size.width - 6
@@ -66,14 +72,14 @@ struct PhoneKeysView: View {
             }
             .frame(height: 6)
             HStack(spacing: 14) {
-                Text("\(on) set").foregroundStyle(Palette.ok)
-                if unknown > 0 { Text("\(unknown) can't tell").foregroundStyle(Palette.warning) }
+                Text("\(on) set").foregroundStyle(Theme.text)
+                if unknown > 0 { Text("\(unknown) can't tell").foregroundStyle(Theme.needsText) }
                 Text("\(off) not set").foregroundStyle(Theme.text3)
             }
             .font(.footnote)
         }
-        .padding(16).frame(maxWidth: .infinity, alignment: .leading)
-        .background(Theme.surface1, in: RoundedRectangle(cornerRadius: 16))
+        .padding(.bottom, 8).frame(maxWidth: .infinity, alignment: .leading)
+        .motionTransition(Motion.item)
     }
 
     @ViewBuilder private func group(_ title: String, _ tone: Color, _ keys: [KeyEntry]) -> some View {
@@ -81,45 +87,51 @@ struct PhoneKeysView: View {
             header(title, tone, keys.count)
             VStack(spacing: 0) {
                 ForEach(Array(keys.enumerated()), id: \.element.id) { i, k in
-                    if i > 0 { Divider().overlay(Theme.line).padding(.leading, 48) }
+                    if i > 0 { Rectangle().fill(Theme.line).frame(height: Theme.hairline) }
                     row(k)
                 }
             }
-            .background(Theme.surface1, in: RoundedRectangle(cornerRadius: 16))
+            // Aqua: rows on the page under the head's ink rule, closed by a hairline; no card.
+            .overlay(alignment: .bottom) { Rectangle().fill(Theme.line).frame(height: Theme.hairline) }
+            .motionTransition(Motion.item)
         }
     }
 
     private func header(_ title: String, _ tone: Color?, _ count: Int) -> some View {
-        HStack(spacing: 8) {
-            if let tone { Circle().fill(tone).frame(width: 7, height: 7) }
-            Text(title).font(.footnote.weight(.semibold)).foregroundStyle(Theme.text)
-            Text("\(count)").font(.footnote).foregroundStyle(Theme.text3)
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                Text(title).font(.system(size: 20, weight: .bold)).tracking(-0.4).foregroundStyle(Theme.text)
+                Text("\(count)").font(.footnote.monospacedDigit()).foregroundStyle(Theme.text3)
+                if let tone { Circle().fill(tone).frame(width: 7, height: 7) }
+            }
+            Rectangle().fill(Theme.text).frame(height: 1.5)
         }
-        .padding(.horizontal, 4).padding(.top, 8)
+        .padding(.top, 16).padding(.bottom, -10)
+        .accessibilityAddTraits(.isHeader)
     }
 
     @ViewBuilder private func devices(_ devices: [LanDevice]) -> some View {
         header("Paired devices", nil, devices.count)
         VStack(spacing: 0) {
-            if devices.isEmpty { Text("None").foregroundStyle(Theme.text2).padding(14).frame(maxWidth: .infinity, alignment: .leading) }
+            if devices.isEmpty { Text("None").foregroundStyle(Theme.text2).padding(.vertical, 14).frame(maxWidth: .infinity, alignment: .leading) }
             ForEach(Array(devices.enumerated()), id: \.element.id) { i, d in
-                if i > 0 { Divider().overlay(Theme.line).padding(.leading, 14) }
+                if i > 0 { Rectangle().fill(Theme.line).frame(height: Theme.hairline) }
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(d.name).foregroundStyle(Theme.text)
+                    Text(d.name).font(.callout.weight(.semibold)).foregroundStyle(Theme.text)
                     Text("\(d.isFullScope ? "Mac, full access" : "Phone") · \(d.lastSeenAt.map { "last seen \(Self.relative($0))" } ?? "not seen yet")")
                         .font(.footnote).foregroundStyle(Theme.text2)
                 }
-                .padding(14).frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.vertical, 12).frame(maxWidth: .infinity, alignment: .leading)
             }
         }
-        .background(Theme.surface1, in: RoundedRectangle(cornerRadius: 16))
+        .overlay(alignment: .bottom) { Rectangle().fill(Theme.line).frame(height: Theme.hairline) }
     }
 
     private func row(_ k: KeyEntry) -> some View {
         HStack(alignment: k.set == false ? .center : .top, spacing: 12) {
             icon(k)
             VStack(alignment: .leading, spacing: 2) {
-                Text(k.title).font(.body.weight(.medium)).foregroundStyle(Theme.text)
+                Text(k.title).font(.callout.weight(.semibold)).foregroundStyle(Theme.text)
                 // "Without it: …" only when the server says what breaks; an empty `breaks` falls back to who uses it.
                 if k.set == false, !k.breaks.isEmpty {
                     Text("Without it: \(k.breaks.prefix(1).lowercased() + k.breaks.dropFirst())").font(.footnote).foregroundStyle(Theme.text2)
@@ -128,20 +140,20 @@ struct PhoneKeysView: View {
                 }
                 if k.set == true, let l = k.location {
                     Text(l.display + (k.changedAt.map { " · \(Self.relative($0))" } ?? ""))
-                        .font(.caption).foregroundStyle(Theme.text3).lineLimit(2).padding(.top, 2)
+                        .font(.caption.monospaced()).foregroundStyle(Theme.text3).lineLimit(2).padding(.top, 2)
                 }
-                if k.set == nil { Text("Couldn't ask the server's CLI").font(.caption).foregroundStyle(Palette.warning).padding(.top, 2) }
+                if k.set == nil { Text("Couldn't ask the server's CLI").font(.caption).foregroundStyle(Theme.needsText).padding(.top, 2) }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             Text(k.set == true ? "Set" : k.set == false ? "Not set" : "Unknown")
                 .font(.footnote.weight(k.set == false ? .regular : .semibold))
-                .foregroundStyle(k.set == true ? Palette.ok : k.set == false ? Theme.text3 : Palette.warning)
+                .foregroundStyle(k.set == true ? Theme.done : k.set == false ? Theme.text3 : Theme.needsText)
         }
-        .padding(.horizontal, 14).padding(.vertical, k.set == false ? 11 : 13)
+        .padding(.horizontal, 2).padding(.vertical, k.set == false ? 11 : 13)
     }
 
     private func icon(_ k: KeyEntry) -> some View {
-        let tone: Color = k.set == true ? Palette.ok : k.set == false ? Theme.text3 : Palette.warning
+        let tone: Color = k.set == true ? Theme.done : k.set == false ? Theme.text3 : Theme.needsText
         return ZStack {
             if k.set == false {
                 Circle().strokeBorder(Theme.surface3, lineWidth: 1.5)

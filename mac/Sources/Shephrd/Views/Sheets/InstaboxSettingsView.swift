@@ -40,11 +40,23 @@ struct InstaboxSettingsView: View {
 
     var body: some View {
         // Plain stacks, and no ScrollView in a snapshot (it renders blank off screen).
-        Group {
-            if snapshot { content } else { ScrollView { content } }
-        }
-        .frame(width: SettingsMetrics.paneWidth)
-        .frame(minHeight: 320, alignment: .top)
+        // Aqua redesign: a `SettingsPage` (it leaves the ScrollView out of a snapshot the same way).
+        SettingsPage(status: statusLine) { content }
+        .environment(\.renderingSnapshot, snapshot)
+        // Each step of connecting (install → code → signed in), the paste fields folding, a save landing.
+        .motion(value: status == nil)
+        .motion(value: status?.installing)
+        .motion(value: status?.login?.code)
+        .motion(value: status?.account?.login)
+        .motion(value: status?.github.set)
+        .motion(value: status?.claude.set)
+        .motion(value: status?.enabled)
+        .motion(value: editGithub)
+        .motion(value: editClaude)
+        .motion(value: notice)
+        .motion(value: warning)
+        .motion(value: error)
+        .motion(Motion.quick, value: busy)
         .task(id: store.serverId) {
             guard !snapshot, !store.demo else { return }
             status = nil
@@ -59,161 +71,174 @@ struct InstaboxSettingsView: View {
         } message: {
             Text("Every agent in a box can then push to any repo you can, in all your orgs. The token itself stays hidden from the box. This replaces the \(status?.github.name ?? "GH_TOKEN") Secret in your Instabox account.")
         }
+        .onChange(of: blocked, initial: true) { _, on in SettingsBadges.shared.set(.instabox, on ? 1 : 0) }
     }
 
-    private var content: some View {
-        VStack(alignment: .leading, spacing: 18) {
+    /// Sessions are set to run in Instabox but nobody is signed in: new ones can't start until you do.
+    private var blocked: Bool { status.map { $0.enabled && $0.account == nil && $0.login == nil && !$0.installing } ?? false }
+
+    private var statusLine: Text {
+        guard let s = status else { return SettingsStatusText.make("", "Checking Instabox…") }
+        if s.installing { return SettingsStatusText.make("", "Installing the Instabox CLI…") }
+        if let a = s.account {
+            return SettingsStatusText.make("Signed in as \(a.login).", s.enabled ? "Every new Session runs in a box." : s.ready ? "Sessions run on this machine." : "",
+                                           needs: s.ready || s.enabled ? nil : "Add GitHub and Claude to turn it on.")
+        }
+        if s.login != nil { return SettingsStatusText.make("", "", needs: "Waiting for you to sign in.") }
+        return SettingsStatusText.make("Not connected.", "", needs: blocked ? "New Sessions can't start until you sign in." : nil)
+    }
+
+    @ViewBuilder private var content: some View {
             if let s = status {
                 section("Account") { accountSection(s) }
                 if s.account != nil {
-                    section("GitHub") { githubSection(s) }
-                    section("Claude") { claudeSection(s) }
+                    section("GitHub") { githubSection(s) }.motionTransition(Motion.item)
+                    section("Claude") { claudeSection(s) }.motionTransition(Motion.item)
                 }
                 if s.account != nil || s.enabled {
-                    section("Sessions") { sessionsSection(s) }
+                    section("Sessions") { sessionsSection(s) }.motionTransition(Motion.item)
                 }
-                if let err = s.error {
-                    Label(err, systemImage: "exclamationmark.triangle").foregroundStyle(.orange).font(.caption)
-                }
+                if let err = s.error { SettingsNotice(text: err) }
             } else if error == nil {
-                ProgressView().controlSize(.small)
+                SettingsSection(title: "Account") { SettingsSkeleton(rows: 2) }
             }
-            if let error {
-                Text(error).foregroundStyle(.red).font(.caption).textSelection(.enabled)
-            }
-        }
-        .padding(20)
+            if let error { SettingsNotice(text: error) }
     }
 
     // MARK: Sections
 
     @ViewBuilder private func accountSection(_ s: InstaboxStatus) -> some View {
         if s.installing {
-            HStack {
-                ProgressView().controlSize(.small)
-                Text("Installing the Instabox CLI…")
-                Spacer()
-                Button("Cancel") { cancelLogin() }.disabled(busy)
-            }
-            caption("The sign-in page opens when it's done.")
-        } else if let a = s.account {
-            HStack {
-                Label(a.login, systemImage: "checkmark.circle.fill").foregroundStyle(.green)
-                Spacer()
-                if let plan = a.plan { Text("\(plan.capitalized) plan").foregroundStyle(.secondary) }
-            }
-        } else if let l = s.login {
-            HStack {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("Enter this code on Instabox's page")
-                    Text(l.code).font(.system(.title2, design: .monospaced)).textSelection(.enabled)
+            SettingsRow(title: "Installing the Instabox CLI…", subtitle: "The sign-in page opens when it's done.") {
+                HStack(spacing: 8) {
+                    ProgressView().controlSize(.small)
+                    Button("Cancel") { cancelLogin() }.buttonStyle(.settingsGhost).disabled(busy)
                 }
-                Spacer()
-                Button("Open page") { open(l) }
-                Button("Cancel") { cancelLogin() }.disabled(busy)
             }
-            caption("Waiting for you to sign in…")
+            .motionTransition(Motion.item)
+        } else if let a = s.account {
+            SettingsRow(dot: .ok, title: a.login, subtitle: "Signed in") {
+                if let plan = a.plan { SettingsValue(text: "\(plan.capitalized) plan") }
+            }
+            .motionTransition(Motion.item)
+        } else if let l = s.login {
+            SettingsRowFrame {
+                HStack(spacing: 12) {
+                    SettingsDot(kind: .need)
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text("Enter this code on Instabox's page").font(Theme.font(14, .semibold)).foregroundStyle(Theme.textStrong)
+                        Text(l.code).font(Theme.mono(22, .semibold)).foregroundStyle(Theme.textStrong).textSelection(.enabled)
+                        caption("Waiting for you to sign in…")
+                    }
+                    Spacer(minLength: 12)
+                    // The sign-in waits on you: the aqua button.
+                    Button("Open page") { open(l) }.buttonStyle(.settingsNeed)
+                    Button("Cancel") { cancelLogin() }.buttonStyle(.settingsGhost).disabled(busy)
+                }
+                .padding(.vertical, 4)
+            }
+            .motionTransition(Motion.item)
         } else {
-            HStack {
-                caption(s.cli == "missing"
-                    ? "Run Sessions in cloud boxes instead of on this machine. This installs the Instabox CLI, then asks you to sign in."
-                    : "Run Sessions in cloud boxes instead of on this machine.")
-                Spacer()
+            SettingsRow(dot: s.enabled ? .need : .off, title: "Instabox",
+                        subtitle: s.cli == "missing"
+                            ? "Run Sessions in cloud boxes instead of on this machine. This installs the Instabox CLI, then asks you to sign in."
+                            : "Run Sessions in cloud boxes instead of on this machine.") {
                 Button("Connect Instabox") {
                     opening = true
                     run { try await api.startInstaboxLogin() }
                 }
+                .buttonStyle(s.enabled ? SettingsButtonStyle(kind: .need) : SettingsButtonStyle(kind: .primary))
                 .disabled(busy)
             }
+            .motionTransition(Motion.item)
             if s.enabled {
-                Label("Sessions are set to run in Instabox, so new ones can't start until you sign in.", systemImage: "exclamationmark.triangle")
-                    .foregroundStyle(.orange).font(.caption)
+                SettingsNote(text: "Sessions are set to run in Instabox, so new ones can't start until you sign in.", need: true)
+                    .padding(.top, 14)
             }
         }
     }
 
     @ViewBuilder private func githubSection(_ s: InstaboxStatus) -> some View {
-        HStack {
-            secretLabel(s.github, missing: "Not connected")
-            Spacer()
-            Button("Use my GitHub sign-in") { confirmGh = true }.disabled(busy)
-            Button(editGithub ? "Hide" : "Paste a token…") { editGithub.toggle() }
-        }
-        caption("Boxes clone, push and open PRs with it. Your GitHub sign-in (gh) is OAuth and covers every org you're in, unless an org blocks it. A fine-grained token covers one owner and only the repos you pick.")
-        if editGithub {
-            HStack {
-                SecureField("GitHub token (github_pat_… or ghp_…)", text: $patDraft)
-                    .textFieldStyle(.roundedBorder)
-                    .onSubmit { savePat() }
-                Button("Save") { savePat() }.disabled(busy || trimmed(patDraft).isEmpty)
+        SettingsRow(dot: s.github.set ? .ok : .off, title: s.github.set ? "Connected" : "Not connected",
+                    subtitle: "Boxes clone, push and open PRs with it. Your GitHub sign-in (gh) is OAuth and covers every org you're in, unless an org blocks it. A fine-grained token covers one owner and only the repos you pick.") {
+            HStack(spacing: 6) {
+                Button("Use my GitHub sign-in") { confirmGh = true }.disabled(busy)
+                Button(editGithub ? "Hide" : "Paste a token…") { editGithub.toggle() }
             }
-            Link("Create one with Contents and Pull requests: read and write", destination: URL(string: "https://github.com/settings/personal-access-tokens/new")!)
-                .font(.caption)
         }
-        if let notice { Label(notice, systemImage: "checkmark.circle.fill").foregroundStyle(.green).font(.caption).fixedSize(horizontal: false, vertical: true) }
-        if let warning {
-            Label(warning, systemImage: "exclamationmark.triangle").foregroundStyle(.orange).font(.caption).fixedSize(horizontal: false, vertical: true)
+        .help("Instabox Secret \(s.github.name)")
+        if editGithub {
+            SettingsRowFrame {
+                VStack(alignment: .leading, spacing: 8) {
+                    HStack(spacing: 6) {
+                        SecureField("GitHub token (github_pat_… or ghp_…)", text: $patDraft)
+                            .onSubmit { savePat() }
+                        Button("Save") { savePat() }.buttonStyle(.settingsPrimary).disabled(busy || trimmed(patDraft).isEmpty)
+                    }
+                    Link("Create one with Contents and Pull requests: read and write", destination: URL(string: "https://github.com/settings/personal-access-tokens/new")!)
+                        .font(Theme.font(12)).tint(Theme.accent)
+                }
+            }
+            .motionTransition(Motion.item)
         }
+        if let notice { SettingsRow(dot: .ok, title: notice).motionTransition(Motion.item) }
+        if let warning { SettingsNotice(text: warning).padding(.top, 14) }
     }
 
     @ViewBuilder private func claudeSection(_ s: InstaboxStatus) -> some View {
-        HStack {
-            secretLabel(s.claude, missing: "Not connected")
-            Spacer()
+        SettingsRow(dot: s.claude.set ? .ok : .off, title: s.claude.set ? "Connected" : "Not connected",
+                    subtitle: "Boxes run Claude Code on your plan. Run claude setup-token in a terminal and paste what it prints.") {
             if s.claude.set { Button(editClaude ? "Hide" : "Replace…") { editClaude.toggle() } }
         }
+        .help("Instabox Secret \(s.claude.name)")
         if editClaude || !s.claude.set {
-            HStack {
-                SecureField("Token from claude setup-token (sk-ant-oat…)", text: $claudeDraft)
-                    .textFieldStyle(.roundedBorder)
-                    .onSubmit { saveClaude() }
-                Button("Save") { saveClaude() }.disabled(busy || trimmed(claudeDraft).isEmpty)
+            SettingsRowFrame {
+                HStack(spacing: 6) {
+                    SecureField("Token from claude setup-token (sk-ant-oat…)", text: $claudeDraft)
+                        .onSubmit { saveClaude() }
+                    Button("Save") { saveClaude() }.buttonStyle(.settingsPrimary).disabled(busy || trimmed(claudeDraft).isEmpty)
+                }
             }
-            caption("Boxes run Claude Code on your plan. Run claude setup-token in a terminal and paste what it prints.")
+            .motionTransition(Motion.item)
         }
     }
 
     @ViewBuilder private func sessionsSection(_ s: InstaboxStatus) -> some View {
-        HStack {
-            Text("Run every Session in Instabox")
-            Spacer()
+        SettingsRow(title: "Run every Session in Instabox",
+                    subtitle: s.ready || s.enabled
+                        ? "New Sessions and Projects the orchestrator starts run Claude Code in their own box and deliver a PR. Work that needs this machine (Xcode, simulators) and repos without a GitHub origin stay local. A box is deleted 24 hours after it starts."
+                        : "Add GitHub and Claude above to turn this on.") {
             Toggle("Run every Session in Instabox", isOn: Binding(
                 get: { s.enabled },
                 set: { on in set(InstaboxSettingsRequest(enabled: on)) }
             ))
-            .toggleStyle(.switch)
+            .toggleStyle(.settingsSwitch)
             .labelsHidden()
             // It can always be turned off.
             .disabled(busy || (!s.ready && !s.enabled))
         }
-        caption(s.ready || s.enabled
-            ? "New Sessions and Projects the orchestrator starts run Claude Code in their own box and deliver a PR. Work that needs this machine (Xcode, simulators) and repos without a GitHub origin stay local. A box is deleted 24 hours after it starts."
-            : "Add GitHub and Claude above to turn this on.")
-        Stepper("Boxes at once: \(s.maxBoxes)", value: Binding(get: { s.maxBoxes }, set: { set(InstaboxSettingsRequest(maxBoxes: $0)) }), in: 1 ... 50)
-            .disabled(busy)
-        Stepper("Daily spend limit: \(s.dailyUsd.formatted(.currency(code: "USD")))", value: Binding(get: { s.dailyUsd }, set: { set(InstaboxSettingsRequest(dailyUsd: $0)) }), in: 1 ... 500, step: 1)
-            .disabled(busy)
-        caption([s.boxes.map { "\($0) running or paused now." }, "Past either limit no new box starts; running ones carry on."].compactMap { $0 }.joined(separator: " "))
+        SettingsRow(title: "Boxes at once", subtitle: s.boxes.map { "\($0) running or paused now." }) {
+            SettingsStepper("Boxes at once", value: Binding(get: { s.maxBoxes }, set: { set(InstaboxSettingsRequest(maxBoxes: $0)) }), in: 1 ... 50)
+                .disabled(busy)
+        }
+        SettingsRow(title: "Daily spend limit", subtitle: "\(s.dailyUsd.formatted(.currency(code: "USD"))) a day") {
+            SettingsStepper("Daily spend limit in US dollars", value: Binding(get: { Int(s.dailyUsd.rounded()) }, set: { set(InstaboxSettingsRequest(dailyUsd: Double($0))) }), in: 1 ... 500)
+                .disabled(busy)
+        }
+        caption("Past either limit no new box starts; running ones carry on.").padding(.horizontal, 2).padding(.top, 10)
     }
 
     private func secretLabel(_ secret: InstaboxStatus.Secret, missing: String) -> some View {
-        Label(secret.set ? "Connected" : missing, systemImage: secret.set ? "checkmark.circle.fill" : "circle.dashed")
-            .foregroundStyle(secret.set ? AnyShapeStyle(.green) : AnyShapeStyle(.secondary))
+        SettingsStatus(text: secret.set ? "Connected" : missing, ok: secret.set ? true : nil)
             .help("Instabox Secret \(secret.name)")
     }
 
     private func caption(_ text: String) -> some View {
-        Text(text).font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+        Text(text).font(Theme.font(12)).foregroundStyle(Theme.text).fixedSize(horizontal: false, vertical: true)
     }
 
-    private func section<C: View>(_ title: String, @ViewBuilder _ content: () -> C) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Text(title).font(.headline)
-            VStack(alignment: .leading, spacing: 10) { content() }
-                .padding(12)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .background(Color.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: 8))
-        }
+    private func section<C: View>(_ title: String, @ViewBuilder _ content: @escaping () -> C) -> some View {
+        SettingsSection(title: title, content: content)
     }
 
     // MARK: Actions
@@ -339,11 +364,11 @@ enum InstaboxSnapshot {
 
     private static func draw(_ view: InstaboxSettingsView, to dir: URL, _ name: String) {
         let host = NSHostingView(rootView: view.environment(AppStore(demo: true))
-            .background(Color(nsColor: .windowBackgroundColor)).environment(\.colorScheme, .dark))
-        host.appearance = NSAppearance(named: .darkAqua)
+            .background(Theme.sheet).environment(\.colorScheme, SnapshotLook.scheme))
+        host.appearance = SnapshotLook.appearance
         let size = host.fittingSize
         let window = NSWindow(contentRect: NSRect(origin: .zero, size: size), styleMask: [.borderless], backing: .buffered, defer: false)
-        window.appearance = NSAppearance(named: .darkAqua)
+        window.appearance = SnapshotLook.appearance
         window.contentView = host
         host.frame = NSRect(origin: .zero, size: size)
         host.layoutSubtreeIfNeeded()

@@ -265,6 +265,9 @@ private struct ChatTranscriptRows: View, Equatable {
     @State private var builtItems = ChatItemsCache()
     /// Only the newest messages are rows (`ChatWindow`); scrolling to the top grows it, a jump to an older one widens it.
     @State private var window = ChatWindow()
+    /// The newest row the transcript has already shown (Aqua motion): a row that becomes the newest after it fades in
+    /// once (`FreshRow`). Nil until the chat has opened, so opening a chat animates nothing.
+    @State private var settledLast: String?
 
     private var items: [ChatItem] { builtItems.items(for: window.slice(messages)) }
 
@@ -331,19 +334,29 @@ private struct ChatTranscriptRows: View, Equatable {
                                       paneId: paneId,
                                       live: working && item.id == lastWork && items.last?.id == item.id,
                                       open: working && item.id == lastWork)
+                            // Aqua redesign: a row that is inserted fades up (`ChatMotion.row`). The transition only
+                            // runs inside the one animated transaction below (the newest row's id changing); a
+                            // streaming token, a scroll, or a row the lazy stack builds while scrolling is not one.
+                            // (Later: the fade is the row's own, `FreshRow`, not a transition. Animating the stack
+                            // on a new row animated its height too, and the scroll to the end ran against the old
+                            // height: the chat stopped a row short of its newest message, ChatSubmitScrollTests.)
+                            .freshRow(settledLast != nil && item.id == items.last?.id && item.id != settledLast)
                     }
                     if let ws = agentWorkspaceId, let wsAgent {
                         AgentActivityRow(workspaceId: ws, state: wsAgent)
                     }
                     if let ws = agentWorkspaceId, let approval {
                         AgentApprovalCard(workspaceId: ws, approval: approval)
+                            .motionTransition(Motion.item)
                     }
-                    ForEach(trailingCards, id: \.self) { card in ChatCardView(card: card) }
+                    ForEach(trailingCards, id: \.self) { card in ChatCardView(card: card).motionTransition(Motion.item) }
                     // A prompt the plugin's hooks hold open answers without the screen; else the screen-read card.
                     if let pending = store.pendingPrompt(paneId: paneId) {
                         PendingPromptBlock(prompt: pending, agentName: orchestrator.map { $0.isWorkspaceAgent ? "The Workspace agent" : $0.displayName } ?? "The agent")
+                            .motionTransition(Motion.item)
                     } else if blocked {
                         PromptCard(paneId: paneId, agentName: orchestrator.map { $0.isWorkspaceAgent ? "The Workspace agent" : $0.displayName } ?? "The agent")
+                            .motionTransition(Motion.item)
                     }
                     // Data in a `ForEach`, even though it is one fixed row: `scrollTo` can realize the
                     // marker while it is still unbuilt by the lazy stack. A stray view after the message rows cannot be.
@@ -358,6 +371,15 @@ private struct ChatTranscriptRows: View, Equatable {
                 .padding(.trailing, scrollGutter)
                 .padding(.bottom, style.verticalPadding)
                 .frame(maxWidth: .infinity, alignment: .leading)
+                // Aqua redesign, motion. Each of these values changes on a discrete event, never per streamed token (a
+                // streaming reply keeps its message id, and its text is not read here), so the thread is laid out
+                // with an animation only then: a new newest row, a question or approval appearing or being answered,
+                // a trailing card coming or going. Nothing here holds a scroll position (ChatScrollAnchorTests).
+                // (Not `items.last?.id`: see `FreshRow`. The stack's height must not animate when a row is added.)
+                .motion(value: store.pendingPrompt(paneId: paneId)?.id)
+                .motion(value: blocked)
+                .motion(value: approval?.id)
+                .motion(value: trailingCards)
             }
             .scrollIndicators(.automatic)
             // Opens at the newest message; an older page loading above keeps the rows you're reading in place.
@@ -372,6 +394,10 @@ private struct ChatTranscriptRows: View, Equatable {
             .clipped()
             // Open at the newest message, and follow new ones and a new question.
             .onAppear { proxy.scrollTo("chat-bottom", anchor: .bottom) }
+            // Opened: rows that arrive from now on fade in (`settledLast`). After the body that inserted the newest
+            // row, it has started its fade; later rows are compared to it.
+            .onAppear { DispatchQueue.main.async { settledLast = items.last?.id ?? "" } }
+            .onChange(of: items.last?.id) { _, now in if settledLast != nil { settledLast = now ?? "" } }
             // A new message follows you down only when you're at the bottom (or it's your own); scrolled up, it's
             // counted on the ↓ button instead of pulling you away from what you're reading.
             // "At the bottom" is `bottom.following`: off from your first scroll up, even a few points; your own
@@ -395,7 +421,7 @@ private struct ChatTranscriptRows: View, Equatable {
                     .padding(.trailing, 16 + scrollGutter).padding(.bottom, 14)
                 }
             }
-            .animation(.snappy, value: bottom.following)
+            .motion(Motion.quick, value: bottom.following)
             .onChange(of: bottom.following) { _, now in
                 countWhenLeft = now ? nil : messages.count
             }
@@ -431,7 +457,7 @@ struct EarlierInWindowRow: View {
 
     var body: some View {
         Text("\(hidden) earlier messages")
-            .font(Theme.font(12)).foregroundStyle(Theme.textFaint)
+            .font(Theme.font(12)).foregroundStyle(Theme.text)
             .frame(maxWidth: .infinity)
             .padding(.vertical, 6)
             .onAppear(perform: load)
@@ -445,8 +471,8 @@ struct OlderMessagesRow: View {
 
     var body: some View {
         HStack(spacing: 8) {
-            Spinner(size: 11, color: Theme.textFaint)
-            Text("Loading earlier messages…").font(Theme.font(12)).foregroundStyle(Theme.textFaint)
+            Spinner(size: 11, color: Theme.text)
+            Text("Loading earlier messages…").font(Theme.font(12)).foregroundStyle(Theme.text)
         }
         .frame(maxWidth: .infinity)
         .padding(.vertical, 6)
@@ -473,25 +499,26 @@ struct WorkspaceAgentEmptyChat: View {
     var body: some View {
         let isSupervisor = workspaceId == Supervisor.id
         let name = isSupervisor ? "your Workspaces" : store.workspaces.first { $0.id == workspaceId }?.displayName ?? "this Workspace"
-        VStack(spacing: 12) {
-            BotIcon(size: 24, color: Theme.text)
-                .frame(width: 48, height: 48)
-                .background(RoundedRectangle(cornerRadius: Theme.radiusLg).fill(Theme.ink2))
-            Text("Ask for anything in \(name)").font(Theme.font(compact ? 15 : 17, .semibold)).foregroundStyle(Theme.textStrong)
-                .multilineTextAlignment(.center)
+        // Aqua redesign: set at the thread's leading edge like everything else in it, a large tight title and one
+        // sentence, the suggestions as hairline capsules. It was a centered column under a bot tile (the tile is gone).
+        VStack(alignment: .leading, spacing: 10) {
+            Text("Ask for anything in \(name)").font(Theme.font(compact ? 20 : 30, .bold)).tracking(compact ? -0.5 : -1.1)
+                .foregroundStyle(Theme.textStrong)
+                .fixedSize(horizontal: false, vertical: true)
             Text(isSupervisor ? "It sees every Workspace, opens or clones repos, and instructs the Workspace agents."
                               : "It routes each request to a session, or starts one in its own worktree.")
-                .font(Theme.font(13.5)).foregroundStyle(Theme.textFaint).multilineTextAlignment(.center)
-            HStack(spacing: 8) {
+                .font(Theme.font(compact ? 13.5 : 15)).foregroundStyle(Theme.text)
+                .fixedSize(horizontal: false, vertical: true)
+            FlowRow(spacing: 6) {
                 ForEach(suggestions, id: \.self) { s in
                     Button(s.hasSuffix(": ") ? s + "…" : s) { store.composerPrefill[paneId] = s }
-                        .buttonStyle(QuietButtonStyle(fill: Theme.ink2, foreground: Theme.text, size: 12.5, horizontal: 12, vertical: 6, radius: 999))
+                        .buttonStyle(ChatButtonStyle(kind: .outline, size: 13))
                 }
             }
-            .padding(.top, 6)
+            .padding(.top, 8)
         }
-        .frame(maxWidth: .infinity)
-        .padding(.top, compact ? 48 : 120)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.top, compact ? 24 : 48)
     }
 }
 
@@ -507,8 +534,10 @@ struct AgentActivityRow: View {
             HStack(spacing: 8) {
                 Spinner(size: 11, color: Theme.text)
                 Text(state.status == .starting ? "Starting…" : "Working…").font(Theme.font(13)).foregroundStyle(Theme.text)
+                    .contentTransition(.opacity)
                 if let q = state.queued, q > 0 {
-                    Text("· \(q) queued").font(Theme.font(12.5)).foregroundStyle(Theme.textFaint)
+                    Text("· \(q) queued").font(Theme.font(12.5)).foregroundStyle(Theme.text)
+                        .contentTransition(.numericText())
                 }
                 Button { store.interruptAgent(workspaceId: workspaceId) } label: {
                     HStack(spacing: 4) {
@@ -516,14 +545,16 @@ struct AgentActivityRow: View {
                         Text("Stop").font(Theme.font(12, .medium))
                     }
                 }
-                .buttonStyle(QuietButtonStyle(fill: Theme.ink2, foreground: Theme.text, size: 12, horizontal: 9, vertical: 3, radius: 999))
+                .buttonStyle(ChatButtonStyle(kind: .outline, size: 12, horizontal: 10, vertical: 3))
                 .help("Interrupt the Workspace agent")
             }
+            .motionTransition(Motion.item)
         case .error:
             HStack(spacing: 8) {
                 Image(systemName: "exclamationmark.triangle.fill").font(.system(size: 11)).foregroundStyle(Theme.destructive)
                 Text(state.error ?? "The Workspace agent stopped with an error.").font(Theme.font(12.5)).foregroundStyle(Theme.text)
             }
+            .motionTransition(Motion.item)
         default:
             EmptyView()
         }
@@ -538,41 +569,58 @@ struct AgentApprovalCard: View {
 
     var body: some View {
         let sending = store.answeringApproval.contains(approval.id)
+        // Aqua redesign: it waits on you, so it is an aqua block (the mocks' `.ask`); it was a grey card with an amber edge.
         VStack(alignment: .leading, spacing: 12) {
             HStack(spacing: 8) {
-                Circle().fill(Theme.warning).frame(width: 7, height: 7)
-                Text("The Workspace agent is waiting on you").font(Theme.font(12.5, .medium)).foregroundStyle(Theme.warning)
+                Text("The Workspace agent is waiting on you").font(Theme.font(12, .semibold)).foregroundStyle(Theme.onFieldMuted)
                 Spacer()
-                if sending { Spinner(size: 11, color: Theme.text) }
+                if sending { Spinner(size: 11, color: Theme.onField).motionTransition(Motion.overlay) }
             }
-            Text(approval.question).font(Theme.font(14.5, .medium)).foregroundStyle(Theme.textStrong)
+            Text(approval.question).font(Theme.font(18, .bold)).tracking(-0.36).foregroundStyle(Theme.onField)
                 .fixedSize(horizontal: false, vertical: true)
             if let d = approval.detail, !d.isEmpty {
-                Text(d).font(Theme.mono(11.5)).foregroundStyle(Theme.text).textSelection(.enabled)
-                    .padding(10).frame(maxWidth: .infinity, alignment: .leading)
-                    .background(RoundedRectangle(cornerRadius: Theme.radiusSm).fill(Theme.page))
+                Text(d).font(Theme.mono(11.5)).foregroundStyle(Theme.onField).textSelection(.enabled)
+                    .padding(.horizontal, 12).padding(.vertical, 10).frame(maxWidth: .infinity, alignment: .leading)
+                    .background(RoundedRectangle(cornerRadius: 12).strokeBorder(Theme.onFieldLine))
             }
             VStack(alignment: .leading, spacing: 6) {
                 ForEach(approval.options, id: \.key) { opt in
-                    Button { store.answerApproval(workspaceId: workspaceId, approvalId: approval.id, key: opt.key) } label: {
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(opt.label).font(Theme.font(13.5, .medium)).foregroundStyle(Theme.textStrong)
-                            if let d = opt.description { Text(d).font(Theme.font(12)).foregroundStyle(Theme.text) }
-                        }
-                        .padding(.horizontal, 12).padding(.vertical, 9)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .background(RoundedRectangle(cornerRadius: Theme.radiusSm).fill(Theme.ink2))
-                        .contentShape(Rectangle())
+                    ApprovalOptionButton(label: opt.label, detail: opt.description) {
+                        store.answerApproval(workspaceId: workspaceId, approvalId: approval.id, key: opt.key)
                     }
-                    .buttonStyle(RowButtonStyle())
                     .disabled(sending)
                 }
             }
         }
-        .padding(14)
         .frame(maxWidth: 620, alignment: .leading)
-        .background(RoundedRectangle(cornerRadius: Theme.radiusLg).fill(Theme.ink1))
-        .overlay(RoundedRectangle(cornerRadius: Theme.radiusLg).strokeBorder(Theme.warning.opacity(0.35)))
+        .askBlock()
+        .opacity(sending ? 0.7 : 1)
+        .motion(Motion.quick, value: sending)
+    }
+}
+
+/// One option of an `AgentApprovalCard`: label and description in a hairline box on the aqua block.
+private struct ApprovalOptionButton: View {
+    var label: String
+    var detail: String?
+    var action: () -> Void
+    @State private var hover = false
+
+    var body: some View {
+        Button(action: action) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(label).font(Theme.font(13.5, .medium)).foregroundStyle(Theme.onField)
+                if let detail { Text(detail).font(Theme.font(12)).foregroundStyle(Theme.onFieldMuted) }
+            }
+            .padding(.horizontal, 14).padding(.vertical, 9)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(RoundedRectangle(cornerRadius: 12).fill(hover ? Theme.onFieldLine : .clear))
+            .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(Theme.onFieldLine))
+            .contentShape(RoundedRectangle(cornerRadius: 12))
+        }
+        .buttonStyle(.plain)
+        .onHover { hover = $0 }
+        .motion(Motion.quick, value: hover)
     }
 }
 
@@ -585,9 +633,9 @@ struct ReplyBar: View {
 
     var body: some View {
         HStack(spacing: 8) {
-            Image(systemName: "arrowshape.turn.up.left").font(.system(size: 10.5)).foregroundStyle(Theme.accent)
+            Image(systemName: "arrowshape.turn.up.left").font(.system(size: 10.5)).foregroundStyle(Theme.text)
             VStack(alignment: .leading, spacing: 1) {
-                Text("Replying to \(draft.author)").font(Theme.font(11.5, .medium)).foregroundStyle(Theme.accent)
+                Text("Replying to \(draft.author)").font(Theme.font(11.5, .medium)).foregroundStyle(Theme.text)
                 Text(draft.ref.quote).font(Theme.font(12.5)).foregroundStyle(Theme.textStrong).lineLimit(1).truncationMode(.tail)
             }
             Spacer()
@@ -597,10 +645,12 @@ struct ReplyBar: View {
             }
             .buttonStyle(.plain)
             .help("Cancel the reply")
+            .accessibilityLabel("Cancel the reply")
             .keyboardShortcut(.cancelAction)
         }
-        .padding(.horizontal, 12).padding(.vertical, 7)
-        .background(RoundedRectangle(cornerRadius: Theme.radiusMd).fill(Theme.accent.opacity(0.10)))
+        // Aqua redesign: the sidebar's ground (it was tinted in the accent).
+        .padding(.leading, 16).padding(.trailing, 10).padding(.vertical, 8)
+        .chatWell(radius: 14)
     }
 }
 
@@ -623,14 +673,14 @@ struct ChatCardView: View {
                 HStack(spacing: 14) {
                     Image(systemName: "doc.text").font(.system(size: 13)).foregroundStyle(Theme.icon)
                         .frame(width: 30, height: 30)
-                        .background(RoundedRectangle(cornerRadius: Theme.radiusSm).fill(Theme.ink2))
+                        .background(RoundedRectangle(cornerRadius: Theme.radiusLg).fill(Theme.canvas))
                     VStack(alignment: .leading, spacing: 3) {
-                        Text(title).font(Theme.font(14.5, .medium)).foregroundStyle(Theme.textStrong)
-                        Text("\(id) · \(summary) · \(branch)").font(Theme.font(12.5)).foregroundStyle(Theme.text)
+                        Text(title).font(Theme.font(15, .semibold)).tracking(-0.15).foregroundStyle(Theme.textStrong)
+                        Text("\(id) · \(summary) · \(branch)").font(Theme.mono(12)).foregroundStyle(Theme.text)
                     }
                     Spacer()
                     Button("Read PRD") { if let url, let u = URL(string: url) { NSWorkspace.shared.open(u) } }
-                        .buttonStyle(QuietButtonStyle(fill: Theme.ink3, foreground: Theme.text))
+                        .buttonStyle(ChatButtonStyle(kind: .outline))
                     // Click starts it on the configured primary harness; the arrow picks another.
                     Menu {
                         ForEach(TabAgentKind.allCases, id: \.self) { kind in
@@ -647,7 +697,7 @@ struct ChatCardView: View {
                     .fixedSize()
                     .buttonStyle(PrimaryButtonStyle())
                 }
-                .padding(14)
+                .padding(.horizontal, 18).padding(.vertical, 16)
                 .cardBackground()
             case .todo(let title, let note):
                 HStack(spacing: 10) {
@@ -656,8 +706,8 @@ struct ChatCardView: View {
                     Spacer()
                     Text(note).font(Theme.font(12.5)).foregroundStyle(Theme.text)
                 }
-                .padding(.horizontal, 14).padding(.vertical, 11)
-                .background(RoundedRectangle(cornerRadius: Theme.radiusMd).fill(Theme.ink1))
+                .padding(.horizontal, 14).padding(.vertical, 10)
+                .chatWell()
             }
         }
         .frame(maxWidth: 620, alignment: .leading)
@@ -672,38 +722,43 @@ struct WaitingCard: View {
     var body: some View {
         let pane = orchestrator.leadPaneId
         let prompt = store.prompts[pane]
+        // Aqua redesign: a Project that waits on you is an aqua block (the mocks' `.ask`): its name as the title, the
+        // first option as the one that answers, the rest and "Ask its agent" quiet.
         VStack(alignment: .leading, spacing: 12) {
-            HStack(spacing: 8) {
-                Circle().fill(Theme.warning).frame(width: 7, height: 7)
-                Text(orchestrator.displayName).font(Theme.font(13, .medium)).foregroundStyle(Theme.textStrong)
-                Text("waiting \(Fmt.duration(since: orchestrator.lastActivityAt))").font(Theme.font(12.5)).foregroundStyle(Theme.text)
+            VStack(alignment: .leading, spacing: 3) {
+                Text("waiting \(Fmt.duration(since: orchestrator.lastActivityAt))").font(Theme.font(12, .semibold)).foregroundStyle(Theme.onFieldMuted)
+                Text(orchestrator.displayName).font(Theme.font(18, .bold)).tracking(-0.36).foregroundStyle(Theme.onField)
             }
-            HStack(spacing: 8) {
+            FlowRow(spacing: 6) {
                 if let options = prompt?.parsed?.options {
                     ForEach(Array(options.enumerated()), id: \.offset) { i, opt in
                         Button(opt.label) { store.answerPrompt(paneId: pane, optionIndex: i) }
-                            .buttonStyle(QuietButtonStyle(fill: Theme.ink3))
+                            .buttonStyle(ChatButtonStyle(kind: i == 0 ? .onFieldPrimary : .onFieldQuiet))
                             .disabled(store.answering.contains(pane))
                             .help(opt.description ?? opt.label)
                     }
-                    if store.answering.contains(pane) { Spinner(size: 11, color: Theme.text) }
+                    if store.answering.contains(pane) { Spinner(size: 11, color: Theme.onField) }
                 } else if case .parsing = prompt {
-                    Spinner(size: 11, color: Theme.text)
-                    Text("Reading its screen…").font(Theme.font(12)).foregroundStyle(Theme.textFaint)
+                    HStack(spacing: 6) {
+                        Spinner(size: 11, color: Theme.onField)
+                        Text("Reading its screen…").font(Theme.font(12)).foregroundStyle(Theme.onFieldMuted)
+                    }
+                    .padding(.vertical, 7)
                 }
                 Button("Ask its agent") { store.jump(to: orchestrator.id) }
-                    .buttonStyle(QuietButtonStyle(fill: .clear, foreground: Theme.text))
+                    .buttonStyle(ChatButtonStyle(kind: .onFieldQuiet))
             }
         }
-        .padding(14)
-        .cardBackground()
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .askBlock()
     }
 }
 
 extension View {
     func cardBackground() -> some View {
-        background(RoundedRectangle(cornerRadius: Theme.radiusMd).fill(Theme.ink1))
-            .overlay(RoundedRectangle(cornerRadius: Theme.radiusMd).strokeBorder(Theme.lineFaint))
+        // Aqua redesign: paper, a hairline, radius 18 (it was a faint grey fill at radius 8).
+        background(RoundedRectangle(cornerRadius: Theme.radiusCard).fill(Theme.page))
+            .overlay(RoundedRectangle(cornerRadius: Theme.radiusCard).strokeBorder(Theme.line))
     }
 }
 
@@ -766,4 +821,35 @@ final class ChatItemsCache {
         valid = true
         return built
     }
+}
+
+/// The chat's own motion, built on `Motion` (Aqua redesign).
+enum ChatMotion {
+    /// A transcript row entering: fades up 6 pt. Only its insertion moves; it leaves with a plain fade.
+    static let row = AnyTransition.asymmetric(insertion: .opacity.combined(with: .offset(y: 6)), removal: .opacity)
+}
+
+/// A transcript row that fades up once when it is inserted as the newest (`fresh` at the moment it is built), and
+/// never again: not while its text streams in, not when the lazy stack rebuilds it on scrolling back (by then
+/// `fresh` is false). Opacity and offset only, so the thread's height never animates. With Reduce Motion it only fades.
+/// The same modifier as the phone's (`mobile/Sources/ChatView.swift`).
+private struct FreshRow: ViewModifier {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var settled: Bool
+
+    init(fresh: Bool) { _settled = State(initialValue: !fresh) }
+
+    func body(content: Content) -> some View {
+        content
+            .opacity(settled ? 1 : 0)
+            .offset(y: settled || reduceMotion ? 0 : 6)
+            .onAppear {
+                guard !settled else { return }
+                withAnimation(reduceMotion ? Motion.reduced : Motion.standard) { settled = true }
+            }
+    }
+}
+
+private extension View {
+    func freshRow(_ fresh: Bool) -> some View { modifier(FreshRow(fresh: fresh)) }
 }

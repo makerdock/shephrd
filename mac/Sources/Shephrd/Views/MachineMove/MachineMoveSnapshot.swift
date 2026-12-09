@@ -50,8 +50,8 @@ enum MachineMoveSnapshot {
         MachineMoveStore.shared.show(stage: .machines, connections: MachineMoveFixtures.connections(), source: ServerConnection.localId, destination: "core")
         AppUpdate.shared.settingsTab = .move
         let host = NSHostingView(rootView: SettingsView().environment(registry).environment(registry.store(for: ServerConnection.localId))
-            .environment(\.renderingSnapshot, true).background(Theme.surface).preferredColorScheme(.dark))
-        host.appearance = NSAppearance(named: .darkAqua)
+            .environment(\.renderingSnapshot, true).background(Theme.surface).appAppearance())
+        host.appearance = RenderAppearance.ns
         let size = NSSize(width: SettingsMetrics.sidebarWidth + SettingsMetrics.paneWidth, height: SettingsMetrics.windowHeight)
         let window = NSWindow(contentRect: NSRect(x: -10_000, y: -10_000, width: size.width, height: size.height), styleMask: [.borderless], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
@@ -69,8 +69,8 @@ enum MachineMoveSnapshot {
 
     private static func draw(_ name: String, _ store: MachineMoveStore, to out: URL) {
         let host = NSHostingView(rootView: MachineMoveView(store: store).environment(StoreRegistry(demo: true, connects: false)).environment(\.renderingSnapshot, true)
-            .background(Theme.surface).environment(\.colorScheme, .dark))
-        host.appearance = NSAppearance(named: .darkAqua)
+            .background(Theme.surface).environment(\.colorScheme, RenderAppearance.scheme))
+        host.appearance = RenderAppearance.ns
         host.frame = NSRect(x: 0, y: 0, width: host.fittingSize.width.rounded(.down), height: host.fittingSize.height.rounded(.down))
         let window = NSWindow(contentRect: host.frame, styleMask: [.borderless], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false

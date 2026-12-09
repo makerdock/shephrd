@@ -11,14 +11,19 @@ struct ProjectHeaderTitleLine<Leading: View, Actions: View>: View {
     var help: String
     /// The title's minimum (and ideal) width; nil: its own one-line width.
     var titleMinWidth: CGFloat?
+    /// The title's point size (Aqua redesign). 23 is the size it always had; the Session header passes
+    /// `ProjectHeader.titleSize` and the idea page a larger one. From 30 pt up it is bold and tightly tracked, with a
+    /// tight line height, like the mocks' `h1`.
+    var titleSize: CGFloat
     var leading: Leading
     var actions: Actions
 
-    init(title: String, help: String, titleMinWidth: CGFloat?,
+    init(title: String, help: String, titleMinWidth: CGFloat?, titleSize: CGFloat = 23,
          @ViewBuilder leading: () -> Leading, @ViewBuilder actions: () -> Actions) {
         self.title = title
         self.help = help
         self.titleMinWidth = titleMinWidth
+        self.titleSize = titleSize
         self.leading = leading()
         self.actions = actions()
     }
@@ -35,10 +40,16 @@ struct ProjectHeaderTitleLine<Leading: View, Actions: View>: View {
     }
 
     @ViewBuilder private var titleText: some View {
+        let big = titleSize >= 30
         let text = Text(title)
-            .font(Theme.font(23, .semibold)).foregroundStyle(Theme.textStrong)
+            .font(Theme.font(titleSize, big ? .bold : .semibold)).foregroundStyle(Theme.textStrong)
+            .tracking(big ? -0.045 * titleSize : 0)
+            .lineSpacing(big ? -0.08 * titleSize : 0)
             .lineLimit(2).truncationMode(.tail)
             .fixedSize(horizontal: false, vertical: true)
+            // A renamed Session or idea: the new title fades in rather than cutting.
+            .contentTransition(.opacity)
+            .motion(Motion.standard, value: title)
             .help(help)
         if let titleMinWidth {
             text
@@ -54,7 +65,7 @@ struct ProjectHeaderTitleLine<Leading: View, Actions: View>: View {
 
 extension ProjectHeaderTitleLine where Leading == EmptyView {
     /// The Session/Project header's line: no logo before the title.
-    init(title: String, help: String, titleMinWidth: CGFloat?, @ViewBuilder actions: () -> Actions) {
-        self.init(title: title, help: help, titleMinWidth: titleMinWidth, leading: { EmptyView() }, actions: actions)
+    init(title: String, help: String, titleMinWidth: CGFloat?, titleSize: CGFloat = 23, @ViewBuilder actions: () -> Actions) {
+        self.init(title: title, help: help, titleMinWidth: titleMinWidth, titleSize: titleSize, leading: { EmptyView() }, actions: actions)
     }
 }

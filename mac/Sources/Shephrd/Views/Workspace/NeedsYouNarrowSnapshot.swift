@@ -78,7 +78,7 @@ enum NeedsYouNarrowSnapshot {
         let r = ImageRenderer(content: card.frame(width: width).padding(12).background(Theme.surface)
             .environment(store)
             .environment(\.renderingSnapshot, true)
-            .environment(\.colorScheme, .dark))
+            .environment(\.colorScheme, RenderAppearance.scheme))
         r.scale = 2
         r.proposedSize = ProposedViewSize(width: width + 24, height: nil)
         let file = dir.appendingPathComponent(name)

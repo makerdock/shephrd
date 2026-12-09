@@ -13,7 +13,7 @@ resvg -w 1024 -h 1024 shephrd-macos.svg png/shephrd-macos-1024.png
 resvg -w 1024 -h 1024 shephrd-mark.svg png/shephrd-mark-1024.png
 # iOS rejects icons with an alpha channel, so flatten the full-bleed master onto its own background.
 resvg -w 1024 -h 1024 shephrd-icon.svg png/shephrd-icon-1024.png
-magick png/shephrd-icon-1024.png -background '#173F38' -flatten -alpha off png/shephrd-icon-1024.png
+magick png/shephrd-icon-1024.png -background '#0A1112' -flatten -alpha off png/shephrd-icon-1024.png
 
 SET="$(mktemp -d)/AppIcon.iconset"
 mkdir -p "$SET"

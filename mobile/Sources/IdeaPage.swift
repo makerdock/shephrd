@@ -37,15 +37,26 @@ struct IdeaPage: View {
                     }
                     .padding(.horizontal, Theme.Space.margin)
                     .padding(.vertical, 12)
+                    // The checklist ticking over, a card arriving or being answered, the logos landing, the
+                    // estimate and the Graduate slot changing: all through `Motion`.
+                    .motion(value: idea.items.map { "\($0.id):\($0.status)" })
+                    .motion(value: store.ideaCards(for: idea.id).map(\.id))
+                    .motion(value: idea.brandOptions.count)
+                    .motion(value: idea.agentPaneId != nil)
+                    .motion(value: idea.graduatedTo != nil)
+                    .motion(value: startError)
+                    .motion(value: graduateNote)
                 }
                 .refreshable { await store.loadIdeas() }
+                .motionTransition(Motion.pageSwap)
             } else if store.ideas == nil {
-                ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
+                ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity).motionTransition(Motion.pageSwap)
             } else {
                 ContentUnavailableView("Idea gone", systemImage: "questionmark.circle",
                                        description: Text("Its folder or IDEA.md is no longer in the ideas folder on your Mac."))
             }
         }
+        .motion(value: store.ideas == nil)
         .background(Theme.bg)
         .navigationTitle(store.idea(ideaId)?.name ?? "Idea")
         .navigationBarTitleDisplayMode(.inline)
@@ -84,6 +95,8 @@ struct IdeaPage: View {
 
     private func header(_ idea: Idea) -> some View {
         VStack(alignment: .leading, spacing: 8) {
+            // Aqua: the idea's name set large and tight, as on the Mac's idea page.
+            PageTitle(idea.name, size: 34)
             HStack(spacing: 8) {
                 ProgressMeter(done: idea.done, total: idea.checklistTotal)
                 if idea.graduatedTo != nil {
@@ -108,11 +121,17 @@ struct IdeaPage: View {
     @ViewBuilder private func cards(_ idea: Idea) -> some View {
         let cards = store.ideaCards(for: idea.id)
         if !cards.isEmpty {
-            VStack(alignment: .leading, spacing: 10) {
-                ForEach(Array(cards.enumerated()), id: \.element.id) { i, card in
-                    AttentionCard(item: card, index: i, count: cards.count, onOpen: {}, onReply: {}, onIdeaPage: true)
+            // Aqua: they wait on you, so they sit on the aqua field (`NeedsField`, Inbox.swift), edge to edge.
+            NeedsField(count: cards.count, compact: true) {
+                VStack(alignment: .leading, spacing: 10) {
+                    ForEach(Array(cards.enumerated()), id: \.element.id) { i, card in
+                        AttentionCard(item: card, index: i, count: cards.count, onOpen: {}, onReply: {}, onIdeaPage: true)
+                            .motionTransition(Motion.item)
+                    }
                 }
             }
+            .padding(.horizontal, -Theme.Space.margin)
+            .motionTransition(Motion.item)
         }
     }
 
@@ -150,10 +169,12 @@ struct IdeaPage: View {
                 }
                 if let error {
                     Label(error, systemImage: "exclamationmark.triangle").font(.footnote).foregroundStyle(Theme.destructive)
+                        .motionTransition(Motion.item)
                 }
             }
             .padding(14)
-            .card(radius: Theme.Radius.group)
+            .card(radius: Theme.Radius.card)
+            .motion(Motion.quick, value: starting)
         }
     }
 
@@ -178,7 +199,7 @@ struct IdeaPage: View {
                     if item.id != idea.items.last?.id { Rectangle().fill(Theme.line).frame(height: Theme.hairline).padding(.leading, 44) }
                 }
             }
-            .card(radius: Theme.Radius.group)
+            .card(radius: Theme.Radius.card)
         }
     }
 
@@ -213,8 +234,9 @@ struct IdeaPage: View {
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(14)
-            .card(radius: Theme.Radius.group)
+            .card(radius: Theme.Radius.card)
         }
+        .motionTransition(Motion.item)
     }
 
     // MARK: Graduate slot (#82)
@@ -249,10 +271,12 @@ struct IdeaPage: View {
                 if let graduateNote {
                     Label(graduateNote, systemImage: "exclamationmark.triangle").font(.footnote).foregroundStyle(Theme.destructive)
                         .fixedSize(horizontal: false, vertical: true)
+                        .motionTransition(Motion.item)
                 }
             }
             .padding(14)
-            .card(radius: Theme.Radius.group)
+            .card(radius: Theme.Radius.card)
+            .motion(Motion.quick, value: graduating)
         }
         .confirmationDialog("Graduate \(idea.name)?", isPresented: $confirmingGraduation, titleVisibility: .visible, presenting: graduation) { _ in
             Button("Graduate") { graduate(idea) }
@@ -391,7 +415,7 @@ struct IdeaBrandRow: View {
             Spacer(minLength: 0)
         }
         .padding(12)
-        .card(radius: Theme.Radius.group)
+        .card(radius: Theme.Radius.card)
         .overlay {
             if chosen { RoundedRectangle(cornerRadius: Theme.Radius.group, style: .continuous).strokeBorder(Theme.done, lineWidth: 1.5) }
         }

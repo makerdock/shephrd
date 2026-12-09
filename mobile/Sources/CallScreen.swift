@@ -29,22 +29,39 @@ struct CallScreen: View {
             case .starting:
                 CallStatusView(controller: controller, orb: .connecting, title: "Calling the Workspace agent…", detail: nil,
                                onOpenChat: onOpenChat, onClose: { controller.hangUp(); onClose() }, closeTitle: "Cancel")
+                    .motionTransition(Motion.pageSwap)
             case .live:
                 if let call = controller.call {
                     LiveCallView(controller: controller, call: call)
+                        .motionTransition(Motion.pageSwap)
                 }
             case .ended(let posted):
                 CallStatusView(controller: controller, orb: nil, title: "Call ended", detail: Self.endedDetail(controller, posted: posted),
                                onOpenChat: onOpenChat, onClose: onClose, closeTitle: "Done")
+                    .motionTransition(Motion.pageSwap)
             case .failed(let message):
                 CallStatusView(controller: controller, orb: nil, title: "The call didn't start", detail: message,
                                onOpenChat: onOpenChat, onClose: onClose, closeTitle: "Close")
+                    .motionTransition(Motion.pageSwap)
             }
         }
+        // Aqua redesign: the call screen stays dark in both appearances (the app follows the system everywhere else);
+        // on it `Theme` resolves to its dark values, so ink is the light one. Its stages swap with `Motion.pageSwap`.
+        .motion(Motion.page, value: Self.stageKey(controller.stage))
         .preferredColorScheme(.dark)
         .task { await controller.start() }
         // The screen went away under a live call (a server switch rebuilt the home): don't leave the mic open.
         .onDisappear { controller.hangUp() }
+    }
+
+    /// The stage as a small number, for the stage swap's animation (`Stage` carries payloads).
+    private static func stageKey(_ stage: CallController.Stage) -> Int {
+        switch stage {
+        case .starting: return 0
+        case .live: return 1
+        case .ended: return 2
+        case .failed: return 3
+        }
     }
 
     private static func endedDetail(_ c: CallController, posted: Bool?) -> String {
@@ -109,7 +126,8 @@ private struct LiveCallView: View {
             controls.padding(.top, 14).padding(.bottom, 8)
         }
         .padding(.horizontal, Theme.Space.margin)
-        .animation(.easeInOut(duration: 0.2), value: call.liveUserText.isEmpty)
+        .motion(value: call.liveUserText.isEmpty)
+        .motion(value: typing)
         .sheet(isPresented: $chatOpen) {
             NavigationStack {
                 ChatView(workspaceId: controller.workspaceId)
@@ -189,10 +207,11 @@ private struct LiveCallView: View {
             Button { controller.hangUp() } label: {
                 Label("End call", systemImage: "phone.down.fill")
                     .font(.headline)
+                    // White on the hang-up red: this screen is always dark, and the red is the theme's `destructive`.
                     .foregroundStyle(.white)
                     .padding(.horizontal, 26)
                     .frame(height: 52)
-                    .background(Color(rgb: 0xF2564B), in: Capsule())
+                    .background(Theme.destructive, in: Capsule())
             }
             .buttonStyle(.plain)
             CallRoundButton(systemImage: "keyboard", on: typing, label: typing ? "Hide keyboard" : "Type instead") {
@@ -227,7 +246,7 @@ private struct CallHeader: View {
             VStack(spacing: 3) {
                 Text(name).font(.headline).foregroundStyle(Theme.text).lineLimit(1)
                 HStack(spacing: 6) {
-                    Circle().fill(Color(rgb: 0xF2564B)).frame(width: 7, height: 7)
+                    Circle().fill(Theme.destructive).frame(width: 7, height: 7)
                     Text("Workspace agent · \(callClock(elapsed)) · \(phase)").font(.caption.monospacedDigit()).foregroundStyle(Theme.text2)
                         .lineLimit(1).minimumScaleFactor(0.75).truncationMode(.tail)
                 }
@@ -296,7 +315,7 @@ private struct OnThisCallList: View {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 8) {
                         ForEach(needs) { item in
-                            row(icon: "exclamationmark.circle.fill", tint: Theme.needs, title: item.title, detail: item.detail)
+                            row(icon: "exclamationmark.circle.fill", tint: Theme.needsText, title: item.title, detail: item.detail)
                         }
                         if !prs.isEmpty {
                             ScrollView(.horizontal, showsIndicators: false) {
@@ -310,10 +329,10 @@ private struct OnThisCallList: View {
                         ForEach(actions) { a in
                             row(icon: a.ok ? "checkmark.circle.fill" : "xmark.circle.fill", tint: a.ok ? Theme.done : Theme.destructive,
                                 title: a.label, detail: nil)
-                                .transition(.opacity.combined(with: .move(edge: .bottom)))
+                                .motionTransition(Motion.item)
                         }
                     }
-                    .animation(.easeOut(duration: 0.25), value: actions.count)
+                    .motion(value: actions.count)
                 }
                 .scrollBounceBehavior(.basedOnSize)
                 .frame(maxHeight: 150)

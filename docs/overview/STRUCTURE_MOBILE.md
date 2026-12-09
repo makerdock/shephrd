@@ -180,3 +180,36 @@ Every request: Authorization: Bearer <token>; TLS pinned to the certificate SHA-
   `ChatTarget.ideaUploads`, `Artifact.forIdea`), never through a Workspace id.
 - Check it builds before committing: `xcodegen generate && xcodebuild -scheme ShephrdMobile -sdk iphonesimulator build`
   (see the README).
+
+## Aqua redesign (light and dark, one colour, shared motion)
+
+The phone was restyled to the Mac's Aqua design (`design/redesign/DESIGN.md`, round 4). There is no phone mock: the
+screens translate the Mac's language. The rows above still describe what each file is for.
+
+- **Colour rule.** Paper and ink. `Theme.accent` is ink (primary buttons, selection, your chat bubble). The one colour
+  is aqua: `Theme.needs` is a FILL (with `onNeeds`, `onNeedsMuted`, `onNeedsLine` on it) for what waits on you;
+  `Theme.needsText` is "needs you" as text on the page; `Theme.link` is coloured text; `Theme.warning` is amber for
+  something wrong (not "needs you"). With nothing waiting there is no aqua on screen.
+- **Appearance.** The app follows the system (it was forced dark). The call screen and the full-screen media viewer
+  stay dark on purpose.
+- **Motion.** `Motion.swift`: the same API as the Mac (`Motion.quick` / `standard` / `page`, `pageSwap`, `item`,
+  `overlay`, `panel`, `.motion`, `.motionTransition`; Reduce Motion gets a short fade). Navigation and sheets keep the
+  system transitions; redirects (notification, deep link, Spotlight, Jump) change selection inside `Motion.page`.
+  Streaming text and transcript scrolling are not animated.
+- **Logo.** `AppMarkTile` draws the new mark (ink tile, white crook, aqua flock); `Theme.evergreen` / `ivory` / `lime`
+  keep their names and hold those colours.
+
+| File | What it adds |
+|---|---|
+| `Theme.swift` | Aqua values; `link`, `needsText`, `onNeedsMuted`, `onNeedsLine`, `warning`; `Radius.card` 18; `PrimaryButtonStyle` is an ink capsule. |
+| `Motion.swift` | `Motion`, `.motion`, `.motionTransition`. |
+| `Inbox.swift` | `NeedsField` (the full-width aqua block with the large rolling count), `NeedsFieldGroupHeader`, `OnNeedsButtonStyle`, `AnswerButtonStyle`, `OutlineCapsuleButtonStyle`. "Needs you" is always drawn on `NeedsField`. |
+| `AttentionCard.swift` | A paper card on the field; `NeedsYouDeck(showsQueue:)`, `queueLimit`, `queueTitle`. |
+| `WorkspaceView.swift` | `PageTitle`, `StatusSentence`, `PressFadeButtonStyle`; `WorkspaceView(showInbox:)`; the strip is hidden in Todo. |
+| `WorkspacesView.swift` | `HomeTone.warning`; `Pill(color: Theme.needs)` is the aqua badge. |
+| `ProjectsView.swift`, `SupervisorOverview.swift` | Neutral ink `ProjectIcon` monograms; `ModeSwitch` and `OverviewSwitch` are ink capsule tabs; Chat / Todo / Artifacts swap as pages. |
+| `ProjectStandupCard.swift`, `SlackSummaryCard.swift` | Header: the name with the tag trailing on line one, the meta on its own second line, never truncated. |
+| `ChatCards.swift` | `askBlock()`, `AskButtonStyle`, `NeedsButtonStyle`, `AskChip`: every card that asks you to decide is an aqua block. |
+| `PendingPromptCard.swift`, `ScreenPromptCard.swift`, `SecretRequestCard.swift` | Each draws itself as the aqua ask block; `PendingPromptCard(heading:)`. |
+| `ChatView.swift`, `ScrollToBottom.swift` | Ink-bordered capsule composer, ink send button; `FreshRow` fades a row in on insertion only; the scroll button is paper with an ink ring. |
+| `SettingsKit.swift` | Bold head over an ink rule, flat hairline rows, footer; `SettingsLede`, `InkToggleStyle`, `InkCapsuleButtonStyle`, `settingsList()`. |

@@ -19,15 +19,19 @@ struct ProjectTileLabel: View {
                 .overlay(alignment: .topTrailing) {
                     let count = store.needsYou(workspace.id).count
                     if count > 0 {
-                        CountBadge(count: count).offset(x: 6, y: -6)
+                        CountBadge(count: count).offset(x: 6, y: -6).motionTransition(Motion.overlay)
                     } else if ProjectBar.needsYou(workspace, agent: store.agents[workspace.id]) {
                         // Not in the feed yet (or the feed couldn't be read): the old dot.
                         Circle().fill(Theme.needs)
                             .frame(width: 12, height: 12)
                             .overlay(Circle().stroke(Theme.chrome, lineWidth: 2))
                             .offset(x: 4, y: -4)
+                            .motionTransition(Motion.overlay)
                     }
                 }
+                // The ring moves to the tile as it is selected, and the badge pops in with the first card.
+                .motion(Motion.quick, value: selected)
+                .motion(Motion.quick, value: store.needsYou(workspace.id).count)
             Text(workspace.displayName)
                 .font(.caption.weight(selected ? .semibold : .regular))
                 .foregroundStyle(selected ? Theme.text : Theme.text2)

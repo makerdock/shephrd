@@ -21,7 +21,7 @@ struct SendFailureRow: View {
             if let retry {
                 Button("Retry", action: retry)
                     .font(.footnote.weight(.semibold))
-                    .tint(Theme.accent)
+                    .tint(Theme.text)
             }
             Button("Dismiss", systemImage: "xmark", action: dismiss)
                 .labelStyle(.iconOnly)
@@ -50,7 +50,7 @@ struct PendingFailedRow: View {
                 .foregroundStyle(Theme.text2)
             Button("Retry", action: retry)
                 .font(.footnote.weight(.semibold))
-                .tint(Theme.accent)
+                .tint(Theme.text)
             Button("Dismiss", action: dismiss)
                 .font(.footnote.weight(.semibold))
                 .foregroundStyle(Theme.text3)

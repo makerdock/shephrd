@@ -3,6 +3,7 @@ import SwiftUI
 /// The header's buttons, right of the title: MCPs/skills chip, Subagents, Open in herdr, the detail column toggle.
 /// `compact` draws them as icons (labels kept for VoiceOver and tooltips), for a window too narrow for the title
 /// and the full labels side by side.
+/// Aqua redesign: Subagents and Open in herdr are outlined capsules (`PageCapsuleStyle`, the mock's `.btn`).
 struct ProjectHeaderActions: View {
     @Environment(AppStore.self) private var store
     var orchestrator: Orchestrator
@@ -11,16 +12,16 @@ struct ProjectHeaderActions: View {
     var compact: Bool
 
     var body: some View {
-        HStack(spacing: 8) {
+        HStack(spacing: 6) {
             // The lead agent's MCP servers and skills (`AgentToolsChip.swift`).
             AgentToolsChip(paneId: orchestrator.leadPaneId, compact: compact)
             Button("Subagents", systemImage: "slider.horizontal.3", action: openSubagents)
                 .labelStyle(ActionLabelStyle(compact: compact))
-                .buttonStyle(QuietButtonStyle(fill: Theme.ink2, foreground: Theme.text, horizontal: compact ? 9 : 12))
+                .buttonStyle(PageCapsuleStyle(horizontal: compact ? 8 : 13))
                 .help("Subagents")
             Button("Open in herdr", systemImage: "arrow.up.forward.square", action: openInHerdr)
                 .labelStyle(ActionLabelStyle(compact: compact))
-                .buttonStyle(QuietButtonStyle(fill: Theme.ink2, foreground: Theme.textStrong, horizontal: compact ? 9 : 12))
+                .buttonStyle(PageCapsuleStyle(horizontal: compact ? 8 : 13))
                 .help("Open in herdr")
             if let detail { DetailToggleButton(column: detail, total: total) }
         }

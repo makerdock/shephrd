@@ -30,13 +30,16 @@ struct WorkspaceProdWatchSection: View {
         VStack(alignment: .leading, spacing: 0) {
             if !embedded {
                 HStack(alignment: .firstTextBaseline, spacing: 8) {
-                    Text("Prod watch").font(Theme.font(15, .semibold)).foregroundStyle(Theme.textStrong)
-                    if !anomalies.isEmpty { Text("\(anomalies.count)").font(Theme.font(13)).foregroundStyle(Theme.text) }
+                    Text("Prod watch").font(Theme.font(20, .bold)).tracking(-0.6).foregroundStyle(Theme.textStrong)
+                    if !anomalies.isEmpty {
+                        Text("\(anomalies.count)").font(Theme.font(13, .medium)).foregroundStyle(Theme.text)
+                            .contentTransition(.numericText())
+                    }
                     Spacer()
                     if let mode { Text(mode.title).font(Theme.font(12.5)).foregroundStyle(Theme.text) }
                 }
                 .padding(.bottom, 12)
-                Rectangle().fill(Theme.lineFaint).frame(height: 1)
+                Rectangle().fill(Theme.line).frame(height: 1)
             }
 
             if let e = model.error, model.response == nil {
@@ -54,7 +57,7 @@ struct WorkspaceProdWatchSection: View {
                         }
                     }.padding(.vertical, 12)
                 }
-                Rectangle().fill(Theme.lineFaint).frame(height: 1)
+                Rectangle().fill(Theme.line).frame(height: 1)
                 if anomalies.isEmpty {
                     Text(emptyAnomalies(mode: mode, sources: sources)).font(Theme.font(12.5)).foregroundStyle(Theme.textFaint)
                         .fixedSize(horizontal: false, vertical: true).padding(.vertical, 14)
@@ -62,7 +65,7 @@ struct WorkspaceProdWatchSection: View {
                     let capped = !showAllAnomalies && anomalies.count > Self.shownAnomalies
                     ForEach(capped ? Array(anomalies.prefix(Self.shownAnomalies)) : anomalies) { a in
                         AnomalyRow(anomaly: a)
-                        Rectangle().fill(Theme.lineFaint).frame(height: 1)
+                        Rectangle().fill(Theme.line).frame(height: 1)
                     }
                     if anomalies.count > Self.shownAnomalies {
                         Button { withAnimation(DrawerMotion.content) { showAllAnomalies.toggle() } } label: {
@@ -103,7 +106,7 @@ private struct AnomalyRow: View {
                 }
                 Text("first \(ProdWatchTime.ago(a.firstSeen)) · last \(ProdWatchTime.ago(a.lastSeen))").font(Theme.font(11.5)).foregroundStyle(Theme.textFaint)
                 if let url = a.prUrl ?? a.issueUrl, let link = URL(string: url) {
-                    Link(a.prUrl != nil ? "Fix PR" : "Issue", destination: link).font(Theme.font(12))
+                    Link(a.prUrl != nil ? "Fix PR" : "Issue", destination: link).font(Theme.font(12, .medium)).foregroundStyle(Theme.accent)
                 }
             }
             Spacer(minLength: 0)
@@ -140,9 +143,9 @@ enum WorkspaceProdWatchSnapshot {
         let view = WorkspaceProdWatchSection(workspace: ws, initial: response)
             .padding(14).frame(width: width, alignment: .topLeading)
             .environment(store).environment(\.renderingSnapshot, true)
-            .background(Theme.surface).environment(\.colorScheme, .dark)
+            .background(Theme.surface).environment(\.colorScheme, RenderAppearance.scheme)
         let host = NSHostingView(rootView: view)
-        host.appearance = NSAppearance(named: .darkAqua)
+        host.appearance = RenderAppearance.ns
         host.frame = NSRect(origin: .zero, size: host.fittingSize)
         let window = NSWindow(contentRect: host.frame, styleMask: [.borderless], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false

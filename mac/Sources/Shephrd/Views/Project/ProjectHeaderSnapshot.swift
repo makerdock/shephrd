@@ -58,7 +58,7 @@ enum ProjectHeaderSnapshot {
         var why = session
         why.execution = reasoned
         ok = write(why, width: 1180, store: store, to: url.appendingPathComponent("project-header-exec-reason.png")) && ok
-        ok = render(ExecutionReasonView(execution: reasoned).background(Color(white: 0.16)).clipShape(RoundedRectangle(cornerRadius: 10)).padding(20),
+        ok = render(ExecutionReasonView(execution: reasoned).background(Theme.sheet).clipShape(RoundedRectangle(cornerRadius: 10)).padding(20),
                     width: 340, to: url.appendingPathComponent("execution-reason-popover.png")) && ok
         ok = render(RunnerPickerPreview(), width: 300, to: url.appendingPathComponent("runner-default-picker.png")) && ok
         exit(ok ? 0 : 1)
@@ -112,15 +112,15 @@ enum ProjectHeaderSnapshot {
     private static func render<V: View>(_ content: V, width: CGFloat, to file: URL) -> Bool {
         let view = content
             .frame(width: width, alignment: .topLeading)
-            .background(Theme.canvas)
+            .background(Theme.page)
             .environment(\.renderingSnapshot, true)
-            .environment(\.colorScheme, .dark)
+            .environment(\.colorScheme, SnapshotScheme.current)
         let host = NSHostingView(rootView: view)
-        host.appearance = NSAppearance(named: .darkAqua)
+        host.appearance = NSAppearance(named: SnapshotScheme.current == .light ? .aqua : .darkAqua)
         host.frame = NSRect(origin: .zero, size: NSSize(width: width, height: host.fittingSize.height))
         let window = NSWindow(contentRect: host.frame, styleMask: [.borderless], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
-        window.appearance = NSAppearance(named: .darkAqua)
+        window.appearance = NSAppearance(named: SnapshotScheme.current == .light ? .aqua : .darkAqua)
         window.contentView = host
         host.layoutSubtreeIfNeeded()
         // Let SwiftUI finish its first pass before drawing.
@@ -152,7 +152,7 @@ private struct RunnerPickerPreview: View {
             }
         }
         .padding(.vertical, 6)
-        .background(Color(white: 0.16)).clipShape(RoundedRectangle(cornerRadius: 10))
+        .background(Theme.sheet).clipShape(RoundedRectangle(cornerRadius: 10))
         .padding(20)
     }
 }

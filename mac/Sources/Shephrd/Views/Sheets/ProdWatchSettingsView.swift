@@ -22,19 +22,35 @@ struct ProdWatchSettingsView: View {
     private var settings: ProdWatchSettings { model.response?.settings ?? .defaults }
     private var workspaces: [(id: String, name: String)] { workspaceOverride ?? store.workspaces.map { ($0.id, $0.displayName) } }
 
+    /// The status sentence's strong word, and a short clause that fits its one line (the mode's whole note leads the
+    /// paragraph under it).
+    private var modeTitle: String {
+        switch settings.mode {
+        case .on: "On."
+        case .detectOnly: "Detect-only."
+        case .off: "Off."
+        case .unknown: ""
+        }
+    }
+
+    private var modeShort: String {
+        switch settings.mode {
+        case .on: "It scans connected sources and cards what is new or worse."
+        case .detectOnly: "It finds data sources and offers to connect them."
+        case .off: "Nothing is scanned."
+        case .unknown: ""
+        }
+    }
+
     var body: some View {
-        SettingsPage(lead: "Prod watch looks at where your Workspaces run in production (Sentry, Vercel, Shephrd's own journal, …) and flags what is new or getting worse. The scanner is plain server code with no model on its hot path. Nothing is ever merged or deployed for you.") {
-            SettingsSection(title: "Switch", footer: settings.mode.note) {
-                SettingsRow(icon: "waveform.path.ecg", title: "Prod watch") {
-                    Picker("Prod watch", selection: modeBinding) {
-                        Text("Off").tag(ProdWatchMode.off)
-                        Text("Detect-only").tag(ProdWatchMode.detectOnly)
-                        Text("On").tag(ProdWatchMode.on)
-                    }
-                    .pickerStyle(.segmented).labelsHidden().frame(width: 270)
-                    .disabled(busy || model.response == nil)
-                }
-            }
+        // Aqua redesign: the switch is the page's header control and its note the status sentence.
+        SettingsPage(status: SettingsStatusText.make(modeTitle, modeShort),
+                     lead: settings.mode.note + " Prod watch looks at where your Workspaces run in production (Sentry, Vercel, Shephrd's own journal, …) and flags what is new or getting worse. The scanner is plain server code with no model on its hot path. Nothing is ever merged or deployed for you.",
+                     controls: {
+                         SettingsSegmented("Prod watch", selection: modeBinding,
+                                           options: [(ProdWatchMode.off, "Off"), (.detectOnly, "Detect-only"), (.on, "On")])
+                             .disabled(busy || model.response == nil)
+                     }) {
 
             SettingsSection(title: "Limits", footer: [model.response.map { "Today: \($0.state.budget.researchSessions) of \(settings.caps.researchPerDay) research Sessions, \($0.state.budget.cards) cards." }, "Extra anomalies go into one digest card."].compactMap { $0 }.joined(separator: " ")) {
                 capRow("Research Sessions per day", value: capBinding(\.researchPerDay), range: 0...20)
@@ -53,13 +69,15 @@ struct ProdWatchSettingsView: View {
                 SettingsNotice(text: message)
             }
         }
+        .motion(value: model.response == nil)
+        .motion(value: error ?? model.actionError ?? model.error)
         .task(id: store.serverId) { if !snapshot { await model.load(store) } }
         .sheet(item: $model.connecting) { s in ProdWatchConnectSheet(model: model, source: s).environment(store) }
     }
 
     private func workspaceBlock(_ w: (id: String, name: String)) -> some View {
         let sources = model.sources(in: w.id)
-        return SettingsSection(title: "Data sources · \(w.name)") {
+        return SettingsSection(title: w.name, detail: "data sources") {
             if sources.isEmpty {
                 SettingsRow(icon: "tray", title: "No data sources detected", subtitle: "Rescan after adding Sentry, Vercel or a journal to this repo.") { rescan(w.id) }
             } else {
@@ -70,8 +88,7 @@ struct ProdWatchSettingsView: View {
     }
 
     private func rescan(_ id: String) -> some View {
-        Button { Task { await model.rescan(id, store) } } label: { Label("Rescan", systemImage: "arrow.clockwise") }
-            .controlSize(.small)
+        Button("Rescan") { Task { await model.rescan(id, store) } }
             .disabled(snapshot || model.busy.contains(id))
     }
 
@@ -89,11 +106,7 @@ struct ProdWatchSettingsView: View {
 
     private func capRow(_ title: String, value: Binding<Int>, range: ClosedRange<Int>) -> some View {
         SettingsRow(title: title) {
-            HStack(spacing: 8) {
-                Text("\(value.wrappedValue)").font(Theme.font(13, .medium)).foregroundStyle(Theme.text).monospacedDigit()
-                    .frame(minWidth: 36, alignment: .trailing)
-                Stepper("", value: value, in: range).labelsHidden()
-            }
+            SettingsStepper(title, value: value, in: range)
         }
         .disabled(busy || model.response == nil)
     }
@@ -140,8 +153,8 @@ enum ProdWatchSettingsSnapshot {
         func draw(_ name: String, _ response: ProdWatchResponse) {
             let store = AppStore(demo: true)
             let host = NSHostingView(rootView: ProdWatchSettingsView(initial: response, workspaces: workspaces).environment(store)
-                .environment(\.renderingSnapshot, true).background(Theme.surface).environment(\.colorScheme, .dark))
-            host.appearance = NSAppearance(named: .darkAqua)
+                .environment(\.renderingSnapshot, true).environment(\.settingsTitle, "Prod watch").background(Theme.sheet).environment(\.colorScheme, SnapshotLook.scheme))
+            host.appearance = SnapshotLook.appearance
             host.frame = NSRect(origin: .zero, size: host.fittingSize)
             let window = NSWindow(contentRect: host.frame, styleMask: [.borderless], backing: .buffered, defer: false)
             window.isReleasedWhenClosed = false

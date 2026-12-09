@@ -16,30 +16,33 @@ struct ProjectStandupCard: View {
     var body: some View {
         Button(action: onOpen) {
             VStack(alignment: .leading, spacing: 14) {
-                HStack(alignment: .center, spacing: 12) {
-                    ProjectIcon(name: name, imageURL: workspace?.logoURL, ground: workspace?.logo?.ground, size: 30)
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(name).font(.subheadline.weight(.semibold)).foregroundStyle(Theme.text).lineLimit(1)
-                        HStack(spacing: 4) {
-                            Text(standup.agents == 1 ? "1 agent" : "\(standup.agents) agents")
-                            Text("·")
-                            Text(Date(timeIntervalSince1970: standup.lastActiveAt / 1000), format: .relative(presentation: .numeric, unitsStyle: .abbreviated))
+                // Aqua (the user's correction to the card header): the first line is the name with the "Needs you" tag
+                // trailing; the meta ("3 agents · 53m") has its own second line under the name, muted and never truncated.
+                VStack(alignment: .leading, spacing: 4) {
+                    HStack(alignment: .center, spacing: 8) {
+                        ProjectIcon(name: name, imageURL: workspace?.logoURL, ground: workspace?.logo?.ground, size: 24)
+                        Text(name).font(.title3.weight(.bold)).tracking(-0.4).foregroundStyle(Theme.text).lineLimit(1)
+                        Spacer(minLength: 6)
+                        if standup.needsYou {
+                            // The aqua badge: the fill with `onNeeds` text, not a tint.
+                            Pill(text: "Needs you", color: Theme.needs)
+                                .motionTransition(Motion.overlay)
                         }
-                        .font(.caption).foregroundStyle(Theme.text3).lineLimit(1)
                     }
-                    Spacer(minLength: 6)
-                    if standup.needsYou {
-                        Label("Needs you", systemImage: "exclamationmark.circle.fill")
-                            .font(.caption.weight(.semibold)).foregroundStyle(Theme.needs)
-                            .padding(.horizontal, 9).padding(.vertical, 5)
-                            .background(Theme.needs.opacity(0.14), in: Capsule())
-                    }
+                    (Text(standup.agents == 1 ? "1 agent" : "\(standup.agents) agents")
+                     + Text(" · ")
+                     + Text(Date(timeIntervalSince1970: standup.lastActiveAt / 1000), format: .relative(presentation: .numeric, unitsStyle: .abbreviated)))
+                        .font(.footnote).foregroundStyle(Theme.text2)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .frame(maxWidth: .infinity, alignment: .leading)
                 }
                 if sections.isEmpty {
                     Text("Nothing to report since the last standup.").font(.footnote).foregroundStyle(Theme.text2)
+                        .motionTransition(Motion.item)
                 } else {
                     ForEach(sections, id: \.title) { s in
                         StandupSectionView(title: s.title, lines: s.lines, tint: s.tint)
+                            .motionTransition(Motion.item)
                     }
                 }
                 if !standup.prs.isEmpty {
@@ -51,18 +54,16 @@ struct ProjectStandupCard: View {
                     }
                 }
             }
-            .padding(14)
+            .padding(16)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .card(radius: Theme.Radius.group)
-            .overlay {
-                if standup.needsYou {
-                    RoundedRectangle(cornerRadius: Theme.Radius.group, style: .continuous)
-                        .strokeBorder(Theme.needs.opacity(0.45), lineWidth: 1)
-                }
-            }
+            // Aqua: a hairline card. The waiting ones are marked by the aqua tag alone, not a coloured edge.
+            .card(radius: Theme.Radius.card)
             .contentShape(Rectangle())
+            // A regenerated standup (SSE `standups`) changes its sections in place.
+            .motion(value: sections.map(\.title))
+            .motion(Motion.quick, value: standup.needsYou)
         }
-        .buttonStyle(.plain)
+        .buttonStyle(PressFadeButtonStyle())
         .accessibilityElement(children: .combine)
         .accessibilityHint("\(tapHint) \(name)")
     }
@@ -73,7 +74,7 @@ struct ProjectStandupCard: View {
         [
             ("Done since last standup", standup.done, Theme.text),
             ("Doing now", standup.doing, Theme.text),
-            ("Needs you / blocked", standup.blocked, Theme.needs),
+            ("Needs you / blocked", standup.blocked, Theme.text),
             ("Next", standup.next, Theme.text2),
         ]
         .filter { !$0.lines.isEmpty }
@@ -91,6 +92,7 @@ struct ProjectStandupCard: View {
 }
 
 /// One section of a project standup: a small caps title over its lines, bulleted when there are several.
+/// Aqua: the title is a sentence-case semibold label in muted ink, as on the Mac's card ("Done since last standup").
 struct StandupSectionView: View {
     let title: String
     let lines: [String]
@@ -98,11 +100,11 @@ struct StandupSectionView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 5) {
-            Text(title.uppercased()).font(.caption2.weight(.semibold)).foregroundStyle(Theme.text3).tracking(0.5)
+            Text(title).font(.footnote.weight(.semibold)).foregroundStyle(Theme.text2)
             ForEach(Array(lines.enumerated()), id: \.offset) { _, line in
                 HStack(alignment: .firstTextBaseline, spacing: 6) {
                     if lines.count > 1 { Text("•").foregroundStyle(Theme.text3).accessibilityHidden(true) }
-                    Text(line).font(.footnote).foregroundStyle(tint).lineLimit(3).fixedSize(horizontal: false, vertical: true)
+                    Text(line).font(.subheadline).foregroundStyle(tint).lineLimit(3).fixedSize(horizontal: false, vertical: true)
                         .frame(maxWidth: .infinity, alignment: .leading)
                 }
             }

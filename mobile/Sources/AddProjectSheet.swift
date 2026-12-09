@@ -63,7 +63,7 @@ struct AddProjectSheet: View {
                                        onAdd: { r in Task { await browser.start(feed, r) } },
                                        onOpen: { reopen($0) })
                         if let error {
-                            Section { Label(error, systemImage: "exclamationmark.triangle").foregroundStyle(Theme.needs).listRowBackground(Theme.surface1) }
+                            Section { Label(error, systemImage: "exclamationmark.triangle").foregroundStyle(HomeTone.warning).listRowBackground(Theme.surface1) }
                         }
                     } else {
                     Section {
@@ -89,7 +89,8 @@ struct AddProjectSheet: View {
                                                 .padding(.horizontal, 12)
                                                 .frame(minHeight: 30)
                                                 .foregroundStyle(Theme.accent)
-                                                .background(Theme.accentSoft, in: Capsule())
+                                                // Aqua: a secondary action is an outlined capsule.
+                                                .overlay(Capsule().strokeBorder(Theme.line, lineWidth: 1))
                                         }
                                     }
                                     .frame(minHeight: 44)
@@ -99,7 +100,7 @@ struct AddProjectSheet: View {
                                 .listRowBackground(Theme.surface1)
                             }
                         } else if let loadError {
-                            Label(loadError, systemImage: "wifi.exclamationmark").foregroundStyle(Theme.needs).font(.footnote)
+                            Label(loadError, systemImage: "wifi.exclamationmark").foregroundStyle(HomeTone.warning).font(.footnote)
                         } else {
                             ProgressView().frame(maxWidth: .infinity)
                         }
@@ -164,12 +165,27 @@ struct AddProjectSheet: View {
                     }
 
                     if let error {
-                        Section { Label(error, systemImage: "exclamationmark.triangle").foregroundStyle(Theme.needs).listRowBackground(Theme.surface1) }
+                        Section { Label(error, systemImage: "exclamationmark.triangle").foregroundStyle(HomeTone.warning).listRowBackground(Theme.surface1) }
                     }
                     }
                 }
                 .scrollContentBackground(.hidden)
                 .background(Theme.sheet)
+                // The sheet's inner steps move through `Motion`: Bring back ↔ GitHub, the list arriving, the clone
+                // field appearing for a URL, a row going busy, an error line.
+                .motion(value: mode)
+                .motion(value: known == nil)
+                .motion(value: isRepoURL)
+                .motion(Motion.quick, value: busy)
+                .motion(value: error)
+                .motion(value: loadError)
+                // And the GitHub tab's: signed in → the repos, an account switched, a search narrowing, a clone
+                // starting, moving on and finishing.
+                .motion(value: browser.owners == nil)
+                .motion(value: browser.owner)
+                .motion(value: browser.repos.map(\.id))
+                .motion(value: browser.job?.state)
+                .motion(value: browser.error)
                 // Drag the list down to put the keyboard away; while typing, the field stays in view (centred, so the
                 // button in its footer shows under it).
                 .scrollDismissesKeyboard(.interactively)

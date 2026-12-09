@@ -252,9 +252,9 @@ struct MessageView: View, Equatable {
             VStack(alignment: .trailing, spacing: 6) {
                 if let r = message.replyTo, pick == nil { ReplyQuoteView(ref: r, paneId: paneId) }
                 if let pick {
-                    Text(pick).font(Theme.font(13, .medium)).foregroundStyle(Theme.textStrong)
-                        .padding(.horizontal, 12).padding(.vertical, 6)
-                        .background(Capsule().fill(Theme.ink2))
+                    Text(pick).font(Theme.font(13, .medium)).foregroundStyle(Theme.onInk)
+                        .padding(.horizontal, 14).padding(.vertical, 7)
+                        .background(Capsule().fill(Theme.ink))
                         .overlay(alignment: .bottomLeading) {
                             if let ack = message.ack { AckBadge(ack: ack).offset(x: -10, y: 9) }
                         }
@@ -262,9 +262,10 @@ struct MessageView: View, Equatable {
                 } else if !text.isEmpty {
                     HStack(spacing: 12) {
                         if canReply { ReplyHoverButton(visible: hovered, action: reply) }
-                        MarkdownText(text: text)
-                            .padding(.horizontal, 14).padding(.vertical, 11)
-                            .background(RoundedRectangle(cornerRadius: Theme.radiusLg).fill(Theme.ink2))
+                        // Aqua redesign: your bubble is ink with paper text (the mocks' `.you span`), its tail corner tight.
+                        MarkdownText(text: text, color: Theme.onInk, onInk: true)
+                            .padding(.horizontal, 16).padding(.vertical, 9)
+                            .background(UserBubbleShape().fill(Theme.ink))
                             // The Workspace agent's reaction (AckViews.swift), like a reaction on a chat bubble.
                             .overlay(alignment: .bottomLeading) {
                                 if let ack = message.ack { AckBadge(ack: ack).offset(x: -10, y: 9) }
@@ -283,7 +284,7 @@ struct MessageView: View, Equatable {
                     AgoText(prefix: "You · ", ts: message.ts)
                     if let ack = message.ack { AckFooter(ack: ack) }
                 }
-                .font(Theme.font(12)).foregroundStyle(Theme.textFaint)
+                .font(Theme.font(12)).foregroundStyle(Theme.text)
                 if let ack = message.ack { AckLine(ack: ack, workspaceId: workspaceId) }
             }
             .frame(maxWidth: .infinity, alignment: .trailing)
@@ -291,8 +292,8 @@ struct MessageView: View, Equatable {
             WorkBlockView(block: WorkBlock(id: "work-\(message.id)", steps: message.tools ?? [], start: message.ts, end: message.ts),
                           live: false, defaultOpen: false)
         case .system:
-            Text(message.text).font(Theme.font(12)).foregroundStyle(Theme.textFaint)
-                .frame(maxWidth: .infinity, alignment: .center)
+            Text(message.text).font(Theme.font(12)).foregroundStyle(Theme.text)
+                .frame(maxWidth: .infinity, alignment: .leading)
         case .assistant, .unknown:
             VStack(alignment: .leading, spacing: 12) {
                 if let thinking = message.reasoning, !thinking.isEmpty { ReasoningFold(text: thinking, streaming: message.streaming == true) }
@@ -338,12 +339,12 @@ struct ImagePreview: View {
                 if let image {
                     Image(nsImage: image).resizable().aspectRatio(contentMode: .fit)
                 } else {
-                    RoundedRectangle(cornerRadius: Theme.radiusLg).fill(Theme.ink2).frame(width: 160, height: 100)
+                    RoundedRectangle(cornerRadius: 12).fill(Theme.canvas).frame(width: 160, height: 100)
                 }
             }
             .frame(maxWidth: 440, maxHeight: maxHeight)
-            .clipShape(RoundedRectangle(cornerRadius: Theme.radiusLg))
-            .overlay(RoundedRectangle(cornerRadius: Theme.radiusLg).stroke(Theme.line, lineWidth: 1))
+            .clipShape(RoundedRectangle(cornerRadius: 12))
+            .overlay(RoundedRectangle(cornerRadius: 12).stroke(Theme.line, lineWidth: 1))
         }
         .buttonStyle(.plain)
         .help((path as NSString).lastPathComponent)
@@ -368,18 +369,28 @@ struct ImagePreview: View {
 /// Text with inline markdown, plus inner links: file paths (open in the editor), bare URLs, `@project` mentions.
 struct MarkdownText: View {
     @Environment(AppStore.self) private var store
+    @Environment(\.chatStyle) private var chatStyle
     var text: String
-    var size: CGFloat = 14.5
+    /// Nil: the thread's reading size (Aqua redesign: 16 in the main chat, 14 in the side chat; it was 14.5).
+    var size: CGFloat? = nil
     var color: Color = Theme.textStrong
     /// The Workspace PR numbers resolve in (`#32` → that Workspace's PR); the selected one when nil.
     var workspaceId: String? = nil
+    /// Inside your own bubble (ink fill): see `ChatTextView.onInk`.
+    var onInk = false
+
+    /// The thread's reading size for a chat style.
+    static func readingSize(_ style: ChatStyle) -> CGFloat { style == .compact ? 14 : 16 }
 
     var body: some View {
+        let size = self.size ?? Self.readingSize(chatStyle)
+        // The mocks' 1.55 line height at the reading size; smaller text keeps the 5 pt it has always had.
+        let spacing: CGFloat = size >= 15.5 ? 6.5 : 5
         // Session and PR references become chips (ChatChips.swift); the rest is one selectable Text.
-        ChipText(segments: store.chatSegments(text, workspaceId: workspaceId), size: size, color: color)
+        ChipText(segments: store.chatSegments(text, workspaceId: workspaceId), size: size, color: color, lineSpacing: spacing, onInk: onInk)
             .font(Theme.font(size))
             .foregroundStyle(color)
-            .lineSpacing(5)
+            .lineSpacing(spacing)
             // Selection lives on ChipText's top layer (see ChipText).
             .fixedSize(horizontal: false, vertical: true)
             .tint(Theme.accent)
@@ -407,5 +418,18 @@ struct FileLink: View {
         let home = NSHomeDirectory()
         let p = path.hasPrefix(home) ? "~" + path.dropFirst(home.count) : path
         return p + (line.map { ":\($0)" } ?? "")
+    }
+}
+
+/// Your message's bubble (the mocks' `border-radius: 18px 18px 4px 18px`): round, with the bottom-right corner tight.
+struct UserBubbleShape: Shape {
+    var radius: CGFloat = 18
+    var tail: CGFloat = 4
+
+    func path(in rect: CGRect) -> Path {
+        // A short one-line bubble is 18 pt round at most half its height.
+        let r = min(radius, rect.height / 2)
+        return UnevenRoundedRectangle(topLeadingRadius: r, bottomLeadingRadius: r, bottomTrailingRadius: min(tail, r), topTrailingRadius: r)
+            .path(in: rect)
     }
 }

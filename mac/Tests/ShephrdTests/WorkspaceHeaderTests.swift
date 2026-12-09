@@ -87,6 +87,12 @@ final class WorkspaceHeaderTests: XCTestCase {
         // This narrow, Rename · Suggest a name · Archive take a line of their own under the folder (one line, never
         // a word per line).
         let actions = fitting(Text("Rename").font(Theme.font(12, .medium))).height + 6
-        XCTAssertLessThan(block.fittingSize.height, name * 6 + actions, "the title row doesn't grow a letter-per-line Graduate button")
+        // Aqua redesign: the block also holds the status sentence (wrapping to a few lines this narrow) and the pitch
+        // paragraph, so their heights are allowed for; a letter-per-line Graduate would still add far more than this.
+        let sentence = fitting(Text("0 of 6 ready.").font(Theme.font(15, .semibold))).height * 3 + 14
+        let pitchHost = NSHostingView(rootView: Text(idea.pitch).font(Theme.font(16)).lineSpacing(5)
+            .fixedSize(horizontal: false, vertical: true).frame(width: 260))
+        let pitch = idea.pitch.isEmpty ? 0 : pitchHost.fittingSize.height + 20
+        XCTAssertLessThan(block.fittingSize.height, name * 6 + actions + sentence + pitch, "the title row doesn't grow a letter-per-line Graduate button")
     }
 }

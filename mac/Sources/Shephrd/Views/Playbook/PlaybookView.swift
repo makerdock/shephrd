@@ -69,7 +69,13 @@ struct PlaybookSheet: View {
             }
         }
         .frame(width: 960, height: 680)
-        .background(Theme.surface)
+        .background(Theme.sheet)
+        // The sheet's inner state changes: loading → loaded, the empty override, the notice, the scope swap.
+        .motion(Motion.standard, value: view == nil)
+        .motion(Motion.standard, value: showsEmptyOverride)
+        .motion(Motion.standard, value: scope)
+        .motion(Motion.quick, value: dirty)
+        .motion(Motion.quick, value: busy)
         .task(id: workspace?.id) {
             scope = workspace == nil ? .global : store.playbookOpenScope
             loadError = await store.loadPlaybook(workspaceId: workspace?.id)
@@ -92,11 +98,11 @@ struct PlaybookSheet: View {
     private var header: some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack(alignment: .firstTextBaseline, spacing: 10) {
-                Text("Playbook").font(Theme.font(17, .semibold)).foregroundStyle(Theme.textStrong)
+                Text("Playbook").font(Theme.font(26, .bold)).tracking(-0.9).foregroundStyle(Theme.textStrong)
                 Text("How the Workspace agent works. The hard safety rules live in Shephrd and can't be changed here.")
                     .font(Theme.font(12.5)).foregroundStyle(Theme.text).lineLimit(1)
                 Spacer()
-                Button("Done") { dismiss() }.keyboardShortcut(.cancelAction)
+                Button("Done") { dismiss() }.buttonStyle(OutlineCapsuleButtonStyle()).keyboardShortcut(.cancelAction)
             }
             Picker("", selection: $scope) {
                 Text("Global").tag(PlaybookScope.global)
@@ -108,9 +114,9 @@ struct PlaybookSheet: View {
             .labelsHidden()
             .frame(maxWidth: 440)
         }
-        .padding(.horizontal, 20)
-        .padding(.top, 18)
-        .padding(.bottom, 14)
+        .padding(.horizontal, 24)
+        .padding(.top, 22)
+        .padding(.bottom, 16)
     }
 
     // MARK: Editor
@@ -123,7 +129,7 @@ struct PlaybookSheet: View {
                         Text("Couldn't read the playbook").font(Theme.font(14, .semibold)).foregroundStyle(Theme.textStrong)
                         Text(problem).font(Theme.font(12.5)).foregroundStyle(Theme.destructive).multilineTextAlignment(.center)
                         Button("Try again") { Task { loadError = await store.loadPlaybook(workspaceId: workspace?.id) } }
-                            .buttonStyle(QuietButtonStyle())
+                            .buttonStyle(OutlineCapsuleButtonStyle())
                     } else {
                         Spinner(size: 16)
                         Text("Reading the playbook…").font(Theme.font(13)).foregroundStyle(Theme.text)
@@ -142,14 +148,14 @@ struct PlaybookSheet: View {
                     .foregroundStyle(Theme.textStrong)
                     .scrollContentBackground(.hidden)
                     .padding(10)
-                    .background(RoundedRectangle(cornerRadius: Theme.radiusMd).fill(Theme.canvas))
-                    .overlay(RoundedRectangle(cornerRadius: Theme.radiusMd).strokeBorder(dirty ? Theme.ink5 : Theme.line))
+                    .background(RoundedRectangle(cornerRadius: Theme.radiusCard, style: .continuous).fill(Theme.ink1))
+                    .overlay(RoundedRectangle(cornerRadius: Theme.radiusCard, style: .continuous).strokeBorder(dirty ? Theme.ink : Theme.line))
                     .frame(maxHeight: .infinity)
                 actionRow
             }
             if view != nil { effectiveDisclosure }
         }
-        .padding(20)
+        .padding(24)
     }
 
     private var emptyOverride: some View {
@@ -160,20 +166,23 @@ struct PlaybookSheet: View {
             Text("An override adds rules for \(workspace?.displayName ?? "this workspace") only. It's layered after the global playbook and wins where they conflict.")
                 .font(Theme.font(12.5)).foregroundStyle(Theme.text).multilineTextAlignment(.center).frame(maxWidth: 380)
             Button("Create override") {
-                drafts[.workspace] = ""
-                creatingOverride = true
+                withAnimation(Motion.standard) {
+                    drafts[.workspace] = ""
+                    creatingOverride = true
+                }
             }
-            .buttonStyle(PrimaryButtonStyle())
+            .buttonStyle(InkCapsuleButtonStyle())
             .padding(.top, 4)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(RoundedRectangle(cornerRadius: Theme.radiusMd).strokeBorder(Theme.line, style: StrokeStyle(lineWidth: 1, dash: [4, 4])))
+        .background(RoundedRectangle(cornerRadius: Theme.radiusCard, style: .continuous).strokeBorder(Theme.line, style: StrokeStyle(lineWidth: 1, dash: [4, 4])))
+        .motionTransition(Motion.item)
     }
 
     private var actionRow: some View {
         HStack(spacing: 10) {
             Button(scope == .global ? "Reset to default…" : "Remove override…") { confirmReset = true }
-                .buttonStyle(QuietButtonStyle(fill: Theme.ink1, foreground: canReset ? Theme.destructive : Theme.textFaint, size: 12.5))
+                .buttonStyle(OutlineCapsuleButtonStyle(foreground: canReset ? Theme.destructive : Theme.textFaint))
                 .disabled(!canReset)
             if let notice {
                 HStack(spacing: 6) {
@@ -182,9 +191,10 @@ struct PlaybookSheet: View {
                     Text(notice.text).foregroundStyle(notice.error ? Theme.destructive : Theme.text).lineLimit(2)
                 }
                 .font(Theme.font(12.5))
-                .transition(.opacity)
+                .motionTransition(Motion.item)
             } else if dirty {
                 Text("Unsaved changes").font(Theme.font(12.5)).foregroundStyle(Theme.warning)
+                    .motionTransition(Motion.item)
             }
             Spacer()
             if busy { Spinner(size: 12) }
@@ -193,11 +203,11 @@ struct PlaybookSheet: View {
                 if scope == .workspace && !hasOverride { creatingOverride = false }
                 notice = nil
             }
-            .buttonStyle(QuietButtonStyle())
+            .buttonStyle(OutlineCapsuleButtonStyle())
             .disabled(!dirty && !(scope == .workspace && creatingOverride && !hasOverride))
+            // Aqua: Save is primary but not "needs you": an ink capsule (it dims itself while disabled).
             Button("Save") { Task { await save() } }
-                .buttonStyle(PrimaryButtonStyle())
-                .opacity(canSave ? 1 : 0.4)
+                .buttonStyle(InkCapsuleButtonStyle())
                 .disabled(!canSave)
                 .keyboardShortcut("s", modifiers: .command)
         }
@@ -206,7 +216,7 @@ struct PlaybookSheet: View {
     private var effectiveDisclosure: some View {
         VStack(alignment: .leading, spacing: 8) {
             Button {
-                withAnimation(.easeOut(duration: 0.12)) { showEffective.toggle() }
+                withAnimation(Motion.standard) { showEffective.toggle() }
             } label: {
                 HStack(spacing: 6) {
                     Image(systemName: "chevron.right").font(.system(size: 10, weight: .semibold))
@@ -228,7 +238,8 @@ struct PlaybookSheet: View {
                         .padding(10)
                 }
                 .frame(height: 170)
-                .background(RoundedRectangle(cornerRadius: Theme.radiusSm).fill(Theme.ink1))
+                .background(RoundedRectangle(cornerRadius: Theme.radiusLg).fill(Theme.ink1))
+                .motionTransition(Motion.item)
             }
         }
     }
@@ -238,11 +249,13 @@ struct PlaybookSheet: View {
     private var historyColumn: some View {
         VStack(alignment: .leading, spacing: 0) {
             HStack {
-                Text("Recent changes").font(Theme.font(13.5, .semibold)).foregroundStyle(Theme.textStrong)
+                Text("Recent changes").font(Theme.font(15, .bold)).tracking(-0.3).foregroundStyle(Theme.textStrong)
                 Spacer()
-                if let n = view?.history.count, n > 0 { Text("\(n)").font(Theme.font(12)).foregroundStyle(Theme.textFaint) }
+                if let n = view?.history.count, n > 0 {
+                    Text("\(n)").font(Theme.font(12)).foregroundStyle(Theme.textFaint).contentTransition(.numericText())
+                }
             }
-            .padding(.horizontal, 16).padding(.top, 16).padding(.bottom, 10)
+            .padding(.horizontal, 18).padding(.top, 20).padding(.bottom, 10)
             ScrollView {
                 VStack(alignment: .leading, spacing: 2) {
                     let history = view?.history ?? []
@@ -254,9 +267,11 @@ struct PlaybookSheet: View {
                         PlaybookChangeRow(change: change, workspaceName: workspace?.displayName, undoing: undoing == change.id) {
                             Task { await undo(change) }
                         }
+                        .motionTransition(Motion.item)
                     }
                 }
-                .padding(.horizontal, 8).padding(.bottom, 12)
+                .padding(.horizontal, 10).padding(.bottom, 12)
+                .motion(Motion.standard, value: (view?.history ?? []).map(\.id))
             }
             .defaultScrollAnchor(.top)
         }
@@ -271,11 +286,11 @@ struct PlaybookSheet: View {
         let edit = PlaybookEdit(scope: scope, workspaceId: scope == .workspace ? workspace?.id : nil, op: .replace, text: text,
                                 section: nil, body: nil, rule: nil, reason: "Edited in the app", by: .user)
         if let error = await store.editPlaybook(edit, viewing: workspace?.id) {
-            withAnimation { notice = Notice(text: error, error: true) }
+            withAnimation(Motion.standard) { notice = Notice(text: error, error: true) }
         } else {
             drafts[scope] = nil
             creatingOverride = false
-            withAnimation { notice = Notice(text: "Saved — applies on the agent's next turn.", error: false) }
+            withAnimation(Motion.standard) { notice = Notice(text: "Saved — applies on the agent's next turn.", error: false) }
         }
     }
 
@@ -286,11 +301,11 @@ struct PlaybookSheet: View {
         let edit = PlaybookEdit(scope: scope, workspaceId: scope == .workspace ? workspace?.id : nil, op: .reset, text: nil,
                                 section: nil, body: nil, rule: nil, reason: reason, by: .user)
         if let error = await store.editPlaybook(edit, viewing: workspace?.id) {
-            withAnimation { notice = Notice(text: error, error: true) }
+            withAnimation(Motion.standard) { notice = Notice(text: error, error: true) }
         } else {
             drafts[scope] = nil
             creatingOverride = false
-            withAnimation {
+            withAnimation(Motion.standard) {
                 notice = Notice(text: scope == .global ? "Reset to the default — applies on the agent's next turn." : "Override removed.", error: false)
             }
         }
@@ -300,11 +315,11 @@ struct PlaybookSheet: View {
         undoing = change.id
         defer { undoing = nil }
         if let error = await store.undoPlaybook(change, viewing: workspace?.id) {
-            withAnimation { notice = Notice(text: error, error: true) }
+            withAnimation(Motion.standard) { notice = Notice(text: error, error: true) }
         } else {
             // The undone scope's text changed under any draft of it; keep the draft only if it is really an edit.
             if let d = drafts[change.scope], d == (change.scope == .global ? view?.global : view?.workspace) { drafts[change.scope] = nil }
-            withAnimation { notice = Notice(text: "Undone — applies on the agent's next turn.", error: false) }
+            withAnimation(Motion.standard) { notice = Notice(text: "Undone — applies on the agent's next turn.", error: false) }
         }
     }
 
@@ -327,7 +342,7 @@ struct PlaybookSheetPresenter: ViewModifier {
     func body(content: Content) -> some View {
         @Bindable var store = store
         content.sheet(isPresented: $store.showPlaybook) {
-            PlaybookSheet().environment(store).preferredColorScheme(.dark)
+            PlaybookSheet().environment(store).appAppearance()
         }
     }
 }
@@ -345,8 +360,9 @@ struct PlaybookChangeRow: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 5) {
             HStack(spacing: 6) {
-                Pill(text: change.by == .agent ? "Agent" : "You", fill: change.by == .agent ? Theme.accent.opacity(0.18) : Theme.ink3,
-                     color: change.by == .agent ? Theme.accent : Theme.textStrong, size: 11)
+                // Aqua: who changed it is not "needs you": the agent's pill is ink, yours a quiet tint.
+                Pill(text: change.by == .agent ? "Agent" : "You", fill: change.by == .agent ? Theme.ink : Theme.ink3,
+                     color: change.by == .agent ? Theme.onInk : Theme.textStrong, size: 11)
                 Text(change.scope == .global ? "Global" : (workspaceName ?? "Workspace"))
                     .font(Theme.font(11.5)).foregroundStyle(Theme.textFaint).lineLimit(1)
                 Spacer(minLength: 4)
@@ -361,7 +377,7 @@ struct PlaybookChangeRow: View {
                     .font(Theme.mono(11.5)).foregroundStyle(Theme.text).lineLimit(3)
                     .strikethrough(undone, color: Theme.textFaint)
                     .padding(.horizontal, 6).padding(.vertical, 3)
-                    .background(RoundedRectangle(cornerRadius: 4).fill(Theme.ink2))
+                    .background(RoundedRectangle(cornerRadius: Theme.radiusSm).fill(Theme.ink2))
             }
             Text(change.reason).font(Theme.font(12)).foregroundStyle(Theme.text).lineLimit(3)
             HStack(spacing: 8) {
@@ -374,7 +390,7 @@ struct PlaybookChangeRow: View {
                             Text("Undo")
                         }
                     }
-                    .buttonStyle(QuietButtonStyle(size: 11.5, horizontal: 8, vertical: 3))
+                    .buttonStyle(OutlineCapsuleButtonStyle(size: 11.5, horizontal: 9, height: 22))
                     .disabled(undoing)
                 }
             }
@@ -382,8 +398,11 @@ struct PlaybookChangeRow: View {
         .padding(10)
         .opacity(undone ? 0.55 : 1)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(RoundedRectangle(cornerRadius: Theme.radiusSm).fill(Theme.surface.opacity(0.6)))
-        .padding(.vertical, 2)
+        // Aqua: a hairline card on the tinted column.
+        .background(RoundedRectangle(cornerRadius: Theme.radiusLg + 4, style: .continuous).fill(Theme.sheet))
+        .overlay(RoundedRectangle(cornerRadius: Theme.radiusLg + 4, style: .continuous).strokeBorder(Theme.line))
+        .padding(.vertical, 3)
+        .motion(Motion.standard, value: undone)
     }
 
     private var title: String {

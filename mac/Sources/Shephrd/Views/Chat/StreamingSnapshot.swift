@@ -72,7 +72,7 @@ enum StreamingSnapshot {
             .background(Theme.canvas)
             .environment(AppStore(demo: true))
             .environment(\.renderingSnapshot, true)
-            .environment(\.colorScheme, .dark)
+            .environment(\.colorScheme, ChatRenderAppearance.scheme)
         let r = ImageRenderer(content: view)
         r.scale = 2
         guard let img = r.nsImage, let tiff = img.tiffRepresentation, let rep = NSBitmapImageRep(data: tiff),

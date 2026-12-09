@@ -56,6 +56,10 @@ struct RenameIdeaSheet: View {
             }
             .scrollContentBackground(.hidden)
             .background(Theme.sheet)
+            // "Suggesting…" → the suggestion and its caption, or an error line.
+            .motion(Motion.quick, value: suggesting)
+            .motion(value: suggestion?.name)
+            .motion(value: error)
             .navigationTitle("Rename idea")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -76,7 +80,7 @@ struct RenameIdeaSheet: View {
     @ViewBuilder private var caption: some View {
         if let suggestion, IdeaRenameForm.cleaned(name) == suggestion.name {
             Label(suggestion.caption, systemImage: suggestion.isAI ? "sparkles" : "exclamationmark.triangle")
-                .foregroundStyle(suggestion.isAI ? Theme.text2 : Theme.needs)
+                .foregroundStyle(suggestion.isAI ? Theme.text2 : HomeTone.warning)
         } else {
             Text(IdeaRenameForm.footnote(id: idea.id, isNote: idea.isNote))
         }

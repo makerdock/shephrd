@@ -21,8 +21,10 @@ struct AckBadge: View {
         }
         .frame(minWidth: 24, minHeight: 22)
         .padding(.horizontal, 2)
-        .background(Capsule().fill(Theme.raised))
+        // Paper with a hairline, so it reads on the ink bubble's corner in both appearances.
+        .background(Capsule().fill(Theme.page))
         .overlay(Capsule().strokeBorder(ack.state == .error ? Theme.destructive.opacity(0.6) : Theme.line))
+        .motion(Motion.quick, value: ack.state)
         .help(help)
         .accessibilityLabel(help)
     }
@@ -45,7 +47,7 @@ struct AckFooter: View {
         case .working:
             HStack(spacing: 5) {
                 Text("·")
-                Spinner(size: 9, color: Theme.textFaint)
+                Spinner(size: 9, color: Theme.text)
                 Text("Seen")
             }
         case .error:
