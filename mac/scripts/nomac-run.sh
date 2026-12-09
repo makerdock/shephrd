@@ -55,6 +55,9 @@ tr '\n' '\0' < "$ws/.nomac-manifest" | xargs -0 -r cp --parents -lf -t "$ws" 2>/
   || tr '\n' '\0' < "$ws/.nomac-manifest" | xargs -0 -r cp --parents -pf -t "$ws" || { say "could not stage the worktree in $ws"; exit 1; }
 cd "$ws" || exit 1
 
+# No CLI on this box: waiting 20 minutes would only end in "no Mac available". Say so now.
+command -v nomac >/dev/null 2>&1 || { say "the nomac CLI is not on PATH ($PATH): it is not installed on this box, so no Mac can be reached"; exit 69; }
+
 # `nomac status --json` as one line: `ready ID`, `starting ID`, `elsewhere ID` (running, started from another folder), `none`, `unknown`.
 mac_state() {
   nomac status --json 2>/dev/null | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{try{const j=JSON.parse(s);if(j.session){const t=j.session.state;console.log((!t||t==="ready"?"ready ":"starting ")+j.session.id)}else if(j.running_elsewhere)console.log("elsewhere "+j.running_elsewhere);else console.log("none")}catch{console.log("unknown")}})' 2>/dev/null || echo unknown
@@ -72,7 +75,13 @@ while :; do
     elsewhere) say "attaching to the running Mac $id"; nomac attach "$id" >/dev/null 2>&1 || { say "Mac $id is not ready yet, waiting"; sleep "$poll"; continue; } ;;
     starting) say "Mac $id is starting, waiting"; nomac start --wait 300 "${start_flags[@]}" >/dev/null 2>&1 || sleep "$poll"; continue ;;
     none) say "no Mac running, starting one"; nomac start --queue 600 "${start_flags[@]}" >&2 || sleep "$poll"; continue ;;
-    *) sleep "$poll"; continue ;;
+    *)
+      # `unknown`: `nomac status --json` failed or printed something unparseable. Show it, at most once a minute.
+      if [ "$(date +%s)" -ge "${last_unknown:-0}" ]; then
+        last_unknown=$(( $(date +%s) + 60 ))
+        say "Mac state unknown; nomac status --json said: $(nomac status --json 2>&1 | head -c 400 | tr '\n' ' ')"
+      fi
+      sleep "$poll"; continue ;;
   esac
   [ -n "$id" ] || read -r _ id <<< "$(mac_state)"
   got=$(lease acquire "$key" "$prefix" 2>/dev/null); rc=$?
