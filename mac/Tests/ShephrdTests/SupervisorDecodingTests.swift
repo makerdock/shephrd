@@ -10,7 +10,7 @@ final class SupervisorDecodingTests: XCTestCase {
 
     func testResponseDecodes() throws {
         let json = #"""
-        {"agent": {"workspaceId": "supervisor", "harness": "claude", "sessionId": "s1", "status": "idle", "approval": null, "queued": 0, "error": null, "lastActivityAt": 1},
+        {"agent": {"workspaceId": "supervisor", "harness": "claude", "sessionId": "s1", "status": "idle", "approval": null, "queued": 0, "queue": [], "error": null, "lastActivityAt": 1},
          "paneId": "agent:supervisor",
          "content": {"mode": "transcript", "sessionId": "s1", "messages": [], "page": {"cursor": null, "hasMore": false}},
          "state": {"turnsToday": 3, "dayStartedAt": 1000, "unanswered": {"w1": 1}, "lastTurnAt": 2000},

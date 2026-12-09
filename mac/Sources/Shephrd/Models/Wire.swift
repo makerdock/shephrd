@@ -1086,6 +1086,30 @@ enum WorkspaceAgentStatus: String, LenientEnum {
     static let unknownCase = WorkspaceAgentStatus.unknown
 }
 
+enum QueuedInputKind: String, LenientEnum {
+    case message, report, reminder, supervisor, prodwatch, unknown
+    static let unknownCase = QueuedInputKind.unknown
+
+    var label: String {
+        switch self {
+        case .message: return "You"
+        case .report: return "Report"
+        case .reminder: return "Reminder"
+        case .supervisor: return "Supervisor"
+        case .prodwatch: return "Prod watch"
+        case .unknown: return "Input"
+        }
+    }
+}
+
+/// One input waiting in the Workspace agent's inbox (`QueuedInput`).
+struct QueuedInput: Codable, Hashable, Sendable, Identifiable {
+    var id: String
+    var kind: QueuedInputKind
+    var text: String
+    var at: Double
+}
+
 struct WorkspaceAgentState: Codable, Hashable, Sendable {
     var workspaceId: String
     var sessionId: String?
@@ -1096,6 +1120,9 @@ struct WorkspaceAgentState: Codable, Hashable, Sendable {
     var lastActivityAt: Double?
     /// The harness it runs on (claude, codex, devin, eve); absent on older servers.
     var harness: String?
+    /// What `queued` counts, in the order the server expects them to run (a best guess; capped at the first 50, so `queued`
+    /// may be larger and the ones left out are the newest). Read-only: the inbox can't take one back.
+    var queue: [QueuedInput]?
 
     static func off(_ workspaceId: String) -> WorkspaceAgentState {
         WorkspaceAgentState(workspaceId: workspaceId, sessionId: nil, status: .off, approval: nil, queued: 0, error: nil, lastActivityAt: nil)

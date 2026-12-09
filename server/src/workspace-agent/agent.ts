@@ -1,3 +1,4 @@
+import { QUEUED_TEXT_MAX, QUEUE_LIST_MAX } from '@shephrd/shared';
 import { randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import { getTracker, locateTranscript } from '../transcripts/claude.ts';
@@ -11,6 +12,7 @@ import type {
   CapabilityInventory,
   CapabilityScope,
   Orchestrator,
+  QueuedInput,
   ServerEvent,
   Workspace,
   WorkspaceAgentState,
@@ -379,6 +381,15 @@ export class WorkspaceAgent {
   private liveMessage: { key: string; ts: number } | null = null;
   private liveTimer: NodeJS.Timeout | null = null;
   private unsentInputs = 0;
+  /** The listed inputs still on the `pushes` chain (not handed to the backend yet): what a settings drain keeps. */
+  private unsentIds = new Set<string>();
+  private queueSeq = 0;
+  /**
+   * Every input `state.queued` counts, in the order they are expected to run; `state.queue` is its first `QUEUE_LIST_MAX`.
+   * Kept whole so the head is always the oldest one left however long the queue is: a turn end removes the head, and the
+   * inputs past the cap move into the published list instead of being lost. The order is a best guess, see `enqueue`.
+   */
+  private queueAll: QueuedInput[] = [];
   /**
    * What began each turn still to come, oldest first: the Supervisor instruction's request id, or null for anything else
    * (a user message, a report). One entry per input at the moment it reaches the backend, shifted at each `turnEnded`. The SDK
@@ -408,6 +419,8 @@ export class WorkspaceAgent {
 
   private finishConfigurationDrain() {
     this.state.queued = this.unsentInputs;
+    this.queueAll = this.queueAll.filter((q) => this.unsentIds.has(q.id));
+    this.publishQueue();
     this.applyConfiguration();
     this.configurationWait = null;
     this.releaseConfiguration?.();
@@ -442,7 +455,7 @@ export class WorkspaceAgent {
     this.fleet = fleet;
     this.emit = emit;
     const saved = agentSession(workspaceId);
-    this.state = { workspaceId, harness: orchestratorHarnessStatus().harness, sessionId: saved?.sessionId ?? null, status: 'off', approval: null, queued: 0, error: null, lastActivityAt: 0 };
+    this.state = { workspaceId, harness: orchestratorHarnessStatus().harness, sessionId: saved?.sessionId ?? null, status: 'off', approval: null, queued: 0, queue: [], error: null, lastActivityAt: 0 };
   }
 
   /** The working directory its transcript lives under (Claude Code keys transcripts by cwd). */
@@ -454,6 +467,44 @@ export class WorkspaceAgent {
     const ws = this.fleet.state.workspaces.find((w) => w.id === this.workspaceId);
     if (!ws) throw new Error(`Workspace ${this.workspaceId} is gone`);
     return ws;
+  }
+
+  /** The published list: the first `QUEUE_LIST_MAX` of `queueAll`, so what is left out is always the newest. */
+  private publishQueue() {
+    this.state.queue = this.queueAll.slice(0, QUEUE_LIST_MAX);
+  }
+
+  /**
+   * Counts one input in and lists it (text redacted and cut); returns its id.
+   *
+   * The list follows the order the harness is expected to run the inputs in, which is not always arrival order: the SDK
+   * backend takes your message with priority `next` and a report with `later` (backend.ts), so a message goes ahead of
+   * the reports still waiting. There it is listed behind the head (taken as the one being worked on) and behind the
+   * messages already waiting, in front of the first waiting report. acpx and eve deliver in arrival order.
+   * A best guess, never a promise: the SDK can fold a `next` message into the turn that is running or batch several
+   * inputs into one result, and a message still on the `pushes` chain has not reached the harness at all. That is why
+   * nothing here says which input is in flight.
+   */
+  private enqueue(kind: QueuedInput['kind'], text: string): string {
+    const id = `q${++this.queueSeq}`;
+    this.state.queued++;
+    const entry = { id, kind, text: redact(text).trim().slice(0, QUEUED_TEXT_MAX), at: Date.now() };
+    const sdk = this.backend ? this.backend.kind === 'sdk' : this.driver === 'sdk';
+    let i = this.queueAll.length;
+    if (kind === 'message' && sdk && i > 1) {
+      i = 1;
+      while (i < this.queueAll.length && this.queueAll[i]!.kind === 'message') i++;
+    }
+    this.queueAll.splice(i, 0, entry);
+    this.publishQueue();
+    return id;
+  }
+
+  /** Counts one input that never reached the inbox back out. */
+  private dequeue(id: string) {
+    this.state.queued = Math.max(0, this.state.queued - 1);
+    this.queueAll = this.queueAll.filter((q) => q.id !== id);
+    this.publishQueue();
   }
 
   private set(patch: Partial<WorkspaceAgentState>) {
@@ -574,6 +625,8 @@ export class WorkspaceAgent {
     chatChanged: () => this.onChatChanged?.(),
     turnEnded: (errorDetail) => {
       this.state.queued = Math.max(0, this.state.queued - 1);
+      this.queueAll.shift();
+      this.publishQueue();
       const origin = this.turnOrigins.shift() ?? null;
       if (origin) void this.forwardReply(origin, errorDetail);
       this.armIdle();
@@ -680,16 +733,17 @@ export class WorkspaceAgent {
     message = stripSupervisorTag(message);
     if (this.idleTimer) clearTimeout(this.idleTimer);
     if (!this.backend && !this.ws().root) throw new Error(`${this.ws().name} has no folder`);
-    this.state.queued++;
+    const queuedId = this.enqueue('message', message);
     this.unsentInputs++;
+    this.unsentIds.add(queuedId);
     this.set({ status: 'working' });
     this.pushes = this.pushes.then(() => this.pushUser(message)).catch((err) => {
       // A message that never reached the inbox also never gets a result: count it down here.
-      this.state.queued = Math.max(0, this.state.queued - 1);
+      this.dequeue(queuedId);
       this.set({ error: (err as Error).message });
       // Accepted by the route, never handed to the agent (it failed to start, say): say so, so the send can be retried.
       onFail?.(err as Error);
-    }).finally(() => { this.unsentInputs--; });
+    }).finally(() => { this.unsentInputs--; this.unsentIds.delete(queuedId); });
   }
 
   /**
@@ -726,18 +780,20 @@ export class WorkspaceAgent {
     if (this.idleTimer) clearTimeout(this.idleTimer);
     const turn = systemTurn(tag, redact(message));
     const origin = tag === 'from the Supervisor' ? requestId : null;
+    const kind = tag === 'from the Supervisor' ? 'supervisor' : tag === 'report' ? 'report' : tag;
     if (this.configurationWait) {
-      this.state.queued++;
+      const queuedId = this.enqueue(kind, message);
       this.unsentInputs++;
+      this.unsentIds.add(queuedId);
       this.pushes = this.pushes.then(async () => {
         if (this.configurationWait) await this.configurationWait;
         this.start();
         this.turnOrigins.push(origin);
         this.backend!.pushSystem(turn);
       }).catch((err) => {
-        this.state.queued = Math.max(0, this.state.queued - 1);
+        this.dequeue(queuedId);
         this.set({ error: (err as Error).message });
-      }).finally(() => { this.unsentInputs--; });
+      }).finally(() => { this.unsentInputs--; this.unsentIds.delete(queuedId); });
       return;
     }
     try {
@@ -745,7 +801,7 @@ export class WorkspaceAgent {
     } catch {
       return; // a Workspace with no folder has no agent
     }
-    this.state.queued++;
+    this.enqueue(kind, message);
     this.turnOrigins.push(origin);
     this.backend!.pushSystem(turn);
     this.set({});
