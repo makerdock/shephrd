@@ -15,7 +15,7 @@ final class SessionPrTests: XCTestCase {
            "additions":null,"deletions":null,"session":{"orchestratorId":null,"name":"Old","requestId":"req_1"},"worker":"api","mergedAt":9,"updatedAt":null}]}
         """)
         XCTAssertEqual(r.prs.map(\.statusText), ["Ready to merge", "Merged"])
-        XCTAssertEqual(r.prs[1].displayTitle, "https://github.com/a/b/pull/6")
+        XCTAssertEqual(r.prs[1].displayTitle, "github.com/a/b/pull/6")
         XCTAssertTrue(r.prs[1].isSettled)
         XCTAssertEqual(r.prs[1].worker, "api")
     }
@@ -30,5 +30,28 @@ final class SessionPrTests: XCTestCase {
         XCTAssertEqual(pr.statusText, "Draft")
         pr.state = "open"; pr.blocker = nil
         XCTAssertEqual(pr.statusText, "Open")
+    }
+}
+
+final class SessionPrToneTests: XCTestCase {
+    private func pr(_ state: String, ready: Bool = false, blocker: String? = nil) -> SessionPr {
+        SessionPr(url: "u", number: 1, repo: nil, title: "t", state: state, checks: nil, ready: ready, blocker: blocker, additions: nil, deletions: nil,
+                  session: .init(orchestratorId: nil, name: "S", requestId: nil), worker: nil, mergedAt: nil, updatedAt: nil)
+    }
+
+    func testToneSeparatesWorkFromWaiting() {
+        XCTAssertEqual(pr("open", ready: true).tone, .ready)
+        XCTAssertEqual(pr("open", blocker: "checks failing").tone, .fix)
+        XCTAssertEqual(pr("open", blocker: "conflicts").tone, .fix)
+        XCTAssertEqual(pr("open", blocker: "checks running").tone, .wait)
+        XCTAssertEqual(pr("open", blocker: "needs review").tone, .wait)
+        XCTAssertEqual(pr("draft").tone, .draft)
+        XCTAssertEqual(pr("merged").tone, .merged)
+        XCTAssertEqual(pr("closed").tone, .closed)
+    }
+
+    func testEmptyTitleShowsTheLinkWithoutItsScheme() {
+        var p = pr("open"); p.title = ""; p.url = "https://github.com/a/b/pull/9"
+        XCTAssertEqual(p.displayTitle, "github.com/a/b/pull/9")
     }
 }

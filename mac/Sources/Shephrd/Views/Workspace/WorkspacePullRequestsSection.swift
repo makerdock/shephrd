@@ -4,11 +4,13 @@ import SwiftUI
 /// The colour and glyph of a PR's state, shared by the Mac's rows.
 enum SessionPrStyle {
     static func color(_ pr: SessionPr) -> Color {
-        switch pr.state {
-        case "merged": return Theme.merged
-        case "closed": return Theme.destructive
-        case "draft": return Theme.textFaint
-        default: return pr.ready ? Theme.ok : (pr.blocker == nil ? Theme.accent : Theme.warning)
+        switch pr.tone {
+        case .merged: return Theme.merged
+        case .closed: return Theme.destructive
+        case .draft: return Theme.textFaint
+        case .ready: return Theme.ok
+        case .fix: return Theme.warning
+        case .wait: return Theme.accent
         }
     }
 
@@ -18,6 +20,15 @@ enum SessionPrStyle {
         case "closed": return "xmark.circle"
         default: return "arrow.triangle.pull"
         }
+    }
+}
+
+/// Row chrome: the Artifacts rows' 8 pt hover wash, one step darker while pressed (feedback on mouse-down, not on release).
+private struct PrRowStyle: ButtonStyle {
+    var hover: Bool
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .background(RoundedRectangle(cornerRadius: 8).fill(configuration.isPressed ? Theme.ink3 : (hover ? Theme.ink2 : .clear)))
     }
 }
 
@@ -109,7 +120,7 @@ struct SessionPrRow: View {
                         Text(status).foregroundStyle(SessionPrStyle.color(pr)).fixedSize()
                         if showSession, !origin.isEmpty {
                             Text("  ·  ").foregroundStyle(Theme.textFaint)
-                            Text(origin).foregroundStyle(Theme.text).lineLimit(1).truncationMode(.tail)
+                            Text(origin).foregroundStyle(Theme.text).lineLimit(1).truncationMode(.middle)
                         }
                     }
                     .font(Theme.font(12)).lineLimit(1)
@@ -118,10 +129,10 @@ struct SessionPrRow: View {
             }
             .padding(.vertical, 10)
             .padding(.horizontal, 6)
-            .background(RoundedRectangle(cornerRadius: 8).fill(hover ? Theme.ink2 : .clear))
             .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        // Hover and press are a plain background change, instant: this list is looked at all day, so no motion on it.
+        .buttonStyle(PrRowStyle(hover: hover))
         .onHover { hover = $0 }
         .contextMenu {
             Button { if let url { NSWorkspace.shared.open(url) } } label: { Label("Open on GitHub", systemImage: "arrow.up.right.square") }
@@ -191,6 +202,8 @@ enum WorkspacePullRequestsSnapshot {
         draw("3-ten", ws, ten, nil, store, out)
         draw("4-worst-case", ws, long, nil, store, out)
         draw("5-one-session", ws, mixed, "wA:t1", store, out)
+        draw("8-one", ws, [mixed[0]], nil, store, out)
+        drawRTL("9-rtl-worst", ws, long, store, out)
         // The whole right column: before (no list read yet) and after.
         drawColumn("6-column-before", ws, nil, store, out)
         drawColumn("7-column-after", ws, mixed, store, out)
@@ -200,6 +213,11 @@ enum WorkspacePullRequestsSnapshot {
     private static func draw(_ name: String, _ ws: Workspace, _ list: [SessionPr], _ orchestratorId: String?, _ store: AppStore, _ out: URL) {
         store.workspacePrs[ws.id] = list
         shoot(name, WorkspacePullRequestsSection(workspaceId: ws.id, orchestratorId: orchestratorId).padding(14), out, store)
+    }
+
+    private static func drawRTL(_ name: String, _ ws: Workspace, _ list: [SessionPr], _ store: AppStore, _ out: URL) {
+        store.workspacePrs[ws.id] = list
+        shoot(name, WorkspacePullRequestsSection(workspaceId: ws.id).padding(14).environment(\.layoutDirection, .rightToLeft), out, store)
     }
 
     private static func drawColumn(_ name: String, _ ws: Workspace, _ list: [SessionPr]?, _ store: AppStore, _ out: URL) {

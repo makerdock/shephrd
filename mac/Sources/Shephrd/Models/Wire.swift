@@ -1455,8 +1455,26 @@ struct SessionPr: Codable, Hashable, Identifiable, Sendable {
     var id: String { url }
 
     var isSettled: Bool { state == "merged" || state == "closed" }
-    /// The title, or the link when GitHub gave none.
-    var displayTitle: String { title.isEmpty ? url : title }
+    /// The title, or the link without its scheme when GitHub gave none.
+    var displayTitle: String { title.isEmpty ? url.replacingOccurrences(of: "https://", with: "") : title }
+
+    /// What the row's colour says: `ready` (green), `fix` (amber: it needs work from the Session), `wait` (blue: time or a reviewer
+    /// will clear it), `draft`, `merged`, `closed`. One mapping for the Mac and the iPhone.
+    enum Tone { case ready, fix, wait, draft, merged, closed }
+    var tone: Tone {
+        switch state {
+        case "merged": return .merged
+        case "closed": return .closed
+        case "draft": return .draft
+        default:
+            if ready { return .ready }
+            switch blocker {
+            case "checks running", "needs review", "blocked by branch rules": return .wait
+            case nil: return .wait
+            default: return .fix
+            }
+        }
+    }
     /// "Ready to merge", "Merged", "Draft", "Checks failing" …: the one status word the row shows.
     var statusText: String {
         switch state {

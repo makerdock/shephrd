@@ -5,6 +5,7 @@ import SwiftUI
 /// its own cache (`GET /api/workspaces/:id/pull-requests`), so asking again every minute costs it almost nothing.
 struct PullRequestsSection: View {
     @Environment(MobileStore.self) private var store
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @State private var expanded = false
     let workspaceId: String
     static let collapsedCount = 5
@@ -15,11 +16,13 @@ struct PullRequestsSection: View {
             let shown = expanded ? list : Array(list.prefix(Self.collapsedCount))
             let ready = list.filter(\.ready).count
             VStack(alignment: .leading, spacing: 8) {
-                HStack(alignment: .firstTextBaseline, spacing: 6) {
+                let header = dynamicTypeSize.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading, spacing: 2)) : AnyLayout(HStackLayout(alignment: .firstTextBaseline, spacing: 6))
+                header {
                     SectionHeader(title: "Pull requests", count: list.isEmpty ? nil : list.count)
-                    Spacer()
+                    if !dynamicTypeSize.isAccessibilitySize { Spacer() }
                     if ready > 0 {
                         Text("\(ready) ready").font(.caption.weight(.semibold)).foregroundStyle(Theme.done).monospacedDigit()
+                            .padding(.leading, dynamicTypeSize.isAccessibilitySize ? 4 : 0)
                     }
                 }
                 if list.isEmpty {
@@ -29,7 +32,7 @@ struct PullRequestsSection: View {
                 } else {
                     VStack(spacing: 0) {
                         ForEach(Array(shown.enumerated()), id: \.element.id) { i, pr in
-                            if i > 0 { Divider().overlay(Theme.line).padding(.leading, 40) }
+                            if i > 0 { Divider().overlay(Theme.line).padding(.leading, 50) }
                             PullRequestRow(pr: pr)
                         }
                         if list.count > Self.collapsedCount {
@@ -52,14 +55,17 @@ struct PullRequestsSection: View {
 
 struct PullRequestRow: View {
     @Environment(\.openURL) private var openURL
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     let pr: SessionPr
 
     private var tint: Color {
-        switch pr.state {
-        case "merged": return Theme.review
-        case "closed": return Theme.destructive
-        case "draft": return Theme.text3
-        default: return pr.ready ? Theme.done : (pr.blocker == nil ? Theme.working : Theme.needs)
+        switch pr.tone {
+        case .merged: return Theme.review
+        case .closed: return Theme.destructive
+        case .draft: return Theme.text3
+        case .ready: return Theme.done
+        case .fix: return Theme.needs
+        case .wait: return Theme.working
         }
     }
 
@@ -88,16 +94,31 @@ struct PullRequestRow: View {
                     .frame(width: 24).padding(.top, 2)
                 VStack(alignment: .leading, spacing: 3) {
                     Text(pr.displayTitle).font(.callout.weight(.medium)).foregroundStyle(pr.isSettled ? Theme.text2 : Theme.text)
-                        .lineLimit(2).multilineTextAlignment(.leading)
-                    (Text(pr.number.map { "#\($0)" } ?? "PR").foregroundStyle(Theme.text2)
-                        + Text("  ·  ").foregroundStyle(Theme.text3)
-                        + Text(status).foregroundStyle(tint)
-                        + Text(origin.isEmpty ? "" : "  ·  ").foregroundStyle(Theme.text3)
-                        + Text(origin).foregroundStyle(Theme.text2))
-                        .font(.caption).lineLimit(1).truncationMode(.tail)
+                        .lineLimit(dynamicTypeSize.isAccessibilitySize ? 4 : 2).multilineTextAlignment(.leading)
+                    // Number and status never give way; only the Session's name is cut (in the middle, so a Worker's name survives).
+                    // At accessibility sizes the line wraps instead of cutting anything.
+                    let line = dynamicTypeSize.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading, spacing: 2)) : AnyLayout(HStackLayout(spacing: 0))
+                    line {
+                        HStack(spacing: 0) {
+                            Text(pr.number.map { "#\($0)" } ?? "PR").foregroundStyle(Theme.text2)
+                            Text("  ·  ").foregroundStyle(Theme.text3)
+                            Text(status).foregroundStyle(tint)
+                        }
+                        .fixedSize(horizontal: !dynamicTypeSize.isAccessibilitySize, vertical: true)
+                        if !origin.isEmpty {
+                            HStack(spacing: 0) {
+                                if !dynamicTypeSize.isAccessibilitySize { Text("  ·  ").foregroundStyle(Theme.text3).fixedSize() }
+                                Text(origin).foregroundStyle(Theme.text2).lineLimit(dynamicTypeSize.isAccessibilitySize ? 3 : 1).truncationMode(.middle)
+                            }
+                        }
+                    }
+                    .font(.caption)
+                    .frame(maxWidth: .infinity, alignment: .leading)
                 }
                 Spacer(minLength: 0)
-                Image(systemName: "arrow.up.right").font(.caption.weight(.semibold)).foregroundStyle(Theme.text3).padding(.top, 5)
+                if !dynamicTypeSize.isAccessibilitySize {
+                    Image(systemName: "arrow.up.right").font(.caption.weight(.semibold)).foregroundStyle(Theme.text3).padding(.top, 5)
+                }
             }
             .padding(.horizontal, 14).padding(.vertical, 11)
             .contentShape(Rectangle())
@@ -132,6 +153,7 @@ struct PullRequestsFixtureScreen: View {
         }
         switch kind {
         case "empty": return []
+        case "one": return [pr(412, "feat: price alerts for signals", ready: true, ago: 12)]
         case "ten":
             return (1...10).map { i in pr(500 + i, "PR number \(i): \(["add", "fix", "cut", "move"][i % 4]) the thing", i % 3 == 0 ? "merged" : "open", ready: i % 3 == 1, blocker: i % 3 == 2 ? "conflicts" : nil, ago: Double(i) * 40) }
         case "worst":
