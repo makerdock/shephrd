@@ -23,7 +23,8 @@ import type {
   Workspace,
 } from '@shephrd/shared';
 import { config } from './config.ts';
-import { HerdrWatcher, createWorkspace, getSnapshot, isHerdrDisconnect } from './herdr/client.ts';
+import { HerdrWatcher, createWorkspace, getSnapshot, isHerdrDisconnect, paneProcessInfo } from './herdr/client.ts';
+import { AGENT_EXITED, ExitedPanes } from './herdr/exited.ts';
 import { UNKNOWN_AGENT_KIND, buildWorkspaces, ideasWorkspaceIds } from './herdr/model.ts';
 import { HarnessDetector } from './herdr/harness-detect.ts';
 import type { HerdrSnapshot } from './herdr/types.ts';
@@ -222,6 +223,17 @@ export class Fleet extends EventEmitter implements CheckSource {
 
   /** Screen reads for agents read from their screen (`herdr/screen-cache.ts`). */
   private screens = new ScreenCache();
+  private exited = new ExitedPanes({ processInfo: paneProcessInfo });
+
+  /**
+   * Whether this pane's agent process is gone (herdr still lists the pane; its terminal is just the shell). Such a pane
+   * is not read, polled or answered as an agent. Never true for a cloud mirror pane: a shell there is a dropped link.
+   */
+  agentExited(paneId: string): Promise<boolean> {
+    const pane = this.snapshot?.panes.find((p) => p.pane_id === paneId);
+    if (!pane) return Promise.resolve(false);
+    return this.exited.check(paneId, pane.tokens?.shephrd_runner === 'cloud');
+  }
 
   /** Why an agent's chat comes from its screen, not a transcript (`FallbackReason`). */
   private fallbackReason(kind: string | undefined, sessionId: string | null, cwd: string): FallbackReason {
@@ -241,6 +253,7 @@ export class Fleet extends EventEmitter implements CheckSource {
    * read through the screen cache, keyed on herdr's view of the pane, so an unchanged screen isn't read again.
    */
   private async screenOf(paneId: string, lines: number, ch?: { kind: string; sessionId: string | null; cwd: string }): Promise<string> {
+    if (await this.agentExited(paneId)) return AGENT_EXITED;
     const h = this.herdrAgent(paneId);
     const kind = ch?.kind ?? h?.agent;
     const sessionId = ch?.sessionId ?? h?.agent_session?.value ?? null;
@@ -432,6 +445,7 @@ export class Fleet extends EventEmitter implements CheckSource {
       this.seen.set(paneId, { status: channel.status, sessionId: channel.sessionId, channel });
     }
     for (const paneId of [...this.seen.keys()]) if (!current.has(paneId)) this.seen.delete(paneId);
+    this.exited.keepOnly(new Set(snap.panes.map((p) => p.pane_id)));
     for (const tab of snap.tabs) this.tabLabels.set(tab.tab_id, tab.label);
 
     this.publishState();

@@ -97,7 +97,7 @@ export function apiRouter(fleet: Fleet, skills: Pick<SkillsRouterOptions, 'servi
   // Dev mode: a request id on every call, failures logged (devlog/), and the server log for a full-scope device (devlog/routes.ts).
   r.use(devLogRouter());
   const pa = new Pa((ev) => fleet.emit('event', ev), fleet);
-  const prompts = new PromptParser();
+  const prompts = new PromptParser((paneId) => fleet.agentExited?.(paneId) ?? Promise.resolve(false));
 
   r.get('/state', (_req, res) => {
     res.json(fleet.state);

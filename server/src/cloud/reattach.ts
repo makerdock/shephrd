@@ -11,22 +11,21 @@
  *    `busy` (anything else: you ran something in the tab) or `unknown` (herdr gave nothing to go on; wait).
  * 2. **Box** (dropped panes only): one provider `list` per `boxCheckMs` (30 s), which never wakes a box. Running → go on.
  *    Paused or stopped → `paused`, deleted → `deleted`: nothing is typed, and the Session's card says so.
- * 3. **Screen** (`readDrop`): the pane's last lines must be an ssh disconnect message followed by nothing but a prompt
- *    (or our own failed attach line, its output, and the same prompt again), and must be unchanged for `settleMs`.
- *    Anything else, such as a command you ran or text on the prompt line, means the tab is yours: `detached`, with a
- *    Reconnect action (`reconnect`: Ctrl+C to clear the prompt line, then the attach line), and nothing typed.
- * 4. **Attach**: the foreground is read once more, the prompt line is cleared (Ctrl+U), then the fixed attach line (`attachLine(boxId)`: the provider's
- *    argv for `ATTACH_COMMAND`, never anything from a pane, a box or a request) is typed with Enter.
+ * 3. **Screen** (`readDrop`): the pane's last lines must be an ssh disconnect message followed by exactly one line (the
+ *    prompt the drop left), or our own failed attach line, its output, and that same prompt again, and must be
+ *    unchanged for `settleMs`. Anything else, such as a command you ran since, means the tab is yours: `detached`,
+ *    with a Reconnect action, and nothing typed.
+ * 4. **Attach** (`type`): the foreground is read once more, then Ctrl+C is sent twice. On an empty prompt line each
+ *    one draws a fresh prompt, so the two last lines of the screen being the same prompt proves the line is empty
+ *    (anything typed on it, mouse-report junk included, is cleared and shows as a difference): the prompt is read
+ *    fresh, never remembered. Then the fixed attach line (`attachLine(boxId)`: the provider's argv for
+ *    `ATTACH_COMMAND`, never anything from a pane, a box or a request) is typed, and Enter is pressed only when the
+ *    line reads exactly "<that prompt> <attach line>"; else Ctrl+U clears it and nothing runs.
  *
  * Backoff and cap: after attempt n the next waits `backoffMs[n-1]` (15 s … 5 min); after `maxAttempts` (6) the pane is
- * `detached` until you press Reconnect. The count starts over once a pane has stayed attached for `resetMs` (10 min),
- * so a box that keeps dropping stops being retyped into.
- *
- * The prompt: text typed on the prompt line and left there can only be told from the prompt when the prompt is known,
- * so nothing is typed after a drop until it is. It is read off the line every attach is typed on ("<prompt> <attach
- * line>": at spawn by `session.ts` `openMirror`, and here) and kept on the pane as `shephrd_prompt`, so it survives a
- * restart. A pane with none borrows the other mirror panes' (they start the same shell in the same folder). A tab
- * opened before this existed, with no other to borrow from, is `detached` at its first drop: one Reconnect teaches it.
+ * `detached`, and tried once more every `slowRetryMs` (30 min) with no click, so a long outage heals. A box seen paused
+ * or stopped gives the pane a fresh set of attempts for when it runs again. The count starts over once a pane has stayed
+ * attached for `resetMs` (10 min), so a box that keeps dropping stops being retyped into.
  */
 import type { CloudLink, CloudLinkState } from '@shephrd/shared';
 import type { PaneProcessInfo } from '../herdr/client.ts';
@@ -37,8 +36,6 @@ import { redact } from './secrets.ts';
 export interface MirrorPane {
   paneId: string;
   boxId: string;
-  /** The pane's bare shell prompt, when it was noted on the pane (`shephrd_prompt`) at an earlier attach. */
-  prompt?: string | null;
 }
 
 /** What a pane's terminal is running, as far as reattaching goes. */
@@ -99,11 +96,8 @@ export interface DropReading {
   why: string;
   /** The lines the verdict rests on. Two readings `settleMs` apart must give the same tail before anything is typed. */
   tail: string;
-  /** The bare prompt, when an attach line on screen showed it. */
-  prompt: string | null;
 }
 
-const UNKNOWN_PROMPT = "Shephrd hasn't seen this shell's prompt yet, so it can't tell typed text from the prompt and left the tab alone. Reconnect once and it will know.";
 const YOURS = 'Something was typed or run in this tab after the connection dropped, so Shephrd left it alone.';
 
 /**
@@ -111,15 +105,15 @@ const YOURS = 'Something was typed or run in this tab after the connection dropp
  * - an ssh disconnect line (`DROP_RE`), then exactly one line, the prompt (the drop itself); or
  * - our attach line, its output, and a last line that is the very prompt the attach line was typed at, with no other
  *   prompt in between (an attach that failed: the network wasn't back yet).
- * After a drop the last line must be one of the known `prompts` and no more, so text typed after it fails the reading;
- * with no prompt known the drop is never safe (Reconnect teaches it).
+ * The line after a drop is whatever the shell shows: its prompt, or text left on it. Which one is not decided here:
+ * `type` clears the line and reads the prompt fresh before it types anything.
  */
-export function readDrop(screen: string, attachLine: string, prompts: string[]): DropReading {
+export function readDrop(screen: string, attachLine: string): DropReading {
   const lines = screen
     .split('\n')
     .map((l) => stripMouseReports(l).trimEnd())
     .filter((l) => l.trim());
-  const no = (why: string, wait = false): DropReading => ({ safe: false, wait, why, tail: lines.slice(-4).join('\n'), prompt: null });
+  const no = (why: string, wait = false): DropReading => ({ safe: false, wait, why, tail: lines.slice(-4).join('\n') });
   if (!lines.length) return no('The tab is blank.', true);
   const end = lines.length - 1;
   const last = lines[end]!;
@@ -138,7 +132,7 @@ export function readDrop(screen: string, attachLine: string, prompts: string[]):
     if (!sk) return no("Shephrd can't tell this shell's prompt from typed text, so it left the tab alone.");
     if (!isPrompt(last, bare)) return no(YOURS);
     for (let i = attach + 1; i < end; i++) if (skeleton(lines[i]!).startsWith(sk)) return no(YOURS);
-    return { safe: true, wait: false, why: '', tail: lines.slice(attach).join('\n'), prompt: bare };
+    return { safe: true, wait: false, why: '', tail: lines.slice(attach).join('\n') };
   }
   if (drop < 0) return no(YOURS);
   // The disconnect message is the last thing printed: the prompt comes next.
@@ -146,9 +140,7 @@ export function readDrop(screen: string, attachLine: string, prompts: string[]):
   // One line after the message, no more: a command you ran since would add its own line (and a prompt of two lines
   // can't be told from one, so such a shell gets Reconnect instead).
   if (end - drop > 1) return no(YOURS);
-  if (!prompts.length) return no(UNKNOWN_PROMPT);
-  if (!prompts.some((p) => isPrompt(last, p))) return no(YOURS);
-  return { safe: true, wait: false, why: '', tail: lines.slice(drop).join('\n'), prompt: null };
+  return { safe: true, wait: false, why: '', tail: lines.slice(drop).join('\n') };
 }
 
 /**
@@ -190,12 +182,14 @@ export interface ReattachDeps {
   attachLine(boxId: string): string;
   /** A pane's link changed (dropped, paused, reconnected, …): republish the state. */
   onChange?(paneId: string): void;
-  /** A pane's bare prompt was read off an attach line: keep it with the pane, so a restart doesn't forget it. */
-  rememberPrompt?(paneId: string, prompt: string): void;
   /** A dropped pane is attached again: herdr's agent state for it can be reported afresh. */
   onAttached?(paneId: string): void;
   now?: () => number;
   tickMs?: number;
+  /** The wait after each Ctrl+C for the shell to redraw its prompt (250 ms). */
+  cancelGapMs?: number;
+  /** How often a pane that used up its attempts is tried once more (30 min). */
+  slowRetryMs?: number;
   /** How long a safe screen must stay unchanged before the attach line is typed (4 s). */
   settleMs?: number;
   /** The wait after attempt n is `backoffMs[n-1]` (the last one repeats). */
@@ -229,8 +223,6 @@ interface Watch {
   /** The last safe reading's tail and when it was first seen. */
   tail: string | null;
   tailAt: number;
-  /** The bare prompt, once an attach line on screen has shown it. */
-  prompt: string | null;
   attachedSince: number | null;
   /** When this pane was first looked at, and whether it has been seen attached since. */
   firstSeenAt: number;
@@ -252,7 +244,6 @@ export class MirrorReattach {
   private readonly watches = new Map<string, Watch>();
   private timer: NodeJS.Timeout | null = null;
   private busy = false;
-  private borrowed: string[] = [];
   private boxes: Box[] | null = null;
   private boxesAt = Number.NEGATIVE_INFINITY;
 
@@ -288,10 +279,9 @@ export class MirrorReattach {
   private watch(p: MirrorPane): Watch {
     let w = this.watches.get(p.paneId);
     if (!w || w.boxId !== p.boxId) {
-      w = { boxId: p.boxId, link: null, attempts: 0, nextAt: 0, tail: null, tailAt: 0, prompt: null, attachedSince: null, firstSeenAt: this.now(), everAttached: false, typedAt: Number.NEGATIVE_INFINITY };
+      w = { boxId: p.boxId, link: null, attempts: 0, nextAt: 0, tail: null, tailAt: 0, attachedSince: null, firstSeenAt: this.now(), everAttached: false, typedAt: Number.NEGATIVE_INFINITY };
       this.watches.set(p.paneId, w);
     }
-    if (w.prompt === null && p.prompt) w.prompt = p.prompt;
     return w;
   }
 
@@ -322,8 +312,6 @@ export class MirrorReattach {
       if (!panes) return;
       const live = new Set(panes.map((p) => p.paneId));
       for (const id of [...this.watches.keys()]) if (!live.has(id)) this.watches.delete(id);
-      // A pane whose prompt isn't known yet goes by the other mirror panes': the same shell, started in the same folder.
-      this.borrowed = [...new Set(panes.map((p) => this.watch(p).prompt).filter((x): x is string => !!x))];
       for (const p of panes) {
         try {
           await this.tickOne(p, this.watch(p));
@@ -362,18 +350,25 @@ export class MirrorReattach {
     if (!boxes) return this.set(p.paneId, w, 'reconnecting', "The tab lost its connection to the cloud box. Instabox can't be reached to check on it yet; trying again.");
     const box = boxes.find((b) => b.id === p.boxId);
     if (!box || box.state === 'gone') return this.set(p.paneId, w, 'deleted', DELETED);
-    if (box.state === 'paused' || box.state === 'stopped') return this.set(p.paneId, w, 'paused', PAUSED);
+    // A box that was down and is back gets a fresh set of attempts: the ones used up before were for a different outage.
+    if (box.state === 'paused' || box.state === 'stopped') {
+      w.attempts = 0;
+      w.nextAt = 0;
+      w.tail = null;
+      return this.set(p.paneId, w, 'paused', PAUSED);
+    }
     if (box.state !== 'running') return this.set(p.paneId, w, 'reconnecting', 'The tab lost its connection to the cloud box, which is starting up. Reconnecting when it runs.');
 
     const max = this.deps.maxAttempts ?? DEFAULT_MAX_ATTEMPTS;
-    const reading = readDrop(await this.deps.herdr.readScreen(p.paneId).catch(() => ''), this.deps.attachLine(p.boxId), w.prompt !== null ? [w.prompt] : this.borrowed);
-    if (reading.prompt) this.learn(p.paneId, w, reading.prompt);
+    const reading = readDrop(await this.deps.herdr.readScreen(p.paneId).catch(() => ''), this.deps.attachLine(p.boxId));
     // A tab being opened is a stamped shell whose attach line is not typed or not run yet (`openMirror`): not a drop.
     if (!reading.safe && !w.everAttached && now - w.firstSeenAt < (this.deps.openGraceMs ?? 60_000)) return;
     if (!reading.safe && !reading.wait) {
       w.tail = null;
       return this.set(p.paneId, w, 'detached', `The tab lost its connection to the cloud box. ${reading.why}`);
     }
+    // Out of attempts: one more every `slowRetryMs`, so a long outage heals without a click.
+    if (w.attempts >= max && now - w.typedAt >= (this.deps.slowRetryMs ?? 1_800_000)) w.attempts = max - 1;
     if (w.attempts >= max) return this.set(p.paneId, w, 'detached', `The tab lost its connection to the cloud box and reconnecting failed ${max} times in a row, so Shephrd stopped trying.`);
     this.set(p.paneId, w, 'reconnecting', w.attempts ? `The tab lost its connection to the cloud box. Reconnecting (attempt ${w.attempts + 1} of ${max}).` : 'The tab lost its connection to the cloud box. Reconnecting.');
     if (!reading.safe) return;
@@ -386,32 +381,55 @@ export class MirrorReattach {
     // The list above may be `boxCheckMs` old, and an ssh could wake a box that paused since: ask again before typing.
     const fresh = (await this.listBoxes(true))?.find((b) => b.id === p.boxId);
     if (fresh?.state !== 'running') return;
-    await this.type(p, w, false);
+    await this.type(p, w);
   }
 
-  private learn(paneId: string, w: Watch, prompt: string) {
-    if (w.prompt === prompt) return;
-    w.prompt = prompt;
-    this.deps.rememberPrompt?.(paneId, prompt);
+  /**
+   * Put the shell on an empty prompt line and return that prompt, read fresh; null when it can't be shown to be empty.
+   * Ctrl+C twice: each draws a new prompt below the old line, so on an empty line the last two lines are the same
+   * prompt, and on a line with anything on it (junk, a half-typed command) they differ. Typed text is gone either way.
+   */
+  private async freshPrompt(paneId: string): Promise<string | null> {
+    const gap = this.deps.cancelGapMs ?? 250;
+    for (let i = 0; i < 2; i++) {
+      await this.deps.herdr.sendKeys(paneId, ['ctrl+c']);
+      await new Promise((r) => setTimeout(r, gap));
+    }
+    const lines = stripMouseReports(await this.deps.herdr.readScreen(paneId).catch(() => ''))
+      .split('\n')
+      .map((l) => l.replace(/\^C\s*$/, '').trimEnd())
+      .filter((l) => l.trim());
+    const [prev, last] = lines.slice(-2);
+    if (!prev || !last || !skeleton(last) || DROP_RE.test(last) || !isPrompt(last, prev)) return null;
+    return last;
   }
 
-  /** Type the attach line, after one more look at the foreground. Counts as an attempt whether or not it attaches. */
-  private async type(p: MirrorPane, w: Watch, clearLine: boolean) {
+  /**
+   * Type the attach line, after one more look at the foreground. Counts as an attempt whether or not it attaches. The
+   * prompt line is cleared and read fresh first (`freshPrompt`), and Enter is pressed only when the line then reads
+   * exactly "<that prompt> <the attach line>": anything else is cleared with Ctrl+U and nothing runs.
+   */
+  private async type(p: MirrorPane, w: Watch) {
     if (foreground(await this.deps.herdr.processInfo(p.paneId).catch(() => null), p.boxId) !== 'shell') return false;
     const backoff = this.deps.backoffMs ?? DEFAULT_BACKOFF_MS;
     w.attempts++;
     w.nextAt = this.now() + backoff[Math.min(w.attempts, backoff.length) - 1]!;
     w.tail = null;
     w.typedAt = this.now();
+    const prompt = await this.freshPrompt(p.paneId);
+    if (prompt === null) {
+      console.error(`[cloud] reattach ${p.paneId}: couldn't show the prompt line empty; typed nothing (attempt ${w.attempts})`);
+      return true;
+    }
+    if (foreground(await this.deps.herdr.processInfo(p.paneId).catch(() => null), p.boxId) !== 'shell') return true;
     const line = this.deps.attachLine(p.boxId);
-    // Clear the prompt line first, so the attach line runs as typed even with mouse-report junk on it. Reconnect (you
-    // asked, and the line may hold anything) uses Ctrl+C, which also drops an open quote; a drop read as safe holds at
-    // most junk, so Ctrl+U will do.
-    await this.deps.herdr.sendKeys(p.paneId, [clearLine ? 'ctrl+c' : 'ctrl+u']);
     await this.deps.herdr.sendText(p.paneId, line);
-    // The line now reads "<prompt> <attach line>": the text before ours is this shell's prompt, kept for the next drop.
     const bare = await promptBefore(() => this.deps.herdr.readScreen(p.paneId), line);
-    if (bare) this.learn(p.paneId, w, bare);
+    if (bare === null || !isPrompt(bare, prompt)) {
+      await this.deps.herdr.sendKeys(p.paneId, ['ctrl+u']);
+      console.error(`[cloud] reattach ${p.paneId}: the line didn't read as the prompt plus the attach line; cleared it (attempt ${w.attempts})`);
+      return true;
+    }
     await this.deps.herdr.sendKeys(p.paneId, ['enter']);
     console.error(`[cloud] reattach ${p.paneId}: typed the attach line for ${p.boxId} (attempt ${w.attempts})`);
     return true;
@@ -450,7 +468,7 @@ export class MirrorReattach {
     // Pressed again while the last attach line is still connecting: don't type a second one over it.
     if (this.now() - w.typedAt < RECONNECT_GAP_MS) throw new ReattachError(409, 'The tab is already reconnecting. Give it a few seconds.');
     w.attempts = 0;
-    if (!(await this.type(p, w, true))) throw new ReattachError(409, 'The tab changed while reconnecting. Try again.');
+    if (!(await this.type(p, w))) throw new ReattachError(409, 'The tab changed while reconnecting. Try again.');
     this.set(paneId, w, 'reconnecting', 'The tab lost its connection to the cloud box. Reconnecting.');
     return { ok: true, already: false };
   }
