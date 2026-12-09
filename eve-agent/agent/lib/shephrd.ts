@@ -6,7 +6,8 @@
  *   (channels/eve.ts); outbound, every call back to shephrd carries it in `X-Shephrd-Eve`.
  * - `SHEPHRD_PORT`: shephrd's API port on loopback (4848 by default).
  * - `SHEPHRD_EVE_BASE_URL`, `SHEPHRD_EVE_MODEL`, `SHEPHRD_EVE_API_KEY`, `SHEPHRD_EVE_CONTEXT_TOKENS`: the model (agent.ts).
- * - `SHEPHRD_EVE_MEMORY_DIR`: where the disk fallback of file memory lives (lib/disk-memory.ts; the server holds it, lib/server-memory.ts).
+ * - `SHEPHRD_EVE_MEMORY_DIR`: where file memory lived on disk (lib/disk-memory.ts). The server holds it now (lib/server-memory.ts): this is
+ *   read to migrate what was saved there, and is the store only when there is no run secret (`eve dev`).
  *
  * Which Workspace a session belongs to is part of its identity: the server sends `X-Shephrd-Workspace` with the bearer,
  * channels/eve.ts records it as the session's principal, and everything here reads it back from `ctx.session.auth`.
