@@ -135,7 +135,9 @@ struct ProjectsHome: View {
         .onChange(of: store.focus?.token) { _, token in
             guard token != nil, let f = store.focus, list.contains(where: { $0.id == f.workspaceId }) else { return }
             // A card whose Session closed: its transcript, read-only, on top of the project page.
-            paths[f.workspaceId] = f.closedId.map { [ProjectRoute.closed($0)] } ?? []
+            var route: [ProjectRoute] = []
+            if let closedId = f.closedId { route = [ProjectRoute.closed(closedId)] }
+            paths[f.workspaceId] = route
             overviewPath = []
             withAnimation(.snappy) { selection = f.workspaceId }
         }
