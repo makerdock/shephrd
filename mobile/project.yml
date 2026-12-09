@@ -60,6 +60,9 @@ targets:
       # The caret after a reply that is still streaming in (pure SwiftUI).
       - path: ../mac/Sources/Shephrd/Views/Components/StreamingCaret.swift
         group: Shared
+      # The model's reasoning as a fold (pure SwiftUI).
+      - path: ../mac/Sources/Shephrd/Views/Components/ReasoningFold.swift
+        group: Shared
       # The agent's tool steps as one row (pure SwiftUI).
       - path: ../mac/Sources/Shephrd/Views/Components/ToolStepsRow.swift
         group: Shared

@@ -10,6 +10,8 @@ import SwiftUI
 enum StreamingSnapshot {
     static let partial = "Here's what I found in the build for orbit-web.\n\n1. The `lint` job fails on a stale import in `src/routes/home.ts`; it was rem"
 
+    static let reasoningText = "The build failed on lint. Check the log for the failing job, then find the import that was removed upstream."
+
     static func steps(running: Bool) -> [ToolCall] {
         [
             ToolCall(name: "mcp__shephrd__hierarchy", hint: nil, state: .ok),
@@ -33,6 +35,7 @@ enum StreamingSnapshot {
     private static func mac(live: Bool) -> some View {
         let now = Date().timeIntervalSince1970 * 1000
         return VStack(alignment: .leading, spacing: 12) {
+            if live { ReasoningFold(text: reasoningText, streaming: false) }
             WorkBlockView(block: WorkBlock(id: "w", steps: steps(running: true), start: now, end: now), live: false, defaultOpen: false)
             MediaText(text: partial, workspaceId: nil)
             if live { StreamingCaret() }
@@ -42,6 +45,7 @@ enum StreamingSnapshot {
     /// Before, the phone dropped the tool turn: only the prose showed.
     private static func phone(live: Bool) -> some View {
         VStack(alignment: .leading, spacing: 12) {
+            if live { ReasoningFold(text: reasoningText, streaming: false) }
             if live { ToolStepsRow(tools: steps(running: true)) }
             MediaText(text: partial, workspaceId: nil)
             if live { StreamingCaret() }
@@ -53,9 +57,11 @@ enum StreamingSnapshot {
         many.append(ToolCall(name: "mcp__shephrd__run_command", hint: String(repeating: "x", count: 300), state: .error))
         many.append(ToolCall(name: "tool", hint: "", state: .ok))
         return VStack(alignment: .leading, spacing: 18) {
+            ReasoningFold(text: "Let me check the build log first", streaming: true)
             ToolStepsRow(tools: many, startsOpen: true)
             ToolStepsRow(tools: [ToolCall(name: "Bash", hint: "日本語のテキスト 🚀 " + String(repeating: "あ", count: 80), state: .pending)])
             ToolStepsRow(tools: [ToolCall(name: "Bash", hint: nil, state: nil)])
+            ReasoningFold(text: String(repeating: "unbroken_reasoning_token_", count: 12) + "\n日本語 🚀", streaming: false)
         }
     }
 

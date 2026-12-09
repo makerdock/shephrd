@@ -169,7 +169,7 @@ export class EveBackend implements AgentBackend {
       if (result.status === 'failed') errorDetail = result.error?.message ?? 'The turn failed';
       else if (result.status === 'awaiting-input') {
         // Nothing here asks eve for input (shephrd's own cards do that); don't leave a turn hanging on one.
-        errorDetail = 'The agent paused for input shephrd does not route; the turn was cancelled.';
+        errorDetail = 'The agent asked for input (shown above) and the turn was cancelled; answer it in the chat.';
         await this.session!.cancel().catch(() => {});
       }
     } catch (err) {

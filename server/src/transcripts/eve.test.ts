@@ -20,7 +20,7 @@ describe('eve chat fold', () => {
     assert.equal(f.messages[1]!.notice?.kind, 'report');
   });
 
-  it('streams prose, replaces it with the completed part, and never shows reasoning', () => {
+  it('streams prose, replaces it with the completed part, and shows reasoning as its own message', () => {
     const f = new EveFold();
     f.apply(ev(0, 'content.delta', { partId: 'r1', kind: 'reasoning', delta: 'thinking…' }));
     f.apply(ev(1, 'content.delta', { partId: 'p1', kind: 'text', delta: 'Hel' }));
@@ -28,7 +28,29 @@ describe('eve chat fold', () => {
     assert.equal(partial!.text, 'Hello');
     f.apply(ev(3, 'content.completed', { partId: 'p1', kind: 'text', value: 'Hello there.', phase: 'reply' }));
     f.apply(ev(4, 'content.completed', { partId: 'r1', kind: 'reasoning', value: 'thinking done', phase: 'narration' }));
-    assert.deepEqual(f.messages.map((m) => [m.role, m.text]), [['assistant', 'Hello there.']]);
+    assert.deepEqual(f.messages.map((m) => [m.role, m.text, m.reasoning]), [['assistant', '', 'thinking done'], ['assistant', 'Hello there.', undefined]]);
+    assert.equal(f.messages[0]!.streaming, undefined, 'a completed reasoning part is no longer arriving');
+  });
+
+  it('streams reasoning while it arrives, and drops a blank one', () => {
+    const f = new EveFold();
+    const [a] = f.apply(ev(0, 'content.delta', { partId: 'r1', kind: 'reasoning', delta: 'Let me ' }));
+    assert.deepEqual([a!.reasoning, a!.streaming], ['Let me ', true]);
+    assert.equal(f.apply(ev(1, 'content.delta', { partId: 'r1', delta: 'check' }))[0]!.reasoning, 'Let me check');
+    f.apply(ev(2, 'content.completed', { partId: 'r2', kind: 'reasoning', value: '  ' }));
+    f.apply(ev(3, 'content.delta', { partId: 'r3', kind: 'reasoning', delta: '' }));
+    f.apply(ev(4, 'content.completed', { partId: 'r3', kind: 'reasoning', value: '' }));
+    assert.deepEqual(f.messages.map((m) => m.id), ['eve:r1']);
+  });
+
+  it('shows what eve asked (an approval or question) and a running call\'s own label', () => {
+    const f = new EveFold();
+    const [q] = f.apply(ev(0, 'interaction.opened', { interactionId: 'i1', subject: { callId: 'c1' }, request: { kind: 'approval', title: 'Delete the file?', prompt: 'rm notes.md', options: [{ id: 'yes', label: 'Approve' }, { id: 'no', label: 'Decline' }] } }));
+    assert.match(q!.text, /\*\*Delete the file\?\*\*\n\nrm notes\.md\n\nOptions: Approve · Decline/);
+    assert.deepEqual(f.apply(ev(1, 'interaction.opened', { interactionId: 'i2', subject: { turnId: 't' }, request: { kind: 'sign-in', prompt: 'x' } })), []);
+    f.apply(ev(2, 'call.requested', { callId: 'c9', owner: { runId: 'r' }, capability: { kind: 'tool', name: 'web_search' }, input: { query: 'x' } }));
+    const [step] = f.apply(ev(3, 'call.progress', { callId: 'c9', output: {}, label: 'Searching the web…' }));
+    assert.equal(step!.tools!.at(-1)!.hint, 'Searching the web…');
   });
 
   it('flags a reply as streaming until its part completes or its turn settles', () => {

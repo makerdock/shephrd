@@ -86,7 +86,7 @@ enum ChatItem: Hashable, Identifiable {
             case .assistant, .unknown:
                 let hasText = !m.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
                 // A message that asked a decision always shows, for its buttons, even when it is only the tool call.
-                if hasText || m.prUrl != nil || m.decision != nil {
+                if hasText || m.prUrl != nil || m.decision != nil || !(m.reasoning ?? "").isEmpty {
                     flush(next: m)
                     var textOnly = m
                     textOnly.tools = nil
@@ -295,6 +295,7 @@ struct MessageView: View, Equatable {
                 .frame(maxWidth: .infinity, alignment: .center)
         case .assistant, .unknown:
             VStack(alignment: .leading, spacing: 12) {
+                if let thinking = message.reasoning, !thinking.isEmpty { ReasoningFold(text: thinking, streaming: message.streaming == true) }
                 if let rich = message.rich, !rich.isEmpty {
                     RichMessageView(segments: rich)
                 } else if !message.text.isEmpty {

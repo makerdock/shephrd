@@ -26,6 +26,12 @@ final class ToolMediaTests: XCTestCase {
         XCTAssertEqual(try message(#"{"id":"s","role":"assistant","text":"Hi","ts":1,"streaming":"yes"}"#).text, "Hi")
     }
 
+    func testReasoningDecodes() throws {
+        let m = try message(#"{"id":"r","role":"assistant","text":"","ts":1,"reasoning":"Let me check","streaming":true}"#)
+        XCTAssertEqual(m.reasoning, "Let me check")
+        XCTAssertNil(try message(#"{"id":"r","role":"assistant","text":"x","ts":1,"reasoning":7}"#).reasoning)
+    }
+
     func testBadImagesDontDropTheToolCall() throws {
         let m = try message("""
         {"id":"w1","role":"tool","text":"","ts":1,"tools":[{"name":"Bash","hint":"ls","images":"nope"}]}

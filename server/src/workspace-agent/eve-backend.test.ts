@@ -124,7 +124,7 @@ describe('eve backend', () => {
     pb.start();
     pb.pushUser('x');
     await p.waitFor(1);
-    assert.match(p.ended[0] ?? '', /paused for input/);
+    assert.match(p.ended[0] ?? '', /asked for input/);
     assert.deepEqual(p.cancelled, ['s']);
 
     const n = harness({ ensureFails: true });

@@ -430,6 +430,8 @@ export interface ChatMessage {
   prUrl?: string;
   /** `text` split into markdown and validated ```ui blocks (rich-ui.ts). Absent when the text has no rich UI. */
   rich?: RichSegment[];
+  /** The model's reasoning, on an assistant message that carries only that (eve: `text` is empty). Apps draw a "Thinking…" / "Reasoning" fold. */
+  reasoning?: string;
   /** True while this reply is still arriving (the text grows): the apps show a caret. Absent once it is whole. */
   streaming?: boolean;
   /**

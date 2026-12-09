@@ -606,6 +606,7 @@ struct MessageView: View {
                 // Agent replies aren't bubbles: full-width text under a byline with the app mark.
                 // No byline any more: this chat has one speaker, the Workspace agent (Sessions' reports fold to
                 // `ReportRow`), so a name on every reply said nothing. The user's own bubbles still set the turns apart.
+                if let thinking = message.reasoning, !thinking.isEmpty { ReasoningFold(text: thinking, streaming: message.streaming == true) }
                 if let rich = message.rich, !rich.isEmpty {
                     ForEach(Array(rich.enumerated()), id: \.offset) { _, seg in SegmentView(segment: seg) }
                 } else if !message.text.isEmpty {
