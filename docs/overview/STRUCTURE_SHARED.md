@@ -228,6 +228,8 @@ the server took off by itself (`merged` / `closed` PRs, an ended request, a feed
 (newest first) and by `GET /workspaces/:id/attention/cleared`.
 Mirrored in `Wire.swift` and the iPhone's models.
 
+Session todos (docs/API.md "Session todo lists"), in `shephrd.ts`: `SessionTodo` (`id`, `title`, `status` `SessionTodoStatus` = `pending` | `in_progress` | `done` | `declined`, `declinedReason`, `parentId`, `addedBy` `SessionTodoAuthor`, `log` of `SessionTodoLog`, timestamps) and `Orchestrator.todos?`. Mirrored in `Wire.swift` (`SessionTodo`).
+
 Reminders + Session health check: `ReminderSchedule` (`once` `{at}` | `every` `{everyMs}` | `cron` `{expr}`, discriminated by
 `kind`), `Reminder` (a time-triggered check-in; `builtin: 'health'` is the per-Workspace Session health check), and
 `ScheduledItems` (`{reminders, routines}`, what `GET /workspaces/:id/scheduled` returns), in `shephrd.ts` next to `Routine`.

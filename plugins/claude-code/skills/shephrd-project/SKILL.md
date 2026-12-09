@@ -168,6 +168,21 @@ Shephrd adds that when it spots Apple work. The fleet skills' own herdr-worktree
 
 When a Worker's PR is open and it is done, call `close_worker` with its pane id: it closes the pane and deletes its box (a box left running counts toward the cloud cap). It refuses while the Worker has unpushed work, unless you pass `discard: true`. To talk to a Worker, local or in a box, use `message_worker` (never `herdr pane send-text`).
 
+## Keep your todo list (required)
+
+Every Session carries a living todo list the app shows beside its chat (Mac right column, iPhone Todo). It is yours to
+keep, through `todo_list`, `todo_add`, `todo_update`, `todo_decline` and `todo_split`:
+
+- **First interim step:** whenever you start something (a request, a plan), write its list before anything else:
+  `todo_add { titles: ["Read the route code", "Add the store", "Tests", "Open the PR"] }`.
+- **As you go:** `todo_update { id, status: "in_progress" }` when you start an item, `done` as soon as it is.
+- **Detours:** add what you discover (`todo_add`), with `parent` to make it a subtask.
+- **Split** an item that turns out to be several steps (`todo_split`), and when a subtask did the work say so:
+  `todo_update { id: "s1", subtask: "s2", note: "s2 wrote the migration" }`.
+- **Decline** with a written reason (`todo_decline { id, reason }`): never drop an item silently.
+- **Ask-throughs:** the user or the Workspace agent may add items to your list (you are told); `todo_list` before you report.
+- `report_to_workspace` with `delivered` or `done` is refused while an item is pending or in progress.
+
 ## Report the plan
 
 Call `report_plan` (shephrd MCP) with the **whole current picture**:

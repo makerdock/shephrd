@@ -292,6 +292,13 @@ export const CLOUD_CALLS: Record<string, CallSpec> = {
   report_plan: post(OUTBOX_ROUTES.plan),
   submit_feedback: post(`${MCP}/feedback`),
 
+  // The Session todo list (store/session-todos.ts): the route validates; a box only names the tool.
+  todo_list: post(`${MCP}/todos/list`),
+  todo_add: post(`${MCP}/todos/add`),
+  todo_update: post(`${MCP}/todos/update`),
+  todo_decline: post(`${MCP}/todos/decline`),
+  todo_split: post(`${MCP}/todos/split`),
+
   // The box's `nomac` shim after a successful `nomac start` / `attach`: who started the Mac, for the Machines page.
   nomac_started: {
     method: 'POST',

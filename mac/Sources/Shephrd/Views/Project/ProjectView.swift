@@ -59,10 +59,12 @@ struct ProjectView: View {
             } detail: {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 0) {
+                        // The Session's own living list first (its agent keeps it); the plan's waves below.
+                        SessionTodosSection(todos: orchestrator.todos, showsEmpty: orchestrator.session != nil)
                         if let plan {
                             TodosSection(plan: plan)
                             PullRequestsSection(plan: plan)
-                        } else {
+                        } else if orchestrator.session == nil {
                             NoPlanYet()
                         }
                         ArtifactsSection(orchestrator: orchestrator)

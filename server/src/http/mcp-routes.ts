@@ -1,5 +1,5 @@
 import express, { type Request, type Response } from 'express';
-import { TAB_AGENT_KINDS, type TabAgentKind } from '@shephrd/shared';
+import { TAB_AGENT_KINDS, type SessionTodoAuthor, type TabAgentKind } from '@shephrd/shared';
 import type { Fleet } from '../fleet.ts';
 import { readPane } from '../herdr/client.ts';
 import { TOOL_LAUNCH_WAIT_MS, promptPane } from '../cloud/prompt.ts';
@@ -16,6 +16,8 @@ import { readInstaboxPrefs } from '../cloud/prefs.ts';
 import { AlignmentError } from '../store/alignments.ts';
 import { MeetingError, createMeeting, readMeeting } from '../store/meetings.ts';
 import { PlanError, getPlan, readPlan, savePlan } from '../store/plans.ts';
+import { writeTodos } from '../hierarchy/todos.ts';
+import { type TodoOp, TodoError, getTodos, openTodos } from '../store/session-todos.ts';
 import { PlaybookError } from '../playbook/store.ts';
 import { agentReadPlaybook, agentUpdatePlaybook } from '../playbook/agent-tools.ts';
 import { systemTurn } from '../transcripts/notice.ts';
@@ -37,6 +39,7 @@ function caller(fleet: Fleet, req: Request): Caller {
 function fail(res: Response, err: unknown) {
   if (err instanceof ScopeError) return void res.status(err.status).json({ error: err.message });
   if (err instanceof PlaybookError) return void res.status(err.status).json({ error: err.message });
+  if (err instanceof TodoError) return void res.status(err.status).json({ error: err.message });
   if (err instanceof PlanError || err instanceof MeetingError || err instanceof AlignmentError) return void res.status(400).json({ error: err.message });
   res.status(500).json({ error: (err as Error).message });
 }
@@ -209,6 +212,37 @@ export function mcpRouter(fleet: Fleet, interviews: Interviews, scheduler: Sched
       fail(res, err);
     }
   });
+
+  /**
+   * The Session todo tools (`todo_list`, `todo_add`, `todo_update`, `todo_decline`, `todo_split`; store/session-todos.ts).
+   * Scoped to the caller's own Session; the Workspace agent names any Session in its Workspace with `session`. A Worker has
+   * no list of its own (its Project agent keeps it). An edit to another Session's list is typed into that Session's
+   * pane, so its agent sees the change instead of overwriting it.
+   */
+  const todoCall = (op: TodoOp | null) => (req: Request, res: Response) => {
+    try {
+      const c = caller(fleet, req);
+      if (c.level === 'worker') throw new ScopeError(403, 'a Worker has no todo list of its own: its Project agent keeps the Session’s list (message_project)');
+      const body = (req.body ?? {}) as Record<string, unknown>;
+      let target = c.orchestrator;
+      if (typeof body.session === 'string' && body.session.trim()) {
+        const o = findInScope(c, body.session);
+        if (!o) throw new ScopeError(c.level === 'workspace' ? 404 : 403, c.level === 'workspace' ? `no Session “${body.session}” in ${c.workspace.name}` : 'a Project agent can only use its own todo list (leave `session` out)');
+        target = o;
+      }
+      if (!op) {
+        const todos = getTodos(target.id);
+        return void res.json({ session: target.id, name: target.name, open: openTodos(todos).length, todos });
+      }
+      const foreign = target.id !== c.orchestrator.id;
+      const by: SessionTodoAuthor = body.fromUser === true ? 'user' : foreign ? 'orchestrator' : 'agent';
+      res.json(writeTodos(fleet, target, op, body, by, c.paneId, foreign));
+    } catch (err) {
+      fail(res, err);
+    }
+  };
+  r.post('/todos/list', todoCall(null));
+  for (const op of ['add', 'update', 'decline', 'split'] as const) r.post(`/todos/${op}`, todoCall(op));
 
   r.post('/alignment/question', (req, res) => {
     try {

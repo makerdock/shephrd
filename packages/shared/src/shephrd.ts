@@ -95,6 +95,46 @@ export interface ProjectPlan {
   completedAt?: number | null;
 }
 
+// ---- Session todos --------------------------------------------------------------
+
+/** `declined` is a decision with a written reason (`declinedReason`), never a silent drop. */
+export type SessionTodoStatus = 'pending' | 'in_progress' | 'done' | 'declined';
+/** Who wrote an item or a log line: the Session's own agent, the Workspace agent (orchestrator) or the user (through either). */
+export type SessionTodoAuthor = 'agent' | 'orchestrator' | 'user';
+
+/** One line of an item's history: a note, and the subtask that did the work when it says so. */
+export interface SessionTodoLog {
+  at: number;
+  by: SessionTodoAuthor;
+  text: string;
+  /** The subtask (`SessionTodo.id`) that did the work this line records. */
+  subtaskId: string | null;
+}
+
+/**
+ * One item of a Session's living todo list (`todo_*` MCP tools; server/src/store/session-todos.ts). The list is flat:
+ * a subtask carries its parent's id (one level). Written by the Session's agent first thing it starts something and
+ * kept current by it; the Workspace agent may edit any Session's list. A Session may not report delivered or done
+ * while an item is `pending` or `in_progress`.
+ */
+export interface SessionTodo {
+  /** `s1`, `s2`, … unique within the Session; never reused. */
+  id: string;
+  title: string;
+  status: SessionTodoStatus;
+  /** Why it was declined; set exactly when `status` is `declined`. */
+  declinedReason: string | null;
+  /** The item this is a subtask of; null for a top-level item. */
+  parentId: string | null;
+  addedBy: SessionTodoAuthor;
+  /** Newest last. */
+  log: SessionTodoLog[];
+  createdAt: number;
+  updatedAt: number;
+  /** When it became `done` or `declined`; cleared if it is reopened. */
+  completedAt: number | null;
+}
+
 /**
  * A Project or Session as an item of the Workspace's todo list (the right column of the Workspace agent tab). Kept in
  * `shephrd.db` by tab id (`server/src/store/list-items.ts`), so it outlives the tab: a done item stays in the list,
