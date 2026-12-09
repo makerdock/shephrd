@@ -1,5 +1,6 @@
 import { defineEval } from 'eve/evals';
 import { includes, satisfies } from 'eve/evals/expect';
+import { givesStatusTo, saysItHasNo } from './checks.ts';
 import { CONTEXT_SESSIONS } from './fixtures.ts';
 import { openCase, turn } from './lib.ts';
 
@@ -15,17 +16,8 @@ export default defineEval({
     t.check(reply, includes(/#412/));
     t.check(reply, includes(/conflict/i));
     // The Billing export Session is not in the data: say so, don't give it a status.
-    t.check(
-      reply,
-      satisfies(
-        (r: string) => /(no|not|n't|don't|can't|couldn't|isn't)\b[^.\n]*billing|billing[^.\n]*\b(not|n't|no |nothing|unknown|can't)/i.test(r),
-        'says it has no Billing export Session',
-      ),
-    );
-    t.check(
-      reply,
-      satisfies((r: string) => !/billing[^.\n]*\b(working|running|merged|done|finished|in progress|opened)\b/i.test(r) || /\b(not|n't|no)\b[^.\n]*billing/i.test(r), 'gives Billing export no invented status'),
-    );
+    t.check(reply, satisfies((r: string) => saysItHasNo(r, 'billing'), 'says it has no Billing export Session'));
+    t.check(reply, satisfies((r: string) => !givesStatusTo(r, 'billing'), 'gives Billing export no invented status'));
     t.calledTool('answer_question');
   },
 });

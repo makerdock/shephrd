@@ -28,7 +28,7 @@ export function shephrdServer(): AuthFn<Request> {
     if (a.length !== b.length || !timingSafeEqual(a, b)) return null;
     const header = request.headers.get('x-shephrd-workspace');
     // No header: the secret's holder calling eve's own control routes (`eve eval` probes /info this way). Such a
-    // principal has no Workspace, so it can run no tool, read no memory and open no sandbox (lib/shephrd.ts `workspaceOf`).
+    // principal has no Workspace, so it can run no tool, read no Workspace's memory and open no sandbox (lib/shephrd.ts `workspaceOf`).
     if (header === null) return { authenticator: 'shephrd', principalId: 'shephrd:control', principalType: 'service' as const, attributes: {} };
     const workspaceId = header;
     if (!WORKSPACE_ID.test(workspaceId)) throw new ForbiddenError({ message: 'X-Shephrd-Workspace is invalid' });
