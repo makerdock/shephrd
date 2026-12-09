@@ -8,6 +8,9 @@ import UniformTypeIdentifiers
 /// the file and the agent only hears that it was saved. The value lives in this view's state until then.
 /// A `file` request shows `SecretFileCard` instead: a Files picker (limited to the card's extensions and 1 MB), the picked
 /// file's name and size, and Upload (`POST /api/secrets/:id/file`, on the LAN allowlist for paired phones only).
+///
+/// Aqua redesign: both cards are the aqua "ask" block (`askBlock`, ChatCards.swift): Save / Upload is the ink-on-aqua
+/// button, Cancel is quiet, the field is an ink-bordered box.
 struct SecretRequestCard: View {
     let request: SecretRequest
 
@@ -31,21 +34,21 @@ private struct SecretPasteCard: View {
         VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 6) {
                 SecretNameChip(name: request.name)
-                if request.replaces { Pill(text: "replaces", color: .secondary) }
+                if request.replaces { AskChip(text: "replaces") }
             }
-            Text(SecretLinks.attributed(request.why, markdown: false)).font(.subheadline).foregroundStyle(Theme.text2)
-                .tint(Theme.accent)
+            Text(SecretLinks.attributed(request.why, markdown: false)).font(.subheadline).foregroundStyle(Theme.onNeedsMuted)
+                .tint(Theme.onNeeds)
                 .fixedSize(horizontal: false, vertical: true)
             if !request.howTo.isEmpty { SecretHowToBox(markdown: request.howTo) }
             Label(request.target, systemImage: "doc.text")
-                .font(.caption.monospaced()).foregroundStyle(Theme.text3)
+                .font(.caption.monospaced()).foregroundStyle(Theme.onNeedsMuted)
                 .lineLimit(1).truncationMode(.middle)
             HStack(spacing: 10) {
                 Group {
                     if reveal {
-                        TextField("Paste \(request.name)", text: $value)
+                        TextField("", text: $value, prompt: Text("Paste \(request.name)").foregroundStyle(Theme.onNeedsMuted))
                     } else {
-                        SecureField("Paste \(request.name)", text: $value)
+                        SecureField("", text: $value, prompt: Text("Paste \(request.name)").foregroundStyle(Theme.onNeedsMuted))
                     }
                 }
                 .font(.callout.monospaced())
@@ -66,27 +69,32 @@ private struct SecretPasteCard: View {
                 }
                 .accessibilityLabel(reveal ? "Hide" : "Show")
             }
-            .foregroundStyle(Theme.text)
+            .foregroundStyle(Theme.onNeeds)
             .padding(.horizontal, 12).padding(.vertical, 10)
-            .background(RoundedRectangle(cornerRadius: 10).fill(Theme.surface2))
-            .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(focused ? Theme.accent.opacity(0.6) : Theme.line))
+            .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(focused ? Theme.onNeeds : Theme.onNeedsLine, lineWidth: 1.5))
+            .motion(Motion.quick, value: focused)
             if let failure {
-                Label(failure, systemImage: "exclamationmark.triangle").font(.footnote).foregroundStyle(Theme.destructive)
+                Label(failure, systemImage: "exclamationmark.triangle").font(.footnote.weight(.semibold)).foregroundStyle(Theme.onNeeds)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .motionTransition(Motion.item)
             }
             Label("Goes straight into the file. The agent never sees it.", systemImage: "lock.fill")
-                .font(.caption).foregroundStyle(Theme.text3)
+                .font(.caption).foregroundStyle(Theme.onNeedsMuted)
             HStack(spacing: 8) {
                 Button("Cancel") { send(nil) }
-                    .buttonStyle(CapsuleButtonStyle(filled: false, height: 34))
+                    .buttonStyle(AskButtonStyle(primary: false, height: 34))
                 Spacer()
-                if saving { ProgressView() }
+                if saving { ProgressView().transition(.opacity) }
                 Button("Save") { send(trimmed) }
-                    .buttonStyle(CapsuleButtonStyle(filled: true, height: 34))
+                    .buttonStyle(AskButtonStyle(primary: true, height: 34))
                     .disabled(trimmed.isEmpty)
             }
         }
         .disabled(saving)
         .opacity(saving ? 0.7 : 1)
+        .askBlock()
+        .motion(value: saving)
+        .motion(value: failure)
         .onDisappear { value = "" }
     }
 
@@ -112,52 +120,58 @@ private struct SecretFileCard: View {
         VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 6) {
                 SecretNameChip(name: request.name)
-                Pill(text: request.acceptLabel, color: .secondary, systemImage: "doc")
-                if request.replaces { Pill(text: "replaces", color: .secondary) }
+                AskChip(text: request.acceptLabel, systemImage: "doc")
+                if request.replaces { AskChip(text: "replaces") }
             }
-            Text(SecretLinks.attributed(request.why, markdown: false)).font(.subheadline).foregroundStyle(Theme.text2)
-                .tint(Theme.accent)
+            Text(SecretLinks.attributed(request.why, markdown: false)).font(.subheadline).foregroundStyle(Theme.onNeedsMuted)
+                .tint(Theme.onNeeds)
                 .fixedSize(horizontal: false, vertical: true)
             if !request.howTo.isEmpty { SecretHowToBox(markdown: request.howTo) }
             Label(request.target, systemImage: "folder")
-                .font(.caption.monospaced()).foregroundStyle(Theme.text3)
+                .font(.caption.monospaced()).foregroundStyle(Theme.onNeedsMuted)
                 .lineLimit(1).truncationMode(.middle)
             Button { picking = true } label: {
                 HStack(spacing: 10) {
-                    Image(systemName: file == nil ? "folder.badge.plus" : "doc.fill").font(.title3).foregroundStyle(Theme.accent)
+                    Image(systemName: file == nil ? "folder.badge.plus" : "doc.fill").font(.title3).foregroundStyle(Theme.onNeeds)
                     VStack(alignment: .leading, spacing: 2) {
-                        Text(file?.name ?? "Choose from Files").font(.callout.weight(.medium)).foregroundStyle(Theme.text)
+                        Text(file?.name ?? "Choose from Files").font(.callout.weight(.medium)).foregroundStyle(Theme.onNeeds)
                             .lineLimit(1).truncationMode(.middle)
                         Text(file.map { SecretRequest.sizeText($0.data.count) } ?? "\(request.acceptLabel), up to \(SecretRequest.sizeText(request.maxBytes))")
-                            .font(.caption).foregroundStyle(Theme.text3)
+                            .font(.caption).foregroundStyle(Theme.onNeedsMuted)
                     }
                     Spacer(minLength: 0)
                 }
                 .padding(12)
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .background(RoundedRectangle(cornerRadius: 10).fill(Theme.surface2))
-                .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(failure != nil ? Theme.destructive.opacity(0.7) : Theme.line,
-                                                                         style: StrokeStyle(lineWidth: 1, dash: file == nil ? [5, 3] : [])))
+                .contentShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(failure != nil || file != nil ? Theme.onNeeds : Theme.onNeedsLine,
+                                                                         style: StrokeStyle(lineWidth: failure != nil ? 1.5 : 1, dash: file == nil ? [5, 3] : [])))
             }
             .buttonStyle(.plain)
             .accessibilityLabel(file == nil ? "Choose a file from Files" : "Replace the chosen file")
             if let failure {
-                Label(failure, systemImage: "exclamationmark.triangle").font(.footnote).foregroundStyle(Theme.destructive)
+                Label(failure, systemImage: "exclamationmark.triangle").font(.footnote.weight(.semibold)).foregroundStyle(Theme.onNeeds)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .motionTransition(Motion.item)
             }
             Label("Stored on the server, mode 600. The agent only gets the path.", systemImage: "lock.fill")
-                .font(.caption).foregroundStyle(Theme.text3)
+                .font(.caption).foregroundStyle(Theme.onNeedsMuted)
             HStack(spacing: 8) {
                 Button("Cancel") { cancel() }
-                    .buttonStyle(CapsuleButtonStyle(filled: false, height: 34))
+                    .buttonStyle(AskButtonStyle(primary: false, height: 34))
                 Spacer()
-                if saving { ProgressView() }
+                if saving { ProgressView().transition(.opacity) }
                 Button("Upload") { upload() }
-                    .buttonStyle(CapsuleButtonStyle(filled: true, height: 34))
+                    .buttonStyle(AskButtonStyle(primary: true, height: 34))
                     .disabled(file == nil)
             }
         }
         .disabled(saving)
         .opacity(saving ? 0.7 : 1)
+        .askBlock()
+        .motion(value: saving)
+        .motion(value: failure)
+        .motion(value: file?.name)
         .onDisappear { file = nil }
         .fileImporter(isPresented: $picking, allowedContentTypes: allowedTypes, allowsMultipleSelection: false) { result in
             guard case .success(let urls) = result, let url = urls.first else { return }
@@ -199,11 +213,11 @@ struct SecretHowToBox: View {
     var markdown: String
 
     var body: some View {
-        SecretHowToView(markdown: markdown, size: 14, color: Theme.text, faint: Theme.text3, accent: Theme.accent)
+        // Aqua: it sits inside the aqua block, so its text is `onNeeds` and its box a faint ink wash.
+        SecretHowToView(markdown: markdown, size: 14, color: Theme.onNeeds, faint: Theme.onNeedsMuted, accent: Theme.onNeeds)
             .padding(.horizontal, 12).padding(.vertical, 10)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(RoundedRectangle(cornerRadius: 10).fill(Theme.surface2))
-            .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(Theme.line))
+            .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Theme.onNeeds.opacity(0.08)))
     }
 }
 
@@ -217,7 +231,7 @@ private struct SecretNameChip: View {
         }
         .padding(.horizontal, 8)
         .frame(minHeight: 22)
-        .background(Theme.needs.opacity(0.16), in: Capsule())
-        .foregroundStyle(Theme.needs)
+        .foregroundStyle(Theme.onNeeds)
+        .overlay(Capsule().strokeBorder(Theme.onNeedsLine, lineWidth: 1))
     }
 }

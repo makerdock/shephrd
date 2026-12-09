@@ -10,7 +10,9 @@ struct CloudLinkIcon: View {
     var body: some View {
         Image(systemName: link.state == "reconnecting" ? "arrow.triangle.2.circlepath" : "icloud.slash")
             .font(.system(size: 12, weight: .medium))
-            .foregroundStyle(link.state == "detached" ? Theme.warning : Theme.textFaint)
+            .foregroundStyle(link.state == "detached" ? Theme.warning : Theme.text)
+            .contentTransition(.symbolEffect(.replace))
+            .motion(Motion.quick, value: link.state)
             .padding(6)
             .help(CloudLinkNotice.label(link, hasCache: hasCache, now: now))
             .accessibilityLabel(CloudLinkNotice.label(link, hasCache: hasCache, now: now))
@@ -32,8 +34,8 @@ struct CloudLinkScreen: View {
             if rendering {
                 Text(text).font(Theme.mono(11)).foregroundStyle(Theme.text).padding(12)
                     .frame(maxWidth: .infinity, alignment: .leading)
-                    .background(RoundedRectangle(cornerRadius: Theme.radiusMd).fill(Theme.page))
-                    .overlay(RoundedRectangle(cornerRadius: Theme.radiusMd).strokeBorder(Theme.line))
+                    .background(RoundedRectangle(cornerRadius: 12).fill(Theme.canvas))
+                    .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(Theme.line))
             } else {
                 // Selectable, scrolls sideways: a screen is as wide as the box's terminal was.
                 TerminalBlock(text: text)

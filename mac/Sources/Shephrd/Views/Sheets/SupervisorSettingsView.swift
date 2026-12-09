@@ -18,19 +18,14 @@ struct SupervisorSettingsView: View {
     }
 
     var body: some View {
-        SettingsPage(lead: "The Supervisor chats in Overview, opens Workspaces and instructs Workspace agents. These limits are enforced by the server, whoever is asking.") {
-            SettingsSection(title: "Switch", footer: modeNote) {
-                SettingsRow(icon: "eye", title: "Supervisor") {
-                    Picker("Supervisor", selection: modeBinding) {
-                        Text("On").tag(SupervisorMode.on)
-                        Text("Read-only").tag(SupervisorMode.readOnly)
-                        Text("Off").tag(SupervisorMode.off)
-                    }
-                    .pickerStyle(.segmented).labelsHidden().frame(width: 240)
-                    .disabled(busy)
-                }
-            }
-
+        // Aqua redesign: the switch is the page's header control ("Off" first) and its note the status sentence.
+        SettingsPage(status: SettingsStatusText.make(modeTitle, modeNote),
+                     lead: "The Supervisor chats in Overview, opens Workspaces and instructs Workspace agents. These limits are enforced by the server, whoever is asking.",
+                     controls: {
+                         SettingsSegmented("Supervisor", selection: modeBinding,
+                                           options: [(SupervisorMode.off, "Off"), (.readOnly, "Read-only"), (.on, "On")])
+                             .disabled(busy)
+                     }) {
             SettingsSection(title: "Limits", footer: "At a limit the Supervisor's tool refuses and says why; it tells you in the chat.") {
                 capRow("Instructions per turn", value: capBinding(\.perTurn), range: 0...50)
                 capRow("Instructions to one Workspace per hour", value: capBinding(\.perWorkspacePerHour), range: 0...100)
@@ -39,16 +34,27 @@ struct SupervisorSettingsView: View {
             }
 
             SettingsSection(title: "Phone", footer: "A Supervisor turn that starts from a message on the phone then only reads and answers: it can't open Workspaces or instruct agents.") {
-                SettingsRow(icon: "iphone", title: "Phone can't use the Supervisor's write tools") {
-                    Toggle("", isOn: phoneBlockedBinding).labelsHidden().toggleStyle(.switch).disabled(busy)
+                SettingsRow(icon: "iphone", title: "Phone can't use the Supervisor's write tools",
+                            subtitle: settings.phoneWrites ? "Off: a turn from the phone may open Workspaces and instruct agents" : "On: a turn from the phone only reads and answers") {
+                    Toggle("Phone can't use the Supervisor's write tools", isOn: phoneBlockedBinding).labelsHidden().toggleStyle(.settingsSwitch).disabled(busy)
                 }
             }
 
             if let error { SettingsNotice(text: error) }
         }
+        .motion(value: error)
         .task(id: store.serverId) {
             guard !snapshot else { return }
             do { settings = try await store.api.supervisorSettings(); error = nil } catch { self.error = error.localizedDescription }
+        }
+    }
+
+    private var modeTitle: String {
+        switch settings.mode {
+        case .on: return "On."
+        case .readOnly: return "Read-only."
+        case .off: return "Off."
+        case .unknown: return ""
         }
     }
 
@@ -63,11 +69,7 @@ struct SupervisorSettingsView: View {
 
     private func capRow(_ title: String, value: Binding<Int>, range: ClosedRange<Int>) -> some View {
         SettingsRow(title: title) {
-            HStack(spacing: 8) {
-                Text("\(value.wrappedValue)").font(Theme.font(13, .medium)).foregroundStyle(Theme.text).monospacedDigit()
-                    .frame(minWidth: 36, alignment: .trailing)
-                Stepper("", value: value, in: range).labelsHidden()
-            }
+            SettingsStepper(title, value: value, in: range)
         }
         .disabled(busy)
     }
@@ -112,11 +114,11 @@ enum SupervisorSettingsSnapshot {
     static func renderAndExit(to dir: String) -> Never {
         let out = URL(fileURLWithPath: dir, isDirectory: true)
         try? FileManager.default.createDirectory(at: out, withIntermediateDirectories: true)
-        func draw(_ name: String, _ settings: SupervisorSettings) {
+        func draw(_ name: String, _ settings: SupervisorSettings, _ scheme: ColorScheme = .dark) {
             let store = AppStore(demo: true)
             let host = NSHostingView(rootView: SupervisorSettingsView(initial: settings).environment(store).environment(\.renderingSnapshot, true)
-                .background(Theme.surface).environment(\.colorScheme, .dark))
-            host.appearance = NSAppearance(named: .darkAqua)
+                .environment(\.settingsTitle, "Supervisor").background(Theme.sheet).environment(\.colorScheme, scheme))
+            host.appearance = NSAppearance(named: scheme == .dark ? .darkAqua : .aqua)
             host.frame = NSRect(origin: .zero, size: host.fittingSize)
             let window = NSWindow(contentRect: host.frame, styleMask: [.borderless], backing: .buffered, defer: false)
             window.isReleasedWhenClosed = false
@@ -129,6 +131,7 @@ enum SupervisorSettingsSnapshot {
             print(name)
         }
         draw("1-on", .defaults)
+        draw("1-on-light", .defaults, .light)
         draw("2-read-only-phone-blocked", SupervisorSettings(mode: .readOnly, caps: SupervisorCaps(perTurn: 3, perWorkspacePerHour: 4, unansweredPerWorkspace: 1, turnsPerDay: 40), phoneWrites: false))
         exit(0)
     }

@@ -24,37 +24,48 @@ struct RepairPhonesSheet: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            Text("Re-pair phones on \(serverName)").font(.headline)
-            Text("Open the Shephrd app on the iPhone and scan this code (or paste the link). The phone updates its existing \(serverName) entry; nothing is added twice.")
-                .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+        VStack(alignment: .leading, spacing: 18) {
+            SheetHeading(title: "Re-pair phones on \(serverName)",
+                         subtitle: "Open the Shephrd app on the iPhone and scan this code (or paste the link). The phone updates its existing \(serverName) entry; nothing is added twice.")
             if let p = pairing {
-                HStack(alignment: .top, spacing: 16) {
+                HStack(alignment: .top, spacing: 18) {
                     if let qr = QRCode.image(p.link) {
+                        // A QR code is black on white in both appearances, so a camera can read it.
                         Image(nsImage: qr).interpolation(.none).resizable().frame(width: 180, height: 180)
+                            .padding(8).background(Color.white, in: RoundedRectangle(cornerRadius: Theme.radiusLg, style: .continuous))
+                            .overlay(RoundedRectangle(cornerRadius: Theme.radiusLg, style: .continuous).strokeBorder(Theme.line, lineWidth: 1))
+                            .accessibilityLabel("Pairing QR code")
                     }
-                    VStack(alignment: .leading, spacing: 6) {
-                        Text(p.displayCode).font(.system(size: 22, weight: .semibold, design: .monospaced)).textSelection(.enabled)
-                        Text("Single use. Expires in 5 minutes.").font(.caption).foregroundStyle(.secondary)
-                        HStack {
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text(p.displayCode).font(Theme.mono(22, .semibold)).foregroundStyle(Theme.textStrong).textSelection(.enabled)
+                            .contentTransition(.opacity)
+                        Text("Single use. Expires in 5 minutes.").font(Theme.font(12)).foregroundStyle(Theme.text)
+                        HStack(spacing: 6) {
                             Button("New code") { Task { await make() } }.disabled(busy)
                             Button("Copy link") {
                                 NSPasteboard.general.clearContents()
                                 NSPasteboard.general.setString(p.link, forType: .string)
                             }
                         }
+                        .padding(.top, 4)
                     }
                 }
+                .motionTransition(Motion.pageSwap)
             } else if busy {
-                ProgressView().controlSize(.small)
+                ProgressView().controlSize(.small).motionTransition(.opacity)
             }
-            if let error { Label(error, systemImage: "exclamationmark.triangle").font(.caption).foregroundStyle(.orange) }
+            if let error { SettingsNotice(text: error) }
             if !snapshot {
-                HStack { Spacer(); Button("Done") { onClose() }.keyboardShortcut(.defaultAction) }
+                HStack { Spacer(); Button("Done") { onClose() }.buttonStyle(.settingsPrimary).keyboardShortcut(.defaultAction) }
             }
         }
-        .padding(18)
-        .frame(width: 460)
+        .padding(24)
+        .frame(width: 480)
+        // Asking for a code → the QR, a new code replacing it, an error.
+        .motion(value: pairing?.code)
+        .motion(Motion.quick, value: busy)
+        .motion(value: error)
+        .settingsSheet()
         .task { if !snapshot { await make() } }
     }
 
@@ -80,11 +91,11 @@ enum RepairPhonesSnapshot {
         let p = LanPairing(code: "K7Q2M9XT4B", expiresAt: Date().timeIntervalSince1970 * 1000 + 300_000, link: link, scope: "phone")
         // NSHostingView + cacheDisplay, not ImageRenderer: ImageRenderer draws AppKit-backed buttons as placeholders.
         let host = NSHostingView(rootView: RepairPhonesSheet(serverName: "Core box", pairing: p)
-            .background(Color(nsColor: .windowBackgroundColor)).environment(\.colorScheme, .dark))
-        host.appearance = NSAppearance(named: .darkAqua)
+            .environment(\.colorScheme, SnapshotLook.scheme))
+        host.appearance = SnapshotLook.appearance
         let size = host.fittingSize
         let window = NSWindow(contentRect: NSRect(origin: .zero, size: size), styleMask: [.borderless], backing: .buffered, defer: false)
-        window.appearance = NSAppearance(named: .darkAqua)
+        window.appearance = SnapshotLook.appearance
         window.contentView = host
         host.frame = NSRect(origin: .zero, size: size)
         host.layoutSubtreeIfNeeded()

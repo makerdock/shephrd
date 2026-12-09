@@ -38,12 +38,16 @@ struct OverviewPage: View {
         VStack(spacing: 12) {
             header
             OverviewSwitch(segment: $segment)
-            switch segment {
-            case .supervisor: SupervisorSegment(focus: focus)
-            case .standup: standupPage(groups: groups, cards: cards)
+            // The two segments swap as pages (`Motion.pageSwap`); the switch animates the change.
+            ZStack {
+                switch segment {
+                case .supervisor: SupervisorSegment(focus: focus).motionTransition(Motion.pageSwap)
+                case .standup: standupPage(groups: groups, cards: cards).motionTransition(Motion.pageSwap)
+                }
             }
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         }
-        .padding(.top, 12)
+        .padding(.top, 8)
         .background(Theme.bg)
         .overlay(alignment: .top) {
             if handled {
@@ -53,16 +57,16 @@ struct OverviewPage: View {
                     .background(Theme.surface2, in: Capsule())
                     .overlay(Capsule().strokeBorder(Theme.line, lineWidth: Theme.hairline))
                     .padding(.top, 8)
-                    .transition(reduceMotion ? .opacity : .move(edge: .top).combined(with: .opacity))
+                    .motionTransition(Motion.panel(.top))
             }
         }
         // The tapped notification's card is gone (decided on the Mac, or by another reply): say so for a moment.
         .task(id: focus?.token) {
             guard let focus, focus.cardId == nil else { return }
-            withAnimation(.snappy) { handled = true }
+            withAnimation(reduceMotion ? Motion.reduced : Motion.standard) { handled = true }
             AccessibilityNotification.Announcement("Already handled").post()
             try? await Task.sleep(for: .seconds(2.5))
-            withAnimation(.easeOut) { handled = false }
+            withAnimation(reduceMotion ? Motion.reduced : Motion.standard) { handled = false }
         }
         .task { await store.loadStandups() }
         .fullScreenCover(item: $calling, onDismiss: {
@@ -93,32 +97,41 @@ struct OverviewPage: View {
             VStack(alignment: .leading, spacing: 26) {
                 // The Mac overloaded or paused (the load guard): a banner, nothing when it is fine (LoadBanner.swift).
                 LoadBanner()
+                // Aqua: what needs you comes first, as the full-width aqua field; Ideas follows it.
+                needsYou(groups)
                 // Ideas, below the Overview as on the Mac's sidebar (IdeasList.swift).
                 IdeasEntryRow()
-                needsYou(groups)
                 // Your Slack since midnight or 12 hours ago, newest first (SlackSummaryCard.swift).
                 SlackSummarySection()
                 standups(cards)
             }
-            .padding(.vertical, 12)
+            .padding(.bottom, 12)
+            // Sections appear, leave and reorder (a pull-to-refresh result, an SSE update) through `Motion`.
+            .motion(value: cards.map(\.id))
+            .motion(value: store.loadingStandups)
         }
         .background(Theme.bg)
         .refreshable { await store.refreshOverview() }
     }
 
+    /// Aqua: the page's name set large and tight on the left, with the status sentence under it ("● Live · Mac mini ·
+    /// 4 projects, 13 active agents. 21 need you.", the needs-you part in `needsText`); Jump and ⋯ sit beside the title.
     private var header: some View {
-        HStack(alignment: .center) {
-            LiveBadge(live: store.live)
-            Spacer()
-            VStack(spacing: 2) {
-                Text("Overview").font(.headline).foregroundStyle(Theme.text)
-                // The active server's name (the Servers menu switches it).
-                if let server = store.connection?.displayName {
-                    Text(server).font(.caption.weight(.medium)).foregroundStyle(Theme.text).lineLimit(1)
+        HStack(alignment: .top) {
+            VStack(alignment: .leading, spacing: 4) {
+                PageTitle("Overview")
+                HStack(spacing: 6) {
+                    LiveBadge(live: store.live)
+                    // The active server's name (the Servers menu switches it).
+                    if let server = store.connection?.displayName {
+                        Text("·").foregroundStyle(Theme.text3)
+                        Text(server).font(.caption.weight(.medium)).foregroundStyle(Theme.text).lineLimit(1)
+                    }
                 }
-                Text(Self.subtitle(store)).font(.caption).foregroundStyle(Theme.text2)
+                .font(.caption)
+                StatusSentence(Self.subtitle(store), needs: store.needsYouCount)
             }
-            Spacer()
+            Spacer(minLength: 8)
             // Jump to… (⌘K on a keyboard): search every project, Session and idea.
             if let openJump {
                 Button(action: openJump) {
@@ -128,6 +141,7 @@ struct OverviewPage: View {
                         .frame(width: 36, height: 36)
                         .background(Theme.surface2, in: Circle())
                 }
+                .buttonStyle(PressFadeButtonStyle())
                 .accessibilityLabel("Jump to")
             }
             ConnectionMenu(showAll: $showAll)
@@ -149,16 +163,9 @@ struct OverviewPage: View {
         // And the Supervisor's own (T9), first: they are its questions to you.
         let supervisorCards = store.supervisorCards
         let total = groups.reduce(0) { $0 + $1.items.count } + ideaCards.count + supervisorCards.count
+        // Aqua: with something waiting, the full-width aqua field (`NeedsField`, Inbox.swift): the large count, the
+        // current card as a paper card, then the queue. With nothing waiting there is no aqua: one quiet line.
         VStack(alignment: .leading, spacing: 10) {
-            HStack {
-                SectionHeader(title: "Needs you", count: total)
-                Spacer()
-                if total > 0 {
-                    NavigationLink(value: OverviewRoute.needsYou) {
-                        Text("See all").font(.subheadline.weight(.semibold)).foregroundStyle(Theme.accent)
-                    }
-                }
-            }
             if groups.isEmpty && ideaCards.isEmpty && supervisorCards.isEmpty {
                 HStack(spacing: 10) {
                     Image(systemName: "checkmark.circle").foregroundStyle(Theme.done)
@@ -166,21 +173,33 @@ struct OverviewPage: View {
                     Spacer()
                 }
                 .padding(14)
-                .card(radius: Theme.Radius.group)
+                .card(radius: Theme.Radius.card)
+                .padding(.horizontal, Theme.Space.margin)
+                .motionTransition(Motion.item)
             } else {
-                // The inbox's own grouping (InboxView.groups): the project with the newest item first.
-                // One deck of the Mac's cards across every project, each card naming its project; "See all" lists them
-                // by project.
-                NeedsYouDeck(items: supervisorCards + groups.flatMap(\.items) + ideaCards, showsProject: true, focusId: focus?.cardId)
+                NeedsField(count: total) {
+                    NavigationLink(value: OverviewRoute.needsYou) { Text("See all") }
+                        .buttonStyle(OnNeedsButtonStyle())
+                } content: {
+                    // The inbox's own grouping (InboxView.groups): the project with the newest item first.
+                    // One deck of the Mac's cards across every project, each card naming its project; "See all" lists them
+                    // by project.
+                    NeedsYouDeck(items: supervisorCards + groups.flatMap(\.items) + ideaCards, showsProject: true, focusId: focus?.cardId, showsQueue: true)
+                }
+                .motionTransition(Motion.item)
             }
-            // Cards an agent is fixing (RecoveryViews.swift).
-            RecoveringSection(showsProject: true)
-            // Snoozed cards across every project, folded (SnoozeViews.swift).
-            SnoozedSection(showsProject: true)
-            // Cards that cleared themselves (merged PRs, ended requests), folded (ClearedViews.swift).
-            ClearedSection(showsProject: true)
+            VStack(alignment: .leading, spacing: 10) {
+                // Cards an agent is fixing (RecoveryViews.swift).
+                RecoveringSection(showsProject: true)
+                // Snoozed cards across every project, folded (SnoozeViews.swift).
+                SnoozedSection(showsProject: true)
+                // Cards that cleared themselves (merged PRs, ended requests), folded (ClearedViews.swift).
+                ClearedSection(showsProject: true)
+            }
+            .padding(.horizontal, Theme.Space.margin)
         }
-        .padding(.horizontal, Theme.Space.margin)
+        // The field appears when the first card arrives and leaves with the last one.
+        .motion(value: total == 0)
     }
 
     // MARK: Standups
@@ -194,7 +213,7 @@ struct OverviewPage: View {
         VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 8) {
                 SectionHeader(title: "Standups", count: cards.count)
-                if store.loadingStandups { ProgressView().controlSize(.mini) }
+                if store.loadingStandups { ProgressView().controlSize(.mini).motionTransition(Motion.item) }
                 Spacer()
             }
             if cards.isEmpty {
@@ -202,7 +221,8 @@ struct OverviewPage: View {
                     .font(.subheadline).foregroundStyle(Theme.text2)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(14)
-                    .card(radius: Theme.Radius.group)
+                    .card(radius: Theme.Radius.card)
+                    .motionTransition(Motion.item)
             } else {
                 // The Mac's masonry grid (`MasonryLayout`, shared): one column on a portrait phone, where two would cramp
                 // the cards; two in landscape or on a wide screen, each card at its natural height in the shorter column.
@@ -211,6 +231,7 @@ struct OverviewPage: View {
                         // Tap: a voice call with the project's Workspace agent; the call screen's Chat opens the chat
                         // (what the tap did before: `store.open(s)`).
                         ProjectStandupCard(standup: s, workspace: store.workspace(s.workspaceId), tapHint: "Calls the Workspace agent of") { call(s) }
+                            .motionTransition(Motion.item)
                     }
                 }
             }
@@ -229,6 +250,7 @@ enum OverviewRoute: Hashable {
 }
 
 /// The bar's first tile, pinned left of the projects: opens the Overview, with the total "Needs you" count.
+/// Aqua: selected, the tile itself is ink (`accent` fill, `onAccent` glyph) instead of ringed; the count is the aqua badge.
 struct OverviewTile: View {
     let count: Int
     let selected: Bool
@@ -239,20 +261,17 @@ struct OverviewTile: View {
             VStack(spacing: 6) {
                 Image(systemName: selected ? "square.grid.2x2.fill" : "square.grid.2x2")
                     .font(.system(size: 19, weight: .semibold))
-                    .foregroundStyle(selected ? Theme.text : Theme.text2)
+                    .foregroundStyle(selected ? Theme.onAccent : Theme.text2)
                     .frame(width: 44, height: 44)
-                    .background(Theme.surface2, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-                    .overlay {
-                        RoundedRectangle(cornerRadius: 16, style: .continuous)
-                            .strokeBorder(selected ? Theme.accent : .clear, lineWidth: 2)
-                            .padding(-4)
-                    }
-                    .overlay(alignment: .topTrailing) { if count > 0 { CountBadge(count: count).offset(x: 8, y: -6) } }
+                    .background(selected ? Theme.accent : Theme.surface2, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                    .overlay(alignment: .topTrailing) { if count > 0 { CountBadge(count: count).offset(x: 8, y: -6).motionTransition(Motion.overlay) } }
                 Text("Overview").font(.caption.weight(selected ? .semibold : .regular)).foregroundStyle(selected ? Theme.text : Theme.text2).lineLimit(1)
             }
             .padding(.top, 4)
             .frame(width: 76)
             .contentShape(Rectangle())
+            .motion(Motion.quick, value: selected)
+            .motion(Motion.quick, value: count > 0)
         }
         .buttonStyle(.plain)
         .accessibilityLabel(count > 0 ? "Overview, \(count) need you" : "Overview, nothing waiting")

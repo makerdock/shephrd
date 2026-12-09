@@ -67,23 +67,35 @@ struct Composer: View {
 
     private var stack: some View {
         VStack(alignment: .leading, spacing: 10) {
-            if let accessory { accessory }
-            if !pasteErrors.isEmpty { failedPasteBar }
+            if let accessory { accessory.motionTransition(Motion.item) }
+            if !pasteErrors.isEmpty { failedPasteBar.motionTransition(Motion.item) }
             if !attachments.isEmpty {
                 AttachmentStrip(items: attachments.items, onRemove: { attachments.remove($0) }, onRetry: retryAttachment, onPreview: preview)
                     .padding(.horizontal, compact ? 6 : 10)
+                    .motionTransition(Motion.item)
             }
             ZStack(alignment: .bottomLeading) {
                 box
                 if !matches.isEmpty {
-                    mentionList.offset(y: -64).zIndex(1)
+                    mentionList.offset(y: -(Self.boxHeight(compact) + 10)).zIndex(1)
+                        .motionTransition(Motion.overlay)
                 }
             }
-            if !compact || uploading > 0 || pasting > 0 || attachments.uploading > 0 {
+            // An empty hint keeps no line (Aqua redesign: the side chat's hint was removed at the user's request, and the
+            // box must not hold empty space for it); an upload still says so here.
+            if (!compact && !hint.isEmpty) || uploading > 0 || pasting > 0 || attachments.uploading > 0 {
                 Text(uploadingLabel ?? hint)
-                    .font(Theme.font(compact ? 11.5 : 12)).foregroundStyle(Theme.textFaint).padding(.leading, compact ? 12 : 16)
+                    .font(Theme.font(compact ? 11.5 : 12)).foregroundStyle(Theme.text).padding(.leading, compact ? 16 : 20)
+                    .contentTransition(.opacity)
+                    .motion(Motion.quick, value: uploadingLabel)
             }
         }
+        // Aqua redesign: the attachment strip, the reply bar, the failed-paste bar and the mention list enter and leave
+        // through `Motion`; the box growing a line is the text field's own layout and is left alone.
+        .motion(value: attachments.isEmpty)
+        .motion(value: accessory != nil)
+        .motion(value: pasteErrors.isEmpty)
+        .motion(Motion.quick, value: matches.isEmpty)
     }
 
     /// The box and what follows its large pastes (apart from `body`, which is too long a chain to type-check with it).
@@ -183,13 +195,13 @@ struct Composer: View {
             Button("Retry") {
                 if let pasteChat { pastes.retry(owner: composerId, chat: pasteChat, api: store.api) }
             }
-            .buttonStyle(.plain).font(Theme.font(12, .medium)).foregroundStyle(Theme.accent)
+            .buttonStyle(.plain).font(Theme.font(12, .medium)).foregroundStyle(Theme.textStrong).underline()
             Button("Discard") {
                 if let pasteChat { pastes.discardFailed(owner: composerId, chat: pasteChat) }
             }
-            .buttonStyle(.plain).font(Theme.font(12, .medium)).foregroundStyle(Theme.textFaint)
+            .buttonStyle(.plain).font(Theme.font(12, .medium)).foregroundStyle(Theme.text)
         }
-        .padding(.horizontal, compact ? 12 : 16)
+        .padding(.horizontal, compact ? 16 : 20)
     }
 
     // MARK: - Attachments (ComposerAttachments.swift)
@@ -284,23 +296,30 @@ struct Composer: View {
         onPrefillUsed?()
     }
 
+    /// The box's height with one line of text (Aqua redesign: the mocks' `.field`, 54 pt, 46 in the side chat). It is a
+    /// capsule at that height; grown to more lines it keeps the same corner radius.
+    static func boxHeight(_ compact: Bool) -> CGFloat { compact ? 46 : 54 }
+
     private var box: some View {
-        HStack(spacing: 10) {
+        let radius = Self.boxHeight(compact) / 2
+        return HStack(spacing: 8) {
             if let target {
                 HStack(spacing: 4) {
-                    Text("@\(target.label)").font(Theme.font(12, .medium)).foregroundStyle(Theme.accent).lineLimit(1)
+                    Text("@\(target.label)").font(Theme.font(12, .medium)).foregroundStyle(Theme.onInk).lineLimit(1)
                     Button { self.target = nil } label: {
-                        Image(systemName: "xmark").font(.system(size: 8, weight: .bold)).foregroundStyle(Theme.text)
+                        Image(systemName: "xmark").font(.system(size: 8, weight: .bold)).foregroundStyle(Theme.onInk.opacity(0.7))
                     }
                     .buttonStyle(.plain)
+                    .accessibilityLabel("Clear the mention")
                 }
-                .padding(.horizontal, 7).padding(.vertical, 3)
-                .background(Capsule().fill(Theme.accent.opacity(0.15)))
+                .padding(.horizontal, 9).padding(.vertical, 4)
+                .background(Capsule().fill(Theme.ink))
                 .frame(maxWidth: 220)
+                .motionTransition(Motion.item)
             }
-            TextField("", text: $text, prompt: Text(target == nil ? placeholder : "Message \(target!.label)…").foregroundStyle(Theme.textFaint), axis: .vertical)
+            TextField("", text: $text, prompt: Text(target == nil ? placeholder : "Message \(target!.label)…").foregroundStyle(Theme.text), axis: .vertical)
                 .textFieldStyle(.plain)
-                .font(Theme.font(compact ? 13.5 : 14.5))
+                .font(Theme.font(compact ? 14 : 15))
                 .foregroundStyle(Theme.textStrong)
                 // Grows with its content up to 8 lines, then scrolls inside.
                 .lineLimit(compact ? 1...6 : 1...8)
@@ -320,48 +339,55 @@ struct Composer: View {
                 .onChange(of: mentionQuery) { highlighted = 0 }
             if let ws = uploadWorkspaceId, !disabled {
                 Button { chooseFiles(workspaceId: ws) } label: {
-                    Image(systemName: "paperclip").font(.system(size: 12)).foregroundStyle(Theme.text)
-                        .frame(width: 26, height: 26)
-                        .background(Circle().fill(Theme.ink3))
+                    Image(systemName: "paperclip").font(.system(size: 13)).foregroundStyle(Theme.text)
+                        .frame(width: compact ? 28 : 30, height: compact ? 28 : 30)
+                        .contentShape(Circle())
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(ComposerIconButtonStyle())
                 .help("Attach images or files (you can also drop or paste them)")
                 .accessibilityLabel("Attach files")
             }
             if let onMic {
                 Button(action: onMic) {
-                    Image(systemName: "mic").font(.system(size: 12)).foregroundStyle(Theme.text)
-                        .frame(width: 26, height: 26)
-                        .background(Circle().fill(Theme.ink3))
+                    Image(systemName: "mic").font(.system(size: 13)).foregroundStyle(Theme.text)
+                        .frame(width: compact ? 28 : 30, height: compact ? 28 : 30)
+                        .contentShape(Circle())
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(ComposerIconButtonStyle())
+                .accessibilityLabel("Voice mode")
                 .help("Voice mode: the agent interviews you, one question at a time")
             }
             Button(action: submit) {
-                Image(systemName: "arrow.up").font(.system(size: compact ? 12 : 13, weight: .semibold)).foregroundStyle(Theme.textStrong)
-                    .frame(width: compact ? 28 : 34, height: compact ? 28 : 34)
-                    .background(Circle().fill(Theme.page))
-                    .overlay(Circle().strokeBorder(Theme.textStrong.opacity(0.85), lineWidth: 1.5))
+                Image(systemName: "arrow.up").font(.system(size: compact ? 13 : 15, weight: .semibold))
             }
-            .buttonStyle(.plain)
+            // Aqua redesign: an ink circle with a paper arrow; while the box is disabled it is the mocks' dim circle
+            // (`.field:has(input:disabled) .send`), in place of the old 0.4 opacity.
+            .buttonStyle(SendButtonStyle(size: compact ? 32 : 38, disabled: disabled))
             .disabled(disabled)
-            .opacity(disabled ? 0.4 : 1)
+            .accessibilityLabel("Send")
             // One ⌘Return in the window: the main composer's (the side panel's sends with Return, `onSubmit`).
             .keyboardShortcut(compact ? nil : KeyboardShortcut(.return, modifiers: .command))
         }
-        .padding(.leading, compact ? 12 : 16)
-        .padding(.trailing, compact ? 7 : 9)
-        .padding(.vertical, compact ? 7 : 9)
-        .background(RoundedRectangle(cornerRadius: Theme.radiusWindow).fill(Theme.raised.opacity(0.75)))
-        .overlay(RoundedRectangle(cornerRadius: Theme.radiusWindow).strokeBorder(Theme.lineFaint))
-        .shadow(color: .black.opacity(compact ? 0.25 : 0.35), radius: compact ? 8 : 12, y: compact ? 4 : 6)
-        .contentShape(Rectangle())
+        .padding(.leading, compact ? 16 : 20)
+        .padding(.trailing, compact ? 7 : 8)
+        .padding(.vertical, compact ? 7 : 8)
+        .frame(minHeight: Self.boxHeight(compact))
+        // Aqua redesign: paper with a 1.5 pt ink border and no shadow; a hairline while it is disabled.
+        .background(RoundedRectangle(cornerRadius: radius).fill(Theme.page))
+        .overlay(RoundedRectangle(cornerRadius: radius).strokeBorder(disabled ? Theme.line : Theme.ink, lineWidth: 1.5))
+        .contentShape(RoundedRectangle(cornerRadius: radius))
         .onTapGesture { focused = true }
         .overlay {
             if dropTargeted {
-                RoundedRectangle(cornerRadius: Theme.radiusWindow).strokeBorder(Theme.accent, style: StrokeStyle(lineWidth: 1.5, dash: [5, 4]))
+                RoundedRectangle(cornerRadius: radius).fill(Theme.ink1)
+                    .overlay(RoundedRectangle(cornerRadius: radius).strokeBorder(Theme.ink, style: StrokeStyle(lineWidth: 2, dash: [5, 4])))
+                    .allowsHitTesting(false)
+                    .transition(.opacity)
             }
         }
+        .motion(Motion.quick, value: dropTargeted)
+        .motion(Motion.quick, value: disabled)
+        .motion(Motion.quick, value: target)
         .onDrop(of: uploadWorkspaceId == nil || disabled ? [] : DroppedImages.types, isTargeted: $dropTargeted) { providers in
             guard let ws = uploadWorkspaceId else { return false }
             drop(providers, workspaceId: ws)
@@ -417,18 +443,21 @@ struct Composer: View {
                         Spacer(minLength: 8)
                         Text(m.detail).font(Theme.font(12)).foregroundStyle(Theme.text).lineLimit(1)
                     }
-                    .padding(.horizontal, 12).padding(.vertical, 7)
-                    .background(RoundedRectangle(cornerRadius: Theme.radiusSm).fill(i == highlighted ? Theme.ink3 : .clear))
+                    .padding(.horizontal, 12).padding(.vertical, 8)
+                    .background(RoundedRectangle(cornerRadius: Theme.radiusLg).fill(i == highlighted ? Theme.raised : .clear))
+                    .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
             }
         }
-        .padding(5)
+        .padding(6)
         .frame(width: compact ? nil : 440)
         .frame(maxWidth: compact ? .infinity : nil)
-        .background(RoundedRectangle(cornerRadius: Theme.radiusMd).fill(Theme.raised))
-        .overlay(RoundedRectangle(cornerRadius: Theme.radiusMd).strokeBorder(Theme.line))
-        .shadow(color: .black.opacity(0.4), radius: 16, y: 8)
+        .background(RoundedRectangle(cornerRadius: Theme.radiusCard).fill(Theme.sheet))
+        .overlay(RoundedRectangle(cornerRadius: Theme.radiusCard).strokeBorder(Theme.line))
+        // A floating list keeps a soft shadow (as the mocks' palette does); cards in the page have none.
+        .shadow(color: Color(hex: 0x000000, opacity: 0.18), radius: 18, y: 8)
+        .motion(Motion.quick, value: highlighted)
         .alignmentGuide(.bottom) { d in d[.bottom] }
     }
 
@@ -506,5 +535,51 @@ struct Composer: View {
         target = nil
         // Keep typing after a send (the send button can take focus away).
         focused = true
+    }
+}
+
+/// The composer's send button (Aqua redesign): an ink circle with a paper arrow that grows a little on hover and
+/// settles on press; the mocks' dim circle while the box is disabled.
+struct SendButtonStyle: ButtonStyle {
+    var size: CGFloat
+    var disabled = false
+
+    func makeBody(configuration: Configuration) -> some View { Styled(configuration: configuration, size: size, disabled: disabled) }
+
+    private struct Styled: View {
+        var configuration: Configuration
+        var size: CGFloat
+        var disabled: Bool
+        @State private var hover = false
+
+        var body: some View {
+            configuration.label
+                .foregroundStyle(Theme.onInk)
+                .frame(width: size, height: size)
+                .background(Circle().fill(disabled ? Theme.iconFaint : Theme.ink))
+                .contentShape(Circle())
+                .scaleEffect(disabled ? 1 : (configuration.isPressed ? 0.94 : (hover ? 1.08 : 1)))
+                .onHover { hover = $0 }
+                .motion(Motion.quick, value: hover)
+                .motion(Motion.quick, value: configuration.isPressed)
+                .motion(Motion.quick, value: disabled)
+        }
+    }
+}
+
+/// The paperclip and the mic inside the composer: a quiet glyph with a round hover ground.
+struct ComposerIconButtonStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View { Styled(configuration: configuration) }
+
+    private struct Styled: View {
+        var configuration: Configuration
+        @State private var hover = false
+
+        var body: some View {
+            configuration.label
+                .background(Circle().fill(configuration.isPressed ? Theme.ink4 : (hover ? Theme.ink2 : .clear)))
+                .onHover { hover = $0 }
+                .motion(Motion.quick, value: hover)
+        }
     }
 }

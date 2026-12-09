@@ -98,7 +98,7 @@ enum MergeConfirmSnapshot {
         let r = ImageRenderer(content: view
             .environment(store)
             .environment(\.renderingSnapshot, true)
-            .environment(\.colorScheme, .dark))
+            .environment(\.colorScheme, ChatRenderAppearance.scheme))
         r.scale = 2
         r.proposedSize = size
         let file = dir.appendingPathComponent(name)

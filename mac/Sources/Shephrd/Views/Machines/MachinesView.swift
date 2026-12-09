@@ -4,6 +4,12 @@ import SwiftUI
 /// then, for the server this window shows (named in every heading), its paired devices, Instabox boxes and NoMac, and a
 /// footer to add one. Data and polling are `MachinesStore`'s; the page polls only while it is on screen. The Settings
 /// sheets (Phone, Instabox, Setup) stay the detail views behind these rows. Costs are estimates and say so.
+///
+/// Aqua redesign (`design/redesign/mock/app-machines.html`): the huge "Machines" title with a status sentence and the
+/// "Pair a server" capsule, then hairline sections in two columns when the page is wide (Servers, Paired devices and
+/// NoMac on the left; Instabox, with the large spend figure and its segmented meter, on the right). Status is a small
+/// dot plus words. A row that needs you gets the aqua dot and its one action is the aqua button; destructive actions
+/// are quiet text. Rows enter, leave and reorder through `Motion`; the spend figure rolls (`numericText`).
 struct MachinesView: View {
     @Environment(AppStore.self) private var store
     @Environment(\.windowServer) private var windowServer
@@ -45,7 +51,7 @@ struct MachinesView: View {
             if snapshot { content } else { ScrollView { content } }
         }
         .frame(maxWidth: .infinity, maxHeight: snapshot ? nil : .infinity, alignment: .top)
-        .background(Theme.canvas)
+        .background(Theme.page)
         .task(id: store.serverId) {
             guard !snapshot, !store.demo else { return }
             machines.activeId = store.serverId
@@ -76,9 +82,9 @@ struct MachinesView: View {
             VStack(spacing: 0) {
                 HStack {
                     Spacer()
-                    Button("Done") { sheet = nil }.keyboardShortcut(.defaultAction)
+                    Button("Done") { sheet = nil }.keyboardShortcut(.defaultAction).buttonStyle(FolioButtonStyle(kind: .ink))
                 }
-                .padding([.top, .horizontal], 12)
+                .padding([.top, .horizontal], 14)
                 switch which {
                 case .instabox: InstaboxSettingsView()
                 case .nomac: SetupSettingsView()
@@ -91,52 +97,120 @@ struct MachinesView: View {
         let active = machines.active
         let serverName = active?.name ?? store.serverName
         let list = machines.activeList
-        return VStack(alignment: .leading, spacing: 26) {
-            serversSection
-            devicesSection(serverName: serverName, list: list)
-            instaboxSection(serverName: serverName, list: list)
-            nomacSection(serverName: serverName, list: list)
-            footer
+        // (Was one 760 pt column of filled cards; now the mock's page: a head, then two columns when there is room.)
+        return VStack(alignment: .leading, spacing: 0) {
+            head(list: list)
+            ViewThatFits(in: .horizontal) {
+                // `idealWidth` is what `ViewThatFits` measures: two columns from 980 pt of page, one below that.
+                HStack(alignment: .top, spacing: 48) {
+                    VStack(alignment: .leading, spacing: 34) {
+                        serversSection
+                        devicesSection(serverName: serverName, list: list)
+                        nomacSection(serverName: serverName, list: list)
+                    }
+                    .frame(minWidth: 0, maxWidth: .infinity, alignment: .topLeading)
+                    VStack(alignment: .leading, spacing: 34) {
+                        instaboxSection(serverName: serverName, list: list)
+                    }
+                    .frame(minWidth: 0, maxWidth: .infinity, alignment: .topLeading)
+                }
+                .frame(minWidth: 900, idealWidth: 900, maxWidth: .infinity, alignment: .topLeading)
+                VStack(alignment: .leading, spacing: 34) {
+                    serversSection
+                    devicesSection(serverName: serverName, list: list)
+                    instaboxSection(serverName: serverName, list: list)
+                    nomacSection(serverName: serverName, list: list)
+                }
+            }
+            footer.padding(.top, 26)
         }
-        .padding(.horizontal, 28)
-        .padding(.vertical, 24)
-        .frame(maxWidth: 760, alignment: .leading)
-        .frame(maxWidth: .infinity, alignment: .center)
+        .padding(.horizontal, 40)
+        .padding(.bottom, 32)
+        .frame(maxWidth: 1240, alignment: .leading)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        // Rows and whole sections arriving, leaving and changing order as the servers answer.
+        .motion(Motion.standard, value: machines.rows.map(\.id))
+        .motion(Motion.standard, value: list?.machines.map(\.id))
+        .motion(Motion.standard, value: machines.busy)
+    }
+
+    // MARK: Head
+
+    /// "Machines", "2 servers, 3 paired devices, 3 cloud boxes. 1 needs you.", and "Pair a server".
+    private func head(list: MachineList?) -> some View {
+        let needs = Self.needsYou(rows: machines.rows, list: list)
+        return FolioHead(title: "Machines") {
+            (FolioSentence.strong(Self.summary(rows: machines.rows, list: list))
+                + (needs > 0 ? FolioSentence.need("  \(needs) need\(needs == 1 ? "s" : "") you.") : Text("")))
+                .lineLimit(2)
+                .contentTransition(.numericText())
+                .motion(Motion.standard, value: needs)
+        } action: {
+            Button("Pair a server") { repairing = nil; showPair = true }
+                .buttonStyle(FolioButtonStyle())
+                .help("Pair this Mac with another Shephrd server")
+        }
+        .padding(.top, 34)
+        .padding(.bottom, 22)
+    }
+
+    /// "2 servers, 3 paired devices, 3 cloud boxes." (devices and boxes of the server this window shows).
+    static func summary(rows: [MachineServerRow], list: MachineList?) -> String {
+        var bits = [Fmt.plural(rows.count, "server")]
+        if let list {
+            bits.append(Fmt.plural(list.machines.filter { $0.kind == .device }.count, "paired device"))
+            bits.append(Fmt.plural(list.machines.filter { $0.kind == .box }.count, "cloud box", "cloud boxes"))
+        }
+        return bits.joined(separator: ", ") + "."
+    }
+
+    /// What waits on you here: a server that can't be reached or must be paired again, a device that must be.
+    static func needsYou(rows: [MachineServerRow], list: MachineList?) -> Int {
+        rows.filter { !$0.isReachable || $0.needsRepair }.count
+            + (list?.machines.filter { $0.kind == .device && $0.status == .needsRepair }.count ?? 0)
     }
 
     // MARK: Servers
 
     private var serversSection: some View {
-        MachinesSection(title: "Servers") {
+        MachinesSection(title: "Servers", count: machines.rows.isEmpty ? nil : machines.rows.count) {
             if store.connections.includesThisMac == false {
-                Text("This Mac: client only, no local server").font(Theme.font(12.5)).foregroundStyle(Theme.text)
+                MachinesNote("This Mac: client only, no local server")
             }
             if machines.rows.isEmpty {
-                Text(machines.loaded ? "No servers." : "Reading servers…").font(Theme.font(12.5)).foregroundStyle(Theme.text)
+                if machines.loaded { MachinesNote("No servers.") } else {
+                    // Still reading: skeleton rows, with the words for VoiceOver.
+                    FolioSkeleton(lines: 2).padding(.vertical, 14)
+                        .accessibilityElement().accessibilityLabel("Reading servers…")
+                        .motionTransition(Motion.item)
+                }
             }
-            ForEach(machines.rows) { row in serverRow(row) }
+            ForEach(machines.rows) { row in serverRow(row).motionTransition(Motion.item) }
         }
     }
 
     private func serverRow(_ row: MachineServerRow) -> some View {
         let isActive = row.id == machines.activeId
-        return MachinesRow(warn: !row.isReachable || row.expiry != nil) {
-            VStack(alignment: .leading, spacing: 3) {
-                HStack(spacing: 6) {
-                    Text(row.name).font(Theme.font(13, .medium)).foregroundStyle(Theme.textStrong)
-                    if isActive { MachinesTag("active in this window") }
-                }
-                Text(Self.serverDetail(row, now: now)).font(Theme.font(12)).foregroundStyle(row.isReachable ? Theme.text : Theme.warning)
+        // Needs you: it can't be reached, or its pairing ran out. About to expire is a warning word, not aqua.
+        let needs = !row.isReachable || row.needsRepair
+        return MachinesRow(dot: needs ? .need : .ok) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(row.name).font(Theme.font(14, .semibold)).tracking(-0.14).foregroundStyle(Theme.textStrong).lineLimit(1)
+                Text(Self.serverDetail(row, now: now)).font(Theme.font(12)).foregroundStyle(Theme.text)
+                    .lineLimit(2).fixedSize(horizontal: false, vertical: true)
                 if let warning = Self.serverWarning(row) {
                     Text(warning).font(Theme.font(12)).foregroundStyle(Theme.warning)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
             }
         } actions: {
+            if isActive { MachinesTag("This window").help("Active in this window") }
             if row.needsRepair, row.isRemote {
                 Button("Re-pair…") { repairing = store.connections.connection(row.id); showPair = true }
+                    .buttonStyle(FolioButtonStyle(kind: .need))
             }
             if !isActive { Button("Open") { open(row.id) } }
-            else if !row.isReachable { Button("Reconnect") { reconnect(row.id) } }
+            else if !row.isReachable { Button("Reconnect") { reconnect(row.id) }.buttonStyle(FolioButtonStyle(kind: .need)) }
         }
     }
 
@@ -162,26 +236,27 @@ struct MachinesView: View {
 
     private func devicesSection(serverName: String, list: MachineList?) -> some View {
         let devices = list?.machines.filter { $0.kind == .device } ?? []
-        return MachinesSection(title: "Paired devices (\(serverName))") {
+        // (The heading was "Paired devices (server)"; the server is now the quiet note beside it.)
+        return MachinesSection(title: "Paired devices", subtitle: serverName) {
             if devices.isEmpty {
-                Text(list == nil ? "Not read from this server." : "No paired devices.").font(Theme.font(12.5)).foregroundStyle(Theme.text)
+                MachinesNote(list == nil ? "Not read from this server." : "No paired devices.")
             }
             ForEach(devices) { d in
-                MachinesRow(warn: d.status == .needsRepair) {
-                    VStack(alignment: .leading, spacing: 3) {
-                        Text(d.name).font(Theme.font(13, .medium)).foregroundStyle(Theme.textStrong)
-                        Text(Self.deviceDetail(d, now: now)).font(Theme.font(12)).foregroundStyle(Theme.text)
-                    }
+                MachinesRow(dot: d.status == .needsRepair ? .need : .ok) {
+                    FolioRowText(title: d.name, detail: Self.deviceDetail(d, now: now))
                 } actions: {
                     if d.status == .needsRepair, d.device?.scope != "full", d.actions.contains(.revoke) {
                         Button("Re-pair phones") { repairPhonesOn = machines.activeId }
+                            .buttonStyle(FolioButtonStyle(kind: .need))
                     }
                     if d.actions.contains(.revoke) {
-                        Button("Revoke", role: .destructive) { revoke(d) }
+                        // Quiet text: it is destructive. No "…": it revokes at once, as before.
+                        Button("Revoke", role: .destructive) { revoke(d) }.buttonStyle(FolioButtonStyle(kind: .ghost))
                     }
                 }
+                .motionTransition(Motion.item)
             }
-            if let error = machines.revokeError { Text(error).font(Theme.font(12)).foregroundStyle(Theme.destructive) }
+            if let error = machines.revokeError { MachinesNote(error, tone: Theme.destructive) }
         }
     }
 
@@ -205,32 +280,45 @@ struct MachinesView: View {
     private func instaboxSection(serverName: String, list: MachineList?) -> some View {
         let boxes = list?.machines.filter { $0.kind == .box } ?? []
         let level = Self.capLevel(list: list)
-        return MachinesSection(title: Self.instaboxTitle(list: list, boxes: boxes.count), subtitle: serverName, tone: level == .ok ? nil : Theme.warning, tag: Self.capTag(level)) {
+        // (The heading carried the whole spend sentence, `instaboxTitle`; that is now the spend block under it, and the
+        // sentence stays as the block's VoiceOver label.)
+        return MachinesSection(title: "Instabox", subtitle: serverName, tone: level == .over ? Theme.destructive : Theme.warning, tag: Self.capTag(level), note: "cloud boxes", end: list?.spend == nil ? nil : "estimated cost") {
+            if let spend = list?.spend {
+                MachinesSpend(spend: spend, level: level)
+                    .accessibilityElement(children: .ignore)
+                    .accessibilityLabel(Self.instaboxTitle(list: list, boxes: boxes.count) + (Self.capTag(level).map { ", \($0)" } ?? ""))
+                    .motionTransition(Motion.item)
+            }
             if boxes.isEmpty {
-                Text(list == nil ? "Not read from this server." : "No boxes.").font(Theme.font(12.5)).foregroundStyle(Theme.text)
+                MachinesNote(list == nil ? "Not read from this server." : "No boxes.")
             }
             ForEach(boxes) { b in
-                MachinesRow(warn: b.box?.orphan == true) {
-                    VStack(alignment: .leading, spacing: 3) {
+                // An orphan is the dashed dot (nothing runs for anyone); a paused box is dim; a running one is ink.
+                MachinesRow(dot: b.box?.orphan == true ? .off : b.status == .ok ? .ok : .idle) {
+                    VStack(alignment: .leading, spacing: 2) {
                         ownerLines(b.owner, kind: "box", orphan: b.box?.orphan == true, workspaceName: b.box?.workspaceName, workerWithoutOwner: b.box?.worker == true)
                         HStack(spacing: 6) {
-                            Text(Self.shortId(b.id)).font(.system(size: 12, weight: .medium, design: .monospaced)).foregroundStyle(Theme.text)
+                            Text(Self.shortId(b.id)).font(Theme.mono(12, .medium)).foregroundStyle(Theme.text)
                             Text(b.name).font(Theme.font(12)).foregroundStyle(Theme.text).lineLimit(1)
                         }
                         Text(Self.boxDetail(b)).font(Theme.font(12)).foregroundStyle(Theme.text)
-                        if let why = b.box?.ownerSessionId.flatMap({ store.orchestrator($0) })?.execution?.whyLine { Text(why).font(Theme.font(11.5)).foregroundStyle(Theme.textFaint) }
+                        if let why = b.box?.ownerSessionId.flatMap({ store.orchestrator($0) })?.execution?.whyLine { Text(why).font(Theme.font(12)).foregroundStyle(Theme.textFaint) }
                     }
                     .contentShape(Rectangle())
                     .onTapGesture { if let id = b.owner?.sessionId ?? b.box?.ownerSessionId { store.openSession(id) } }
                 } actions: {
+                    if machines.busy.contains(b.id) { Spinner(size: 12).motionTransition(Motion.item) }
                     if let owner = b.owner?.sessionId ?? b.box?.ownerSessionId { Button("Open Session") { store.openSession(owner) } }
                     if b.actions.contains(.resume) { Button("Resume") { run(b, .resume) } }
-                    if b.actions.contains(.stop) { Button("Stop") { confirming = Confirm(machine: b, action: .stop) } }
-                    if b.actions.contains(.delete) { Button("Delete…", role: .destructive) { confirming = Confirm(machine: b, action: .delete) } }
+                    // Both ask first (the confirm below), hence the "…"; quiet text, as destructive actions are.
+                    if b.actions.contains(.stop) { Button("Stop…") { confirming = Confirm(machine: b, action: .stop) }.buttonStyle(FolioButtonStyle(kind: .ghost)) }
+                    if b.actions.contains(.delete) { Button("Delete…", role: .destructive) { confirming = Confirm(machine: b, action: .delete) }.buttonStyle(FolioButtonStyle(kind: .ghost)) }
                 }
                 .disabled(machines.busy.contains(b.id))
+                .motionTransition(Motion.item)
             }
-            if let error = machines.actionError { Text(error).font(Theme.font(12)).foregroundStyle(Theme.destructive) }
+            if let error = machines.actionError { MachinesNote(error, tone: Theme.destructive) }
+            if !boxes.isEmpty { MachinesNote("Stopping or deleting a box asks first and names any unpushed work.") }
         }
     }
 
@@ -239,7 +327,7 @@ struct MachinesView: View {
     @ViewBuilder
     private func ownerLines(_ owner: MachineOwner?, kind: String, orphan: Bool = false, workspaceName: String? = nil, workerWithoutOwner: Bool = false) -> some View {
         if let owner {
-            Text(owner.headline).font(Theme.font(13, .medium)).foregroundStyle(Theme.textStrong).lineLimit(2)
+            Text(owner.headline).font(Theme.font(14, .semibold)).tracking(-0.14).foregroundStyle(Theme.textStrong).lineLimit(2)
             Text(owner.caption(kind: kind)).font(Theme.font(12)).foregroundStyle(Theme.text).lineLimit(1).truncationMode(.middle)
         } else if orphan {
             HStack(spacing: 6) {
@@ -247,9 +335,9 @@ struct MachinesView: View {
                 if let workspaceName { Text("made for \(workspaceName)").font(Theme.font(12)).foregroundStyle(Theme.text).lineLimit(1) }
             }
         } else if workerWithoutOwner {
-            Text("A Worker's box (its Session isn't listed)").font(Theme.font(12.5, .medium)).foregroundStyle(Theme.textStrong)
+            Text("A Worker's box (its Session isn't listed)").font(Theme.font(14, .semibold)).tracking(-0.14).foregroundStyle(Theme.textStrong)
         } else {
-            Text("Session unknown").font(Theme.font(13, .medium)).foregroundStyle(Theme.warning)
+            Text("Session unknown").font(Theme.font(14, .semibold)).tracking(-0.14).foregroundStyle(Theme.warning)
         }
     }
 
@@ -337,34 +425,46 @@ struct MachinesView: View {
     private func nomacSection(serverName: String, list: MachineList?) -> some View {
         let mac = list?.machines.first { $0.kind == .nomac && $0.nomac?.mac == nil }
         let macs = list?.machines.filter { $0.kind == .nomac && $0.nomac?.mac != nil } ?? []
-        return MachinesSection(title: "NoMac", subtitle: serverName) {
+        return MachinesSection(title: "NoMac", subtitle: serverName, note: "cloud Mac for builds") {
             if let mac {
                 let over = Self.nomacOverCap(mac)
-                MachinesRow(warn: mac.status != .ok || over) {
-                    VStack(alignment: .leading, spacing: 3) {
-                        Text(mac.detail).font(Theme.font(12.5)).foregroundStyle(mac.status == .ok && !over ? Theme.text : Theme.warning)
-                        if over { Text("At today's NoMac cap: new boxes don't get NoMac until tomorrow (UTC).").font(Theme.font(12)).foregroundStyle(Theme.warning) }
+                let off = mac.status != .ok || over
+                MachinesRow(dot: mac.nomac?.running == true ? .ok : .idle, tone: off ? Theme.warning : nil) {
+                    // The server's sentence leads with the state ("A Mac is running · $6.40 credit left · …"): that part
+                    // is the row's name, the rest its quiet line.
+                    let parts = mac.detail.components(separatedBy: " · ")
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(parts.first ?? mac.detail)
+                            .font(Theme.font(14, .semibold)).tracking(-0.14).foregroundStyle(Theme.textStrong)
+                            .fixedSize(horizontal: false, vertical: true)
+                        if parts.count > 1 {
+                            Text(parts.dropFirst().joined(separator: " · ")).font(Theme.font(12)).foregroundStyle(off ? Theme.warning : Theme.text)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                        if over { Text("At today's NoMac cap: new boxes don't get NoMac until tomorrow (UTC).").font(Theme.font(12)).foregroundStyle(Theme.warning).fixedSize(horizontal: false, vertical: true) }
                     }
                 } actions: {
-                    if mac.actions.contains(.stop) { Button("Stop", role: .destructive) { confirming = Confirm(machine: mac, action: .stop) } }
+                    if machines.busy.contains("nomac") { Spinner(size: 12).motionTransition(Motion.item) }
+                    // Asks first (the confirm below), hence the "…".
+                    if mac.actions.contains(.stop) { Button("Stop…", role: .destructive) { confirming = Confirm(machine: mac, action: .stop) }.buttonStyle(FolioButtonStyle(kind: .ghost)) }
                 }
                 .disabled(machines.busy.contains("nomac"))
                 ForEach(macs) { m in
-                    MachinesRow(warn: m.owner == nil) {
-                        VStack(alignment: .leading, spacing: 3) {
+                    MachinesRow(dot: .ok, tone: m.owner == nil ? Theme.warning : nil) {
+                        VStack(alignment: .leading, spacing: 2) {
                             ownerLines(m.owner, kind: "Mac")
                             Text(m.nomac?.mac?.detail(now: now) ?? m.detail).font(Theme.font(12)).foregroundStyle(Theme.text)
-                            if m.owner == nil { Text("Nobody recorded who ran nomac start (started by hand, or elsewhere).").font(Theme.font(11.5)).foregroundStyle(Theme.textFaint) }
+                            if m.owner == nil { Text("Nobody recorded who ran nomac start (started by hand, or elsewhere).").font(Theme.font(12)).foregroundStyle(Theme.textFaint).fixedSize(horizontal: false, vertical: true) }
                         }
                         .contentShape(Rectangle())
                         .onTapGesture { if let id = m.owner?.sessionId { store.openSession(id) } }
                     } actions: {
                         if let owner = m.owner?.sessionId { Button("Open Session") { store.openSession(owner) } }
                     }
+                    .motionTransition(Motion.item)
                 }
             } else {
-                Text(list == nil ? "Not read from this server." : "NoMac isn't installed on this server.")
-                    .font(Theme.font(12.5)).foregroundStyle(Theme.text)
+                MachinesNote(list == nil ? "Not read from this server." : "NoMac isn't installed on this server.")
             }
         }
     }
@@ -377,14 +477,14 @@ struct MachinesView: View {
     // MARK: Footer
 
     private var footer: some View {
-        HStack(spacing: 14) {
-            Text("+ Add:").font(Theme.font(12.5)).foregroundStyle(Theme.text)
+        // (Were blue links; now outlined capsules. "Pair a server" is also the head's button.)
+        HStack(spacing: 8) {
+            Text("Add").font(Theme.font(13, .medium)).foregroundStyle(Theme.text).padding(.trailing, 4)
             Button("Pair a server…") { repairing = nil; showPair = true }
             Button("Sign in to Instabox…") { sheet = .instabox }
             Button("Sign in to NoMac…") { sheet = .nomac }
         }
-        .buttonStyle(.link)
-        .font(Theme.font(12.5))
+        .buttonStyle(FolioButtonStyle())
     }
 
     // MARK: Actions
@@ -418,53 +518,117 @@ struct MachinesView: View {
 
 // MARK: - Pieces
 
+/// A section of the page: its name over a 1.5 pt ink rule (`FolioSectionHead`), then its rows.
+/// `subtitle` is the server it belongs to ("on studio"); `note` what it is ("cloud boxes"); `end` a word at the far end.
 struct MachinesSection<Content: View>: View {
     var title: String
     var subtitle: String?
     /// The heading's warning tone (Instabox at 80% of its daily cap), and the tag beside it.
     var tone: Color?
     var tag: String?
+    /// How many rows, beside the name ("Servers 2").
+    var count: Int?
+    var note: String?
+    var end: String?
     @ViewBuilder var content: Content
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack(spacing: 8) {
-                Text(title).font(Theme.font(13, .semibold)).foregroundStyle(tone ?? Theme.textStrong)
-                if let tag { MachinesTag(tag, warn: true) }
-                if let subtitle { Text("on \(subtitle)").font(Theme.font(12)).foregroundStyle(Theme.text) }
+        VStack(alignment: .leading, spacing: 0) {
+            FolioSectionHead(title: title, note: headNote) {
+                if let tag { FolioTag(tag, tone: tone ?? Theme.warning).motionTransition(Motion.item) }
+                if let end { Text(end).font(Theme.font(13, .medium)).foregroundStyle(Theme.text) }
             }
-            VStack(alignment: .leading, spacing: 6) { content }
+            content
         }
+    }
+
+    private var headNote: String? {
+        let bits = [count.map(String.init), note, subtitle.map { "on \($0)" }].compactMap { $0 }
+        return bits.isEmpty ? nil : bits.joined(separator: " · ")
     }
 }
 
+/// One machine: a status dot, what it is, and its buttons (outlined capsules unless a button says otherwise), over a
+/// hairline. `warn` is kept for callers that only know "something is off": it draws the aqua dot.
 struct MachinesRow<Detail: View, Actions: View>: View {
     var warn = false
+    var dot: FolioDot.Kind = .ok
+    /// A status colour for the dot (a warning), in place of ink.
+    var tone: Color?
     @ViewBuilder var detail: Detail
     @ViewBuilder var actions: Actions
 
     var body: some View {
-        HStack(alignment: .center, spacing: 10) {
-            detail.frame(maxWidth: .infinity, alignment: .leading)
-            actions.buttonStyle(.bordered).controlSize(.small).fixedSize()
+        FolioRow {
+            FolioDot(kind: warn ? .need : dot, tone: tone)
+        } detail: {
+            detail
+        } end: {
+            actions
         }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 9)
-        .background(RoundedRectangle(cornerRadius: Theme.radiusMd).fill(Theme.ink1))
-        .overlay(RoundedRectangle(cornerRadius: Theme.radiusMd).stroke(warn ? Theme.warning.opacity(0.5) : Theme.line, lineWidth: 1))
     }
 }
 
+/// A small label on a row: grey; `warn` writes it in the warning colour (a status colour, used small).
 struct MachinesTag: View {
     var text: String
     var warn = false
     init(_ text: String, warn: Bool = false) { self.text = text; self.warn = warn }
 
     var body: some View {
-        Text(text).font(Theme.font(11, .medium))
-            .foregroundStyle(warn ? Theme.warning : Theme.ok)
-            .padding(.horizontal, 6).padding(.vertical, 2)
-            .background(Capsule().fill((warn ? Theme.warning : Theme.ok).opacity(0.14)))
+        FolioTag(text, tone: warn ? Theme.warning : nil)
+    }
+}
+
+/// A quiet line inside a section: nothing here, not read yet, or an error (`tone`).
+struct MachinesNote: View {
+    var text: String
+    var tone: Color = Theme.text
+    init(_ text: String, tone: Color = Theme.text) { self.text = text; self.tone = tone }
+
+    var body: some View {
+        Text(text).font(Theme.font(13)).foregroundStyle(tone)
+            .fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
+            .padding(.vertical, 14).padding(.horizontal, 2)
+            .motionTransition(Motion.item)
+    }
+}
+
+/// Instabox's spend today: the figure, large, with "of $20 today" and Shephrd's own share beside it, over a ten-segment
+/// meter of the daily cap. The meter stays ink (a status colour is never a large fill); the cap warning is the tag in
+/// the section's head ("80% of the daily cap"), its words in the warning colour, or the destructive one at the cap.
+struct MachinesSpend: View {
+    var spend: MachineList.Spend
+    var level: MachinesView.CapLevel
+
+    var body: some View {
+        let spent = spend.instaboxAccountTodayUsd
+        VStack(alignment: .leading, spacing: 14) {
+            HStack(alignment: .lastTextBaseline, spacing: 16) {
+                Text(spent.map { "$" + String(format: "%.2f", $0) } ?? "—")
+                    .font(Theme.font(64, .bold)).tracking(-3.5).monospacedDigit()
+                    .foregroundStyle(Theme.textStrong)
+                    .lineLimit(1).fixedSize()
+                    .padding(.leading, -3)
+                    .contentTransition(.numericText())
+                    .motion(Motion.standard, value: spent)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(spend.capUsd.map { "of $" + String(format: "%.2f", $0) + " today" } ?? "today")
+                        .font(Theme.font(14, .semibold)).foregroundStyle(Theme.textStrong)
+                    if let ours = spend.shephrdBoxesTodayUsd {
+                        Text("$" + String(format: "%.2f", ours) + " from Shephrd's boxes").font(Theme.font(14)).foregroundStyle(Theme.text)
+                            .contentTransition(.numericText())
+                    }
+                }
+                .lineLimit(1).fixedSize()
+                Spacer(minLength: 0)
+            }
+            if let spent, let cap = spend.capUsd, cap > 0 {
+                FolioMeter(fraction: spent / cap)
+            }
+        }
+        .padding(.top, 18).padding(.bottom, 14).padding(.horizontal, 2)
+        .motion(Motion.standard, value: level)
     }
 }
 

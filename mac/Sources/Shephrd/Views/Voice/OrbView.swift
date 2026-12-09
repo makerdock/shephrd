@@ -35,13 +35,15 @@ struct OrbView: View {
     var body: some View {
         let look = look
         Orb(state: look.state, variant: look.variant, size: size, speed: look.speed, label: label)
-            .foregroundStyle(Theme.textStrong)
+            // Aqua redesign: the orb is ink (dark dots on paper, light dots on the dark page), never aqua: it is not
+            // something waiting on you.
+            .foregroundStyle(Theme.ink)
             .scaleEffect(swell)
-            .animation(.easeOut(duration: 0.12), value: swell)
+            .motion(Motion.quick, value: swell)
             // A state change swaps the engine; a short cross-fade hides the cut between two dot layouts.
             .id(state)
             .transition(.opacity)
-            .animation(.easeInOut(duration: 0.25), value: state)
+            .motion(Motion.standard, value: state)
             .frame(width: size, height: size)
     }
 
@@ -72,7 +74,7 @@ struct OrbStatesPanel: View {
                 }
                 .padding(.vertical, 22)
                 .frame(maxWidth: .infinity)
-                .background(Theme.surface, in: RoundedRectangle(cornerRadius: Theme.radiusLg))
+                .overlay(RoundedRectangle(cornerRadius: Theme.radiusCard).strokeBorder(Theme.line))
             }
         }
     }
@@ -98,7 +100,7 @@ enum OrbSnapshot {
         var ok = true
         for i in 1...3 {
             let view = OrbStatesPanel(size: 110).padding(28).frame(width: 900, height: 280).background(Theme.page)
-                .environment(\.colorScheme, .dark)
+                .environment(\.colorScheme, SnapshotScheme.current)
             let r = ImageRenderer(content: view)
             r.scale = 2
             if let img = r.nsImage, let tiff = img.tiffRepresentation, let rep = NSBitmapImageRep(data: tiff),

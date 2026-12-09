@@ -10,7 +10,7 @@ struct ShephrdMobileApp: App {
         WindowGroup {
             RootView()
                 .environment(store)
-                .preferredColorScheme(.dark)
+                // Light or dark with the system (Aqua redesign; it was dark only).
                 .tint(Theme.accent)
                 .onOpenURL { store.open($0) }
                 .onAppear { pushDelegate.store = store }
@@ -115,12 +115,18 @@ struct RootView: View {
     }
 
     @ViewBuilder private var home: some View {
-        if store.connection == nil || store.pendingLink != nil || store.addingServer {
-            PairView()
-        } else {
-            // Keyed on the connection: switching servers starts the home over (selection, stacks, sheets).
-            ProjectsHome().id(store.serverGeneration).modifier(ArtifactViewerPresenter()).modifier(CallPresenter()).unpairDialogs()
+        // Pairing ↔ the home, and one server's home → another's, swap as pages (`Motion.pageSwap`).
+        ZStack {
+            if store.connection == nil || store.pendingLink != nil || store.addingServer {
+                PairView().motionTransition(Motion.pageSwap)
+            } else {
+                // Keyed on the connection: switching servers starts the home over (selection, stacks, sheets).
+                ProjectsHome().id(store.serverGeneration).modifier(ArtifactViewerPresenter()).modifier(CallPresenter()).unpairDialogs()
+                    .motionTransition(Motion.pageSwap)
+            }
         }
+        .motion(Motion.page, value: store.connection == nil || store.pendingLink != nil || store.addingServer)
+        .motion(Motion.page, value: store.serverGeneration)
     }
 }
 
@@ -163,7 +169,8 @@ struct CardFixturesScreen: View {
             if item.orchestratorId == nil { item.closedId = "cs_fixture" }
         }
         return ScrollView {
-            NeedsYouDeck(items: [item]).padding(16)
+            // Aqua: the deck on the aqua field, as the app shows it (`NeedsField`, Inbox.swift).
+            NeedsField(count: 1) { NeedsYouDeck(items: [item]) }
         }
         .background(Theme.bg)
         .onAppear {
@@ -211,7 +218,7 @@ struct SlackFixtureScreen: View {
             SectionHeader(title: title)
             Text(text).font(.subheadline).foregroundStyle(Theme.text2)
                 .padding(14).frame(maxWidth: .infinity, alignment: .leading)
-                .card(radius: Theme.Radius.group)
+                .card(radius: Theme.Radius.card)
         }
         .padding(.horizontal, Theme.Space.margin)
     }

@@ -55,14 +55,16 @@ struct WorkspaceSkillsSection: View {
                         .help("Read the project's skill folders again")
                 }
             }
-            Text("Skills · \(name)").font(.headline)
+            Text("Skills · \(name)").font(Theme.font(15, .semibold)).foregroundStyle(Theme.textStrong)
 
             if let s = skills {
                 ForEach(WorkspaceSkillsDigest.collisionNames(s), id: \.self) { n in
                     Label(WorkspaceSkillsDigest.collisionLine(n), systemImage: "exclamationmark.triangle")
-                        .font(.callout).foregroundStyle(.orange)
-                        .padding(10).frame(maxWidth: .infinity, alignment: .leading)
-                        .background(Color.orange.opacity(0.12), in: RoundedRectangle(cornerRadius: 8))
+                        .font(.callout).foregroundStyle(Theme.warning)
+                        .padding(12).frame(maxWidth: .infinity, alignment: .leading)
+                        // Aqua: the warning stays small (icon and words); the banner is a hairline card.
+                        .background(RoundedRectangle(cornerRadius: Theme.radiusCard, style: .continuous).strokeBorder(Theme.line))
+                        .motionTransition(Motion.item)
                 }
                 projectSection(s)
                 userSection(s)
@@ -73,9 +75,14 @@ struct WorkspaceSkillsSection: View {
             }
 
             if let error {
-                Text(error).foregroundStyle(.red).font(.caption).textSelection(.enabled)
+                Text(error).foregroundStyle(Theme.destructive).font(.caption).textSelection(.enabled)
+                    .motionTransition(Motion.item)
             }
         }
+        // Loading → loaded, a rescan's new rows, an error appearing.
+        .motion(Motion.standard, value: skills == nil)
+        .motion(Motion.standard, value: error)
+        .motion(Motion.standard, value: workspaceId)
         .task(id: workspaceId) { if !snapshot { await load(rescan: false) } }
         .sheet(item: $review) { skill in
             SkillReviewSheet(skill: skill, update: false) { review = nil }.environment(store)
@@ -100,7 +107,8 @@ struct WorkspaceSkillsSection: View {
                         if p.id != list.last?.id { Divider() }
                     }
                 }
-                .background(Color.primary.opacity(0.04), in: RoundedRectangle(cornerRadius: 8))
+                // Aqua: a hairline card (radius 18), no fill.
+                .background(RoundedRectangle(cornerRadius: Theme.radiusCard, style: .continuous).strokeBorder(Theme.line))
             }
         }
     }
@@ -121,10 +129,10 @@ struct WorkspaceSkillsSection: View {
                     }
                 }
                 if let w = WorkspaceSkillsDigest.warning(p) {
-                    Label(w, systemImage: "exclamationmark.triangle").font(.caption).foregroundStyle(.orange)
+                    Label(w, systemImage: "exclamationmark.triangle").font(.caption).foregroundStyle(Theme.warning)
                 }
                 if p.collidesWithUser {
-                    Label("Same name as a user skill", systemImage: "arrow.triangle.merge").font(.caption).foregroundStyle(.orange)
+                    Label("Same name as a user skill", systemImage: "arrow.triangle.merge").font(.caption).foregroundStyle(Theme.warning)
                 }
                 ForEach(Array(p.flags.enumerated()), id: \.offset) { _, f in
                     Label(f.note, systemImage: "flag").font(.caption).foregroundStyle(.secondary).lineLimit(1)
@@ -169,7 +177,8 @@ struct WorkspaceSkillsSection: View {
                         if u.id != list.last?.id { Divider() }
                     }
                 }
-                .background(Color.primary.opacity(0.04), in: RoundedRectangle(cornerRadius: 8))
+                // Aqua: a hairline card (radius 18), no fill.
+                .background(RoundedRectangle(cornerRadius: Theme.radiusCard, style: .continuous).strokeBorder(Theme.line))
             }
         }
     }

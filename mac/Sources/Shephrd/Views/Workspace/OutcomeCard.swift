@@ -63,8 +63,7 @@ struct CopyBlock: View {
                 .help("Copy")
             }
             .padding(.horizontal, 10).padding(.vertical, 8)
-            .background(RoundedRectangle(cornerRadius: Theme.radiusSm).fill(Theme.ink1))
-            .overlay(RoundedRectangle(cornerRadius: Theme.radiusSm).strokeBorder(Theme.lineFaint))
+            .background(RoundedRectangle(cornerRadius: Theme.radiusLg).fill(Theme.ink1))
         }
     }
 }
@@ -79,7 +78,7 @@ struct ArtifactLinkRow: View {
     var body: some View {
         Button { store.openArtifact(id) } label: {
             HStack(spacing: 8) {
-                Image(systemName: ArtifactGlyph.symbol).font(.system(size: 12)).foregroundStyle(Theme.accent)
+                Image(systemName: ArtifactGlyph.symbol).font(.system(size: 12)).foregroundStyle(Theme.icon)
                 VStack(alignment: .leading, spacing: 1) {
                     Text(verb).font(Theme.font(12.5, .semibold)).foregroundStyle(Theme.textStrong)
                     Text(title ?? id).font(Theme.font(11.5)).foregroundStyle(Theme.textFaint).lineLimit(1)
@@ -89,11 +88,10 @@ struct ArtifactLinkRow: View {
             }
             .padding(.horizontal, 11).padding(.vertical, 9)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(RoundedRectangle(cornerRadius: Theme.radiusMd).fill(Theme.ink1))
-            .overlay(RoundedRectangle(cornerRadius: Theme.radiusMd).strokeBorder(Theme.lineFaint))
+            .background(RoundedRectangle(cornerRadius: Theme.radiusLg).strokeBorder(Theme.line))
             .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(RowButtonStyle(radius: Theme.radiusLg))
         .help("Open \(id) in the viewer")
     }
 }
@@ -129,12 +127,12 @@ struct OutcomeActions: View {
                 }
                     .font(Theme.font(12.5))
                     .padding(.horizontal, 10).padding(.vertical, 8)
-                    .background(RoundedRectangle(cornerRadius: Theme.radiusSm).fill(Theme.ink1))
-                    .overlay(RoundedRectangle(cornerRadius: Theme.radiusSm).strokeBorder(Theme.line))
+                    .background(RoundedRectangle(cornerRadius: Theme.radiusLg).strokeBorder(Theme.line))
                     .onSubmit { send(noting) }
+                    .motionTransition(Motion.item)
                 HStack(spacing: 8) {
                     Spacer()
-                    secondaryButton("Cancel") { self.noting = nil; note = ""; error = nil }
+                    secondaryButton("Cancel") { withAnimation(Motion.standard) { self.noting = nil; note = ""; error = nil } }
                     primaryButton(noting == .requestChanges ? "Send changes" : "Retry", busy: sending == noting) { send(noting) }
                         .disabled(noting == .requestChanges && note.trimmingCharacters(in: .whitespaces).isEmpty)
                 }
@@ -144,16 +142,17 @@ struct OutcomeActions: View {
                         ShowInChatButton(item: item)
                     } else if store.canOpenSession(item) {
                         Button { store.openAttention(item) } label: {
-                            Image(systemName: "arrow.up.forward.square").font(.system(size: 12)).foregroundStyle(Theme.text)
+                            Image(systemName: "arrow.up.forward.square").font(.system(size: 12)).frame(width: 24, height: 24)
                         }
-                        .buttonStyle(.plain)
+                        .buttonStyle(CardIconButtonStyle())
                         .help(store.openLabel(item))
+                        .accessibilityLabel(store.openLabel(item))
                     }
                     Spacer()
                     ForEach(Array(decisions.dropFirst()), id: \.self) { other in
                         secondaryButton(AppStore.decisionLabel(other, item.kind)) {
                             // Request changes / Retry open a note field first; the rest (Not now, Done) send at once.
-                            if other == .requestChanges || other == .retry { noting = other; error = nil } else { send(other) }
+                            if other == .requestChanges || other == .retry { withAnimation(Motion.standard) { noting = other; error = nil } } else { send(other) }
                         }
                     }
                     if let first = decisions.first {
@@ -162,6 +161,8 @@ struct OutcomeActions: View {
                 }
             }
         }
+        .motion(Motion.standard, value: error)
+        .motion(Motion.quick, value: sending)
     }
 
     private func send(_ d: OutcomeDecisionKind) {
@@ -178,24 +179,26 @@ struct OutcomeActions: View {
     private func primaryButton(_ label: String, busy: Bool, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             HStack(spacing: 6) {
-                if busy { Spinner(size: 10, color: Theme.page) }
+                if busy { Spinner(size: 10, color: Theme.onField) }
                 Text(label).font(Theme.font(13, .semibold))
             }
-            .foregroundStyle(Theme.page)
-            .padding(.horizontal, 16).padding(.vertical, 7)
-            .background(Capsule().fill(Theme.textStrong))
+            // Aqua: the one button that answers the card is the aqua field with `onField` text.
+            .foregroundStyle(Theme.onField)
+            .padding(.horizontal, 18).padding(.vertical, 8)
+            .background(Capsule().fill(Theme.field))
             .contentShape(Capsule())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(CardPressStyle())
     }
 
     private func secondaryButton(_ label: String, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Text(label).font(Theme.font(13, .medium)).foregroundStyle(Theme.textStrong)
                 .padding(.horizontal, 13).padding(.vertical, 7)
-                .background(Capsule().fill(Theme.ink3))
+                // Aqua: the other decisions are outlined capsules.
+                .background(Capsule().strokeBorder(Theme.line))
                 .contentShape(Capsule())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(CardPressStyle())
     }
 }

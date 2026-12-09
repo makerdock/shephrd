@@ -43,11 +43,16 @@ struct ComposioSettingsView: View {
 
     var body: some View {
         // Plain stacks, and no ScrollView in a snapshot (it renders blank off screen).
-        Group {
-            if snapshot { content } else { ScrollView { content } }
-        }
-        .frame(width: SettingsMetrics.paneWidth)
-        .frame(minHeight: 320)
+        // Aqua redesign: a `SettingsPage` (it leaves the ScrollView out of a snapshot the same way).
+        SettingsPage(status: statusLine) { content }
+        .environment(\.renderingSnapshot, snapshot)
+        .motion(value: status?.configured)
+        .motion(value: status?.connections.map { $0.id + $0.status })
+        .motion(value: results?.items.map(\.slug))
+        .motion(value: awaiting)
+        .motion(value: notice)
+        .motion(value: error)
+        .motion(Motion.quick, value: searching)
         .task { if !snapshot { await load(); await runSearch() } }
         .onReceive(tick) { _ in
             guard !snapshot else { return }
@@ -55,151 +60,158 @@ struct ComposioSettingsView: View {
             // Every 3 s while a sign-in is pending, else every 9 s.
             if !awaiting.isEmpty || ticks % 3 == 0 { Task { await load() } }
         }
+        .onChange(of: waiting, initial: true) { _, n in SettingsBadges.shared.set(.apps, n) }
     }
 
-    private var content: some View {
-        VStack(alignment: .leading, spacing: 18) {
+    /// Apps whose sign-in was started and isn't finished: they wait on you (the sidebar badge, the aqua button).
+    private var waiting: Int { status?.connections.filter { !$0.isActive }.count ?? 0 }
+
+    private var statusLine: Text {
+        guard let s = status else { return SettingsStatusText.make("", "Checking Composio…") }
+        guard s.configured else { return SettingsStatusText.make("Not set up.", "Add a Composio API key to connect apps.") }
+        let on = s.connections.filter(\.isActive).count
+        return SettingsStatusText.make("\(on) app\(on == 1 ? "" : "s") connected.", "",
+                                       needs: waiting > 0 ? "\(waiting) \(waiting == 1 ? "is" : "are") waiting for sign-in." : nil)
+    }
+
+    @ViewBuilder private var content: some View {
             section("Composio") { keySection }
 
             if let s = status, s.configured {
-                section("Connected apps") { connectedSection(s) }
-                section("Add an app") { searchSection }
-                section("Who can use them") { accessSection(s) }
+                SettingsSection(title: "Connected apps", detail: "\(s.connections.count)") { connectedSection(s) }
+                    .motionTransition(Motion.item)
+                section("Add an app") { searchSection }.motionTransition(Motion.item)
+                section("Who can use them") { accessSection(s) }.motionTransition(Motion.item)
             }
 
-            if let err = status?.error {
-                Label(err, systemImage: "exclamationmark.triangle").foregroundStyle(.orange).font(.caption)
-            }
-            if let error {
-                Text(error).foregroundStyle(.red).font(.caption).textSelection(.enabled)
-            }
-        }
-        .padding(20)
+            if let err = status?.error { SettingsNotice(text: err) }
+            if let error { SettingsNotice(text: error) }
     }
 
     // MARK: Sections
 
     @ViewBuilder private var keySection: some View {
         if let s = status, s.configured {
-            HStack {
-                Label(keyLabel(s), systemImage: "key.fill")
-                Spacer()
+            SettingsRow(dot: .ok, title: keyLabel(s),
+                        subtitle: s.keySource == "file" ? "Stored in ~/.shephrd/composio.json (readable only by you), never in a repo or a log."
+                                                        : "Change or remove it where it is set; the server reads it again on every request.") {
                 if s.keySource == "file" {
-                    Button("Remove", role: .destructive) { run { try await api.clearComposioKey() } }.disabled(busy)
+                    Button("Remove…", role: .destructive) { run { try await api.clearComposioKey() } }.buttonStyle(.settingsGhost).disabled(busy)
                 }
             }
-            Text(s.keySource == "file" ? "Stored in ~/.shephrd/composio.json (readable only by you), never in a repo or a log."
-                                       : "Change or remove it where it is set; the server reads it again on every request.")
-                .font(.caption).foregroundStyle(.secondary)
         } else {
-            Text("Let the Workspace agent and Sessions use Gmail, Slack, Linear, Notion, Google Calendar and 1,800 more apps, with Composio's managed sign-in.")
-                .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-            HStack {
-                SecureField("Composio API key (ak_…)", text: $keyDraft)
-                    .textFieldStyle(.roundedBorder)
-                    .onSubmit { saveKey() }
-                Button("Save") { saveKey() }.disabled(busy || keyDraft.trimmingCharacters(in: .whitespaces).isEmpty)
+            SettingsRowFrame {
+                VStack(alignment: .leading, spacing: 10) {
+                    Text("Let the Workspace agent and Sessions use Gmail, Slack, Linear, Notion, Google Calendar and 1,800 more apps, with Composio's managed sign-in.")
+                        .font(Theme.font(12)).foregroundStyle(Theme.text).fixedSize(horizontal: false, vertical: true)
+                    HStack(spacing: 6) {
+                        SecureField("Composio API key (ak_…)", text: $keyDraft)
+                            .onSubmit { saveKey() }
+                        Button("Save") { saveKey() }.buttonStyle(.settingsPrimary).disabled(busy || keyDraft.trimmingCharacters(in: .whitespaces).isEmpty)
+                    }
+                    Text("Or put COMPOSIO_API_KEY=ak_… in \((status?.envFile.map { ($0 as NSString).abbreviatingWithTildeInPath }) ?? "~/.shephrd/.env") (no restart needed).")
+                        .font(Theme.font(12)).foregroundStyle(Theme.text).textSelection(.enabled)
+                    Link("Get a key at dashboard.composio.dev → your project → Settings → API Keys", destination: URL(string: "https://dashboard.composio.dev")!)
+                        .font(Theme.font(12)).tint(Theme.accent)
+                }
+                .padding(.vertical, 4)
             }
-            Text("Or put COMPOSIO_API_KEY=ak_… in \((status?.envFile.map { ($0 as NSString).abbreviatingWithTildeInPath }) ?? "~/.shephrd/.env") (no restart needed).")
-                .font(.caption).foregroundStyle(.secondary).textSelection(.enabled)
-            Link("Get a key at dashboard.composio.dev → your project → Settings → API Keys", destination: URL(string: "https://dashboard.composio.dev")!)
-                .font(.caption)
         }
     }
 
     @ViewBuilder private func connectedSection(_ s: ComposioStatus) -> some View {
         if let notice {
-            Label(notice, systemImage: "checkmark.circle.fill").foregroundStyle(.green).font(.callout)
+            SettingsRow(dot: .ok, title: notice).motionTransition(Motion.item)
         }
         if s.connections.isEmpty {
-            Text("Nothing connected yet. Search below and press Connect.").foregroundStyle(.secondary)
+            SettingsRow(dot: .off, title: "Nothing connected yet", subtitle: "Search below and press Connect.", tone: Theme.text)
         }
         ForEach(s.sortedConnections) { c in
-            HStack(spacing: 10) {
-                AppLogo(url: c.logo, name: c.displayName, image: c.logo.flatMap { logos[$0] })
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(c.displayName)
-                    Text(c.statusText).font(.caption).foregroundStyle(c.isActive ? .green : .secondary)
+            SettingsRowFrame {
+                HStack(spacing: 12) {
+                    AppLogo(url: c.logo, name: c.displayName, image: c.logo.flatMap { logos[$0] })
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(c.displayName).font(Theme.font(14, .semibold)).tracking(-0.14).foregroundStyle(Theme.textStrong).lineLimit(1)
+                        Text(c.statusText).font(Theme.font(12)).foregroundStyle(Theme.text)
+                    }
+                    Spacer(minLength: 12)
+                    if !c.isActive {
+                        // The sign-in waits on you: the aqua button.
+                        Button("Open sign-in") { connect(c.toolkit, name: c.displayName) }.buttonStyle(.settingsNeed).disabled(busy)
+                    }
+                    Button("Disconnect…", role: .destructive) { disconnect(c.toolkit, name: c.displayName) }.buttonStyle(.settingsGhost).disabled(busy)
                 }
-                Spacer()
-                if !c.isActive {
-                    Button("Open sign-in") { connect(c.toolkit, name: c.displayName) }.disabled(busy)
-                }
-                Button("Disconnect", role: .destructive) { disconnect(c.toolkit, name: c.displayName) }.disabled(busy)
             }
+            .motionTransition(Motion.item)
         }
     }
 
     @ViewBuilder private var searchSection: some View {
-        HStack {
-            Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
+        HStack(spacing: 8) {
             TextField("Search 1,800+ apps: Gmail, HubSpot, Jira, \"crm\"…", text: $search)
-                .textFieldStyle(.roundedBorder)
+                .textFieldStyle(.settingsTextField)
                 .onChange(of: search) { _, _ in scheduleSearch() }
                 .onSubmit { scheduleSearch(now: true) }
-            if searching { ProgressView().controlSize(.small) }
+            if searching { ProgressView().controlSize(.small).transition(.opacity) }
         }
+        .padding(.top, 12).padding(.bottom, 2)
         if let r = results {
             if r.items.isEmpty {
-                Text("No app matches \u{201C}\(search)\u{201D}.").foregroundStyle(.secondary)
+                SettingsRow(dot: .off, title: "No app matches \u{201C}\(search)\u{201D}.", tone: Theme.text)
             }
             ForEach(r.items) { t in
-                HStack(spacing: 10) {
-                    AppLogo(url: t.logo, name: t.name, image: t.logo.flatMap { logos[$0] })
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(t.name)
-                        Text([t.authLabel, t.description ?? ""].filter { !$0.isEmpty }.joined(separator: " · "))
-                            .font(.caption).foregroundStyle(.secondary).lineLimit(1)
-                    }
-                    Spacer()
-                    if t.isConnected {
-                        Label("Connected", systemImage: "checkmark.circle.fill").foregroundStyle(.green).font(.callout)
-                    } else if t.noAuth {
-                        Text("Ready").font(.callout).foregroundStyle(.secondary)
-                    } else if awaiting.contains(t.slug) {
-                        Text("Waiting for sign-in…").font(.callout).foregroundStyle(.secondary)
-                    } else {
-                        Button("Connect") { connect(t.slug, name: t.name) }.disabled(busy)
+                SettingsRowFrame {
+                    HStack(spacing: 12) {
+                        AppLogo(url: t.logo, name: t.name, image: t.logo.flatMap { logos[$0] })
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(t.name).font(Theme.font(14, .semibold)).tracking(-0.14).foregroundStyle(Theme.textStrong).lineLimit(1)
+                            Text([t.authLabel, t.description ?? ""].filter { !$0.isEmpty }.joined(separator: " · "))
+                                .font(Theme.font(12)).foregroundStyle(Theme.text).lineLimit(1)
+                        }
+                        Spacer(minLength: 12)
+                        if t.isConnected {
+                            SettingsStatus(text: "Connected", ok: true)
+                        } else if t.noAuth {
+                            SettingsValue(text: "Ready")
+                        } else if awaiting.contains(t.slug) {
+                            SettingsValue(text: "Waiting for sign-in…")
+                        } else {
+                            Button("Connect") { connect(t.slug, name: t.name) }.disabled(busy)
+                        }
                     }
                 }
+                .motionTransition(Motion.item)
             }
             Text("\(r.total) apps\(search.isEmpty ? " in Composio" : " match") · Connect opens Composio's sign-in page in your browser; come back here and the app shows as connected.")
-                .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                .font(Theme.font(12)).foregroundStyle(Theme.text).fixedSize(horizontal: false, vertical: true)
+                .padding(.horizontal, 2).padding(.top, 10)
         }
     }
 
     @ViewBuilder private func accessSection(_ s: ComposioStatus) -> some View {
         Text("The Workspace agent always can (ask it \u{201C}connect my Gmail\u{201D} in chat, too). Sessions only in the Workspaces you turn on here.")
-            .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            .font(Theme.font(12)).foregroundStyle(Theme.text).fixedSize(horizontal: false, vertical: true)
+            .padding(.horizontal, 2).padding(.top, 10).padding(.bottom, 4)
         if s.workspaces.isEmpty {
-            Text("No Workspaces open.").foregroundStyle(.secondary)
+            SettingsRow(dot: .off, title: "No Workspaces open", tone: Theme.text)
         }
         ForEach(s.workspaces) { w in
-            HStack {
-                Text("Sessions in \(w.name)")
-                Spacer()
+            SettingsRow(title: "Sessions in \(w.name)") {
                 Toggle("Sessions in \(w.name)", isOn: Binding(
                     get: { w.sessions },
                     set: { on in run { try await api.setComposioSessions(workspaceId: w.id, on: on) } }
                 ))
-                .toggleStyle(.switch)
+                .toggleStyle(.settingsSwitch)
                 .labelsHidden()
                 .disabled(busy)
             }
         }
-        Label("Sending an email, posting a message or changing anything in an app waits for your OK on a Needs-you card. Reads run on their own.",
-              systemImage: "hand.raised")
-            .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+        SettingsNote(text: "Sending an email, posting a message or changing anything in an app waits for your OK on a Needs-you card. Reads run on their own.")
+            .padding(.top, 14)
     }
 
-    private func section<C: View>(_ title: String?, @ViewBuilder _ content: () -> C) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
-            if let title { Text(title).font(.headline) }
-            VStack(alignment: .leading, spacing: 10) { content() }
-                .padding(12)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .background(Color.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: 8))
-        }
+    private func section<C: View>(_ title: String?, @ViewBuilder _ content: @escaping () -> C) -> some View {
+        SettingsSection(title: title, content: content)
     }
 
     private func keyLabel(_ s: ComposioStatus) -> String {
@@ -326,14 +338,14 @@ private struct AppLogo: View {
             }
         }
         .frame(width: 24, height: 24)
-        .clipShape(RoundedRectangle(cornerRadius: 5))
+        .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
     }
 
     private var monogram: some View {
         Text(String(name.prefix(1)).uppercased())
-            .font(.system(size: 12, weight: .semibold))
+            .font(Theme.font(12, .semibold)).foregroundStyle(Theme.textStrong)
             .frame(width: 24, height: 24)
-            .background(Color.primary.opacity(0.1), in: RoundedRectangle(cornerRadius: 5))
+            .background(Theme.ink3, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
     }
 }
 
@@ -379,12 +391,12 @@ enum ComposioSnapshot {
         }
         let root = ComposioSettingsView(initial: status, results: results, search: search, logos: logos)
             .environment(AppStore(demo: true))
-            .background(Color(nsColor: .windowBackgroundColor)).environment(\.colorScheme, .dark)
+            .background(Theme.sheet).environment(\.colorScheme, SnapshotLook.scheme)
         let host = NSHostingView(rootView: root)
-        host.appearance = NSAppearance(named: .darkAqua)
+        host.appearance = SnapshotLook.appearance
         let size = host.fittingSize
         let window = NSWindow(contentRect: NSRect(origin: .zero, size: size), styleMask: [.borderless], backing: .buffered, defer: false)
-        window.appearance = NSAppearance(named: .darkAqua)
+        window.appearance = SnapshotLook.appearance
         window.contentView = host
         host.frame = NSRect(origin: .zero, size: size)
         host.layoutSubtreeIfNeeded()

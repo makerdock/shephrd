@@ -15,9 +15,24 @@ struct UpdatesSettingsView: View {
     private var updating: Bool { store.serverUpdating }
 
     var body: some View {
-        Group { if rendering { content } else { ScrollView { content } } }
-        .frame(width: SettingsMetrics.paneWidth)
-        .frame(minHeight: 420, alignment: .top)
+        // Aqua redesign: a `SettingsPage`; "Check now" and when it was last checked are the header's controls.
+        SettingsPage(status: statusLine, controls: {
+            HStack(spacing: 10) {
+                if let at = [store.serverUpdate?.checkedAt.map { Date(timeIntervalSince1970: $0 / 1000) }, updater.checkedAt].compactMap({ $0 }).max() {
+                    Text("Checked \(at.formatted(.relative(presentation: .named)))")
+                        .font(Theme.font(12)).foregroundStyle(Theme.text)
+                }
+                Button(checking ? "Checking…" : "Check now") { Task { await check() } }
+                    .disabled(checking || updating || updater.busy)
+            }
+        }) { content }
+        .motion(value: updater.available)
+        .motion(value: updater.busy)
+        .motion(value: updater.error ?? updater.checkError ?? updater.rolledBack)
+        .motion(value: store.serverUpdate?.server.state)
+        .motion(value: updating)
+        .motion(value: error ?? store.serverUpdateProblem ?? store.serverUpdate?.error)
+        .motion(Motion.quick, value: checking)
         .task(id: store.serverId) {
             guard !rendering else { return }
             error = nil
@@ -35,8 +50,18 @@ struct UpdatesSettingsView: View {
         }
     }
 
-    private var content: some View {
-        VStack(alignment: .leading, spacing: 22) {
+    /// "App up to date. Server is 3 commits behind main.": the part that waits on you in the accent colour.
+    private var statusLine: Text {
+        let app = updater.available ? "" : "App up to date."
+        let appNeeds = updater.available ? (updater.newer.map { "Version \($0.version) is ready to install." } ?? "An update is ready to install.") : nil
+        let behind = store.serverUpdate?.server.behind ?? 0
+        if store.serverUpdate?.server.canApply == true {
+            return SettingsStatusText.make(app, appNeeds ?? "", needs: "Server is \(behind) commit\(behind == 1 ? "" : "s") behind main.")
+        }
+        return SettingsStatusText.make(app, updating ? "Server is restarting." : "", needs: appNeeds)
+    }
+
+    @ViewBuilder private var content: some View {
             AppUpdateCard(updater: updater)
             part(store.isRemote ? "Server: \(store.serverName)" : "Server on this Mac", version: store.server.server?.version ?? AppUpdate.version,
                  target: store.serverUpdate?.server,
@@ -44,29 +69,17 @@ struct UpdatesSettingsView: View {
                  command: serverTooOld ? .server : nil,
                  running: updating ? store.serverUpdate?.running?.step ?? "Restarting" : nil,
                  error: error ?? store.serverUpdateProblem ?? store.serverUpdate?.error, action: "Update and restart") { confirmServer = true }
-            HStack(spacing: 10) {
-                Button(checking ? "Checking…" : "Check now") { Task { await check() } }
-                    .buttonStyle(QuietButtonStyle()).disabled(checking || updating || updater.busy)
-                if let at = [store.serverUpdate?.checkedAt.map { Date(timeIntervalSince1970: $0 / 1000) }, updater.checkedAt].compactMap({ $0 }).max() {
-                    Text("Last checked \(at.formatted(.relative(presentation: .named)))")
-                        .font(Theme.font(12)).foregroundStyle(Theme.text)
-                }
-            }
-        }
-        .padding(20)
     }
 
     private var serverTooOld: Bool { store.missingRoutes.contains(.update) }
 
     private func part(_ title: String, version: String, target: UpdateTarget?, missing: String?, command: VersionMismatch? = nil,
                       running: String?, error: String?, action: String, apply: @escaping () -> Void) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack(alignment: .firstTextBaseline) {
-                Text(title).font(Theme.font(13, .semibold)).foregroundStyle(Theme.textStrong)
-                Spacer()
-                Text([version, target?.short].compactMap { $0 }.joined(separator: " · ")).font(Theme.mono(11.5)).foregroundStyle(Theme.text)
-                    .textSelection(.enabled)
-            }
+        SettingsSection(title: title, trailing: {
+            Text([version, target?.short].compactMap { $0 }.joined(separator: " · ")).font(Theme.mono(11.5)).foregroundStyle(Theme.text)
+                .textSelection(.enabled)
+        }) {
+            SettingsRowFrame {
             VStack(alignment: .leading, spacing: 10) {
                 if let command {
                     VersionMismatchCard(mismatch: command)
@@ -74,11 +87,12 @@ struct UpdatesSettingsView: View {
                     HStack(spacing: 10) {
                         if running != nil { Spinner(size: 13) }
                         Text(running.map { "\($0)…" } ?? missing ?? target?.summary ?? "")
-                            .font(Theme.font(13)).foregroundStyle(Theme.textStrong)
+                            .font(Theme.font(14, .semibold)).foregroundStyle(Theme.textStrong)
                             .fixedSize(horizontal: false, vertical: true)
                         Spacer(minLength: 12)
                         if running == nil, target?.canApply == true {
-                            Button(action, action: apply).buttonStyle(PrimaryButtonStyle())
+                            // The update waits on you: the aqua button.
+                            Button(action, action: apply).buttonStyle(.settingsNeed).motionTransition(Motion.item)
                         }
                     }
                 }
@@ -87,6 +101,7 @@ struct UpdatesSettingsView: View {
                 }
                 if let error, running == nil {
                     Text(error).font(Theme.font(12)).foregroundStyle(Theme.warning).fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
+                        .motionTransition(Motion.item)
                 }
                 if let changes = target?.changes, target?.state == "available", !changes.isEmpty {
                     VStack(alignment: .leading, spacing: 4) {
@@ -95,12 +110,10 @@ struct UpdatesSettingsView: View {
                         }
                         if let behind = target?.behind, behind > 6 { Text("and \(behind - 6) more").font(Theme.font(12)).foregroundStyle(Theme.textFaint) }
                     }
+                    .motionTransition(Motion.item)
                 }
             }
-            .padding(14)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .background(RoundedRectangle(cornerRadius: Theme.radiusWindow).fill(Theme.chrome))
-            .overlay(RoundedRectangle(cornerRadius: Theme.radiusWindow).strokeBorder(Theme.line))
+            }
         }
     }
 
@@ -172,28 +185,31 @@ struct AppUpdateCard: View {
     var updater: AppUpdate
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack(alignment: .firstTextBaseline) {
-                Text("This app").font(Theme.font(13, .semibold)).foregroundStyle(Theme.textStrong)
-                Spacer()
-                Text(AppUpdate.versionLine).font(Theme.mono(11.5)).foregroundStyle(Theme.text).textSelection(.enabled)
-            }
+        // Aqua redesign: a section (bold label, the version in mono at its right, an ink rule) instead of a card.
+        SettingsSection(title: "This app", trailing: {
+            Text(AppUpdate.versionLine).font(Theme.mono(11.5)).foregroundStyle(Theme.text).textSelection(.enabled)
+        }) {
+            SettingsRowFrame {
             VStack(alignment: .leading, spacing: 10) {
                 HStack(spacing: 10) {
                     if updater.busy || updater.checking { Spinner(size: 13) }
-                    Text(headline).font(Theme.font(13)).foregroundStyle(Theme.textStrong).fixedSize(horizontal: false, vertical: true)
+                    Text(headline).font(Theme.font(14, .semibold)).foregroundStyle(Theme.textStrong).fixedSize(horizontal: false, vertical: true)
+                        .contentTransition(.opacity)
                     Spacer(minLength: 12)
                     if !updater.busy, updater.available, AppUpdate.isReplaceable {
-                        Button(updater.error == nil ? "Install & relaunch" : "Try again") { Task { await updater.install() } }.buttonStyle(PrimaryButtonStyle())
+                        // A release waiting to be installed waits on you: the aqua button.
+                        Button(updater.error == nil ? "Install & relaunch" : "Try again") { Task { await updater.install() } }.buttonStyle(.settingsNeed)
+                            .motionTransition(Motion.item)
                     } else if !updater.busy, updater.error == nil, updater.checkError != nil {
-                        Button("Try again") { Task { await updater.check() } }.buttonStyle(QuietButtonStyle())
+                        Button("Try again") { Task { await updater.check() } }.buttonStyle(.settings)
                     }
                 }
                 if case .downloading(let fraction)? = updater.stage {
-                    ProgressView(value: fraction).progressViewStyle(.linear).tint(Theme.accent)
+                    ProgressView(value: fraction).progressViewStyle(.linear).tint(Theme.ink).motionTransition(Motion.item)
                 }
                 if !updater.busy, let error = updater.error ?? updater.checkError ?? updater.rolledBack {
                     Text(error).font(Theme.font(12)).foregroundStyle(Theme.warning).fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
+                        .motionTransition(Motion.item)
                 }
                 if let release = updater.newer, !updater.busy {
                     let lines = release.notesLines
@@ -206,14 +222,11 @@ struct AppUpdateCard: View {
                         }
                     }
                     if let url = URL(string: release.url), url.scheme == "https" {
-                        Link("Release page", destination: url).font(Theme.font(12))
+                        Link("Release page", destination: url).font(Theme.font(12)).tint(Theme.accent)
                     }
                 }
             }
-            .padding(14)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .background(RoundedRectangle(cornerRadius: Theme.radiusWindow).fill(Theme.chrome))
-            .overlay(RoundedRectangle(cornerRadius: Theme.radiusWindow).strokeBorder(Theme.line))
+            }
         }
     }
 
@@ -263,8 +276,8 @@ enum UpdatesSnapshot {
             updater.checkedAt = Date().addingTimeInterval(-120)
             edit(updater)
             let host = NSHostingView(rootView: UpdatesSettingsView().environment(store).environment(\.renderingSnapshot, true)
-                .background(Theme.surface).environment(\.colorScheme, .dark))
-            host.appearance = NSAppearance(named: .darkAqua)
+                .environment(\.settingsTitle, "Updates").background(Theme.sheet).environment(\.colorScheme, SnapshotLook.scheme))
+            host.appearance = SnapshotLook.appearance
             host.frame = NSRect(origin: .zero, size: host.fittingSize)
             let window = NSWindow(contentRect: host.frame, styleMask: [.borderless], backing: .buffered, defer: false)
             window.isReleasedWhenClosed = false

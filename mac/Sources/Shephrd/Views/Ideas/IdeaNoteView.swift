@@ -20,63 +20,76 @@ struct IdeaNoteView: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 18) {
-            HStack(spacing: 8) {
-                Image(systemName: "note.text").font(.system(size: 13)).foregroundStyle(Theme.icon)
-                Text("Note").font(Theme.font(12.5, .medium)).foregroundStyle(Theme.text)
-                Text("· not started").font(Theme.font(12.5)).foregroundStyle(Theme.textFaint)
-            }
+        // Aqua redesign: the idea page's language for a note. The title is the huge page title (still editable in
+        // place), "Note · not started" is its status sentence, the note sits in a hairline box (radius 18), and the
+        // actions are capsules: Start checklist is the primary ink one, the rest outlined.
+        VStack(alignment: .leading, spacing: 14) {
             Group {
                 // Off-screen renders draw no text fields (`ImageRenderer`): the title as text there.
                 if snapshot { Text(title) } else { TextField("Title", text: $title).textFieldStyle(.plain) }
             }
-            .font(Theme.font(22, .semibold))
+            .font(Theme.font(IdeaTitleBlock.titleSizes.huge, .bold))
+            .tracking(-0.045 * IdeaTitleBlock.titleSizes.huge)
             .foregroundStyle(Theme.textStrong)
+            .lineLimit(1)
+            .minimumScaleFactor(0.5)
+            HStack(spacing: 10) {
+                Text("Note.").font(Theme.font(15, .semibold)).foregroundStyle(Theme.textStrong)
+                Text("Not started").font(Theme.font(15)).foregroundStyle(Theme.text)
+            }
             Group {
                 if snapshot {
                     Text(note.isEmpty ? "Add a line about it…" : note)
-                        .foregroundStyle(note.isEmpty ? Theme.textFaint : Theme.text)
+                        .foregroundStyle(note.isEmpty ? Theme.textFaint : Theme.textStrong)
                         .frame(maxWidth: .infinity, minHeight: 120, alignment: .topLeading)
                 } else {
                     TextEditor(text: $note).scrollContentBackground(.hidden).frame(minHeight: 120)
                 }
             }
-            .font(Theme.font(14.5))
-            .padding(10)
-            .background(RoundedRectangle(cornerRadius: Theme.radiusMd).fill(Theme.ink1))
-            .overlay(RoundedRectangle(cornerRadius: Theme.radiusMd).strokeBorder(Theme.line))
+            .font(Theme.font(16))
+            .padding(14)
+            .overlay(RoundedRectangle(cornerRadius: Theme.radiusCard).strokeBorder(Theme.line))
+            .padding(.top, 8)
 
-            HStack(spacing: 10) {
+            HStack(spacing: 6) {
                 Button(action: start) {
                     HStack(spacing: 6) {
-                        if busy == .starting { ProgressView().controlSize(.mini) }
-                        Text(busy == .starting ? "Starting…" : "Start checklist")
+                        if busy == .starting { Spinner(size: 10, color: Theme.onInk) }
+                        Text(busy == .starting ? "Starting…" : "Start checklist").contentTransition(.opacity)
                     }
                 }
-                .buttonStyle(PrimaryButtonStyle())
+                .buttonStyle(PageCapsuleStyle(kind: .ink, height: 34, horizontal: 16))
                 .help("Makes its folder in the ideas folder and starts a planning agent on the PRD")
                 if changed {
-                    Button(busy == .saving ? "Saving…" : "Save", action: save).buttonStyle(QuietButtonStyle())
+                    Button(busy == .saving ? "Saving…" : "Save", action: save).buttonStyle(PageCapsuleStyle(height: 34, horizontal: 14))
+                        .motionTransition(Motion.item)
                 }
                 Spacer()
-                IdeaArchiveButton(idea: idea).labelStyle(.titleOnly).buttonStyle(QuietButtonStyle())
+                IdeaArchiveButton(idea: idea).labelStyle(.titleOnly).buttonStyle(PageCapsuleStyle(kind: .quiet, height: 34))
                 Button("Delete", role: .destructive) { confirmDelete = true }
-                    .buttonStyle(QuietButtonStyle(foreground: Theme.warning))
+                    .buttonStyle(PageCapsuleStyle(kind: .destructive, height: 34, horizontal: 14))
             }
             .disabled(busy != nil)
+            .padding(.top, 4)
             Text("Starting the checklist makes a folder for it, a planning agent writes the PRD, then flows, screens and branding, each for your approval.")
-                .font(Theme.font(12.5)).foregroundStyle(Theme.textFaint)
+                .font(Theme.font(12.5)).foregroundStyle(Theme.text)
                 .fixedSize(horizontal: false, vertical: true)
             if let error {
                 Label(error, systemImage: "exclamationmark.triangle").font(Theme.font(12)).foregroundStyle(Theme.warning)
                     .fixedSize(horizontal: false, vertical: true)
+                    .motionTransition(Motion.item)
             }
             Spacer(minLength: 0)
         }
-        .padding(.horizontal, 32)
-        .padding(.vertical, 26)
-        .frame(maxWidth: 720, maxHeight: .infinity, alignment: .topLeading)
+        .padding(.horizontal, IdeaView.margin)
+        .padding(.top, 34)
+        .padding(.bottom, 26)
+        .frame(maxWidth: 760, maxHeight: .infinity, alignment: .topLeading)
         .frame(maxWidth: .infinity, alignment: .leading)
+        // Save appearing once something changed, an error appearing, a button going busy.
+        .motion(Motion.standard, value: changed)
+        .motion(Motion.standard, value: error)
+        .motion(Motion.standard, value: busy)
         .onAppear { title = idea.name; note = idea.pitch }
         .onChange(of: idea.id) { title = idea.name; note = idea.pitch; error = nil }
         .confirmationDialog("Delete the note \u{201C}\(idea.name)\u{201D}?", isPresented: $confirmDelete) {

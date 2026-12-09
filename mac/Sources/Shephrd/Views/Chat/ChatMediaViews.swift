@@ -264,6 +264,7 @@ struct ChatMediaThumb: View {
     private let stripHeight: CGFloat?
     @State private var image: NSImage?
     @State private var missing = false
+    @State private var hover = false
 
     init(media: ChatMedia, api: APIClient? = nil, maxSize: CGSize = CGSize(width: MediaLayout.maxWidth, height: MediaLayout.maxHeight),
          stripHeight: CGFloat? = nil, open: @escaping () -> Void) {
@@ -306,17 +307,23 @@ struct ChatMediaThumb: View {
         VStack(alignment: .leading, spacing: 5) {
             Button(action: { if !missing { open() } }) {
                 ZStack {
-                    RoundedRectangle(cornerRadius: Theme.radiusLg).fill(Theme.ink2)
+                    RoundedRectangle(cornerRadius: MediaShape.radius).fill(Theme.canvas)
                     if let image {
                         Image(nsImage: image).resizable().interpolation(.high).aspectRatio(contentMode: .fit)
+                            .transition(.opacity)
                     }
                 }
                 .frame(width: size.width, height: size.height)
-                .clipShape(RoundedRectangle(cornerRadius: Theme.radiusLg))
-                .overlay(RoundedRectangle(cornerRadius: Theme.radiusLg).stroke(Theme.line, lineWidth: 1))
-                .contentShape(RoundedRectangle(cornerRadius: Theme.radiusLg))
+                .clipShape(RoundedRectangle(cornerRadius: MediaShape.radius))
+                .overlay(RoundedRectangle(cornerRadius: MediaShape.radius).stroke(hover ? Theme.ink : Theme.line, lineWidth: 1))
+                .contentShape(RoundedRectangle(cornerRadius: MediaShape.radius))
             }
             .buttonStyle(.plain)
+            .onHover { hover = $0 }
+            // The image fading in when it has loaded, and the hairline turning ink on hover. The tile's size is fixed
+            // before the image arrives, so nothing in the thread moves.
+            .motion(Motion.quick, value: image == nil)
+            .motion(Motion.quick, value: hover)
             .accessibilityLabel(media.alt.isEmpty ? "Image \(media.fileName)" : media.alt)
             .help(api == nil ? (media.originalPath ?? media.localPath ?? media.src) : media.src)
             .contextMenu { MediaMenu(media: media) }
@@ -346,13 +353,12 @@ struct MissingMediaChip: View {
             Image(systemName: "photo").font(.system(size: 11))
             // One line, even in a card's narrow column: the file name gives way (truncates) first.
             Text(media.unavailable ?? "Image no longer available").font(Theme.font(11.5)).lineLimit(1).layoutPriority(1)
-            Text(media.fileName).font(Theme.font(11.5)).foregroundStyle(Theme.textFaint.opacity(0.8))
+            Text(media.fileName).font(Theme.mono(11)).foregroundStyle(Theme.textFaint)
                 .lineLimit(1).truncationMode(.middle)
         }
-        .foregroundStyle(Theme.textFaint)
-        .padding(.horizontal, 9).padding(.vertical, 5)
-        .background(RoundedRectangle(cornerRadius: Theme.radiusLg).fill(Theme.ink2))
-        .overlay(RoundedRectangle(cornerRadius: Theme.radiusLg).stroke(Theme.line, lineWidth: 1))
+        .foregroundStyle(Theme.text)
+        .padding(.horizontal, 11).padding(.vertical, 5)
+        .overlay(Capsule().stroke(Theme.line, lineWidth: 1))
         .frame(maxWidth: 420, alignment: .leading)
         .accessibilityElement(children: .combine)
     }
@@ -371,11 +377,11 @@ struct MissingMediaTile: View {
                 Image(systemName: "photo").font(.system(size: 18))
                 Text(media.unavailable ?? "Image no longer available").font(Theme.font(11.5)).multilineTextAlignment(.center)
             }
-            .foregroundStyle(Theme.textFaint)
+            .foregroundStyle(Theme.text)
             .padding(.horizontal, 10)
             .frame(width: Self.width, height: height)
-            .background(RoundedRectangle(cornerRadius: Theme.radiusLg).fill(Theme.ink2))
-            .overlay(RoundedRectangle(cornerRadius: Theme.radiusLg).stroke(Theme.line, lineWidth: 1))
+            .background(RoundedRectangle(cornerRadius: MediaShape.radius).fill(Theme.canvas))
+            .overlay(RoundedRectangle(cornerRadius: MediaShape.radius).stroke(Theme.line, lineWidth: 1))
             MediaCaption(text: media.fileName, width: Self.width, minWidth: 0)
         }
         .accessibilityElement(children: .combine)
@@ -390,7 +396,7 @@ struct MediaCaption: View {
 
     var body: some View {
         Text(text)
-            .font(Theme.font(11.5)).foregroundStyle(Theme.textFaint)
+            .font(Theme.font(11.5)).foregroundStyle(Theme.text)
             .lineLimit(1).truncationMode(.middle)
             .frame(width: max(width, minWidth), height: MediaLayout.captionHeight, alignment: .leading)
     }
@@ -439,6 +445,7 @@ struct InlineVideo: View {
         VStack(alignment: .leading, spacing: 5) {
             Group {
                 if snapshot || url == nil {
+                    // A video's still: black with a white play mark in both appearances, as the player itself is.
                     ZStack {
                         Color.black
                         Image(systemName: "play.circle.fill").font(.system(size: 38)).foregroundStyle(.white.opacity(0.85))
@@ -448,8 +455,8 @@ struct InlineVideo: View {
                 }
             }
             .frame(width: size.width, height: size.height)
-            .clipShape(RoundedRectangle(cornerRadius: Theme.radiusLg))
-            .overlay(RoundedRectangle(cornerRadius: Theme.radiusLg).stroke(Theme.line, lineWidth: 1))
+            .clipShape(RoundedRectangle(cornerRadius: MediaShape.radius))
+            .overlay(RoundedRectangle(cornerRadius: MediaShape.radius).stroke(Theme.line, lineWidth: 1))
             .contextMenu { MediaMenu(media: media) }
             MediaCaption(text: media.caption, width: size.width, minWidth: stripHeight == nil ? min(160, maxWidth) : 0)
         }
@@ -514,7 +521,9 @@ struct ChatMediaViewerOverlay: View {
 
     var body: some View {
         if let v = store.mediaViewer {
-            ChatMediaViewer(state: v, close: { store.mediaViewer = nil }, move: { store.mediaViewer = v.step($0) })
+            // Aqua redesign: closing and stepping go through `Motion`, so the viewer fades out and the next image
+            // crossfades in, whoever opened it (the opener's own transaction animates the way in).
+            ChatMediaViewer(state: v, close: { chatAnimate { store.mediaViewer = nil } }, move: { step in chatAnimate(Motion.quick) { store.mediaViewer = v.step(step) } })
                 .transition(.opacity)
         }
     }
@@ -540,6 +549,8 @@ struct ChatMediaViewer: View {
 
     var body: some View {
         ZStack {
+            // The full-size viewer is always dark (a black scrim under a photo), in light mode too: its text and
+            // buttons are fixed light inks (`ViewerInk`), not the theme's, which would be dark on the scrim in light.
             Color.black.opacity(0.9).contentShape(Rectangle()).onTapGesture(perform: close)
             Group {
                 if let image {
@@ -550,9 +561,12 @@ struct ChatMediaViewer: View {
                             .padding(.horizontal, 64).padding(.top, 56).padding(.bottom, 24)
                     }
                 } else if !snapshot {
-                    ProgressView().controlSize(.small)
+                    ProgressView().controlSize(.small).tint(ViewerInk.strong)
                 }
             }
+            // One identity per image, so stepping crossfades and the opening image settles in from slightly small.
+            .id(media.src)
+            .motionTransition(Motion.overlay)
             if state.items.count > 1 {
                 HStack {
                     ViewerButton(symbol: "chevron.left", help: "Previous (←)") { move(-1) }
@@ -563,10 +577,11 @@ struct ChatMediaViewer: View {
             }
             VStack {
                 HStack(spacing: 10) {
-                    Text(media.caption).font(Theme.font(13, .medium)).foregroundStyle(Theme.textStrong)
+                    Text(media.caption).font(Theme.font(13, .medium)).foregroundStyle(ViewerInk.strong)
                         .lineLimit(1).truncationMode(.middle)
                     if state.items.count > 1 {
-                        Text("\(state.index + 1) of \(state.items.count)").font(Theme.font(12)).foregroundStyle(Theme.textFaint)
+                        Text("\(state.index + 1) of \(state.items.count)").font(Theme.mono(12)).foregroundStyle(ViewerInk.muted)
+                            .contentTransition(.numericText())
                     }
                     Spacer()
                     ViewerButton(symbol: "minus.magnifyingglass", help: "Zoom out (⌘−)") { zoom.send(.out) }
@@ -581,6 +596,7 @@ struct ChatMediaViewer: View {
                 Spacer()
             }
         }
+        .motion(Motion.quick, value: image == nil)
         .onExitCommand(perform: close)
         // Esc closes it wherever key focus is: before the image has loaded (always a moment on a remote server) and
         // while the composer's field kept focus, Esc went to the field and the viewer stayed open.
@@ -597,17 +613,32 @@ private struct ViewerButton: View {
     var symbol: String
     var help: String
     var action: () -> Void
+    @State private var hover = false
 
     var body: some View {
         Button(action: action) {
-            Image(systemName: symbol).font(.system(size: 13, weight: .medium)).foregroundStyle(Theme.textStrong)
-                .frame(width: 30, height: 30)
-                .background(Circle().fill(Color.white.opacity(0.12)))
+            Image(systemName: symbol).font(.system(size: 13, weight: .medium)).foregroundStyle(ViewerInk.strong)
+                .frame(width: 32, height: 32)
+                .background(Circle().fill(Color.white.opacity(hover ? 0.24 : 0.12)))
                 .contentShape(Circle())
         }
         .buttonStyle(.plain)
+        .onHover { hover = $0 }
+        .motion(Motion.quick, value: hover)
         .help(help)
+        .accessibilityLabel(help)
     }
+}
+
+/// The viewer's inks: fixed, since it is dark in both appearances.
+private enum ViewerInk {
+    static let strong = Color(hex: 0xF0F4F4)
+    static let muted = Color(hex: 0x94A0A1)
+}
+
+/// The corner of an inline image or video tile (Aqua redesign: 12, between a row's 10 and a card's 18).
+enum MediaShape {
+    static let radius: CGFloat = 12
 }
 
 /// A zoom request from the toolbar to the scroll view, as a counter so the same command twice still fires.

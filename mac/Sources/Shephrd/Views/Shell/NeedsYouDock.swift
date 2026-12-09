@@ -61,13 +61,13 @@ struct NeedsYouDock<Page: View, Panel: View>: View {
                 .frame(maxHeight: .infinity, alignment: .topLeading)
             if !collapsed && !floats {
                 bar(overPage: false)
-                    .transition(.move(edge: .trailing).combined(with: .opacity))
+                    .motionTransition(Motion.panel(.trailing))
             }
         }
         .overlay(alignment: .topTrailing) {
             if !collapsed && floats {
                 bar(overPage: true)
-                    .transition(.move(edge: .trailing).combined(with: .opacity))
+                    .motionTransition(Motion.panel(.trailing))
             }
         }
         .clipped()
@@ -91,8 +91,8 @@ struct NeedsYouBarHeader: View {
 
     var body: some View {
         HStack(spacing: 8) {
-            Text("Needs you").font(Theme.font(15, .semibold)).foregroundStyle(Theme.textStrong)
-            if count > 0 { AttentionBadge(count: count) }
+            Text("Needs you").font(Theme.font(20, .bold)).tracking(-0.6).foregroundStyle(Theme.textStrong)
+            if count > 0 { AttentionBadge(count: count).motionTransition(Motion.overlay) }
             Spacer()
             NeedsYouCollapseButton()
         }
@@ -120,27 +120,32 @@ struct NeedsYouCollapseButton: View {
 struct NeedsYouPill: View {
     @Environment(LayoutPrefs.self) private var layout: LayoutPrefs?
     var count: Int
+    @State private var hovering = false
 
     var body: some View {
+        // Aqua redesign: while anything waits it is the aqua capsule (`field`, `onField` text): the one control on the
+        // page that leads to what needs you. With nothing waiting it is a quiet outlined capsule on paper. No shadow.
         Button { layout?.showNeedsYou() } label: {
-            HStack(spacing: 6) {
-                Image(systemName: "tray").font(.system(size: 11.5)).foregroundStyle(count > 0 ? Theme.warning : Theme.icon)
-                Text("Needs you").font(Theme.font(12.5, .medium)).foregroundStyle(Theme.textStrong)
+            HStack(spacing: 7) {
+                Text("Needs you").font(Theme.font(13, count > 0 ? .semibold : .medium))
+                    .foregroundStyle(count > 0 ? Theme.onField : Theme.text)
                 if count > 0 {
-                    Text("\(count)").font(Theme.font(11, .bold)).monospacedDigit().foregroundStyle(Theme.page)
-                        .padding(.horizontal, 5).frame(minWidth: 17, minHeight: 17)
-                        .background(Capsule().fill(Theme.warning))
+                    Text("\(count)").font(Theme.font(12, .bold)).monospacedDigit().foregroundStyle(Theme.onField)
+                        .contentTransition(.numericText())
                 }
             }
-            .padding(.leading, 10).padding(.trailing, count > 0 ? 5 : 10).padding(.vertical, 5)
-            .background(Capsule().fill(count > 0 ? Theme.warning.opacity(0.14) : Theme.chrome))
-            .background(Capsule().fill(Theme.chrome))
-            .overlay(Capsule().strokeBorder(count > 0 ? Theme.warning.opacity(0.35) : Theme.edge))
-            .shadow(color: .black.opacity(0.28), radius: 8, y: 2)
+            .padding(.horizontal, 13)
+            .frame(height: 30)
+            .background(Capsule().fill(count > 0 ? Theme.field : Theme.page))
+            .overlay(Capsule().strokeBorder(count > 0 ? Color.clear : (hovering ? Theme.ink : Theme.line)))
             .contentShape(Capsule())
+            .offset(y: hovering ? -1 : 0)
         }
         .buttonStyle(.plain)
         .focusEffectDisabled()
+        .onHover { hovering = $0 }
+        .motion(Motion.quick, value: hovering)
+        .motion(Motion.quick, value: count)
         .help("Show Needs you (⌥⌘N)")
         .accessibilityLabel(count > 0 ? "Show Needs you, \(count) waiting" : "Show Needs you")
     }
@@ -164,17 +169,30 @@ struct SupervisorNeedsYouGroup: View {
         let count = store.supervisorCards.count
         if count > 0 {
             VStack(alignment: .leading, spacing: 8) {
-                HStack(spacing: 8) {
-                    Image(systemName: "sparkles").font(.system(size: 11, weight: .semibold)).foregroundStyle(Theme.warning)
-                        .frame(width: 18, height: 18)
-                        .background(RoundedRectangle(cornerRadius: 5).fill(Theme.warning.opacity(0.14)))
-                    Text("Supervisor").font(Theme.font(13, .semibold)).foregroundStyle(Theme.textStrong)
-                    Text("\(count) waiting").font(Theme.font(12)).foregroundStyle(Theme.textFaint)
-                    Spacer(minLength: 0)
-                }
+                NeedsYouGroupHead(title: "Supervisor", count: count)
                 NeedsYouView(scope: Supervisor.id)
             }
+            .motionTransition(Motion.item)
         }
+    }
+}
+
+/// A group's heading in the Needs-you bar (the mock's `.fld .grp`): its name, bold and tight, and "N waiting". It
+/// draws in the field's inks when the bar is the aqua field (`\.onNeedsField`), else in the page's. No glyph, no tint.
+private struct NeedsYouGroupHead: View {
+    @Environment(\.onNeedsField) private var onField
+    var title: String
+    var count: Int
+
+    var body: some View {
+        let ink = NeedsInk(onField: onField)
+        HStack(alignment: .firstTextBaseline, spacing: 8) {
+            Text(title).font(Theme.font(18, .bold)).tracking(-0.5).foregroundStyle(ink.strong)
+            Text("\(count) waiting").font(Theme.font(12)).foregroundStyle(ink.muted)
+                .contentTransition(.numericText())
+            Spacer(minLength: 0)
+        }
+        .motion(Motion.quick, value: count)
     }
 }
 
@@ -188,16 +206,10 @@ struct SystemNeedsYouGroup: View {
         let count = store.systemCards.count
         if count > 0 {
             VStack(alignment: .leading, spacing: 8) {
-                HStack(spacing: 8) {
-                    Image(systemName: "desktopcomputer").font(.system(size: 11, weight: .semibold)).foregroundStyle(Theme.warning)
-                        .frame(width: 18, height: 18)
-                        .background(RoundedRectangle(cornerRadius: 5).fill(Theme.warning.opacity(0.14)))
-                    Text("This Mac").font(Theme.font(13, .semibold)).foregroundStyle(Theme.textStrong)
-                    Text("\(count) waiting").font(Theme.font(12)).foregroundStyle(Theme.textFaint)
-                    Spacer(minLength: 0)
-                }
+                NeedsYouGroupHead(title: "This Mac", count: count)
                 NeedsYouView(scope: SystemCards.scope)
             }
+            .motionTransition(Motion.item)
         }
     }
 }

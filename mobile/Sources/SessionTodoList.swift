@@ -23,17 +23,19 @@ struct SessionTodoSections: View {
                 ForEach(active, id: \.item.id) { g in
                     SessionTodoRowView(item: g.item, subtasks: g.subtasks)
                 }
+                // An item ticked off by the agent (SSE) slides out to Done; a new one eases in.
+                .animation(Motion.standard, value: active.map(\.item.id))
             } header: {
                 HStack {
                     Text("Todo list")
                     Spacer()
-                    if !top.isEmpty { Text("\(settled) of \(top.count)").monospacedDigit() }
+                    if !top.isEmpty { Text("\(settled) of \(top.count)").monospacedDigit().contentTransition(.numericText()).animation(Motion.quick, value: settled) }
                 }
             }
             if !finished.isEmpty {
                 Section {
                     Button {
-                        withAnimation(.easeOut(duration: 0.18)) { doneOpen = !showDone }
+                        withAnimation(Motion.quick) { doneOpen = !showDone }
                     } label: {
                         HStack {
                             Text("Done").foregroundStyle(.primary)

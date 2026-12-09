@@ -25,13 +25,17 @@ extension EnvironmentValues {
 extension View {
     /// An inset panel floating over the window: rounded, a hairline edge, a soft shadow (deeper when it floats over
     /// the page, as the peeked sidebar does).
+    ///
+    /// Aqua redesign: a docked panel is flat. It has the tinted `chrome` ground and no edge or shadow, so the sidebar
+    /// reads as the mock's tinted column beside the paper page. Only a panel that floats over the page (the peeked
+    /// sidebar, a Needs-you bar over a narrow page) keeps a hairline and a shadow, because it really is above the page.
     func floatingPanel(overPage: Bool = false) -> some View {
         let shape = RoundedRectangle(cornerRadius: Theme.radiusWindow, style: .continuous)
         return self
             .background(shape.fill(Theme.chrome))
             .clipShape(shape)
-            .overlay(shape.strokeBorder(Theme.edge))
-            .shadow(color: .black.opacity(overPage ? 0.5 : 0.28), radius: overPage ? 22 : 10, x: overPage ? 6 : 0, y: overPage ? 0 : 2)
+            .overlay(shape.strokeBorder(overPage ? Theme.line : .clear))
+            .shadow(color: Color(hex: 0x000000, opacity: overPage ? 0.28 : 0), radius: overPage ? 22 : 0, x: overPage ? 6 : 0, y: 0)
     }
 }
 
@@ -46,7 +50,8 @@ struct ShellToggleButton: View {
         Button(action: action) {
             Image(systemName: systemImage).font(.system(size: 13))
         }
-        .buttonStyle(QuietButtonStyle(fill: on ? Theme.ink3 : Theme.ink1, foreground: on ? Theme.textStrong : Theme.text,
+        // Aqua redesign: a ghost button (no outline; a tint under the pointer), ink while its panel is open.
+        .buttonStyle(QuietButtonStyle(fill: .clear, foreground: on ? Theme.textStrong : Theme.text,
                                       horizontal: 7, vertical: 5))
         .focusEffectDisabled()
         .help(help)
@@ -74,15 +79,16 @@ struct SideChatToggleButton: View {
 
 /// The header row's leading slot while the sidebar is collapsed: room for the traffic lights (it drags the window),
 /// then the sidebar toggle. Matches the headers' look (canvas, bottom hairline).
+/// Aqua redesign: the headers sit on paper (`Theme.surface`) now, over the same hairline.
 struct CollapsedSidebarControls: View {
     var body: some View {
         HStack(alignment: .bottom, spacing: 0) {
             WindowDragArea().frame(width: Theme.trafficLightsWidth).frame(maxHeight: .infinity)
-            SidebarToggleButton().padding(.bottom, 7)
+            SidebarToggleButton().padding(.bottom, 8)
         }
         .padding(.trailing, 4)
         .frame(height: Theme.tabStripHeight)
-        .background(Theme.canvas)
+        .background(Theme.surface)
         .overlay(alignment: .bottom) { Rectangle().fill(Theme.line).frame(height: 1) }
     }
 }
@@ -92,9 +98,9 @@ struct SideChatHeaderSlot: View {
     var body: some View {
         SideChatToggleButton()
             .padding(.trailing, 12)
-            .padding(.bottom, 7)
+            .padding(.bottom, 8)
             .frame(height: Theme.tabStripHeight, alignment: .bottom)
-            .background(Theme.canvas)
+            .background(Theme.surface)
             .overlay(alignment: .bottom) { Rectangle().fill(Theme.line).frame(height: 1) }
     }
 }
@@ -124,7 +130,7 @@ struct SidebarPeek: View {
                     .floatingPanel(overPage: true)
                     .padding(Theme.panelInset)
                     .onHover { inside in inside ? show() : scheduleHide() }
-                    .transition(.move(edge: .leading).combined(with: .opacity))
+                    .motionTransition(Motion.panel(.leading))
             }
         }
         .frame(maxHeight: .infinity, alignment: .topLeading)
@@ -135,7 +141,7 @@ struct SidebarPeek: View {
         hide?.cancel()
         hide = nil
         guard !peeking else { return }
-        withAnimation(.easeOut(duration: 0.16)) { peeking = true }
+        withAnimation(Motion.standard) { peeking = true }
     }
 
     private func scheduleHide() {
@@ -143,7 +149,7 @@ struct SidebarPeek: View {
         hide = Task { @MainActor in
             try? await Task.sleep(for: Self.hideDelay)
             guard !Task.isCancelled else { return }
-            withAnimation(.easeIn(duration: 0.14)) { peeking = false }
+            withAnimation(Motion.standard) { peeking = false }
         }
     }
 }
@@ -193,8 +199,9 @@ struct PanelResizeHandle: View {
             .frame(maxHeight: .infinity)
             .contentShape(Rectangle())
             .overlay {
-                Capsule().fill(Theme.ink5).frame(width: 2).padding(.vertical, 24)
+                Capsule().fill(Theme.ink).frame(width: 2).padding(.vertical, 24)
                     .opacity(hovering || dragStart != nil ? 1 : 0)
+                    .motion(Motion.quick, value: hovering || dragStart != nil)
             }
             .onHover { inside in
                 guard inside != hovering else { return }

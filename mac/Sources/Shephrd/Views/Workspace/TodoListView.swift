@@ -106,13 +106,15 @@ struct TodoCheck: View {
                 Spinner(size: size)
             case .inProgress:
                 ZStack {
-                    Circle().strokeBorder(Theme.accent, lineWidth: 1.25)
-                    Circle().fill(Theme.accent).padding(size * 0.3)
+                    // Aqua: in progress is ink; aqua is kept for "waiting on you" below.
+                    Circle().strokeBorder(Theme.textStrong, lineWidth: 1.25)
+                    Circle().fill(Theme.textStrong).padding(size * 0.3)
                 }
             case .waiting:
                 ZStack {
-                    Circle().strokeBorder(Theme.warning, lineWidth: 1.25)
-                    Circle().fill(Theme.warning).padding(size * 0.3)
+                    // Aqua: an item that waits on you carries the one colour.
+                    Circle().strokeBorder(Theme.accent, lineWidth: 1.25)
+                    Circle().fill(Theme.field).padding(size * 0.3)
                 }
             case .done:
                 ZStack {
@@ -213,7 +215,7 @@ struct TodoList: View {
         VStack(alignment: .leading, spacing: 22) {
             VStack(alignment: .leading, spacing: 0) {
                 HStack(alignment: .firstTextBaseline, spacing: 8) {
-                    Button { collapsed.toggle() } label: {
+                    Button { withAnimation(Motion.standard) { collapsed.toggle() } } label: {
                         HStack(alignment: .firstTextBaseline, spacing: 8) {
                             Image(systemName: collapsed ? "chevron.right" : "chevron.down").font(.system(size: 9, weight: .semibold))
                                 .foregroundStyle(Theme.textFaint).frame(width: 10)
@@ -236,10 +238,10 @@ struct TodoList: View {
                 }
                 .padding(.bottom, 12)
                 if !collapsed {
-                    Rectangle().fill(Theme.lineFaint).frame(height: 1)
+                    Rectangle().fill(Theme.line).frame(height: 1)
                     ForEach(open + done) { e in
                         ListItemRow(entry: e, expanded: expandAll || expanded.contains(e.id), toggle: { expanded.toggle(e.id) }, act: act)
-                        Rectangle().fill(Theme.lineFaint).frame(height: 1)
+                        Rectangle().fill(Theme.line).frame(height: 1)
                     }
                     if open.isEmpty && done.isEmpty {
                         Text(archived.isEmpty ? "No sessions yet. Ask the Workspace agent for something and it starts one." : "Nothing open. Archived items are below.")
@@ -253,7 +255,7 @@ struct TodoList: View {
 
             if !archived.isEmpty {
                 VStack(alignment: .leading, spacing: 0) {
-                    Button { archivedExpanded.toggle() } label: {
+                    Button { withAnimation(Motion.standard) { archivedExpanded.toggle() } } label: {
                         HStack(alignment: .firstTextBaseline, spacing: 8) {
                             Image(systemName: (expandAll || archivedExpanded) ? "chevron.down" : "chevron.right").font(.system(size: 9, weight: .semibold))
                                 .foregroundStyle(Theme.textFaint).frame(width: 10)
@@ -267,10 +269,10 @@ struct TodoList: View {
                     .buttonStyle(.plain)
                     .padding(.bottom, 12)
                     if expandAll || archivedExpanded {
-                        Rectangle().fill(Theme.lineFaint).frame(height: 1)
+                        Rectangle().fill(Theme.line).frame(height: 1)
                         ForEach(archived) { e in
                             ListItemRow(entry: e, expanded: expandAll ? false : expanded.contains(e.id), toggle: { expanded.toggle(e.id) }, act: act)
-                            Rectangle().fill(Theme.lineFaint).frame(height: 1)
+                            Rectangle().fill(Theme.line).frame(height: 1)
                         }
                     }
                 }
@@ -400,8 +402,9 @@ struct ListItemRow: View {
             }
             .padding(.vertical, 10)
             .padding(.horizontal, 2)
-            .background(RoundedRectangle(cornerRadius: Theme.radiusSm).fill(hovering ? Theme.ink1 : .clear))
+            .background(RoundedRectangle(cornerRadius: Theme.radiusLg).fill(hovering ? Theme.ink1 : .clear))
             .onHover { hovering = $0 }
+            .motion(Motion.quick, value: hovering)
             .contextMenu { menu }
 
             if expanded && hasChildren {
@@ -501,10 +504,12 @@ struct SmallButton: View {
     var body: some View {
         Button(action: action) {
             Text(title).font(Theme.font(12, .medium)).foregroundStyle(Theme.textStrong)
-                .padding(.horizontal, 9).padding(.vertical, 4)
-                .background(RoundedRectangle(cornerRadius: 7).fill(Theme.raised))
+                .padding(.horizontal, 10).padding(.vertical, 4)
+                // Aqua: an outlined capsule.
+                .background(Capsule().strokeBorder(Theme.line))
+                .contentShape(Capsule())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(CardPressStyle())
     }
 }
 

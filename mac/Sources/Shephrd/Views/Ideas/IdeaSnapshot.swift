@@ -442,7 +442,7 @@ enum IdeaSnapshot {
         let r = ImageRenderer(content: view.frame(width: width, height: height)
             .environment(store)
             .environment(\.renderingSnapshot, true)
-            .environment(\.colorScheme, .dark))
+            .environment(\.colorScheme, SnapshotScheme.current))
         r.scale = 2
         r.proposedSize = ProposedViewSize(width: width, height: height)
         let file = dir.appendingPathComponent(name)

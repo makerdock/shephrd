@@ -4,41 +4,59 @@ import UIKit
 /// The iPhone app's design tokens, from the stageshow redesign (`design/stageshow/mobile/README.md`, "Token sheet").
 /// Evergreen-tinted surfaces, ivory text and one lime accent (the app mark's three colours). Status colours are kept
 /// apart from the accent, so "selected" and "done" never look alike. Every colour has a light and a dark value.
+///
+/// Since the Aqua redesign (`design/redesign/DESIGN.md`, round 4) the values are the Aqua palette of the Mac app: paper
+/// and ink, and one colour, the aqua `needs` field, which marks what needs you and nothing else. The app follows the
+/// system's light or dark appearance.
 enum Theme {
     // Surfaces
-    static let bg = Color(light: 0xF6F4EC, dark: 0x0B1412)
-    static let chrome = Color(light: 0xFBFAF5, dark: 0x0F1A17)
-    static let surface1 = Color(light: 0xFFFFFF, dark: 0x14211E)
-    static let surface2 = Color(light: 0xEEEBDF, dark: 0x1C2D29)
-    static let surface3 = Color(light: 0xE2DED0, dark: 0x263A35)
-    static let sheet = Color(light: 0xF6F4EC, dark: 0x121E1B)
-    static let line = Color(light: 0x173F38, dark: 0xF4F1DE, lightAlpha: 0.11, darkAlpha: 0.09)
+    static let bg = Color(light: 0xFFFFFF, dark: 0x090C0D)
+    static let chrome = Color(light: 0xF0F3F3, dark: 0x101516)
+    static let surface1 = Color(light: 0xFFFFFF, dark: 0x101516)
+    static let surface2 = Color(light: 0xF0F3F3, dark: 0x1B2324)
+    static let surface3 = Color(light: 0xE2E8E8, dark: 0x252E2F)
+    static let sheet = Color(light: 0xFFFFFF, dark: 0x131A1B)
+    static let line = Color(light: 0x0A1112, dark: 0xF0F4F4, lightAlpha: 0.13, darkAlpha: 0.12)
 
     // Ink
-    static let text = Color(light: 0x14211E, dark: 0xF4F1DE)
-    static let text2 = Color(light: 0x56635D, dark: 0xA8AFA4)
-    static let text3 = Color(light: 0x8A938D, dark: 0x6F7B75)
+    static let text = Color(light: 0x0A1112, dark: 0xF0F4F4)
+    static let text2 = Color(light: 0x5F6A6B, dark: 0x94A0A1)
+    static let text3 = Color(light: 0x6F7A7B, dark: 0x6F7B7C)
 
     // Accent (lime on dark, evergreen on light: lime fails contrast on ivory)
-    static let accent = Color(light: 0x173F38, dark: 0xC7E88B)
-    static let onAccent = Color(light: 0xC7E88B, dark: 0x173F38)
-    static let accentSoft = Color(light: 0x173F38, dark: 0xC7E88B, lightAlpha: 0.09, darkAlpha: 0.14)
-    static let bubble = Color(light: 0x173F38, dark: 0x1F4A42)
-    static let onBubble = Color(light: 0xF4F1DE, dark: 0xF4F1DE)
+    // Aqua: the accent is ink. A primary button, a selected segment and your chat bubble are ink on paper; colour is
+    // kept for `needs`.
+    static let accent = Color(light: 0x0A1112, dark: 0xF0F4F4)
+    static let onAccent = Color(light: 0xFFFFFF, dark: 0x090C0D)
+    static let accentSoft = Color(light: 0x0A1112, dark: 0xF0F4F4, lightAlpha: 0.07, darkAlpha: 0.10)
+    static let bubble = Color(light: 0x0A1112, dark: 0xF0F4F4)
+    static let onBubble = Color(light: 0xFFFFFF, dark: 0x090C0D)
+    /// Coloured text and links: deep aqua on paper, aqua on the dark page.
+    static let link = Color(light: 0x1B7B80, dark: 0x85CED1)
 
     // Status
-    static let needs = Color(light: 0xA8650A, dark: 0xF5B544)
-    static let onNeeds = Color(light: 0xFFFFFF, dark: 0x241703)
+    /// Aqua Splash (Pantone 14-4812), the same in light and dark, as a FILL: a card, row, badge or button that waits
+    /// on you. For text on the page use `needsText`.
+    static let needs = Color(rgb: 0x85CED1)
+    static let onNeeds = Color(rgb: 0x06181A)
+    static let onNeedsMuted = Color(rgb: 0x173538)
+    static let onNeedsLine = Color(rgb: 0x06181A, alpha: 0.24)
+    /// "Needs you" as text or a small mark on the page (aqua fails contrast on white).
+    static let needsText = Color(light: 0x1B7B80, dark: 0x85CED1)
     static let working = Color(light: 0x1F6FB2, dark: 0x6FB7F2)
     static let review = Color(light: 0x6E4BC4, dark: 0xB69CF5)
-    static let done = Color(light: 0x1D8456, dark: 0x5CCB97)
-    static let idle = Color(light: 0x8A938E, dark: 0x7D8A84)
-    static let destructive = Color(light: 0xC23B32, dark: 0xFF7B72)
+    static let done = Color(light: 0x0F8A5F, dark: 0x34D399)
+    static let idle = Color(light: 0x7B8687, dark: 0x6F7B7C)
+    static let destructive = Color(light: 0xD1343A, dark: 0xFF6467)
+    /// Something is wrong or about to be (a cap nearly reached, a failed sync): amber, small. Not "needs you".
+    static let warning = Color(light: 0xB45309, dark: 0xF59E0B)
 
     // Brand (fixed, from assets/logo/shephrd-icon.svg)
-    static let evergreen = Color(rgb: 0x173F38)
-    static let ivory = Color(rgb: 0xF4F1DE)
-    static let lime = Color(rgb: 0xC7E88B)
+    // The Aqua logo: an ink tile, a white crook and an aqua flock. The names are the old palette's (evergreen tile,
+    // ivory crook, lime flock), kept so views written against them pick up the new mark.
+    static let evergreen = Color(rgb: 0x0A1112)
+    static let ivory = Color(rgb: 0xFFFFFF)
+    static let lime = Color(rgb: 0x85CED1)
 
     /// Spacing scale: 4 · 8 · 12 · 16 · 20 · 24 (plus 2 and 6 for tight pairs). Screen side margin is `margin`.
     enum Space {
@@ -54,7 +72,7 @@ enum Theme {
 
     /// Corner radii (always `.continuous`).
     enum Radius {
-        static let card: CGFloat = 16
+        static let card: CGFloat = 18
         static let group: CGFloat = 14
         static let button: CGFloat = 14
         static let row: CGFloat = 12
@@ -123,6 +141,7 @@ extension View {
 }
 
 /// The 52pt full-width primary button (lime on dark, evergreen on light).
+/// Aqua: an ink capsule with paper text.
 struct PrimaryButtonStyle: ButtonStyle {
     @Environment(\.isEnabled) private var enabled
     func makeBody(configuration: Configuration) -> some View {
@@ -130,8 +149,9 @@ struct PrimaryButtonStyle: ButtonStyle {
             .font(.headline)
             .frame(maxWidth: .infinity, minHeight: 52)
             .foregroundStyle(enabled ? Theme.onAccent : Theme.text3)
-            .background(enabled ? Theme.accent : Theme.surface3, in: RoundedRectangle(cornerRadius: Theme.Radius.button, style: .continuous))
+            .background(enabled ? Theme.accent : Theme.surface3, in: Capsule())
             .opacity(configuration.isPressed ? 0.8 : 1)
+            .animation(Motion.quick, value: configuration.isPressed)
     }
 }
 

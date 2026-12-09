@@ -72,6 +72,9 @@ enum FlockLayout {
 /// The setup screen's picture: the Shephrd mark with its flock still outside. A tool that becomes ready walks in under the
 /// crook; with all three in, the picture is the logo. Waiting dots graze (a Core Animation drift, so an idle window costs
 /// the app nothing, like `Spinner`); Reduce Motion stands them still and moves them without the walk.
+///
+/// Aqua redesign: ink on the tinted ground, in light and in dark. The layers' colours are resolved for the view's own
+/// appearance (`FoldLayers.dark`), so the crook is never drawn in the other palette's ink.
 struct FoldView: View {
     var dots: [FoldDot]
     /// The dot whose row the pointer is on: it hops once.
@@ -79,12 +82,13 @@ struct FoldView: View {
     var width: CGFloat = 380
     @Environment(\.renderingSnapshot) private var rendering
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.colorScheme) private var scheme
 
     private var k: CGFloat { width / FlockLayout.width }
 
     var body: some View {
         Group {
-            if rendering { still } else { FoldLayers(dots: dots, hovered: hovered, scale: k, reduceMotion: reduceMotion) }
+            if rendering { still } else { FoldLayers(dots: dots, hovered: hovered, scale: k, reduceMotion: reduceMotion, dark: scheme == .dark) }
         }
         .frame(width: width, height: FlockLayout.height * k + 26)
         .accessibilityElement(children: .ignore)
@@ -114,6 +118,9 @@ private struct FoldLayers: NSViewRepresentable {
     var hovered: Int?
     var scale: CGFloat
     var reduceMotion: Bool
+    /// The view's appearance: the layers hold plain `CGColor`s, so `Theme`'s colours are resolved for it here, and
+    /// again whenever it changes (which is what makes this update run).
+    var dark = true
 
     final class View: NSView {
         /// A dot and its label: the group walks, the dot hops inside it.
@@ -149,8 +156,17 @@ private struct FoldLayers: NSViewRepresentable {
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         defer { CATransaction.commit() }
+        // `Theme`'s colours are dynamic; a layer wants one value. Resolve them for this view's light or dark.
+        var ink = NSColor.clear, muted = NSColor.clear, gate = NSColor.clear, outline = NSColor.clear
+        (NSAppearance(named: dark ? .darkAqua : .aqua) ?? v.effectiveAppearance).performAsCurrentDrawingAppearance {
+            func fixed(_ c: Color) -> NSColor { NSColor(cgColor: NSColor(c).cgColor) ?? NSColor(c) }
+            ink = fixed(Theme.textStrong)
+            muted = fixed(Theme.text)
+            gate = fixed(Theme.accent)
+            outline = fixed(Theme.icon)
+        }
         v.crook.path = FlockLayout.crook(scale: k)
-        v.crook.fillColor = NSColor(Theme.textStrong).cgColor
+        v.crook.fillColor = ink.cgColor
         while v.flock.count < dots.count {
             let s = View.Sheep()
             s.group.addSublayer(s.dot)
@@ -165,13 +181,13 @@ private struct FoldLayers: NSViewRepresentable {
             let x = FlockLayout.x(i, in: dots) * k
             s.dot.path = CGPath(ellipseIn: CGRect(x: -r, y: -r, width: r * 2, height: r * 2), transform: nil)
             s.label.frame = CGRect(x: -40, y: r + 6, width: 80, height: 16)
-            let strong = NSColor(d.place == .out ? Theme.text : Theme.textStrong)
+            let strong = d.place == .out ? muted : ink
             s.label.string = NSAttributedString(string: d.label, attributes: [
                 .font: NSFont.systemFont(ofSize: 11.5, weight: .medium), .foregroundColor: strong,
             ])
-            let fill = d.place == .fold ? NSColor(Theme.textStrong) : d.place == .gate ? NSColor(Theme.accent) : NSColor.clear
+            let fill = d.place == .fold ? ink : d.place == .gate ? gate : NSColor.clear
             s.dot.fillColor = fill.cgColor
-            s.dot.strokeColor = d.place == .out ? NSColor(Theme.icon).cgColor : NSColor.clear.cgColor
+            s.dot.strokeColor = d.place == .out ? outline.cgColor : NSColor.clear.cgColor
             s.dot.lineWidth = 1.5
             s.group.position = CGPoint(x: x, y: FlockLayout.dotY * k)
             let moved = s.place != nil && abs(s.x - x) > 0.5

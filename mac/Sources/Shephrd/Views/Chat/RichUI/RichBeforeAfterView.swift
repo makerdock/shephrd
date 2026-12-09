@@ -76,9 +76,10 @@ private struct RichSidePane: View {
             HStack(spacing: 8) {
                 Text((side.label ?? defaultLabel).uppercased())
                     .font(Theme.font(10.5, .semibold)).tracking(0.6)
-                    .foregroundStyle(isAfter ? Theme.accent : Theme.textFaint)
+                    .foregroundStyle(isAfter ? Theme.onInk : Theme.text)
                     .padding(.horizontal, 7).padding(.vertical, 2)
-                    .background(Capsule().fill(isAfter ? Theme.accent.opacity(0.14) : Theme.ink2))
+                    // Aqua redesign: "after" is an ink badge, "before" a quiet one (it was tinted in the accent).
+                    .background(Capsule().fill(isAfter ? Theme.ink : Theme.ink2))
                 if let note = side.note, !note.isEmpty {
                     Text(note).font(Theme.font(12)).foregroundStyle(Theme.text)
                 }

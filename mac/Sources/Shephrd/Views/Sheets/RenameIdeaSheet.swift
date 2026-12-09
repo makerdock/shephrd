@@ -34,12 +34,7 @@ struct RenameIdeaSheet: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
-            VStack(alignment: .leading, spacing: 4) {
-                Text("Rename idea").font(Theme.font(17, .semibold)).foregroundStyle(Theme.textStrong)
-                Text(IdeaRenameForm.footnote(id: idea.id, isNote: idea.isNote))
-                    .font(Theme.font(12)).foregroundStyle(Theme.textFaint)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
+            SheetHeading(title: "Rename idea", subtitle: IdeaRenameForm.footnote(id: idea.id, isNote: idea.isNote))
 
             VStack(alignment: .leading, spacing: 6) {
                 Text("Name").font(Theme.font(13, .semibold)).foregroundStyle(Theme.textStrong)
@@ -48,7 +43,7 @@ struct RenameIdeaSheet: View {
                         SnapshotField(text: name, placeholder: "Name", minHeight: 22)
                     } else {
                         TextField("Name", text: $name)
-                            .textFieldStyle(.roundedBorder)
+                            .textFieldStyle(.settingsTextField)
                             .focused($fieldFocused)
                             .onSubmit(save)
                     }
@@ -75,13 +70,20 @@ struct RenameIdeaSheet: View {
                 Spacer()
                 Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
                 Button(saving ? "Renaming…" : "Rename", action: save)
+                    .buttonStyle(.settingsPrimary)
                     .keyboardShortcut(.defaultAction)
                     .disabled(saving || problem != nil)
             }
         }
         .padding(24)
         .frame(width: 480)
-        .background(Theme.canvas)
+        // Suggesting → the suggestion and where it came from, the validation line, saving → saved or the reason.
+        .motion(Motion.quick, value: suggesting)
+        .motion(Motion.quick, value: saving)
+        .motion(value: suggestion?.name)
+        .motion(value: error)
+        .motion(value: problem)
+        .settingsSheet()
         .onAppear {
             fieldFocused = true
             if suggestOnAppear, !snapshot { suggest() }
@@ -92,14 +94,14 @@ struct RenameIdeaSheet: View {
     @ViewBuilder private var caption: some View {
         if let error {
             Text(error).font(Theme.font(11.5)).foregroundStyle(Theme.destructive)
-                .fixedSize(horizontal: false, vertical: true)
+                .fixedSize(horizontal: false, vertical: true).motionTransition(Motion.item)
         } else if let suggestion, IdeaRenameForm.cleaned(name) == suggestion.name {
             Label(suggestion.caption, systemImage: suggestion.isAI ? "sparkles" : "exclamationmark.triangle")
                 .font(Theme.font(11.5))
                 .foregroundStyle(suggestion.isAI ? Theme.text : Theme.warning)
-                .fixedSize(horizontal: false, vertical: true)
+                .fixedSize(horizontal: false, vertical: true).motionTransition(Motion.item)
         } else if let problem, !problem.isEmpty {
-            Text(problem).font(Theme.font(11.5)).foregroundStyle(Theme.warning)
+            Text(problem).font(Theme.font(11.5)).foregroundStyle(Theme.warning).motionTransition(Motion.item)
         }
     }
 

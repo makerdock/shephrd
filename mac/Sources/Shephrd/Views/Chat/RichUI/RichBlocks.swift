@@ -90,7 +90,7 @@ enum RichStatusStyle {
         switch s {
         case .done: return Theme.ok
         case .todo, .skipped: return Theme.textFaint
-        case .running, .info: return Theme.accent
+        case .running, .info: return Theme.textStrong
         case .pending, .unconfirmed, .warning: return Theme.warning
         case .error: return Theme.destructive
         }
@@ -238,7 +238,7 @@ struct RichCardView: View {
         }
         .padding(14)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .richBox(fill: Theme.ink1, stroke: tone == .neutral ? Theme.line : tone.color.opacity(0.35))
+        .richBox(fill: Theme.page, stroke: tone == .neutral ? Theme.line : tone.color.opacity(0.45))
     }
 }
 
@@ -291,7 +291,7 @@ struct RichCodeView: View {
             }
             if folded {
                 Rectangle().fill(Theme.lineFaint).frame(height: 1)
-                Button("Show all \(lines.count) lines") { showAll = true }
+                Button("Show all \(lines.count) lines") { chatAnimate { showAll = true } }
                     .buttonStyle(.plain).font(Theme.font(12, .medium)).foregroundStyle(Theme.accent)
                     .padding(.horizontal, 12).padding(.vertical, 8)
             }
@@ -311,7 +311,8 @@ struct RichCodeView: View {
         let kind: Character? = diff ? Self.diffKind(line) : nil
         return Text(line.isEmpty ? " " : line)
             .font(Theme.mono(12))
-            .foregroundStyle(kind == "+" ? Color(hex: 0x86EFAC) : kind == "-" ? Color(hex: 0xFCA5A5) : kind == "@" ? Theme.textFaint : Theme.textStrong)
+            // The status colours, which have a light and a dark value (they were two pastel hexes for dark only).
+            .foregroundStyle(kind == "+" ? Theme.ok : kind == "-" ? Theme.destructive : kind == "@" ? Theme.textFaint : Theme.textStrong)
             .lineLimit(1)
             .fixedSize(horizontal: true, vertical: false)
             .padding(.horizontal, 12).padding(.vertical, 1)
@@ -399,7 +400,7 @@ struct RichPRRefView: View {
             }
             .padding(.horizontal, 14).padding(.vertical, 11)
             .frame(maxWidth: 620)
-            .background(RoundedRectangle(cornerRadius: Theme.radiusMd).fill(Theme.ink1))
+            .background(RoundedRectangle(cornerRadius: 12).fill(Theme.canvas))
         }
         .buttonStyle(.plain)
         .help(props.url)
@@ -408,7 +409,7 @@ struct RichPRRefView: View {
     private var stateColor: Color {
         switch props.state {
         case .open?: return Theme.ok
-        case .merged?: return Theme.accent
+        case .merged?: return Theme.merged
         case .closed?: return Theme.destructive
         case .draft?, .unknown?, nil: return Theme.icon
         }
@@ -441,8 +442,8 @@ struct RichSessionRefView: View {
                 }
             }
         }
-        .padding(.horizontal, 10).padding(.vertical, 7)
-        .background(RoundedRectangle(cornerRadius: Theme.radiusMd).fill(Theme.ink1))
+        .padding(.horizontal, 12).padding(.vertical, 7)
+        .background(Capsule().fill(Theme.canvas))
         .fixedSize()
     }
 }

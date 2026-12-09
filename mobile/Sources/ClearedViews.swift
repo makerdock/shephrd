@@ -17,12 +17,14 @@ struct ClearedSection: View {
         let items = store.clearedItems(workspaceId)
         if !items.isEmpty {
             VStack(alignment: .leading, spacing: 0) {
-                Button { withAnimation(.snappy) { open.toggle() } } label: {
+                Button { withAnimation(Motion.standard) { open.toggle() } } label: {
                     HStack(spacing: 8) {
                         Image(systemName: "checkmark.circle").font(.footnote.weight(.semibold))
-                        Text("Cleared (\(items.count))").font(.subheadline.weight(.medium))
+                        Text("Cleared (\(items.count))").font(.subheadline.weight(.medium)).contentTransition(.numericText())
                         Spacer()
-                        Image(systemName: open ? "chevron.down" : "chevron.right").font(.caption.weight(.semibold))
+                        // Aqua: one chevron that turns as the section opens (`Motion.standard`).
+                        Image(systemName: "chevron.right").font(.caption.weight(.semibold))
+                            .rotationEffect(.degrees(open ? 90 : 0))
                     }
                     .foregroundStyle(Theme.text2)
                     .padding(.horizontal, 14).padding(.vertical, 12)
@@ -32,11 +34,14 @@ struct ClearedSection: View {
                 if open {
                     ForEach(items) { item in
                         Rectangle().fill(Theme.line).frame(height: Theme.hairline)
-                        ClearedRow(item: item, showsProject: showsProject)
+                        ClearedRow(item: item, showsProject: showsProject).motionTransition(Motion.item)
                     }
                 }
             }
-            .card(radius: Theme.Radius.group)
+            .card(radius: Theme.Radius.card)
+            // Rows come and go as cards change state on the server; the section itself fades in and out.
+            .motion(value: items.map(\.id))
+            .motionTransition(Motion.item)
         }
     }
 }

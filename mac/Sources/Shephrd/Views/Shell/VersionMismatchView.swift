@@ -19,7 +19,7 @@ struct VersionMismatchOverlay: View {
                 VersionMismatchCard(mismatch: mismatch, centered: true)
                 Button("Not now") { store.mismatchDismissed = true }
                     .buttonStyle(.plain)
-                    .font(Theme.font(12.5)).foregroundStyle(Theme.text)
+                    .font(Theme.font(13)).foregroundStyle(Theme.text)
                     .padding(.horizontal, 12).padding(.vertical, 6)
                     .contentShape(Rectangle())
                     .help("Use the app as it is. Some of it won't work.")
@@ -29,7 +29,7 @@ struct VersionMismatchOverlay: View {
             .padding(.bottom, 52)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
-        .background(Theme.canvas)
+        .background(Theme.page)
         .contentShape(Rectangle())
         .accessibilityAddTraits(.isModal)
         .onAppear {
@@ -62,9 +62,9 @@ struct VersionMismatchCard: View {
         VStack(alignment: alignment, spacing: centered ? 20 : 14) {
             VStack(alignment: alignment, spacing: 6) {
                 Text(title)
-                    .font(Theme.font(centered ? 24 : 14, .semibold)).foregroundStyle(Theme.textStrong)
+                    .font(Theme.font(centered ? 40 : 15, centered ? .bold : .semibold)).tracking(centered ? -1.8 : -0.15).foregroundStyle(Theme.textStrong)
                     .accessibilityAddTraits(.isHeader)
-                Text(line(phase)).font(Theme.font(centered ? 14 : 12.5)).foregroundStyle(Theme.text).lineSpacing(2)
+                Text(line(phase)).font(Theme.font(centered ? 15 : 12.5)).foregroundStyle(Theme.text).lineSpacing(2)
                     .fixedSize(horizontal: false, vertical: true)
             }
             .multilineTextAlignment(centered ? .center : .leading)
@@ -76,6 +76,8 @@ struct VersionMismatchCard: View {
             }
         }
         .frame(maxWidth: .infinity, alignment: centered ? .center : .leading)
+        // The step, the failure or the command replacing the button: they cross over, they do not jump.
+        .motion(value: phase)
     }
 
     @ViewBuilder private func action(_ phase: MismatchPhase) -> some View {
@@ -100,7 +102,7 @@ struct VersionMismatchCard: View {
                 .fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
                 .padding(12)
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .background(RoundedRectangle(cornerRadius: Theme.radiusMd).fill(Theme.ink1).strokeBorder(Theme.line))
+                .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Theme.canvas))
             primary(copied ? "Copied" : "Copy command") {
                 NSPasteboard.general.clearContents()
                 NSPasteboard.general.setString(command, forType: .string)

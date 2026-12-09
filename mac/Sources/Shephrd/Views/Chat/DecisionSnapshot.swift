@@ -60,7 +60,7 @@ enum DecisionSnapshot {
         let r = ImageRenderer(content: view
             .environment(store)
             .environment(\.renderingSnapshot, true)
-            .environment(\.colorScheme, .dark))
+            .environment(\.colorScheme, ChatRenderAppearance.scheme))
         r.scale = 2
         r.proposedSize = ProposedViewSize(width: 840, height: nil)
         guard let img = r.nsImage, let tiff = img.tiffRepresentation, let rep = NSBitmapImageRep(data: tiff),

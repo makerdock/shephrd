@@ -18,20 +18,27 @@ struct ArtifactsSection: View {
             if !list.isEmpty {
                 VStack(alignment: .leading, spacing: 0) {
                     HStack(alignment: .firstTextBaseline, spacing: 8) {
-                        Text("Artifacts").font(Theme.font(15, .semibold)).foregroundStyle(Theme.textStrong)
-                        Text("\(list.count)").font(Theme.font(13)).foregroundStyle(Theme.text)
+                        // Aqua: the section head of the mock (20 pt bold, the count beside it), hairline rows.
+                        Text("Artifacts").font(Theme.font(20, .bold)).tracking(-0.6).foregroundStyle(Theme.textStrong)
+                        Text("\(list.count)").font(Theme.font(13, .medium)).foregroundStyle(Theme.text)
+                            .contentTransition(.numericText())
                         Spacer()
                     }
                     .padding(.top, 52)
                     .padding(.bottom, 14)
-                    Rectangle().fill(Theme.lineFaint).frame(height: 1)
+                    Rectangle().fill(Theme.line).frame(height: 1)
                     ForEach(list) { a in
-                        ArtifactRow(artifact: a)
-                        Rectangle().fill(Theme.lineFaint).frame(height: 1)
+                        VStack(spacing: 0) {
+                            ArtifactRow(artifact: a)
+                            Rectangle().fill(Theme.line).frame(height: 1)
+                        }
+                        .motionTransition(Motion.item)
                     }
                 }
+                .motionTransition(Motion.item)
             }
         }
+        .motion(Motion.standard, value: list.map(\.id))
         .task(id: orchestrator.workspaceId) { await store.loadArtifacts(orchestrator.workspaceId) }
     }
 }
@@ -44,10 +51,10 @@ struct ArtifactRow: View {
     var body: some View {
         Button { store.viewingArtifact = artifact } label: {
             HStack(alignment: .top, spacing: 12) {
-                Image(systemName: ArtifactGlyph.symbol)
-                    .font(.system(size: 13, weight: .medium)).foregroundStyle(Theme.accent).frame(width: 16).padding(.top, 2)
+                // Aqua: text-only rows, as in the Workspace column (`WorkspaceArtifactRow`); the title moves on hover.
                 VStack(alignment: .leading, spacing: 3) {
-                    Text(artifact.title).font(Theme.font(13.5, .medium)).foregroundStyle(Theme.textStrong).lineLimit(1)
+                    Text(artifact.title).font(Theme.font(13.5, .semibold)).foregroundStyle(Theme.textStrong).lineLimit(1)
+                        .offset(x: hover ? 6 : 0)
                     Text(subtitle).font(Theme.font(12)).foregroundStyle(Theme.text).lineLimit(1)
                 }
                 Spacer(minLength: 8)
@@ -58,6 +65,7 @@ struct ArtifactRow: View {
         }
         .buttonStyle(.plain)
         .onHover { hover = $0 }
+        .motion(Motion.quick, value: hover)
         .help(artifact.summary ?? artifact.title)
     }
 
@@ -173,7 +181,7 @@ struct ArtifactViewer: View {
     var body: some View {
         VStack(spacing: 0) {
             toolbar
-            if showFind { findBar }
+            if showFind { findBar.motionTransition(Motion.item) }
             Rectangle().fill(Theme.line).frame(height: 1)
             ZStack {
                 ArtifactWebView(webView: browser.webView)
@@ -183,21 +191,27 @@ struct ArtifactViewer: View {
                         Text("Couldn't load this artifact").font(Theme.font(14, .semibold)).foregroundStyle(Theme.textStrong)
                         Text(f).font(Theme.font(12.5)).foregroundStyle(Theme.text).multilineTextAlignment(.center)
                         Button("Try again") { browser.reload() }
+                            .buttonStyle(OutlineCapsuleButtonStyle())
                     }
                     .padding(28)
-                    .background(Theme.surface, in: RoundedRectangle(cornerRadius: Theme.radiusLg))
+                    .background(Theme.sheet, in: RoundedRectangle(cornerRadius: Theme.radiusCard, style: .continuous))
+                    .overlay(RoundedRectangle(cornerRadius: Theme.radiusCard, style: .continuous).strokeBorder(Theme.line))
+                    .motionTransition(Motion.overlay)
                 }
             }
         }
         .frame(minWidth: 760, idealWidth: 1100, minHeight: 520, idealHeight: 800)
-        .background(Theme.surface)
+        .background(Theme.sheet)
+        // The sheet's inner state changes: the find bar, the load failure.
+        .motion(Motion.standard, value: showFind)
+        .motion(Motion.standard, value: browser.failure)
     }
 
     private var toolbar: some View {
         let a = browser.artifact
         return HStack(spacing: 6) {
             VStack(alignment: .leading, spacing: 1) {
-                Text(a.title).font(Theme.font(13.5, .semibold)).foregroundStyle(Theme.textStrong).lineLimit(1)
+                Text(a.title).font(Theme.font(15, .bold)).tracking(-0.3).foregroundStyle(Theme.textStrong).lineLimit(1)
                 Text([a.kindLabel, a.ownerName, a.version > 1 ? "v\(a.version)" : nil].compactMap { $0 }.joined(separator: " · "))
                     .font(Theme.font(11.5)).foregroundStyle(Theme.text).lineLimit(1)
             }
@@ -209,13 +223,14 @@ struct ArtifactViewer: View {
             ArtifactActionBar(artifact: a, quick: quick).layoutPriority(1)
             moreMenu.fixedSize()
             Button("Done") { dismiss() }
+                .buttonStyle(OutlineCapsuleButtonStyle())
                 .keyboardShortcut(.cancelAction)
                 .padding(.leading, 6)
                 .fixedSize()
         }
         .task(id: "\(a.id)@\(a.version)") { await quick.load(a, store: store) }
-        .padding(.horizontal, 14)
-        .padding(.vertical, 10)
+        .padding(.horizontal, 16)
+        .padding(.vertical, 12)
         .background { shortcuts }
     }
 
@@ -293,9 +308,11 @@ struct ArtifactViewer: View {
                 .keyboardShortcut("g", modifiers: .command)
             iconButton("xmark", "Close find") { showFind = false; browser.findText = "" }
         }
-        .padding(.horizontal, 16)
-        .padding(.vertical, 7)
-        .background(Theme.canvas)
+        .padding(.horizontal, 14)
+        .padding(.vertical, 6)
+        // Aqua: the find bar is a hairline capsule inset in the sheet, not a filled strip.
+        .background(Capsule().strokeBorder(Theme.line))
+        .padding(.horizontal, 14).padding(.bottom, 10)
     }
 
     private func iconButton(_ symbol: String, _ help: String, enabled: Bool = true, action: @escaping () -> Void) -> some View {
@@ -415,18 +432,23 @@ struct ArtifactActionButton: View {
     var body: some View {
         Button(action: run) {
             HStack(spacing: 5) {
-                if sending { Spinner(size: 9, color: primary ? Color.white : Theme.textStrong) }
+                if sending { Spinner(size: 9, color: primary ? Theme.onInk : Theme.textStrong) }
                 else if sent { Image(systemName: "checkmark").font(.system(size: 10, weight: .bold)) }
                 Text(action.label).font(Theme.font(12.5, .medium)).lineLimit(1)
             }
-            .foregroundStyle(primary ? Color.white : Theme.textStrong)
-            .padding(.horizontal, 12).padding(.vertical, 6)
-            .background(Capsule().fill(primary ? Theme.accent.opacity(hover ? 0.9 : 1) : (hover ? Theme.ink4 : Theme.ink2)))
-            .overlay(Capsule().strokeBorder(primary ? Color.clear : Theme.line))
+            // Aqua: the first action is primary but not "needs you", so it is ink with paper text; the rest are
+            // outlined capsules.
+            .foregroundStyle(primary ? Theme.onInk : Theme.textStrong)
+            .padding(.horizontal, 13).padding(.vertical, 6)
+            .background(Capsule().fill(primary ? Theme.ink.opacity(hover ? 0.88 : 1) : (hover ? Theme.ink1 : Color.clear)))
+            .overlay(Capsule().strokeBorder(primary ? Color.clear : (hover ? Theme.ink5 : Theme.line)))
             .contentShape(Capsule())
             .fixedSize()
+            .motion(Motion.quick, value: hover)
+            .motion(Motion.quick, value: sending)
+            .motion(Motion.quick, value: sent)
         }
-        .buttonStyle(.plain)
+        .buttonStyle(CardPressStyle())
         .onHover { hover = $0 }
         .help(action.prompt)
     }

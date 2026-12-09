@@ -15,27 +15,34 @@ struct JumpToBottomButton: View {
             Image(systemName: "arrow.down")
                 .font(.system(size: 13, weight: .semibold))
                 .foregroundStyle(Theme.textStrong)
-                .frame(width: 32, height: 32)
-                .background(Circle().fill(hovering ? Color(hex: 0x2A2A2E) : Color(hex: 0x1E1E21)))
-                .overlay(Circle().strokeBorder(Theme.line))
-                .shadow(color: .black.opacity(0.3), radius: 6, y: 2)
+                .frame(width: 34, height: 34)
+                // Aqua redesign: paper with a hairline that turns ink on hover (it was two fixed dark greys); it floats
+                // over the transcript, so it keeps a faint shadow.
+                .background(Circle().fill(hovering ? Theme.canvas : Theme.page))
+                .overlay(Circle().strokeBorder(hovering ? Theme.ink : Theme.line))
+                .shadow(color: Color(hex: 0x000000, opacity: 0.12), radius: 6, y: 2)
                 .overlay(alignment: .topTrailing) {
                     if newCount > 0 {
+                        // New messages wait on you: the aqua count badge (the mocks' `.pill`).
                         Text(newCount > 99 ? "99+" : "\(newCount)")
                             .font(.system(size: 10, weight: .bold).monospacedDigit())
-                            .foregroundStyle(Theme.page)
-                            .padding(.horizontal, 4)
-                            .frame(minWidth: 16, minHeight: 16)
-                            .background(Capsule().fill(Theme.warning))
-                            .offset(x: 5, y: -5)
+                            .foregroundStyle(Theme.onField)
+                            .contentTransition(.numericText())
+                            .padding(.horizontal, 5)
+                            .frame(minWidth: 18, minHeight: 18)
+                            .background(Capsule().fill(Theme.field))
+                            .offset(x: 6, y: -6)
+                            .motionTransition(Motion.overlay)
                     }
                 }
                 .contentShape(Circle())
         }
         .buttonStyle(.plain)
         .onHover { hovering = $0 }
+        .motion(Motion.quick, value: hovering)
+        .motion(Motion.quick, value: newCount)
         .help(newCount > 0 ? "Jump to the newest message (\(newCount) new)" : "Jump to the newest message")
         .accessibilityLabel(newCount > 0 ? "Jump to the newest message, \(newCount) new" : "Jump to the newest message")
-        .transition(.scale(scale: 0.6).combined(with: .opacity))
+        .motionTransition(Motion.overlay)
     }
 }

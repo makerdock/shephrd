@@ -29,6 +29,7 @@ struct PhoneSettingsView: View {
     var body: some View {
         let s = model.settings
         SettingsScroll {
+            SettingsLede(text: s.map(lede) ?? "Claude Code for new agents. Workspace agent on Claude Code.", saving: model.busy, loaded: s != nil)
             if let message = model.loadError ?? model.error {
                 SettingsBanner(text: message, retry: model.loadError == nil ? nil : { Task { await model.load() } })
             }
@@ -58,6 +59,16 @@ struct PhoneSettingsView: View {
         }
         .refreshable { await model.load() }
         .task { model.store = store; await model.loadIfNeeded() }
+        // Loaded, a banner arriving or leaving, a save starting or landing: all through `Motion`.
+        .motion(value: s != nil)
+        .motion(value: model.loadError ?? model.error)
+    }
+
+    /// The status sentence under the title.
+    private func lede(_ s: PhoneSettings) -> String {
+        var parts = ["\(s.agents.orchestrator.displayName) for new agents.", "Workspace agent on \(PhoneSettings.harnessName(s.orchestrator.harness))."]
+        if let b = s.sandbox { parts.append(b.enabled ? "Sessions run in Instabox." : "Sandbox off.") }
+        return parts.joined(separator: " ")
     }
 
     private func agentsSummary(_ s: PhoneSettings) -> String {
@@ -171,6 +182,8 @@ struct AgentsPage: View {
     var body: some View {
         let s = model.settings
         SettingsScroll {
+            SettingsLede(text: s.map { "\($0.agents.orchestrator.displayName) for Sessions and Projects, \($0.agents.worker.displayName) for Workers." } ?? "Claude Code for Sessions and Projects, Codex for Workers.",
+                         saving: model.busy, loaded: s != nil)
             if let e = model.error { SettingsBanner(text: e, retry: nil) }
             SettingsGroup(footer: "The harness a new Session, Project or Worker starts on when nobody picks one. Changing it moves open local sessions over when they're idle. Cloud Sessions run Claude Code.") {
                 SettingsRow(icon: "person", title: "New agents", subtitle: "Sessions and Projects") {
@@ -181,7 +194,8 @@ struct AgentsPage: View {
                 }
             }
         }
-        .navigationTitle("Agents").navigationBarTitleDisplayMode(.inline)
+        .navigationTitle("Agents").navigationBarTitleDisplayMode(.large)
+        .motion(value: model.error)
     }
 
     private func picker(_ s: PhoneSettings?, _ current: TabAgentKind?, _ update: @escaping (TabAgentKind) -> PhoneSettingsUpdate) -> some View {
@@ -198,6 +212,9 @@ struct WorkspaceAgentPage: View {
     var body: some View {
         let o = model.settings?.orchestrator
         SettingsScroll {
+            SettingsLede(text: o.map { [PhoneSettings.harnessName($0.harness), $0.harness == "claude" ? $0.endpoint.model : $0.model].compactMap { $0 }.joined(separator: " · ") + "." } ?? "Claude Code · default.",
+                         needs: o.flatMap { $0.harness == "eve" && !$0.eve.keySet ? "No API key on the Mac." : nil },
+                         saving: model.busy, loaded: o != nil)
             if let e = model.error { SettingsBanner(text: e, retry: nil) }
             SettingsGroup(footer: model.settings.map(note)) {
                 SettingsRow(icon: "cpu", title: "Harness") {
@@ -210,7 +227,7 @@ struct WorkspaceAgentPage: View {
                 if o?.harness == "claude" || o == nil {
                     SettingsRow(icon: "network", title: "Provider") { SettingsValue(o?.endpoint.provider ?? "api.example.com", loaded: o != nil) }
                     if let o, o.endpoint.provider != "Anthropic" {
-                        SettingsRow(icon: "key", title: "Token") { SettingsValue(o.endpoint.tokenSet ? "Saved on the Mac" : "Not set", tone: o.endpoint.tokenSet ? nil : Palette.warning) }
+                        SettingsRow(icon: "key", title: "Token") { SettingsValue(o.endpoint.tokenSet ? "Saved on the Mac" : "Not set", tone: o.endpoint.tokenSet ? nil : Theme.needsText) }
                     }
                     SettingsRow(icon: "textformat", title: "Model") {
                         ModelField(placeholder: "Claude default", text: $model.endpointModelDraft, saved: o?.endpoint.model ?? "",
@@ -219,7 +236,7 @@ struct WorkspaceAgentPage: View {
                 } else if let o {
                     if o.harness == "eve" {
                         SettingsRow(icon: "network", title: "Provider") { SettingsValue(o.eve.provider) }
-                        SettingsRow(icon: "key", title: "API key") { SettingsValue(o.eve.keySet ? "Set on the Mac" : "Not set", tone: o.eve.keySet ? nil : Palette.warning) }
+                        SettingsRow(icon: "key", title: "API key") { SettingsValue(o.eve.keySet ? "Set on the Mac" : "Not set", tone: o.eve.keySet ? nil : Theme.needsText) }
                     }
                     SettingsRow(icon: "textformat", title: "Model") {
                         ModelField(placeholder: o.harness == "eve" ? o.eve.defaultModel : "\(PhoneSettings.harnessName(o.harness)) default",
@@ -228,7 +245,9 @@ struct WorkspaceAgentPage: View {
                 }
             }
         }
-        .navigationTitle("Workspace agent").navigationBarTitleDisplayMode(.inline)
+        .navigationTitle("Workspace agent").navigationBarTitleDisplayMode(.large)
+        .motion(value: model.error)
+        .motion(value: o?.harness)
     }
 
     private func note(_ s: PhoneSettings) -> String {
@@ -278,7 +297,8 @@ private struct ModelField: View {
                 .disabled(locked || !loaded)
                 .foregroundStyle(locked ? Theme.text3 : Theme.text)
                 .frame(maxWidth: 200)
-            Button("Save", action: commit).font(.callout.weight(.semibold)).opacity(dirty ? 1 : 0).disabled(!dirty)
+            Button("Save", action: commit).buttonStyle(CapsuleButtonStyle(filled: true, height: 30)).opacity(dirty ? 1 : 0).disabled(!dirty)
+                .motion(Motion.quick, value: dirty)
         }
         .redacted(reason: loaded ? [] : .placeholder)
     }
@@ -290,6 +310,8 @@ struct SandboxPage: View {
     var body: some View {
         let b = model.settings?.sandbox
         SettingsScroll {
+            SettingsLede(text: b.map { !$0.installed ? "Instabox isn't installed on the Mac." : !$0.signedIn ? "Signed out on the Mac." : $0.enabled ? "On: up to \($0.maxBoxes) boxes, \($0.dailyUsd.formatted(.currency(code: "USD").precision(.fractionLength(0 ... 2)))) a day." : "Off. Sessions run on the Mac." } ?? "On: up to 4 boxes, $5 a day.",
+                         saving: model.busy)
             if let e = model.error { SettingsBanner(text: e, retry: nil) }
             SettingsGroup(title: "Account") {
                 SettingsRow(icon: "shippingbox", title: "Instabox") {
@@ -329,7 +351,9 @@ struct SandboxPage: View {
             if let err = b?.error { SettingsBanner(text: err, retry: nil) }
         }
         .redacted(reason: b == nil ? .placeholder : [])
-        .navigationTitle("Sandbox").navigationBarTitleDisplayMode(.inline)
+        .navigationTitle("Sandbox").navigationBarTitleDisplayMode(.large)
+        .motion(value: model.error)
+        .motion(value: b == nil)
     }
 
     private func note(_ b: PhoneSettings.Sandbox) -> String {

@@ -110,6 +110,10 @@ struct MachinesView: View {
                 }
                 .padding(.horizontal, Theme.Space.margin)
                 .padding(.vertical, Theme.Space.l)
+                // "Reading servers…" → the rows; a server that answers late, a box that stops: rows ease in and move.
+                .motion(value: probe.rows.map(\.id))
+                .motion(value: probe.loaded)
+                .motion(value: list == nil)
             }
             .onAppear { if let scrollTo { proxy.scrollTo(scrollTo, anchor: .top) } }
         }
@@ -129,7 +133,7 @@ struct MachinesView: View {
             if probe.rows.isEmpty {
                 MachinesNote(probe.loaded ? "No servers." : "Reading servers…")
             }
-            ForEach(probe.rows) { row in serverRow(row) }
+            ForEach(probe.rows) { row in serverRow(row).motionTransition(Motion.item) }
         }
     }
 
@@ -138,29 +142,30 @@ struct MachinesView: View {
         let warn = !row.isReachable || row.expiry != nil
         return VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 8) {
-                MachinesDot(color: row.problem == nil ? Theme.done : Theme.needs)
+                MachinesDot(color: row.problem == nil ? Theme.done : HomeTone.warning)
                 Text(row.name).font(.subheadline.weight(.semibold)).foregroundStyle(Theme.text).lineLimit(1)
                 if isActive { MachinesTag("active") }
             }
             Text(Self.serverDetail(row)).font(.footnote).foregroundStyle(Theme.text2)
             if let problem = row.problem {
-                Text(problem.title(row.name)).font(.footnote.weight(.medium)).foregroundStyle(Theme.needs)
+                Text(problem.title(row.name)).font(.footnote.weight(.medium)).foregroundStyle(HomeTone.warning)
                 Text(problem.detail.replacingOccurrences(of: " Retrying…", with: ""))
                     .font(.caption).foregroundStyle(Theme.text2).fixedSize(horizontal: false, vertical: true)
             } else if let expiry = row.expiry {
                 Label(expiry.text + ": re-pair before it runs out", systemImage: "exclamationmark.triangle")
-                    .font(.footnote).foregroundStyle(Theme.needs)
+                    .font(.footnote).foregroundStyle(HomeTone.warning)
             }
             HStack(spacing: 8) {
                 if row.needsRepair || row.expiry != nil {
-                    Button("Re-pair") { act { store.startRepair(row.id) } }.buttonStyle(.borderedProminent)
-                    Button("Edit address") { act { store.startEditAddress(row.id) } }.buttonStyle(.bordered)
+                    // Aqua: the fix is an ink capsule, the other an outlined one (they were the stock bordered styles).
+                    Button("Re-pair") { act { store.startRepair(row.id) } }.buttonStyle(CapsuleButtonStyle(height: 32))
+                    Button("Edit address") { act { store.startEditAddress(row.id) } }.buttonStyle(OutlineCapsuleButtonStyle(height: 32))
                 } else if row.problem != nil {
-                    Button("Edit address") { act { store.startEditAddress(row.id) } }.buttonStyle(.borderedProminent)
-                    Button("Re-pair") { act { store.startRepair(row.id) } }.buttonStyle(.bordered)
+                    Button("Edit address") { act { store.startEditAddress(row.id) } }.buttonStyle(CapsuleButtonStyle(height: 32))
+                    Button("Re-pair") { act { store.startRepair(row.id) } }.buttonStyle(OutlineCapsuleButtonStyle(height: 32))
                 } else {
-                    Button("Re-pair") { act { store.startRepair(row.id) } }.buttonStyle(.bordered)
-                    Button("Edit address") { act { store.startEditAddress(row.id) } }.buttonStyle(.bordered)
+                    Button("Re-pair") { act { store.startRepair(row.id) } }.buttonStyle(OutlineCapsuleButtonStyle(height: 32))
+                    Button("Edit address") { act { store.startEditAddress(row.id) } }.buttonStyle(OutlineCapsuleButtonStyle(height: 32))
                 }
             }
             .controlSize(.small)
@@ -203,7 +208,7 @@ struct MachinesView: View {
             ForEach(devices) { d in
                 VStack(alignment: .leading, spacing: 3) {
                     Text(d.name).font(.subheadline.weight(.semibold)).foregroundStyle(Theme.text)
-                    Text(Self.deviceDetail(d, now: now)).font(.footnote).foregroundStyle(d.status == .needsRepair ? Theme.needs : Theme.text2)
+                    Text(Self.deviceDetail(d, now: now)).font(.footnote).foregroundStyle(d.status == .needsRepair ? HomeTone.warning : Theme.text2)
                 }
                 .padding(14)
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -300,7 +305,7 @@ struct MachinesView: View {
                         Text(owner.headline).font(.footnote.weight(.medium)).foregroundStyle(Theme.text).lineLimit(2)
                         Text(owner.caption(kind: "Mac")).font(.footnote).foregroundStyle(Theme.text2).lineLimit(2)
                     } else {
-                        Text("Session unknown").font(.footnote.weight(.medium)).foregroundStyle(Theme.needs)
+                        Text("Session unknown").font(.footnote.weight(.medium)).foregroundStyle(HomeTone.warning)
                     }
                     Text(m.nomac?.mac?.detail(now: now) ?? m.detail).font(.footnote).foregroundStyle(Theme.text2)
                 }
@@ -309,7 +314,7 @@ struct MachinesView: View {
                 .machinesCard(warn: m.owner == nil)
             }
             if let mac {
-                Text(Self.nomacDetail(mac)).font(.footnote).foregroundStyle(mac.status == .ok ? Theme.text2 : Theme.needs)
+                Text(Self.nomacDetail(mac)).font(.footnote).foregroundStyle(mac.status == .ok ? Theme.text2 : HomeTone.warning)
                     .padding(14)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .machinesCard(warn: mac.status != .ok)
@@ -342,7 +347,9 @@ private struct MachinesGroup<Content: View>: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             VStack(alignment: .leading, spacing: 1) {
-                Text(title).font(.footnote.weight(.semibold)).foregroundStyle(Theme.text2).textCase(.uppercase)
+                // Aqua: a sentence-case ink section head (it was a small uppercase label).
+                Text(title).font(.headline.weight(.bold)).tracking(-0.3).foregroundStyle(Theme.text)
+                    .accessibilityAddTraits(.isHeader)
                 if let subtitle { Text("on \(subtitle)").font(.caption).foregroundStyle(Theme.text3) }
             }
             content
@@ -353,7 +360,7 @@ private struct MachinesGroup<Content: View>: View {
 private struct MachinesNote: View {
     var text: String
     init(_ text: String) { self.text = text }
-    var body: some View { Text(text).font(.footnote).foregroundStyle(Theme.text3) }
+    var body: some View { Text(text).font(.footnote).foregroundStyle(Theme.text3).motionTransition(Motion.item) }
 }
 
 private struct MachinesDot: View {
@@ -368,17 +375,18 @@ private struct MachinesTag: View {
 
     var body: some View {
         Text(text).font(.caption2.weight(.semibold))
-            .foregroundStyle(warn ? Theme.needs : Theme.done)
+            .foregroundStyle(warn ? HomeTone.warning : Theme.done)
             .padding(.horizontal, 6).padding(.vertical, 2)
-            .background(Capsule().fill((warn ? Theme.needs : Theme.done).opacity(0.15)))
+            .background(Capsule().fill((warn ? HomeTone.warning : Theme.done).opacity(0.15)))
     }
 }
 
 private extension View {
     /// The row card; a warning row gets an amber edge.
+    /// Aqua: a hairline card; a warning row is marked by its amber dot, tag and words, and a thin amber edge.
     func machinesCard(warn: Bool) -> some View {
-        card(radius: Theme.Radius.group)
-            .overlay(RoundedRectangle(cornerRadius: Theme.Radius.group).stroke(warn ? Theme.needs.opacity(0.55) : .clear, lineWidth: 1))
+        card(radius: Theme.Radius.card)
+            .overlay(RoundedRectangle(cornerRadius: Theme.Radius.card, style: .continuous).stroke(warn ? HomeTone.warning.opacity(0.55) : .clear, lineWidth: 1))
     }
 }
 

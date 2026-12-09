@@ -45,7 +45,10 @@ struct AgentToolsPopover: View {
             footer
         }
         .font(Theme.font(12.5))
-        .padding(16)
+        .motion(Motion.quick, value: saving)
+        .motion(value: error)
+        .motion(value: policy == nil)
+        .padding(18)
         .frame(width: 360, alignment: .leading)
         .task {
             guard !snapshot, policy == nil else { return }
@@ -59,8 +62,8 @@ struct AgentToolsPopover: View {
     private var header: some View {
         HStack(alignment: .firstTextBaseline) {
             VStack(alignment: .leading, spacing: 3) {
-                Text("Agent tools").font(Theme.font(14, .semibold)).foregroundStyle(Theme.textStrong)
-                Text(subtitle).font(Theme.font(11.5)).foregroundStyle(Theme.textFaint)
+                Text("Agent tools").font(Theme.font(18, .bold)).tracking(-0.36).foregroundStyle(Theme.textStrong)
+                Text(subtitle).font(Theme.font(11.5)).foregroundStyle(Theme.text)
             }
             Spacer()
             SettingsLink { Image(systemName: "gearshape") }
@@ -73,16 +76,19 @@ struct AgentToolsPopover: View {
 
     private var searchField: some View {
         HStack(spacing: 6) {
-            Image(systemName: "magnifyingglass").foregroundStyle(Theme.textFaint).font(.system(size: 11))
+            Image(systemName: "magnifyingglass").foregroundStyle(Theme.text).font(.system(size: 11))
             TextField("Search \(caps.mcps.count) servers and \(caps.skills.count) skills", text: $query)
                 .textFieldStyle(.plain)
             if !query.isEmpty {
                 Button("Clear search", systemImage: "xmark.circle.fill") { query = "" }
-                    .labelStyle(.iconOnly).buttonStyle(.borderless).foregroundStyle(Theme.textFaint)
+                    .labelStyle(.iconOnly).buttonStyle(.borderless).foregroundStyle(Theme.text)
+                    .transition(.opacity)
             }
         }
-        .padding(.horizontal, 8).padding(.vertical, 6)
-        .background(Theme.ink2, in: RoundedRectangle(cornerRadius: Theme.radiusSm))
+        // Aqua redesign: the mocks' `.inp`, a hairline field with radius 10 (it was a grey fill).
+        .padding(.horizontal, 10).frame(height: 32)
+        .overlay(RoundedRectangle(cornerRadius: Theme.radiusLg).strokeBorder(Theme.line))
+        .motion(Motion.quick, value: query.isEmpty)
     }
 
     @ViewBuilder private func list(_ d: AgentToolsDigest) -> some View {
@@ -98,7 +104,7 @@ struct AgentToolsPopover: View {
         Group {
             if d.isEmpty {
                 Text(query.isEmpty ? "No MCP servers or skills." : "Nothing matches \u{201C}\(query)\u{201D}.")
-                    .foregroundStyle(Theme.textFaint).padding(.vertical, 6)
+                    .foregroundStyle(Theme.text).padding(.vertical, 6)
             }
             if let line = d.problemLine {
                 fold(Self.problemsId, title: line, icon: "exclamationmark.triangle.fill", tint: Theme.warning) {
@@ -149,9 +155,9 @@ struct AgentToolsPopover: View {
             Text(error).font(Theme.font(11.5)).foregroundStyle(Theme.destructive).fixedSize(horizontal: false, vertical: true)
         } else if let policy, AgentToolsSwitch.pendingRestart(caps, policy) {
             Label("Changes reach this agent on its next start.", systemImage: "arrow.clockwise")
-                .font(Theme.font(11.5)).foregroundStyle(Theme.textFaint)
+                .font(Theme.font(11.5)).foregroundStyle(Theme.text)
         } else {
-            Text("Switches apply to every agent in this Workspace.").font(Theme.font(11.5)).foregroundStyle(Theme.textFaint)
+            Text("Switches apply to every agent in this Workspace.").font(Theme.font(11.5)).foregroundStyle(Theme.text)
         }
     }
 
@@ -192,14 +198,15 @@ struct AgentToolsPopover: View {
         return VStack(alignment: .leading, spacing: 2) {
             HStack(spacing: 8) {
                 Button {
-                    withAnimation(.snappy(duration: 0.18)) { if open.contains(id) { open.remove(id) } else { open.insert(id) } }
+                    chatAnimate { if open.contains(id) { open.remove(id) } else { open.insert(id) } }
                 } label: {
                     HStack(spacing: 8) {
                         Image(systemName: "chevron.right").font(.system(size: 9, weight: .semibold))
                             .rotationEffect(.degrees(expanded ? 90 : 0)).frame(width: 14)
+                            .motion(Motion.quick, value: expanded)
                         Image(systemName: icon).font(.system(size: 11)).foregroundStyle(tint)
                         Text(title).foregroundStyle(tint == Theme.text ? Theme.textStrong : tint).lineLimit(1)
-                        if let count { Text(count).foregroundStyle(Theme.textFaint).monospacedDigit() }
+                        if let count { Text(count).font(Theme.mono(11.5)).foregroundStyle(Theme.text).contentTransition(.numericText()) }
                         Spacer(minLength: 8)
                     }
                     .contentShape(Rectangle())
@@ -225,15 +232,19 @@ struct AgentToolsPopover: View {
 
     private func sectionTitle(_ title: String, count: String) -> some View {
         HStack(spacing: 6) {
-            Text(title).font(Theme.font(12, .semibold)).foregroundStyle(Theme.text)
-            Text(count).font(Theme.font(11.5)).foregroundStyle(Theme.textFaint)
-                .monospacedDigit()
+            Text(title).font(Theme.font(13, .semibold)).foregroundStyle(Theme.textStrong)
+            Text(count).font(Theme.mono(11.5)).foregroundStyle(Theme.text)
+                .contentTransition(.numericText())
+            Spacer(minLength: 0)
         }
-        .padding(.top, 10).padding(.bottom, 2)
+        .padding(.top, 12).padding(.bottom, 5)
+        // The mocks' section head: a hairline under the title.
+        .overlay(alignment: .bottom) { Rectangle().fill(Theme.line).frame(height: 1) }
+        .padding(.bottom, 3)
     }
 
     private func hint(_ text: String) -> some View {
-        Text(text).font(Theme.font(11.5)).foregroundStyle(Theme.textFaint)
+        Text(text).font(Theme.font(11.5)).foregroundStyle(Theme.text)
             .fixedSize(horizontal: false, vertical: true).padding(.leading, 22).padding(.vertical, 3)
     }
 

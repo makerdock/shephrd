@@ -85,11 +85,13 @@ struct FixButton: View {
                 Text(conflicts ? "Fix conflicts" : "Fix checks").font(Theme.font(13, .medium)).lineLimit(1)
             }
             .foregroundStyle(Theme.textStrong)
-            .padding(.horizontal, 12).padding(.vertical, 7)
-            .background(Capsule().fill(Theme.ink3))
+            .padding(.horizontal, 13).padding(.vertical, 7)
+            // Aqua: a secondary action is an outlined capsule.
+            .background(Capsule().strokeBorder(Theme.line))
+            .contentShape(Capsule())
             .fixedSize()
         }
-        .buttonStyle(.plain)
+        .buttonStyle(CardPressStyle())
         .disabled(sending)
         .help(help)
     }

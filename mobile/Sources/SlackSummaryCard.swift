@@ -20,29 +20,48 @@ struct SlackSummarySection: View {
 
     var body: some View {
         if let summary, summary.showsCard {
-            VStack(alignment: .leading, spacing: 10) {
-                HStack(spacing: 8) {
-                    SectionHeader(title: "Slack", count: summary.items.isEmpty ? nil : summary.items.count)
+            // Aqua (the user's correction to the card header): one hairline card. Its first line is "Slack" with the
+            // "N to triage" tag trailing (and Refresh); the window ("Since 9:00 PM yesterday") has its own second line
+            // under the name, muted and never truncated.
+            VStack(alignment: .leading, spacing: 8) {
+                VStack(alignment: .leading, spacing: 4) {
+                    HStack(spacing: 8) {
+                        Text("Slack").font(.title3.weight(.bold)).tracking(-0.4).foregroundStyle(Theme.text)
+                            .accessibilityAddTraits(.isHeader)
+                        Spacer(minLength: 6)
+                        if busy { ProgressView().controlSize(.mini).motionTransition(Motion.item) }
+                        if !summary.items.isEmpty {
+                            Pill(text: "\(summary.items.count) to triage", color: .secondary)
+                                .contentTransition(.numericText())
+                                .motionTransition(Motion.overlay)
+                        }
+                        Button("Refresh Slack", systemImage: "arrow.clockwise") {
+                            Task { await store.loadSlackSummary(refresh: true) }
+                        }
+                        .labelStyle(.iconOnly)
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(busy ? Theme.text3 : Theme.accent)
+                        .frame(width: 30, height: 30)
+                        .overlay(Circle().strokeBorder(Theme.line, lineWidth: 1))
+                        .disabled(busy)
+                    }
                     if summary.isReady || summary.isError {
-                        Text(summary.windowLabel()).font(.subheadline).foregroundStyle(Theme.text3).lineLimit(1)
+                        Text(summary.windowLabel()).font(.footnote).foregroundStyle(Theme.text2)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .frame(maxWidth: .infinity, alignment: .leading)
                     }
-                    Spacer()
-                    if busy { ProgressView().controlSize(.mini) }
-                    Button("Refresh Slack", systemImage: "arrow.clockwise") {
-                        Task { await store.loadSlackSummary(refresh: true) }
-                    }
-                    .labelStyle(.iconOnly)
-                    .font(.subheadline.weight(.semibold))
-                    .foregroundStyle(Theme.accent)
-                    .disabled(busy)
                 }
                 content(summary)
-                    .padding(.vertical, 6)
-                    .padding(.horizontal, 14)
                     .frame(maxWidth: .infinity, alignment: .leading)
-                    .card(radius: Theme.Radius.group)
             }
+            .padding(.horizontal, 16).padding(.top, 14).padding(.bottom, 8)
+            .card(radius: Theme.Radius.card)
             .padding(.horizontal, Theme.Space.margin)
+            // Loading → the list, a refresh's new rows, an error line: all through `Motion`.
+            .motion(value: summary.items.map(\.id))
+            .motion(value: busy)
+            .motion(value: summary.error)
+            .motionTransition(Motion.item)
         }
     }
 
@@ -56,20 +75,21 @@ struct SlackSummarySection: View {
                 Button("Connect Slack") {
                     Task { if let url = await store.slackConnectLink() { openURL(url) } }
                 }
-                .buttonStyle(.borderedProminent)
-                .tint(Theme.accent)
-                .foregroundStyle(Theme.onAccent)
+                // Aqua: the primary action is an ink capsule.
+                .buttonStyle(CapsuleButtonStyle())
             }
             .padding(.vertical, 8)
         } else {
             VStack(alignment: .leading, spacing: 0) {
                 if summary.isError, let error = summary.error {
                     Label(error, systemImage: "exclamationmark.triangle")
-                        .font(.footnote).foregroundStyle(Theme.needs).lineLimit(2)
+                        .font(.footnote).foregroundStyle(HomeTone.warning).lineLimit(2)
                         .padding(.vertical, 8)
+                        .motionTransition(Motion.item)
                 }
                 ForEach(summary.items) { item in
                     SlackTriageRow(item: item, demoProjects: fixtureProjects)
+                        .motionTransition(Motion.item)
                     if item.id != summary.items.last?.id { Divider().overlay(Theme.line) }
                 }
                 if let at = summary.generatedAt {
@@ -182,8 +202,8 @@ struct SlackKindBadge: View {
 
     private var tint: Color {
         switch item.kind {
-        case "bug": .red
-        case "feature": .purple
+        case "bug": Theme.destructive
+        case "feature": Theme.review
         default: Theme.accent
         }
     }

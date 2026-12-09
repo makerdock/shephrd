@@ -7,9 +7,12 @@ import SwiftUI
 /// The spin is a Core Animation layer animation (`SpinnerLayerView`), which the render server runs on its own. A SwiftUI
 /// `repeatForever` animation re-ran the window's whole layout and view-graph update every frame while any agent was
 /// working: that was most of the app's main-thread time when nothing else was happening.
+///
+/// Aqua redesign: the default colour is ink, not the accent. Working is not "needs you", so it is not aqua.
+/// On an ink fill (a selected row or tab) pass `Theme.onInk`.
 struct Spinner: View {
     var size: CGFloat = 12
-    var color: Color = Theme.accent
+    var color: Color = Theme.textStrong
     @Environment(\.renderingSnapshot) private var renderingSnapshot
 
     var body: some View {
@@ -109,47 +112,68 @@ enum ProjectMark {
 }
 
 /// A Project's mark as used in tabs (spinner/dot/check/circle).
+/// Aqua redesign: only `needsYou` is aqua (`NeedsDot`); everything else is ink or muted. `tint` is the colour of the
+/// ink marks, so a selected (ink) tab or row can pass `Theme.onInk`.
 struct ProjectMarkIcon: View {
     var mark: ProjectMark
     var size: CGFloat = 12
+    var tint: Color = Theme.textStrong
 
     var body: some View {
         switch mark {
-        case .running: Spinner(size: size)
-        case .needsYou: Circle().fill(Theme.warning).frame(width: 7, height: 7).frame(width: size, height: size)
+        case .running: Spinner(size: size, color: tint)
+        case .needsYou: NeedsDot(size: 7, ring: tint).frame(width: size, height: size)
         case .done:
             ZStack {
-                Circle().fill(Theme.ink4)
-                Image(systemName: "checkmark").font(.system(size: size * 0.5, weight: .bold)).foregroundStyle(Theme.textStrong)
+                Circle().fill(tint.opacity(0.16))
+                Image(systemName: "checkmark").font(.system(size: size * 0.5, weight: .bold)).foregroundStyle(tint)
             }.frame(width: size, height: size)
         case .draft:
-            Circle().strokeBorder(Theme.text, style: StrokeStyle(lineWidth: 1.2, dash: [2, 2])).frame(width: size, height: size)
+            Circle().strokeBorder(tint.opacity(0.6), style: StrokeStyle(lineWidth: 1.2, dash: [2, 2])).frame(width: size, height: size)
         case .idle:
-            Circle().strokeBorder(Theme.text, lineWidth: 1.2).frame(width: size, height: size)
+            Circle().strokeBorder(tint.opacity(0.6), lineWidth: 1.2).frame(width: size, height: size)
         case .handedOff:
-            Image(systemName: "arrow.right.circle").font(.system(size: size * 0.95)).foregroundStyle(Theme.accent).frame(width: size, height: size)
+            Image(systemName: "arrow.right.circle").font(.system(size: size * 0.95)).foregroundStyle(tint.opacity(0.7)).frame(width: size, height: size)
         case .review:
             Image(systemName: "arrow.triangle.pull").font(.system(size: size * 0.85, weight: .medium)).foregroundStyle(Theme.ok).frame(width: size, height: size)
         }
     }
 }
 
+/// The aqua dot for something that waits on you (the mock's `.dot.need`): the `field` fill inside a thin ring, so it
+/// reads on paper, on the tinted sidebar and on an ink fill alike. `ring` is the ring's colour (`Theme.onInk` on an
+/// ink fill, `.clear` for none).
+struct NeedsDot: View {
+    var size: CGFloat = 7
+    var ring: Color = Theme.ink
+
+    var body: some View {
+        Circle().fill(Theme.field)
+            .frame(width: size, height: size)
+            .overlay(Circle().strokeBorder(ring, lineWidth: 1).padding(-2))
+            .accessibilityHidden(true)
+    }
+}
+
 /// The 7 pt dot used in lists (Projects panel, sidebar).
+/// Aqua redesign (the mock's `.dot`): working is ink, needs you is the aqua `NeedsDot`, done and idle are dim.
 struct StatusDot: View {
     var mark: ProjectMark
     var body: some View {
         switch mark {
-        case .running: Circle().fill(Theme.accent).frame(width: 7, height: 7)
-        case .needsYou: Circle().fill(Theme.warning).frame(width: 7, height: 7)
-        case .done, .idle: Circle().fill(Theme.textFaint).frame(width: 7, height: 7)
+        case .running: Circle().fill(Theme.ink).frame(width: 7, height: 7)
+        case .needsYou: NeedsDot(size: 7)
+        case .done, .idle: Circle().fill(Theme.iconFaint).frame(width: 7, height: 7)
         case .draft: Circle().strokeBorder(Theme.text, style: StrokeStyle(lineWidth: 1, dash: [1.5, 1.5])).frame(width: 8, height: 8)
-        case .handedOff: Circle().strokeBorder(Theme.accent, lineWidth: 1.5).frame(width: 8, height: 8)
+        case .handedOff: Circle().strokeBorder(Theme.text, lineWidth: 1.5).frame(width: 8, height: 8)
         case .review: Circle().fill(Theme.ok).frame(width: 7, height: 7)
         }
     }
 }
 
 /// Small rounded label: "Workspace agent", "Running", tag pills.
+/// Aqua redesign (the mock's `.tag`): a capsule. For a "needs you" tag pass `fill: Theme.field, color: Theme.onField`;
+/// for a selected or primary one `fill: Theme.ink, color: Theme.onInk`.
 struct Pill<Leading: View>: View {
     var text: String
     var fill: Color = Theme.ink3
@@ -209,6 +233,14 @@ struct ThinProgress: View {
 }
 
 /// Quiet button: label on an `ink2` fill that brightens on hover.
+///
+/// Aqua redesign (the mock's `.btn`): a capsule. What `fill` is decides the look, so every call site keeps working:
+/// `Theme.field` is the one button that answers something waiting on you (aqua, `onField` text); `Theme.ink` (or the
+/// old `Theme.accent` fill) is a primary button (ink, `onInk` text); `.clear` is a ghost (no outline, a tint under the
+/// pointer); anything else is the secondary button, an outlined capsule (the `ink3`…`ink5` tints stay under the
+/// outline, since some call sites use them to say "on"). The outline goes ink and the button lifts 1 pt on hover;
+/// pressed it dims; disabled it is at 45%. `radius` is kept for source compatibility and no longer used: every
+/// button is a capsule.
 struct QuietButtonStyle: ButtonStyle {
     var fill: Color = Theme.ink2
     var foreground: Color = Theme.textStrong
@@ -218,43 +250,111 @@ struct QuietButtonStyle: ButtonStyle {
     var radius: CGFloat = Theme.radiusSm
 
     func makeBody(configuration: Configuration) -> some View {
-        HoverWrap { hovering in
-            configuration.label
-                .font(Theme.font(size, .medium))
-                .foregroundStyle(foreground)
-                .padding(.horizontal, horizontal)
-                .padding(.vertical, vertical)
-                .background(RoundedRectangle(cornerRadius: radius).fill(hovering ? fill.opacity(1.6) : fill))
-                .overlay(RoundedRectangle(cornerRadius: radius).fill(Color.white.opacity(hovering ? 0.04 : 0)))
-                .opacity(configuration.isPressed ? 0.7 : 1)
-                .contentShape(Rectangle())
-        }
+        let look = self.look
+        return CapsuleButtonBody(configuration: configuration, look: look, foreground: foreground,
+                                 font: Theme.font(size, look == .needs ? .semibold : .medium),
+                                 horizontal: horizontal, vertical: vertical, tint: fill)
+    }
+
+    private var look: CapsuleButtonBody.Look {
+        if fill == Theme.field { return .needs }
+        if fill == Theme.ink || fill == Theme.textStrong || fill == Theme.accent { return .primary }
+        if fill == .clear { return .ghost }
+        return .outlined(tinted: !(fill == Theme.ink1 || fill == Theme.ink2))
     }
 }
 
 /// Primary white button ("Start project").
+/// Aqua redesign (the mock's `.btn.pri`): an ink capsule with paper text.
 struct PrimaryButtonStyle: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
+        CapsuleButtonBody(configuration: configuration, look: .primary, foreground: Theme.onInk, font: Theme.font(13, .semibold),
+                          horizontal: 14, vertical: 7, tint: Theme.ink)
+    }
+}
+
+/// The capsule every button style here draws: fill, outline, hover lift and press feedback (`Motion.quick`), dimmed
+/// while disabled. Its own view so it can hold the hover state and read `isEnabled`.
+private struct CapsuleButtonBody: View {
+    enum Look: Equatable {
+        /// Aqua: answers something that waits on you.
+        case needs
+        /// Ink fill, paper text.
+        case primary
+        /// A hairline capsule; `tinted` keeps the caller's fill under it.
+        case outlined(tinted: Bool)
+        /// No outline; a tint under the pointer.
+        case ghost
+    }
+
+    let configuration: ButtonStyleConfiguration
+    var look: Look
+    var foreground: Color
+    var font: Font
+    var horizontal: CGFloat
+    var vertical: CGFloat
+    var tint: Color
+    @Environment(\.isEnabled) private var enabled
+    @State private var hovering = false
+
+    var body: some View {
+        let hot = hovering && enabled
         configuration.label
-            .font(Theme.font(13, .semibold))
-            .foregroundStyle(Theme.page)
-            .padding(.horizontal, 12)
-            .padding(.vertical, 6)
-            .background(RoundedRectangle(cornerRadius: Theme.radiusSm).fill(Theme.textStrong))
-            .opacity(configuration.isPressed ? 0.75 : 1)
+            .font(font)
+            .foregroundStyle(text)
+            .padding(.horizontal, horizontal)
+            .padding(.vertical, vertical)
+            .background(Capsule().fill(ground(hot)))
+            .overlay(Capsule().strokeBorder(outline(hot), lineWidth: 1))
+            .contentShape(Capsule())
+            .offset(y: hot && look != .ghost && !configuration.isPressed ? -1 : 0)
+            .opacity(enabled ? (configuration.isPressed ? 0.7 : 1) : 0.45)
+            .onHover { hovering = $0 }
+            .motion(Motion.quick, value: hot)
+            .motion(Motion.quick, value: configuration.isPressed)
+    }
+
+    /// A caller's white on an outline would not read in light, and a filled look has its own text colour.
+    private var text: Color {
+        switch look {
+        case .needs: return Theme.onField
+        case .primary: return Theme.onInk
+        case .outlined, .ghost: return foreground == .white ? Theme.textStrong : foreground
+        }
+    }
+
+    private func ground(_ hot: Bool) -> Color {
+        switch look {
+        case .needs: return Theme.field
+        case .primary: return Theme.ink
+        case .outlined(let tinted): return tinted ? tint : .clear
+        case .ghost: return hot ? Theme.raised : .clear
+        }
+    }
+
+    private func outline(_ hot: Bool) -> Color {
+        switch look {
+        case .needs, .primary, .ghost: return .clear
+        case .outlined: return hot ? Theme.ink : Theme.line
+        }
     }
 }
 
 /// Plain hit area with a hover highlight, for list rows.
+/// Aqua redesign (the mock's `.row`): radius 10 by default, and the hover tint fades (`Motion.quick`). `selected`
+/// here is the quiet `raised` tint, because the label keeps its own text colours; the sidebar's rows draw the ink
+/// selection themselves (`SidebarRowStyle` in `Views/Sidebar/SidebarRowStyle.swift`, which also slides it between rows).
 struct RowButtonStyle: ButtonStyle {
     var selected = false
-    var radius: CGFloat = Theme.radiusSm
+    var radius: CGFloat = Theme.radiusLg
     func makeBody(configuration: Configuration) -> some View {
         HoverWrap { hovering in
             configuration.label
                 .contentShape(Rectangle())
-                .background(RoundedRectangle(cornerRadius: radius).fill(selected ? Theme.ink2 : (hovering ? Theme.ink1 : .clear)))
+                .background(RoundedRectangle(cornerRadius: radius, style: .continuous).fill(selected ? Theme.raised : (hovering ? Theme.ink2 : .clear)))
                 .opacity(configuration.isPressed ? 0.8 : 1)
+                .motion(Motion.quick, value: hovering)
+                .motion(Motion.quick, value: selected)
         }
     }
 }
@@ -287,6 +387,24 @@ struct BotIcon: View {
         }
         .frame(width: size, height: size)
     }
+}
+
+/// Content that sits on an ink fill (a selected tab, the palette's selected row): it resolves the theme in the other
+/// appearance. Ink is the page colour of the other appearance, so every `Theme` colour inside (strong and muted text,
+/// lines, marks, the badges other views draw) reads on it without each view knowing it is selected.
+private struct OnInk: ViewModifier {
+    @Environment(\.colorScheme) private var scheme
+    var active: Bool
+
+    func body(content: Content) -> some View {
+        content.environment(\.colorScheme, active ? (scheme == .dark ? .light : .dark) : scheme)
+    }
+}
+
+extension View {
+    /// Draw this content for an ink ground while `active` (see `OnInk`). The fill itself is the caller's (`Theme.ink`,
+    /// applied outside this modifier, or it would flip too).
+    func onInk(_ active: Bool = true) -> some View { modifier(OnInk(active: active)) }
 }
 
 // MARK: - Formatting

@@ -11,34 +11,43 @@ struct LoadIndicator: View {
     var body: some View {
         if let load = store.systemLoad {
             let machine = LoadStyle.machine(remote: store.isRemote, name: store.serverName)
+            // Aqua redesign (the mock's footer, "… · load OK"): while the load is fine it is one muted line and the
+            // numbers wait in the tooltip and the popover; the symbol, the colour and the numbers show once it isn't.
+            let calm = load.level == .ok && !load.manualPause
             Button { showDetails.toggle() } label: {
-                HStack(alignment: .firstTextBaseline, spacing: 8) {
-                    Image(systemName: LoadStyle.symbol(load))
-                        .font(.system(size: 10.5, weight: .semibold))
-                        .foregroundStyle(LoadStyle.color(load))
-                        .frame(width: 11)
+                HStack(alignment: .firstTextBaseline, spacing: 6) {
+                    if !calm {
+                        Image(systemName: LoadStyle.symbol(load))
+                            .font(.system(size: 10.5, weight: .semibold))
+                            .foregroundStyle(LoadStyle.color(load))
+                            .motionTransition(Motion.item)
+                    }
                     VStack(alignment: .leading, spacing: 2) {
                         Text(LoadStyle.short(load, machine: machine))
-                            .font(Theme.font(12.5))
+                            .font(Theme.font(12))
                             .foregroundStyle(load.level == .ok && !load.manualPause ? Theme.text : LoadStyle.color(load))
                         // Symbols for thermal and disk keep it on one line at sidebar width; VoiceOver reads `stats`.
-                        HStack(spacing: 4) {
-                            Text("CPU \(load.cpuLabel) ·")
-                            Image(systemName: "thermometer.medium").font(.system(size: 9.5))
-                            Text("\(load.thermalLabel) ·")
-                            Image(systemName: "internaldrive").font(.system(size: 9.5))
-                            Text(load.diskLabel)
+                        if !calm {
+                            HStack(spacing: 4) {
+                                Text("CPU \(load.cpuLabel) ·")
+                                Image(systemName: "thermometer.medium").font(.system(size: 9.5))
+                                Text("\(load.thermalLabel) ·")
+                                Image(systemName: "internaldrive").font(.system(size: 9.5))
+                                Text(load.diskLabel)
+                            }
+                            .font(Theme.mono(10.5))
+                            .foregroundStyle(Theme.textFaint)
+                            .monospacedDigit()
+                            .motionTransition(Motion.item)
                         }
-                        .font(Theme.font(11))
-                        .foregroundStyle(Theme.textFaint)
-                        .monospacedDigit()
                     }
                     .lineLimit(1)
                 }
                 .contentShape(Rectangle())
+                .motion(value: calm)
             }
             .buttonStyle(.plain)
-            .help(load.reasons.isEmpty ? LoadStyle.whose(remote: store.isRemote, name: store.serverName) : load.reasons.joined(separator: ", "))
+            .help(load.reasons.isEmpty ? "\(LoadStyle.whose(remote: store.isRemote, name: store.serverName)): \(LoadStyle.stats(load))" : load.reasons.joined(separator: ", "))
             .accessibilityLabel("\(LoadStyle.title(load, machine: machine)). \(LoadStyle.stats(load))")
             .popover(isPresented: $showDetails, arrowEdge: .trailing) {
                 LoadDetailsView(load: load)

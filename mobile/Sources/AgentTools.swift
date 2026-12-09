@@ -44,7 +44,7 @@ extension AgentMcpStatus {
         switch self {
         case .connected: return Theme.done
         case .failed: return Theme.destructive
-        case .needsAuth: return Theme.needs
+        case .needsAuth: return Theme.needsText
         case .pending: return Theme.working
         case .denied, .configured, .unknown: return Theme.text3
         }
@@ -102,6 +102,7 @@ extension AgentCapabilities {
 
 /// The chip on an agent's chat (`ChatView`, above the transcript): "5 MCPs · 40 skills", amber when a server failed or
 /// needs sign-in. Tap → `AgentToolsSheet`. Hidden until the server has answered (an older server: never).
+/// Aqua redesign: an outlined capsule; with a problem it is the aqua fill (it waits on you), not amber.
 struct AgentToolsChip: View {
     @Environment(MobileStore.self) private var store
     let paneId: String
@@ -119,17 +120,21 @@ struct AgentToolsChip: View {
                         Text("\(caps.phoneActiveMcps.count) MCP\(caps.phoneActiveMcps.count == 1 ? "" : "s") · \(caps.phoneEnabledSkills.count) skill\(caps.phoneEnabledSkills.count == 1 ? "" : "s")")
                             .font(.caption.weight(.semibold)).lineLimit(1)
                     }
-                    .foregroundStyle(caps.phoneHasProblem ? Theme.needs : Theme.text2)
+                    .foregroundStyle(caps.phoneHasProblem ? Theme.onNeeds : Theme.text2)
                     .padding(.horizontal, 10)
                     .frame(minHeight: 26)
-                    .background(Theme.surface2, in: Capsule())
-                    .overlay(Capsule().strokeBorder(caps.phoneHasProblem ? Theme.needs.opacity(0.5) : Theme.line, lineWidth: Theme.hairline))
+                    .background(caps.phoneHasProblem ? Theme.needs : Color.clear, in: Capsule())
+                    .overlay(Capsule().strokeBorder(caps.phoneHasProblem ? Color.clear : Theme.line, lineWidth: 1))
+                    .contentTransition(.numericText())
+                    .motion(Motion.quick, value: caps.phoneHasProblem)
                 }
                 .buttonStyle(.plain)
+                .motionTransition(Motion.item)
                 .accessibilityLabel("Agent tools: \(caps.phoneActiveMcps.count) MCP servers, \(caps.phoneEnabledSkills.count) skills\(caps.phoneHasProblem ? ", something needs attention" : "")")
                 .accessibilityHint("Shows this agent's MCP servers and skills")
             }
         }
+        .motion(value: store.capabilities[paneId] == nil)
         .task(id: paneId) { await store.loadAgentCapabilities(paneId) }
         .sheet(isPresented: $showing) {
             NavigationStack { AgentToolsSheet(paneId: paneId, workspaceId: workspaceId, agentName: agentName) }
@@ -192,12 +197,13 @@ struct AgentToolsSheet: View {
                     if workspace != nil, scope != nil, scope != LanScope.full {
                         Label(WorkspaceAgentToolsView.readOnlyReason, systemImage: "lock").font(.footnote).foregroundStyle(Theme.text2)
                     }
-                    if let error { Label(error, systemImage: "exclamationmark.triangle").font(.footnote).foregroundStyle(Palette.warning) }
+                    if let error { Label(error, systemImage: "exclamationmark.triangle").font(.footnote).foregroundStyle(Theme.destructive) }
+                    if saving { Text("Saving…").font(.footnote).foregroundStyle(Theme.text3).transition(.opacity) }
                     if let policy, AgentToolsSwitch.pendingRestart(caps, policy) {
                         Label("Changes reach this agent on its next start.", systemImage: "arrow.clockwise").font(.footnote).foregroundStyle(Theme.text2)
                     }
                 }
-                .listRowBackground(Theme.surface1)
+                .listRowBackground(Color.clear)
 
                 if let line = d.problemLine {
                     Section {
@@ -210,10 +216,10 @@ struct AgentToolsSheet: View {
                                 Text("Sign in from a Claude Code terminal with /mcp on the Mac.").font(.caption).foregroundStyle(Theme.text3)
                             }
                         } label: {
-                            Label(line, systemImage: "exclamationmark.triangle.fill").foregroundStyle(Theme.needs).font(.subheadline.weight(.semibold))
+                            Label(line, systemImage: "exclamationmark.triangle.fill").foregroundStyle(Theme.needsText).font(.subheadline.weight(.semibold))
                         }
                     }
-                    .listRowBackground(Theme.surface1)
+                    .listRowBackground(Color.clear)
                 }
 
                 if d.hasServerSection {
@@ -236,7 +242,7 @@ struct AgentToolsSheet: View {
                     } header: {
                         Text("MCP servers · \(d.active.count)")
                     }
-                    .listRowBackground(Theme.surface1)
+                    .listRowBackground(Color.clear)
                 }
 
                 if !d.skillGroups.isEmpty {
@@ -251,12 +257,12 @@ struct AgentToolsSheet: View {
                     } header: {
                         Text("Skills · \(count(shown(d.skillGroups.flatMap(\.skills)), of: d.skillCount))")
                     }
-                    .listRowBackground(Theme.surface1)
+                    .listRowBackground(Color.clear)
                 }
 
                 if d.isEmpty {
                     Text(query.isEmpty ? "No MCP servers or skills." : "Nothing matches \u{201C}\(query)\u{201D}.")
-                        .font(.footnote).foregroundStyle(Theme.text2).listRowBackground(Theme.surface1)
+                        .font(.footnote).foregroundStyle(Theme.text2).listRowBackground(Color.clear)
                 }
             } else {
                 ProgressView().frame(maxWidth: .infinity).listRowBackground(Color.clear)
@@ -271,10 +277,15 @@ struct AgentToolsSheet: View {
             } footer: {
                 Text("Sensitive servers for Sessions, and every harness's list. Switches apply to every agent in this Workspace.")
             }
-            .listRowBackground(Theme.surface1)
+            .listRowBackground(Color.clear)
         }
-        .scrollContentBackground(.hidden)
-        .background(Theme.sheet)
+        .settingsList()
+        // Folds opening, the list arriving or narrowing to a search, a save starting, landing or failing.
+        .motion(value: open)
+        .motion(value: query)
+        .motion(value: caps == nil)
+        .motion(value: saving)
+        .motion(value: error)
         .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always), prompt: "Search servers and skills")
         .navigationTitle(agentName)
         .navigationBarTitleDisplayMode(.inline)
@@ -324,7 +335,7 @@ struct AgentToolsSheet: View {
                 if !detail.isEmpty { Text(detail).font(.caption).foregroundStyle(Theme.text3).lineLimit(2) }
             }
             Spacer(minLength: 4)
-            if reasons != nil || m.sensitive == true { Pill(text: "Sensitive", color: Theme.needs, systemImage: "lock") }
+            if reasons != nil || m.sensitive == true { Pill(text: "Sensitive", color: .secondary, systemImage: "lock") }
             if scope == LanScope.full, let policy {
                 Toggle("Use \(m.name)", isOn: Binding(get: { AgentToolsSwitch.isOn(m, policy) },
                                                       set: { on in change { AgentToolsSwitch.setting(m, on: on, in: $0) } }))
@@ -422,14 +433,18 @@ struct WorkspaceAgentToolsView: View {
 
     var body: some View {
         List {
+            // Aqua: the status sentence under the large title.
+            SettingsLede(text: loaded.map { "\($0.inventory.mcps.count) MCP server\($0.inventory.mcps.count == 1 ? "" : "s"), \(draft.mcp.deny.count) denied. \(draft.skills.deny.count) skill\(draft.skills.deny.count == 1 ? "" : "s") hidden." } ?? "4 MCP servers, 0 denied. 0 skills hidden.",
+                         needs: changed ? "Not saved yet." : nil, saving: saving, loaded: loaded != nil)
+                .listRowBackground(Color.clear).listRowSeparator(.hidden)
             if loaded != nil, let scope, scope != LanScope.full {
                 Label(Self.readOnlyReason, systemImage: "lock")
                     .font(.footnote).foregroundStyle(Theme.text2)
-                    .listRowBackground(Theme.surface1)
+                    .listRowBackground(Color.clear)
             }
             if let error {
-                Label(error, systemImage: "exclamationmark.triangle").font(.footnote).foregroundStyle(Palette.warning)
-                    .listRowBackground(Theme.surface1)
+                Label(error, systemImage: "exclamationmark.triangle").font(.footnote).foregroundStyle(Theme.destructive)
+                    .listRowBackground(Color.clear)
             }
             if let w = loaded {
                 if !w.inventory.errors.isEmpty {
@@ -438,7 +453,7 @@ struct WorkspaceAgentToolsView: View {
                             Text(e).font(.caption).foregroundStyle(Theme.text2)
                         }
                     }
-                    .listRowBackground(Theme.surface1)
+                    .listRowBackground(Color.clear)
                 }
                 Section {
                     if w.inventory.mcps.isEmpty { Text("No MCP servers configured.").font(.footnote).foregroundStyle(Theme.text2) }
@@ -448,7 +463,7 @@ struct WorkspaceAgentToolsView: View {
                 } footer: {
                     Text("Deny hides a server from every agent in this Workspace. Sensitive servers are off for Sessions until allowed.")
                 }
-                .listRowBackground(Theme.surface1)
+                .listRowBackground(Color.clear)
 
                 Section {
                     let q = skillSearch.trimmingCharacters(in: .whitespaces).lowercased()
@@ -470,16 +485,20 @@ struct WorkspaceAgentToolsView: View {
                 } footer: {
                     Text("A hidden skill isn't offered to the agents; its files stay readable.")
                 }
-                .listRowBackground(Theme.surface1)
+                .listRowBackground(Color.clear)
             } else if error == nil {
                 ProgressView().frame(maxWidth: .infinity).listRowBackground(Color.clear)
             }
         }
-        .scrollContentBackground(.hidden)
-        .background(Theme.sheet)
+        .settingsList()
+        // The inventory arriving, the skill filter, a save starting, landing or failing.
+        .motion(value: loaded == nil)
+        .motion(value: skillSearch)
+        .motion(value: saving)
+        .motion(value: error)
         .scrollDismissesKeyboard(.interactively)
         .navigationTitle("Agent tools")
-        .navigationBarTitleDisplayMode(.inline)
+        .navigationBarTitleDisplayMode(.large)
         .toolbar {
             // Only a device that can save gets a Save button at all.
             if scope == LanScope.full {
@@ -495,9 +514,9 @@ struct WorkspaceAgentToolsView: View {
     private func mcpRow(_ m: McpInventoryEntry) -> some View {
         VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 8) {
-                Text(m.name).foregroundStyle(Theme.text).lineLimit(1).truncationMode(.middle)
+                Text(m.name).fontWeight(.semibold).foregroundStyle(Theme.text).lineLimit(1).truncationMode(.middle)
                 Spacer(minLength: 4)
-                if m.sensitive { Pill(text: "Sensitive", color: Theme.needs, systemImage: "lock") }
+                if m.sensitive { Pill(text: "Sensitive", color: .secondary, systemImage: "lock") }
             }
             Text((m.harnesses.present.map(\.harness.phoneLabel) + m.sensitiveReasons.map(\.phoneLabel)).joined(separator: " · "))
                 .font(.caption).foregroundStyle(Theme.text3).lineLimit(2)
@@ -592,9 +611,9 @@ struct AgentToolsFixtureScreen: View {
                     Button { showing = true } label: {
                         Label("\(AgentToolsFixtures.agent.phoneActiveMcps.count) MCPs · \(AgentToolsFixtures.agent.phoneEnabledSkills.count) skills",
                               systemImage: "exclamationmark.triangle.fill")
-                            .font(.caption.weight(.semibold)).foregroundStyle(Theme.needs)
+                            .font(.caption.weight(.semibold)).foregroundStyle(Theme.onNeeds)
                             .padding(.horizontal, 10).frame(minHeight: 26)
-                            .background(Theme.surface2, in: Capsule())
+                            .background(Theme.needs, in: Capsule())
                     }
                     .buttonStyle(.plain)
                     Spacer()

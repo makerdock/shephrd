@@ -12,79 +12,73 @@ struct PromptCard: View {
 
     var body: some View {
         let sending = store.answering.contains(paneId)
+        // Aqua redesign: it waits on you, so the whole card is an aqua block (the mocks' `.ask`) with `onField` inks; it
+        // was a grey card with an amber edge and an amber header.
         VStack(alignment: .leading, spacing: 12) {
             HStack(spacing: 8) {
-                Circle().fill(Theme.warning).frame(width: 7, height: 7)
-                Text("\(agentName) is waiting on you").font(Theme.font(12.5, .medium)).foregroundStyle(Theme.warning)
+                Text("\(agentName) is waiting on you").font(Theme.font(12, .semibold)).foregroundStyle(Theme.onFieldMuted)
                 Spacer()
-                if sending { Spinner(size: 11, color: Theme.text) }
+                if sending { Spinner(size: 11, color: Theme.onField).motionTransition(Motion.overlay) }
             }
+            Group {
             switch store.prompts[paneId] {
             case .ready(let p?):
                 if let q = p.question {
-                    Text(q).font(Theme.font(14.5, .medium)).foregroundStyle(Theme.textStrong)
+                    Text(q).font(Theme.font(18, .bold)).tracking(-0.36).foregroundStyle(Theme.onField)
                         .fixedSize(horizontal: false, vertical: true)
                 }
                 VStack(alignment: .leading, spacing: 6) {
                     ForEach(Array(p.options.enumerated()), id: \.offset) { i, opt in
-                        Button { store.answerPrompt(paneId: paneId, optionIndex: i) } label: {
-                            HStack(alignment: .firstTextBaseline, spacing: 10) {
-                                Text("\(i + 1)").font(Theme.mono(11, .medium)).foregroundStyle(Theme.textFaint).frame(width: 14)
-                                VStack(alignment: .leading, spacing: 2) {
-                                    Text(opt.label).font(Theme.font(13.5, .medium)).foregroundStyle(Theme.textStrong)
-                                    if let d = opt.description {
-                                        Text(d).font(Theme.font(12)).foregroundStyle(Theme.text).fixedSize(horizontal: false, vertical: true)
-                                    }
-                                }
-                                Spacer(minLength: 0)
-                            }
-                            .padding(.horizontal, 12).padding(.vertical, 9)
-                            .background(RoundedRectangle(cornerRadius: Theme.radiusSm).fill(Theme.ink2))
-                            .contentShape(Rectangle())
+                        PromptCardOption(number: i + 1, label: opt.label, detail: opt.description) {
+                            store.answerPrompt(paneId: paneId, optionIndex: i)
                         }
-                        .buttonStyle(RowButtonStyle())
                         .disabled(sending)
                     }
                 }
                 if p.freeText == true {
                     HStack(spacing: 8) {
                         if snapshot {
-                            Text("Or type an answer…").font(Theme.font(13.5)).foregroundStyle(Theme.textFaint)
+                            Text("Or type an answer…").font(Theme.font(13.5)).foregroundStyle(Theme.onFieldMuted)
                                 .frame(maxWidth: .infinity, alignment: .leading)
                         } else {
-                            TextField("Or type an answer…", text: $text)
-                                .textFieldStyle(.plain).font(Theme.font(13.5)).foregroundStyle(Theme.textStrong)
+                            TextField("", text: $text, prompt: Text("Or type an answer…").foregroundStyle(Theme.onFieldMuted))
+                                .textFieldStyle(.plain).font(Theme.font(13.5)).foregroundStyle(Theme.onField)
                                 .onSubmit(sendText)
                         }
-                        Button("Send", action: sendText).buttonStyle(QuietButtonStyle(fill: Theme.ink3)).disabled(sending || text.isEmpty)
+                        Button("Send", action: sendText)
+                            .buttonStyle(ChatButtonStyle(kind: .onFieldPrimary, size: 12, horizontal: 12, vertical: 5))
+                            .disabled(sending || text.isEmpty)
                     }
-                    .padding(.horizontal, 12).padding(.vertical, 7)
-                    .background(RoundedRectangle(cornerRadius: Theme.radiusSm).strokeBorder(Theme.line))
+                    .padding(.leading, 14).padding(.trailing, 5).padding(.vertical, 5)
+                    .frame(minHeight: 36)
+                    .background(Capsule().strokeBorder(Theme.onFieldLine))
                 }
             case .parsing:
                 HStack(spacing: 6) {
-                    Spinner(size: 11, color: Theme.text)
-                    Text("Reading the question on its screen…").font(Theme.font(12.5)).foregroundStyle(Theme.textFaint)
+                    Spinner(size: 11, color: Theme.onField)
+                    Text("Reading the question on its screen…").font(Theme.font(13)).foregroundStyle(Theme.onFieldMuted)
                 }
             case .failed(let e):
                 Text("Couldn't read the question (\(e)). Its screen is below; Open in herdr to answer there.")
-                    .font(Theme.font(12.5)).foregroundStyle(Theme.text)
+                    .font(Theme.font(13)).foregroundStyle(Theme.onField)
             case .ready(nil), .none:
-                Text("It's blocked, but its screen isn't asking a question right now.").font(Theme.font(12.5)).foregroundStyle(Theme.text)
+                Text("It's blocked, but its screen isn't asking a question right now.").font(Theme.font(13)).foregroundStyle(Theme.onField)
             }
+            }
+            .motionTransition(Motion.item)
             HStack(spacing: 12) {
                 TerminalDisclosure(paneId: paneId)
                 Spacer()
                 Button("Esc") { store.sendKeys(["esc"], to: paneId) }
-                    .buttonStyle(QuietButtonStyle(fill: .clear, foreground: Theme.textFaint, size: 11.5, horizontal: 6, vertical: 2))
+                    .buttonStyle(ChatButtonStyle(kind: .onFieldQuiet, size: 11.5, horizontal: 9, vertical: 3))
                     .help("Press Escape in its pane (cancels the prompt)")
             }
         }
-        .padding(14)
         .frame(maxWidth: 620, alignment: .leading)
-        .background(RoundedRectangle(cornerRadius: Theme.radiusLg).fill(Theme.ink1))
-        .overlay(RoundedRectangle(cornerRadius: Theme.radiusLg).strokeBorder(Theme.warning.opacity(0.35)))
+        .askBlock()
         .opacity(sending ? 0.7 : 1)
+        .motion(Motion.quick, value: sending)
+        .motion(value: promptPhase)
         .task(id: paneId) { if store.prompts[paneId] == nil, !store.demo { await store.loadPrompt(paneId: paneId) } }
     }
 
@@ -93,6 +87,48 @@ struct PromptCard: View {
         guard !t.isEmpty else { return }
         text = ""
         store.answerPrompt(paneId: paneId, text: t)
+    }
+
+    /// Which of the card's states shows (reading, read, failed, nothing), so a change between them animates.
+    private var promptPhase: Int {
+        switch store.prompts[paneId] {
+        case .ready(.some): return 1
+        case .parsing: return 2
+        case .failed: return 3
+        case .ready(nil), .none: return 0
+        }
+    }
+}
+
+/// One option of a `PromptCard`: its number, label and description in a hairline box on the aqua block, the block's ink
+/// on hover.
+private struct PromptCardOption: View {
+    var number: Int
+    var label: String
+    var detail: String?
+    var action: () -> Void
+    @State private var hover = false
+
+    var body: some View {
+        Button(action: action) {
+            HStack(alignment: .firstTextBaseline, spacing: 10) {
+                Text("\(number)").font(Theme.mono(11, .medium)).foregroundStyle(Theme.onFieldMuted).frame(width: 14)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(label).font(Theme.font(13.5, .medium)).foregroundStyle(Theme.onField)
+                    if let detail {
+                        Text(detail).font(Theme.font(12)).foregroundStyle(Theme.onFieldMuted).fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+                Spacer(minLength: 0)
+            }
+            .padding(.horizontal, 14).padding(.vertical, 9)
+            .background(RoundedRectangle(cornerRadius: 12).fill(hover ? Theme.onFieldLine : .clear))
+            .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(Theme.onFieldLine))
+            .contentShape(RoundedRectangle(cornerRadius: 12))
+        }
+        .buttonStyle(.plain)
+        .onHover { hover = $0 }
+        .motion(Motion.quick, value: hover)
     }
 }
 
@@ -105,30 +141,34 @@ struct TerminalDisclosure: View {
     var initiallyOpen = false
     @State private var open: Bool?
     @State private var screen: String?
+    /// Inside a `PromptCard` (an aqua block) the label takes the block's muted ink.
+    @Environment(\.onField) private var onField
 
     var body: some View {
         let isOpen = open ?? initiallyOpen
+        let ink = AskPalette(onField: onField)
         VStack(alignment: .leading, spacing: 8) {
-            Button { open = !isOpen } label: {
+            Button { chatAnimate { open = !isOpen } } label: {
                 HStack(spacing: 5) {
-                    Image(systemName: isOpen ? "chevron.down" : "chevron.right").font(.system(size: 7.5, weight: .semibold))
+                    FoldChevron(open: isOpen, size: 7.5, color: ink.muted)
                     Image(systemName: "terminal").font(.system(size: 10))
                     Text(isOpen ? "Hide terminal" : title).font(Theme.font(11.5))
                 }
-                .foregroundStyle(Theme.textFaint)
+                .foregroundStyle(ink.muted)
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
             if isOpen {
                 let text = store.terminals[paneId] ?? screen
                 if let text {
-                    TerminalBlock(text: Self.tail(text, 60))
+                    TerminalBlock(text: Self.tail(text, 60)).motionTransition(Motion.item)
                 } else {
-                    HStack(spacing: 6) { Spinner(size: 10, color: Theme.text); Text("Reading its screen…").font(Theme.font(11.5)).foregroundStyle(Theme.textFaint) }
+                    HStack(spacing: 6) { Spinner(size: 10, color: ink.muted); Text("Reading its screen…").font(Theme.font(11.5)).foregroundStyle(ink.muted) }
                         .task { screen = await store.screen(paneId: paneId) }
                 }
             }
         }
+        .motion(value: screen == nil)
     }
 
     /// The last `n` non-empty-trailing lines (a pane read has lots of blank rows at the bottom).
@@ -149,8 +189,10 @@ struct TerminalBlock: View {
         }
         .scrollIndicators(.never)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(RoundedRectangle(cornerRadius: Theme.radiusMd).fill(Theme.page))
-        .overlay(RoundedRectangle(cornerRadius: Theme.radiusMd).strokeBorder(Theme.line))
+        // Aqua redesign: a screen well is the sidebar's ground with a hairline, radius 12, in both appearances (also
+        // when it sits on an aqua block, where it reads as a sheet of paper laid on the field).
+        .background(RoundedRectangle(cornerRadius: 12).fill(Theme.canvas))
+        .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(Theme.line))
     }
 }
 
@@ -184,9 +226,9 @@ struct NoTranscriptView: View {
             VStack(alignment: .leading, spacing: 10) {
                 HStack(spacing: 8) {
                     if agent?.status == .working { Spinner(size: 11, color: Theme.text) }
-                    Text(emptyTitle).font(Theme.font(14, .medium)).foregroundStyle(Theme.textStrong)
+                    Text(emptyTitle).font(Theme.font(18, .bold)).tracking(-0.36).foregroundStyle(Theme.textStrong)
                 }
-                Text(emptySubtitle).font(Theme.font(12.5)).foregroundStyle(Theme.text)
+                Text(emptySubtitle).font(Theme.font(14)).foregroundStyle(Theme.text)
                 if agent?.status != .blocked { TerminalDisclosure(paneId: paneId) }
             }
             .frame(maxWidth: 620, alignment: .leading)
@@ -199,12 +241,13 @@ struct NoTranscriptView: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
                 TerminalDisclosure(paneId: paneId, title: "Show full terminal")
             }
-            .padding(14)
+            .padding(16)
             .frame(maxWidth: 620, alignment: .leading)
-            .background(RoundedRectangle(cornerRadius: Theme.radiusLg).fill(Theme.ink1))
+            .chatCard()
         } else {
             Text(store.demo || store.connection == .online ? "No messages yet." : "Loading…")
-                .font(Theme.font(13)).foregroundStyle(Theme.textFaint)
+                .font(Theme.font(13)).foregroundStyle(Theme.text)
+                .contentTransition(.opacity)
         }
     }
 

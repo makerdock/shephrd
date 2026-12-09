@@ -50,8 +50,9 @@ struct SecretRequestView: View {
                 if saving { Spinner(size: 11, color: Theme.text) }
                 Button("Cancel") { send(nil) }
                     .buttonStyle(QuietButtonStyle(fill: .clear, foreground: Theme.text, size: 12, horizontal: 8, vertical: 3))
+                // Aqua: the button that answers the card is the aqua field with `onField` text, a capsule.
                 Button("Save") { send(trimmed) }
-                    .buttonStyle(QuietButtonStyle(fill: Theme.accent, foreground: .white, size: 12.5))
+                    .buttonStyle(QuietButtonStyle(fill: Theme.field, foreground: Theme.onField, size: 12.5, horizontal: 16, radius: 99))
                     .disabled(trimmed.isEmpty)
                     .keyboardShortcut(.defaultAction)
             }
@@ -93,8 +94,9 @@ struct SecretRequestView: View {
             .help(reveal ? "Hide" : "Show")
         }
         .padding(.horizontal, 10).padding(.vertical, 7)
-        .background(RoundedRectangle(cornerRadius: 7).fill(Theme.ink1))
-        .overlay(RoundedRectangle(cornerRadius: 7).strokeBorder(focused ? Theme.accent.opacity(0.6) : Theme.line))
+        .background(RoundedRectangle(cornerRadius: Theme.radiusLg).fill(Theme.ink1))
+        .overlay(RoundedRectangle(cornerRadius: Theme.radiusLg).strokeBorder(focused ? Theme.ink : Theme.line))
+        .motion(Motion.quick, value: focused)
     }
 
     private func send(_ v: String?) {
@@ -163,8 +165,9 @@ struct SecretFileForm: View {
                 if saving { Spinner(size: 11, color: Theme.text) }
                 Button("Cancel") { cancel() }
                     .buttonStyle(QuietButtonStyle(fill: .clear, foreground: Theme.text, size: 12, horizontal: 8, vertical: 3))
+                // Aqua: the button that answers the card is the aqua field with `onField` text, a capsule.
                 Button("Upload") { upload() }
-                    .buttonStyle(QuietButtonStyle(fill: Theme.accent, foreground: .white, size: 12.5))
+                    .buttonStyle(QuietButtonStyle(fill: Theme.field, foreground: Theme.onField, size: 12.5, horizontal: 16, radius: 99))
                     .disabled(picked == nil)
                     .opacity(picked == nil ? 0.45 : 1)
                     .keyboardShortcut(.defaultAction)
@@ -209,7 +212,7 @@ struct SecretFileForm: View {
                     }
                     Spacer(minLength: 8)
                     Button("Replace") { choosing = true }
-                        .buttonStyle(QuietButtonStyle(fill: Theme.ink2, foreground: Theme.text, size: 11.5, horizontal: 8, vertical: 3))
+                        .buttonStyle(OutlineCapsuleButtonStyle(size: 11.5, horizontal: 9, height: 22))
                     Button { self.picked = nil; error = nil } label: { Image(systemName: "xmark.circle.fill").font(.system(size: 13)) }
                         .buttonStyle(.plain).foregroundStyle(Theme.textFaint).help("Remove the file")
                 }
@@ -222,7 +225,7 @@ struct SecretFileForm: View {
                     HStack(spacing: 5) {
                         Text("or").font(Theme.font(11.5)).foregroundStyle(Theme.textFaint)
                         Button("Choose file…") { choosing = true }
-                            .buttonStyle(QuietButtonStyle(fill: Theme.ink2, foreground: Theme.text, size: 11.5, horizontal: 8, vertical: 3))
+                            .buttonStyle(OutlineCapsuleButtonStyle(size: 11.5, horizontal: 9, height: 22))
                     }
                     Text("Up to \(SecretRequest.sizeText(request.maxBytes))").font(Theme.font(10.5)).foregroundStyle(Theme.textFaint)
                 }
@@ -230,10 +233,10 @@ struct SecretFileForm: View {
         }
         .frame(maxWidth: .infinity, minHeight: picked == nil ? 92 : 48)
         .padding(.horizontal, 10).padding(.vertical, picked == nil ? 10 : 8)
-        .background(RoundedRectangle(cornerRadius: 8).fill(targeted ? Theme.accent.opacity(0.12) : Theme.ink1))
-        .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(targeted ? Theme.accent : (error != nil ? Theme.destructive.opacity(0.7) : Theme.line),
+        .background(RoundedRectangle(cornerRadius: Theme.radiusLg).fill(targeted ? Theme.field.opacity(0.18) : Theme.ink1))
+        .overlay(RoundedRectangle(cornerRadius: Theme.radiusLg).strokeBorder(targeted ? Theme.accent : (error != nil ? Theme.destructive.opacity(0.7) : Theme.line),
                                                                  style: StrokeStyle(lineWidth: targeted ? 1.5 : 1, dash: picked == nil ? [5, 3] : [])))
-        .animation(rendering ? nil : .easeOut(duration: 0.15), value: targeted)
+        .animation(rendering ? nil : Motion.quick, value: targeted)
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Drop a \(request.acceptLabel) file here")
     }
@@ -274,7 +277,6 @@ struct SecretHowToBox: View {
         SecretHowToView(markdown: markdown, size: 12.5, color: Theme.text, faint: Theme.textFaint, accent: Theme.accent)
             .padding(.horizontal, 10).padding(.vertical, 8)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(RoundedRectangle(cornerRadius: 7).fill(Theme.ink1))
-            .overlay(RoundedRectangle(cornerRadius: 7).strokeBorder(Theme.line))
+            .background(RoundedRectangle(cornerRadius: Theme.radiusLg).strokeBorder(Theme.line))
     }
 }

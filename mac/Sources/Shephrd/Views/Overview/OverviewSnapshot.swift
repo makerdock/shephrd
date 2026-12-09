@@ -137,12 +137,12 @@ enum OverviewSnapshot {
             .frame(width: width, height: height)
             .environment(store)
             .environment(\.renderingSnapshot, true)
-            .environment(\.colorScheme, .dark))
-        host.appearance = NSAppearance(named: .darkAqua)
+            .environment(\.colorScheme, RenderAppearance.scheme))
+        host.appearance = RenderAppearance.ns
         host.frame = NSRect(origin: .zero, size: size)
         let window = NSWindow(contentRect: host.frame, styleMask: [.borderless], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
-        window.appearance = NSAppearance(named: .darkAqua)
+        window.appearance = RenderAppearance.ns
         window.contentView = host
         host.layoutSubtreeIfNeeded()
         // Let SwiftUI finish its first passes (the chat scrolls to its end) before drawing.
@@ -160,7 +160,7 @@ enum OverviewSnapshot {
         let r = ImageRenderer(content: view.frame(width: width, height: height)
             .environment(store)
             .environment(\.renderingSnapshot, true)
-            .environment(\.colorScheme, .dark))
+            .environment(\.colorScheme, RenderAppearance.scheme))
         r.scale = 2
         r.proposedSize = ProposedViewSize(width: width, height: height)
         let file = dir.appendingPathComponent(name)

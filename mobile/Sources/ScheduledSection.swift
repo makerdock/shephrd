@@ -17,12 +17,14 @@ struct ScheduledSection: View {
         let finished = items.finishedReminders.count + items.finishedRoutines.count
         VStack(spacing: 0) {
             Button {
-                withAnimation(.snappy) { open.toggle() }
+                withAnimation(Motion.standard) { open.toggle() }
             } label: {
                 HStack(spacing: 12) {
-                    Image(systemName: "clock").foregroundStyle(Theme.working)
+                    // Aqua: a section's glyph is muted ink; colour is for status.
+                    Image(systemName: "clock").foregroundStyle(Theme.text2)
                     Text("Scheduled").font(.callout.weight(.medium)).foregroundStyle(Theme.text)
                     Text("\(reminders.count + routines.count)").font(.callout).foregroundStyle(Theme.text3)
+                        .contentTransition(.numericText())
                     Spacer()
                     Image(systemName: "chevron.down").font(.system(size: 13, weight: .semibold)).foregroundStyle(Theme.text3)
                         .rotationEffect(.degrees(open ? 180 : 0))
@@ -34,27 +36,31 @@ struct ScheduledSection: View {
             if open {
                 ForEach(reminders) { r in
                     Divider().overlay(Theme.line).padding(.leading, 44)
-                    ScheduledReminderRow(reminder: r, session: sessionName(r.orchestratorId))
+                    ScheduledReminderRow(reminder: r, session: sessionName(r.orchestratorId)).motionTransition(Motion.item)
                 }
                 ForEach(routines) { r in
                     Divider().overlay(Theme.line).padding(.leading, 44)
-                    ScheduledRoutineRow(routine: r, session: sessionName(r.orchestratorId))
+                    ScheduledRoutineRow(routine: r, session: sessionName(r.orchestratorId)).motionTransition(Motion.item)
                 }
                 if finished > 0 { firedGroup(items) }
             }
         }
-        .card(radius: Theme.Radius.group)
+        .card(radius: Theme.Radius.card)
+        // A reminder fires or is snoozed on the Mac: its row leaves or moves.
+        .motion(value: reminders.map(\.id) + routines.map(\.id))
+        .motion(value: finished)
     }
 
     /// "Fired (N)": folded; each finished item opens its run log.
     @ViewBuilder private func firedGroup(_ items: ScheduledItems) -> some View {
         Divider().overlay(Theme.line)
-        Button { withAnimation(.snappy) { firedOpen.toggle() } } label: {
+        Button { withAnimation(Motion.standard) { firedOpen.toggle() } } label: {
             HStack(spacing: 8) {
                 Image(systemName: "checkmark.circle").font(.footnote.weight(.semibold))
                 Text("Fired (\(items.finishedReminders.count + items.finishedRoutines.count))").font(.subheadline.weight(.medium))
                 Spacer()
-                Image(systemName: firedOpen ? "chevron.down" : "chevron.right").font(.caption.weight(.semibold))
+                Image(systemName: "chevron.right").font(.caption.weight(.semibold))
+                    .rotationEffect(.degrees(firedOpen ? 90 : 0))
             }
             .foregroundStyle(Theme.text2)
             .padding(.horizontal, 16).frame(minHeight: 44)

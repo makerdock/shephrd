@@ -21,7 +21,11 @@ struct SideChatPanel: View {
                 SideChatChat(workspace: ws, target: target)
                     // A new chat is a new scroll position and composer, as on the main page.
                     .id(target.paneId)
+                    // Aqua redesign: the newly mounted chat fades in over the one it replaces (opacity only, so the
+                    // transcript is laid out once, at its final size).
+                    .transition(.opacity)
             }
+            .motion(value: target.paneId)
             .overlay(alignment: .top) {
                 if pickerOpen {
                     SideChatPicker(targets: store.sideChatTargets(in: ws), selected: target.paneId) { picked in
@@ -32,13 +36,13 @@ struct SideChatPanel: View {
                         pickerOpen = false
                     }
                     .padding(.top, SideChatHeader.height + 1)
-                    .transition(.opacity.combined(with: .offset(y: -4)))
+                    .motionTransition(Motion.overlay)
                 }
             }
-            .animation(.snappy(duration: 0.18), value: pickerOpen)
+            .motion(Motion.quick, value: pickerOpen)
             .background(Theme.surface)
         } else {
-            Text("No Workspace open").font(Theme.font(12.5)).foregroundStyle(Theme.textFaint)
+            Text("No Workspace open").font(Theme.font(13)).foregroundStyle(Theme.text)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .background(Theme.surface)
         }
@@ -57,7 +61,9 @@ private struct SideChatChat: View {
             paneId: target.paneId,
             orchestrator: orchestrator,
             placeholder: placeholder(orchestrator),
-            hint: target.kind == .workspaceAgent ? "@ a session to point the agent at it" : "",
+            // The hint ("@ a session to point the agent at it") was removed in the Aqua redesign at the user's request:
+            // every target passes an empty hint, and the composer keeps no line for it. The @-mention itself stays.
+            hint: "",
             mentionables: target.kind == .workspaceAgent ? store.projects(in: workspace).map {
                 Mentionable(id: $0.id, label: $0.displayName,
                             detail: ProjectSummary.subtitle($0, plan: store.plan(for: $0), prompt: store.prompts[$0.leadPaneId]),
@@ -97,10 +103,10 @@ private struct SideChatHeader: View {
             HStack(spacing: 10) {
                 SideChatIcon(kind: target.kind, size: 26)
                 VStack(alignment: .leading, spacing: 1) {
-                    Text(target.label).font(Theme.font(13, .semibold)).foregroundStyle(Theme.textStrong)
+                    Text(target.label).font(Theme.font(14, .semibold)).tracking(-0.14).foregroundStyle(Theme.textStrong)
                         .lineLimit(1).truncationMode(.tail)
                     if let detail = target.detail {
-                        Text(detail).font(Theme.font(11.5)).foregroundStyle(Theme.textFaint).lineLimit(1).truncationMode(.tail)
+                        Text(detail).font(Theme.font(12)).foregroundStyle(Theme.text).lineLimit(1).truncationMode(.tail)
                     }
                 }
                 Spacer(minLength: 6)
@@ -108,12 +114,15 @@ private struct SideChatHeader: View {
                 Image(systemName: "chevron.down").font(.system(size: 9.5, weight: .semibold)).foregroundStyle(Theme.text)
                     .rotationEffect(.degrees(open ? 180 : 0))
             }
-            .padding(.horizontal, 8).padding(.vertical, 6)
-            .background(RoundedRectangle(cornerRadius: Theme.radiusMd).fill(hovering || open ? Theme.ink2 : .clear))
+            .padding(.horizontal, 10).padding(.vertical, 6)
+            .background(RoundedRectangle(cornerRadius: Theme.radiusLg).fill(hovering || open ? Theme.raised : .clear))
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .onHover { hovering = $0 }
+        .motion(Motion.quick, value: hovering)
+        .motion(Motion.quick, value: open)
+        .accessibilityLabel("Chat in this panel: \(target.label)")
         .help("Switch the chat in this panel")
         .padding(.horizontal, 6)
         .frame(height: Self.height)
@@ -141,18 +150,20 @@ private struct SideChatPicker: View {
                         SideChatPickerRow(target: t, selected: t.paneId == selected) { onPick(t) }
                     }
                 }
-                .padding(5)
+                .padding(6)
             }
             .scrollBounceBehavior(.basedOnSize)
             .frame(maxHeight: 420)
             .fixedSize(horizontal: false, vertical: true)
-            .background(RoundedRectangle(cornerRadius: Theme.radiusLg).fill(Theme.raised))
-            .overlay(RoundedRectangle(cornerRadius: Theme.radiusLg).strokeBorder(Theme.line))
-            .shadow(color: .black.opacity(0.45), radius: 18, y: 10)
+            .background(RoundedRectangle(cornerRadius: Theme.radiusCard).fill(Theme.sheet))
+            .clipShape(RoundedRectangle(cornerRadius: Theme.radiusCard))
+            .overlay(RoundedRectangle(cornerRadius: Theme.radiusCard).strokeBorder(Theme.line))
+            // A floating list keeps a soft shadow, as the mocks' palette does.
+            .shadow(color: Color(hex: 0x000000, opacity: 0.2), radius: 18, y: 10)
             .padding(.horizontal, 8)
             .padding(.top, 2)
             // Clicks below the list close it.
-            Color.black.opacity(0.001)
+            Color.clear
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .contentShape(Rectangle())
                 .onTapGesture(perform: onClose)
@@ -176,25 +187,28 @@ private struct SideChatPickerRow: View {
                     Image(systemName: "arrow.turn.down.right").font(.system(size: 9.5)).foregroundStyle(Theme.iconFaint)
                         .frame(width: 12)
                 }
-                SideChatIcon(kind: target.kind, size: target.kind == .worker ? 18 : 22)
+                SideChatIcon(kind: target.kind, size: target.kind == .worker ? 18 : 22, onInk: selected)
                 VStack(alignment: .leading, spacing: 1) {
                     Text(target.label).font(Theme.font(target.kind == .worker ? 12.5 : 13, .medium))
-                        .foregroundStyle(Theme.textStrong).lineLimit(1).truncationMode(.tail)
+                        .foregroundStyle(selected ? Theme.onInk : Theme.textStrong).lineLimit(1).truncationMode(.tail)
                     if target.kind != .worker, let detail = target.detail {
-                        Text(detail).font(Theme.font(11)).foregroundStyle(Theme.textFaint).lineLimit(1)
+                        Text(detail).font(Theme.font(11.5)).foregroundStyle(selected ? Theme.onInk.opacity(0.72) : Theme.text).lineLimit(1)
                     }
                 }
                 Spacer(minLength: 6)
                 SideChatStatus(status: target.status)
-                Image(systemName: "checkmark").font(.system(size: 10, weight: .semibold)).foregroundStyle(Theme.accent)
+                Image(systemName: "checkmark").font(.system(size: 10, weight: .semibold)).foregroundStyle(selected ? Theme.onInk : Theme.textStrong)
                     .opacity(selected ? 1 : 0)
             }
-            .padding(.leading, target.kind == .worker ? 12 : 7).padding(.trailing, 9).padding(.vertical, 6)
-            .background(RoundedRectangle(cornerRadius: Theme.radiusSm).fill(selected ? Theme.ink3 : (hovering ? Theme.ink2 : .clear)))
+            .padding(.leading, target.kind == .worker ? 12 : 8).padding(.trailing, 10).padding(.vertical, 7)
+            // Aqua redesign: the selected row is ink with paper text, as the sidebar's.
+            .background(RoundedRectangle(cornerRadius: Theme.radiusLg).fill(selected ? Theme.ink : (hovering ? Theme.raised : .clear)))
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .onHover { hovering = $0 }
+        .motion(Motion.quick, value: hovering)
+        .accessibilityAddTraits(selected ? .isSelected : [])
     }
 }
 
@@ -204,17 +218,19 @@ private struct SideChatPickerRow: View {
 private struct SideChatIcon: View {
     var kind: SideChatTarget.Kind
     var size: CGFloat
+    /// On the picker's selected row (ink fill): paper glyph, no tile.
+    var onInk = false
 
     var body: some View {
         Group {
             switch kind {
-            case .workspaceAgent: BotIcon(size: size * 0.52, color: Theme.textStrong)
-            case .project: Image(systemName: "square.stack").font(.system(size: size * 0.46)).foregroundStyle(Theme.icon)
-            case .worker: Image(systemName: "hammer").font(.system(size: size * 0.46)).foregroundStyle(Theme.icon)
+            case .workspaceAgent: BotIcon(size: size * 0.52, color: onInk ? Theme.onInk : Theme.textStrong)
+            case .project: Image(systemName: "square.stack").font(.system(size: size * 0.46)).foregroundStyle(onInk ? Theme.onInk : Theme.icon)
+            case .worker: Image(systemName: "hammer").font(.system(size: size * 0.46)).foregroundStyle(onInk ? Theme.onInk : Theme.icon)
             }
         }
         .frame(width: size, height: size)
-        .background(RoundedRectangle(cornerRadius: size * 0.28).fill(Theme.ink2))
+        .background(RoundedRectangle(cornerRadius: size * 0.28).fill(onInk ? Color.clear : Theme.canvas))
     }
 }
 
@@ -224,8 +240,9 @@ private struct SideChatStatus: View {
 
     var body: some View {
         switch status {
-        case .working?: Circle().fill(Theme.accent).frame(width: 6, height: 6).help("Working")
-        case .blocked?: Circle().fill(Theme.warning).frame(width: 6, height: 6).help("Waiting on you")
+        // Aqua redesign: working is an ink dot, waiting on you the one colour (they were blue and amber).
+        case .working?: Circle().fill(Theme.textStrong).frame(width: 7, height: 7).help("Working").accessibilityLabel("Working")
+        case .blocked?: Circle().fill(Theme.field).frame(width: 7, height: 7).help("Waiting on you").accessibilityLabel("Waiting on you")
         default: EmptyView()
         }
     }

@@ -49,13 +49,14 @@ struct ReplyCommandBlock: View {
             ShellCommandView(command: command, expanded: expanded || !collapses)
                 .equatable()
             if collapses {
-                Button(expanded ? "Show less" : "Show all") { expanded.toggle() }
-                    .buttonStyle(.plain).font(Theme.font(11)).foregroundStyle(Theme.textFaint)
+                Button(expanded ? "Show less" : "Show all") { chatAnimate { expanded.toggle() } }
+                    .buttonStyle(.plain).font(Theme.font(11.5, .medium)).foregroundStyle(Theme.text)
             }
         }
-        .padding(.horizontal, 12).padding(.vertical, 9)
+        .padding(.horizontal, 14).padding(.vertical, 11)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(RoundedRectangle(cornerRadius: Theme.radiusMd).fill(Theme.ink2))
-        .overlay(RoundedRectangle(cornerRadius: Theme.radiusMd).stroke(Theme.line, lineWidth: 1))
+        // Aqua redesign: a code well, the sidebar's ground with a hairline, radius 12.
+        .background(RoundedRectangle(cornerRadius: 12).fill(Theme.canvas))
+        .overlay(RoundedRectangle(cornerRadius: 12).stroke(Theme.line, lineWidth: 1))
     }
 }

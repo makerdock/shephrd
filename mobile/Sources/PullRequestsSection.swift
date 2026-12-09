@@ -22,6 +22,7 @@ struct PullRequestsSection: View {
                     if !dynamicTypeSize.isAccessibilitySize { Spacer() }
                     if ready > 0 {
                         Text("\(ready) ready").font(.caption.weight(.semibold)).foregroundStyle(Theme.done).monospacedDigit()
+                            .contentTransition(.numericText())
                             .padding(.leading, dynamicTypeSize.isAccessibilitySize ? 4 : 0)
                     }
                 }
@@ -33,11 +34,11 @@ struct PullRequestsSection: View {
                     VStack(spacing: 0) {
                         ForEach(Array(shown.enumerated()), id: \.element.id) { i, pr in
                             if i > 0 { Divider().overlay(Theme.line).padding(.leading, 50) }
-                            PullRequestRow(pr: pr)
+                            PullRequestRow(pr: pr).motionTransition(Motion.item)
                         }
                         if list.count > Self.collapsedCount {
                             Divider().overlay(Theme.line)
-                            Button { withAnimation(.snappy) { expanded.toggle() } } label: {
+                            Button { withAnimation(Motion.standard) { expanded.toggle() } } label: {
                                 Text(expanded ? "Show fewer" : "Show all \(list.count)")
                                     .font(.subheadline.weight(.medium)).foregroundStyle(Theme.accent)
                                     .frame(maxWidth: .infinity, minHeight: 44)
@@ -46,9 +47,13 @@ struct PullRequestsSection: View {
                             .buttonStyle(.plain)
                         }
                     }
-                    .card(radius: Theme.Radius.group)
+                    .card(radius: Theme.Radius.card)
                 }
             }
+            // The first read lands, a PR opens or merges, "Show all": rows enter, leave and move through `Motion`.
+            .motion(value: list.map(\.id))
+            .motion(Motion.quick, value: ready)
+            .motionTransition(Motion.item)
         }
     }
 }
@@ -64,7 +69,7 @@ struct PullRequestRow: View {
         case .closed: return Theme.destructive
         case .draft: return Theme.text3
         case .ready: return Theme.done
-        case .fix: return Theme.needs
+        case .fix: return HomeTone.warning
         case .wait: return Theme.working
         }
     }

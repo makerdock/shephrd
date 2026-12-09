@@ -11,7 +11,7 @@ struct LoadBanner: View {
             let server = store.connection?.displayName ?? "The server"
             HStack(alignment: .top, spacing: 10) {
                 Image(systemName: l.manualPause ? "pause.circle.fill" : "flame.fill")
-                    .foregroundStyle(Theme.needs)
+                    .foregroundStyle(HomeTone.warning)
                     .accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: 3) {
                     Text(l.manualPause ? "Agents paused on \(server)" : l.level == .overloaded ? "\(server) overloaded" : "Local agents: \(l.slots.label)")
@@ -33,9 +33,12 @@ struct LoadBanner: View {
                 Spacer(minLength: 0)
             }
             .padding(14)
-            .card(radius: Theme.Radius.group)
+            .card(radius: Theme.Radius.card)
             .padding(.horizontal, Theme.Space.margin)
             .accessibilityElement(children: .combine)
+            // The banner slides in when the Mac overloads or pauses and leaves when it is fine again.
+            .motion(value: l.slots.queue.map(\.position))
+            .motionTransition(Motion.item)
         }
     }
 

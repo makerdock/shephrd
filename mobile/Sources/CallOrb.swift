@@ -25,7 +25,7 @@ struct CallOrb: View {
             // A state change swaps the engine; a short cross-fade hides the cut between two dot layouts.
             .id(state)
             .transition(.opacity)
-            .animation(.easeInOut(duration: 0.25), value: state)
+            .motion(value: state)
             .frame(width: size, height: size)
     }
 

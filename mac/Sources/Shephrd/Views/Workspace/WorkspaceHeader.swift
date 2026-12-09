@@ -10,6 +10,11 @@ import SwiftUI
 ///
 /// Regression: everything sat on one row with nothing fixed, so the badge truncated ("Workspace a…"), the chip wrapped
 /// onto three lines and, in a narrow window, every button label wrapped letter by letter.
+///
+/// Aqua redesign: line 1 is the Workspace's name as the page title, very large and tight (the mock's `h1`), with the
+/// drawer chip as an outlined capsule on the right; the logo is no longer drawn here (the sidebar row carries it).
+/// Line 2 is the status sentence ("3 sessions, 1 working. 2 need you. Workspace agent idle"), then the chips. The
+/// title is one line: it shrinks before it truncates, after the actions have folded to icons.
 struct WorkspaceHeader: View {
     @Environment(AppStore.self) private var store
     var workspace: Workspace
@@ -32,7 +37,7 @@ struct WorkspaceHeader: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
+        VStack(alignment: .leading, spacing: 12) {
             // Full labels while the name keeps its one-line width beside them, else icons.
             ViewThatFits(in: .horizontal) {
                 titleLine(titleMinWidth: nil, compact: false)
@@ -41,18 +46,33 @@ struct WorkspaceHeader: View {
             WorkspaceHeaderMeta(workspace: workspace, inVoice: inVoice)
         }
         .padding(.horizontal, 40)
-        .padding(.top, 28)
-        .padding(.bottom, 12)
+        .padding(.top, 30)
+        .padding(.bottom, 16)
         // The drawer closing (Esc, a click outside, the chip) gives the composer its focus back.
         .onChange(of: drawerOpen) { if !drawerOpen { store.requestComposerFocus(force: true) } }
     }
 
     private func titleLine(titleMinWidth: CGFloat?, compact: Bool) -> some View {
-        ProjectHeaderTitleLine(title: workspace.displayName, help: workspace.root ?? workspace.name, titleMinWidth: titleMinWidth) {
-            WorkspaceLogoView(workspace: workspace, size: 28).padding(.top, 2)
-        } actions: {
+        // Was `ProjectHeaderTitleLine` (23 pt title, the logo before it); the Session/Project header still uses that.
+        // `titleMinWidth` nil: the title at its full one-line size (so `ViewThatFits` folds the actions first); 0: it
+        // may shrink to fit beside the icons.
+        HStack(alignment: .top, spacing: 16) {
+            Text(workspace.displayName)
+                .font(Theme.font(Self.titleSize, .bold)).tracking(-Self.titleSize * 0.055)
+                .foregroundStyle(Theme.textStrong)
+                .lineLimit(1).truncationMode(.tail)
+                .minimumScaleFactor(titleMinWidth == nil ? 1 : 0.4)
+                .help(workspace.root ?? workspace.name)
+                .accessibilityAddTraits(.isHeader)
+                // The glyphs' own side bearing: pull the title to the column's edge, as the mock does.
+                .padding(.leading, -3)
+                .frame(maxWidth: .infinity, alignment: .leading)
             WorkspaceHeaderActions(workspace: workspace, detail: detail, total: total, compact: compact,
                                    drawerOpen: $drawerOpen, prodWatch: prodWatch)
+                .padding(.top, 10)
         }
     }
+
+    /// The page title's size (the mock's `h1` is 72 px in a wider column).
+    static let titleSize: CGFloat = 60
 }

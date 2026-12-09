@@ -2,6 +2,7 @@ import AppKit
 import SwiftUI
 
 /// Progress: one card per project with its step, its problem in plain words and what can be done about it.
+/// Aqua redesign: hairline cards; each card's step, bar and actions change through `Motion`; Done is the ink capsule.
 struct MoveProgressStage: View {
     var store: MachineMoveStore
     @State private var repairingPhones = false
@@ -9,26 +10,32 @@ struct MoveProgressStage: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             HStack(alignment: .firstTextBaseline) {
-                Text("\(store.sourceName) to \(store.destinationName)").font(Theme.font(13, .semibold)).foregroundStyle(Theme.textStrong)
+                Text("\(store.sourceName) to \(store.destinationName)").font(Theme.font(20, .bold)).tracking(-0.6).foregroundStyle(Theme.textStrong)
+                    .lineLimit(1)
                 Spacer()
-                Text(tally).font(Theme.font(12)).foregroundStyle(Theme.text)
+                Text(tally).font(Theme.font(13, .medium)).foregroundStyle(Theme.text)
+                    .contentTransition(.numericText()).motion(Motion.standard, value: tally)
             }
             if store.restored {
                 Text("This move was started earlier. Nothing is sent until you resume it.").font(Theme.font(12)).foregroundStyle(Theme.text)
             }
-            ForEach(store.projects) { p in MoveProgressCard(store: store, project: p) }
-            if store.isUnfinished { MoveSpaceCard(disk: store.disk, destination: store.destinationName) }
-            if store.projects.contains(where: { $0.phase == .moved }) { summary }
+            ForEach(store.projects) { p in MoveProgressCard(store: store, project: p).motionTransition(Motion.item) }
+            if store.isUnfinished { MoveSpaceCard(disk: store.disk, destination: store.destinationName).motionTransition(Motion.item) }
+            if store.projects.contains(where: { $0.phase == .moved }) { summary.motionTransition(Motion.item) }
             HStack(spacing: 10) {
-                Button("Move more projects") { Task { await store.openSource(adding: true) } }.buttonStyle(QuietButtonStyle()).moveEnabled(!store.busy)
+                Button("Move more projects") { Task { await store.openSource(adding: true) } }.buttonStyle(FolioButtonStyle()).moveEnabled(!store.busy)
                 Spacer()
                 if store.isUnfinished && !store.isMoving {
-                    Button("Put aside") { store.putAside() }.buttonStyle(QuietButtonStyle(fill: .clear, foreground: Theme.text))
+                    Button("Put aside") { store.putAside() }.buttonStyle(FolioButtonStyle(kind: .ghost))
                         .help("Both machines keep what they have. Pick them again to get this move back.")
                 }
-                if !store.isUnfinished { Button("Done") { store.finishMove() }.buttonStyle(PrimaryButtonStyle()) }
+                if !store.isUnfinished { Button("Done") { store.finishMove() }.buttonStyle(FolioButtonStyle(kind: .ink)).motionTransition(Motion.item) }
             }
         }
+        // Cards arriving and leaving, and every step a project takes.
+        .motion(Motion.standard, value: store.projects.map(\.id))
+        .motion(Motion.standard, value: store.projects.map { MoveProgressText.title($0) })
+        .motion(Motion.standard, value: store.isUnfinished)
         .sheet(isPresented: $repairingPhones) {
             RepairPhonesSheet(serverName: store.destinationName, start: { try await store.startPhonePairing() }, onClose: { repairingPhones = false })
         }
@@ -43,7 +50,7 @@ struct MoveProgressStage: View {
     private var summary: some View {
         let renamed = store.projects.filter { $0.phase == .moved }.flatMap { p in (p.job?.renamedBranches ?? []).map { (p.name, $0) } }
         return VStack(alignment: .leading, spacing: 5) {
-            Text("On \(store.destinationName) now").font(Theme.font(13, .semibold)).foregroundStyle(Theme.textStrong)
+            Text("On \(store.destinationName) now").font(Theme.font(14, .semibold)).foregroundStyle(Theme.textStrong)
             Text("Open Sessions arrived closed with a handoff. Open one there to carry on.").font(Theme.font(12)).foregroundStyle(Theme.text)
             Text("Reminders arrived paused.").font(Theme.font(12)).foregroundStyle(Theme.text)
             ForEach(Array(renamed.enumerated()), id: \.offset) { _, r in
@@ -52,7 +59,7 @@ struct MoveProgressStage: View {
             }
             Text("Files, Sessions and reminders on \(store.sourceName) are still there, and what was running still runs.").font(Theme.font(12)).foregroundStyle(Theme.text)
             Text("Phones paired with \(store.sourceName) don't follow a move: they pair once more with \(store.destinationName).").font(Theme.font(12)).foregroundStyle(Theme.text)
-            Button("Re-pair phones on \(store.destinationName)") { repairingPhones = true }.buttonStyle(QuietButtonStyle()).moveEnabled(!store.busy)
+            Button("Re-pair phones on \(store.destinationName)") { repairingPhones = true }.buttonStyle(FolioButtonStyle()).moveEnabled(!store.busy)
         }
         .moveCard()
     }
@@ -66,11 +73,15 @@ private struct MoveProgressCard: View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(alignment: .firstTextBaseline, spacing: 8) {
                 mark
-                Text(project.name).font(Theme.font(13, .semibold)).foregroundStyle(Theme.textStrong).lineLimit(1)
+                Text(project.name).font(Theme.font(16, .bold)).tracking(-0.3).foregroundStyle(Theme.textStrong).lineLimit(1)
                 Spacer(minLength: 8)
-                Text(MoveProgressText.title(project)).font(Theme.font(12)).foregroundStyle(tint)
+                Text(MoveProgressText.title(project)).font(Theme.font(12, .medium)).foregroundStyle(tint)
             }
-            if let fraction = MoveProgressText.fraction(project) { CloneBar(fraction: fraction).accessibilityLabel("Progress") }
+            if let fraction = MoveProgressText.fraction(project) {
+                CloneBar(fraction: fraction).accessibilityLabel("Progress")
+                    .motion(Motion.standard, value: fraction)
+                    .motionTransition(Motion.item)
+            }
             if let detail = MoveProgressText.detail(project, source: store.sourceName, destination: store.destinationName) {
                 Text(detail).font(Theme.font(12)).foregroundStyle(Theme.text).fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
             }
@@ -87,10 +98,10 @@ private struct MoveProgressCard: View {
                             NSPasteboard.general.clearContents()
                             NSPasteboard.general.setString(command, forType: .string)
                         }
-                        .buttonStyle(QuietButtonStyle(size: 12, horizontal: 9, vertical: 4))
+                        .buttonStyle(FolioButtonStyle(height: 26))
                     }
                     .padding(.horizontal, 10).padding(.vertical, 7)
-                    .background(RoundedRectangle(cornerRadius: Theme.radiusMd).fill(Theme.page))
+                    .background(RoundedRectangle(cornerRadius: Theme.radiusLg).fill(Theme.ink2))
                 }
             }
             if let assist = project.job?.assist, project.job?.state != "done" {
@@ -105,8 +116,7 @@ private struct MoveProgressCard: View {
                 HStack(spacing: 8) {
                     ForEach(actions, id: \.self) { a in
                         Button(a.label(for: project)) { Task { await store.perform(a, on: project.id) } }
-                            .buttonStyle(QuietButtonStyle(fill: a == .cancel ? .clear : Theme.ink2, foreground: a == .cancel ? Theme.text : Theme.textStrong,
-                                                          size: 12, horizontal: 10, vertical: 5))
+                            .buttonStyle(FolioButtonStyle(kind: a == .cancel ? .ghost : .outline, height: 26))
                             .moveEnabled(MoveAction.isEnabled(a, for: project, storage: store.storage))
                     }
                 }

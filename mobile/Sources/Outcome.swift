@@ -42,7 +42,7 @@ struct OutcomeRowDetail: View {
                 .tint(Theme.accent)
             }
             if !(item.group.map { $0.count > 1 } ?? false) { CardExtras(item: item) }
-            if let failure { Text(failure).font(.footnote).foregroundStyle(.red) }
+            if let failure { Text(failure).font(.footnote).foregroundStyle(Theme.destructive).motionTransition(Motion.item) }
             HStack(spacing: 8) {
                 ForEach(item.decisions, id: \.self) { d in
                     let primary = d == item.decisions.first

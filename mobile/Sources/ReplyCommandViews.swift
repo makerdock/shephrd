@@ -55,8 +55,8 @@ struct ReplyCommandBlock: View {
                 content(parsed, open: open)
                 Button {
                     UIPasteboard.general.string = command
-                    copied = true
-                    Task { try? await Task.sleep(for: .seconds(1.2)); copied = false }
+                    withAnimation(Motion.quick) { copied = true }
+                    Task { try? await Task.sleep(for: .seconds(1.2)); withAnimation(Motion.quick) { copied = false } }
                 } label: {
                     Image(systemName: copied ? "checkmark" : "doc.on.doc").font(.caption2)
                         .foregroundStyle(copied ? Theme.done : Theme.text3)
@@ -66,7 +66,7 @@ struct ReplyCommandBlock: View {
                 .accessibilityLabel(copied ? "Copied" : "Copy command")
             }
             if collapses {
-                Button(expanded ? "Show less" : "Show all") { expanded.toggle() }
+                Button(expanded ? "Show less" : "Show all") { withAnimation(Motion.standard) { expanded.toggle() } }
                     .buttonStyle(.plain).font(.caption).foregroundStyle(Theme.text3)
             }
         }

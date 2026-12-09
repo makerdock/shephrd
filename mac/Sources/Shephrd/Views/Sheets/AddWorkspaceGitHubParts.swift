@@ -14,16 +14,20 @@ struct GithubOwnerChip: View {
         Button(action: action) {
             HStack(spacing: 6) {
                 GithubAvatar(url: owner.avatarUrl, name: owner.login, round: owner.kind == .user, image: avatar)
-                Text(owner.kind == .user ? "\(owner.login) (you)" : owner.login).font(Theme.font(12, selected ? .semibold : .regular))
-                    .foregroundStyle(selected ? Theme.textStrong : Theme.text).lineLimit(1)
+                Text(owner.kind == .user ? "\(owner.login) (you)" : owner.login).font(Theme.font(12.5, .medium))
+                    .foregroundStyle(selected ? Theme.onInk : Theme.textStrong).lineLimit(1)
                 if !owner.canList {
-                    Image(systemName: "lock.trianglebadge.exclamationmark").font(.system(size: 10)).foregroundStyle(Theme.warning)
+                    // An org that needs access waits on you: the aqua dot (ringed, so it shows on the ink chip too).
+                    Circle().fill(Theme.field).frame(width: 7, height: 7)
                         .help(owner.accessHint ?? "Needs access")
                 }
             }
-            .padding(.leading, 4).padding(.trailing, 9).padding(.vertical, 4)
-            .background(Capsule().fill(selected ? Theme.ink5 : Theme.ink2))
-            .overlay(Capsule().strokeBorder(selected ? Theme.accent.opacity(0.6) : Theme.line))
+            .padding(.leading, 4).padding(.trailing, 10).padding(.vertical, 4)
+            // Aqua redesign: the selected owner is an ink capsule, the others outlined.
+            .background(Capsule().fill(selected ? Theme.ink : Color.clear))
+            .overlay(SettingsCapsuleEdge().strokeBorder(selected ? Color.clear : Theme.line))
+            .contentShape(Capsule())
+            .animation(Motion.quick, value: selected)
         }
         .buttonStyle(.plain)
         .accessibilityLabel(owner.canList ? owner.login : "\(owner.login), needs access")
@@ -43,7 +47,7 @@ struct GithubRepoRow: View {
         HStack(alignment: .center, spacing: 10) {
             VStack(alignment: .leading, spacing: 3) {
                 HStack(spacing: 6) {
-                    Text(repo.name).font(Theme.font(13, .medium)).foregroundStyle(Theme.textStrong).lineLimit(1)
+                    Text(repo.name).font(Theme.font(14, .semibold)).tracking(-0.14).foregroundStyle(Theme.textStrong).lineLimit(1)
                     if repo.private { RepoBadge(text: "Private", icon: "lock.fill") }
                     if repo.fork { RepoBadge(text: "Fork", icon: "tuningfork") }
                     if repo.archived { RepoBadge(text: "Archived", icon: "archivebox", tint: Theme.warning) }
@@ -51,7 +55,7 @@ struct GithubRepoRow: View {
                 if let d = repo.description {
                     Text(d).font(Theme.font(11.5)).foregroundStyle(Theme.text).lineLimit(1)
                 }
-                Text(AddWorkspaceGitHub.pushed(repo.pushedAt)).font(Theme.font(11)).foregroundStyle(Theme.textFaint)
+                Text(AddWorkspaceGitHub.pushed(repo.pushedAt)).font(Theme.font(11)).foregroundStyle(Theme.text)
             }
             Spacer(minLength: 8)
             if let ws = repo.workspace {
@@ -61,8 +65,9 @@ struct GithubRepoRow: View {
                 Button("Add", action: add).disabled(disabled)
             }
         }
-        .padding(.horizontal, 12).padding(.vertical, 8)
-        .overlay(alignment: .bottom) { Rectangle().fill(Theme.lineFaint).frame(height: 1) }
+        .padding(.horizontal, 14).padding(.vertical, 9)
+        .overlay(alignment: .bottom) { Rectangle().fill(Theme.line).frame(height: 1) }
+        .motionTransition(.opacity)
     }
 }
 
@@ -74,7 +79,8 @@ struct CloneBar: View {
         Capsule().fill(Theme.ink3).frame(height: 6)
             .overlay(alignment: .leading) {
                 GeometryReader { g in
-                    Capsule().fill(Theme.accent).frame(width: max(6, g.size.width * fraction))
+                    Capsule().fill(Theme.ink).frame(width: max(6, g.size.width * fraction))
+                        .animation(Motion.standard, value: fraction)
                 }
             }
             .accessibilityElement()
@@ -92,8 +98,9 @@ struct GithubCloneLine: View {
             HStack(spacing: 8) {
                 Spinner(size: 14)
                 Text(AddWorkspaceGitHub.title(job) + (job.percent.map { " \(Int($0.rounded()))%" } ?? ""))
-                    .font(Theme.font(12, .medium)).foregroundStyle(Theme.textStrong)
+                    .font(Theme.font(12, .medium)).foregroundStyle(Theme.textStrong).contentTransition(.numericText())
             }
+            .motionTransition(Motion.item)
         } else if let job = clone.job, job.state == .failed {
             problem("\(AddWorkspaceGitHub.title(job)). \(job.error ?? "The clone didn’t finish.")")
         } else if let error = clone.error {
@@ -102,8 +109,7 @@ struct GithubCloneLine: View {
     }
 
     private func problem(_ text: String) -> some View {
-        Label(text, systemImage: "exclamationmark.triangle").font(Theme.font(12)).foregroundStyle(Theme.warning)
-            .fixedSize(horizontal: false, vertical: true)
+        SettingsNotice(text: text)
     }
 }
 
@@ -119,9 +125,8 @@ struct RepoBadge: View {
             Text(text).font(Theme.font(10.5, .medium))
         }
         .foregroundStyle(tint)
-        .padding(.horizontal, 6).padding(.vertical, 1.5)
-        .background(Capsule().fill(Theme.ink2))
-        .overlay(Capsule().strokeBorder(Theme.line))
+        .padding(.horizontal, 7).frame(height: 18)
+        .background(Capsule().fill(Theme.ink3))
     }
 }
 
@@ -152,6 +157,7 @@ struct GithubAvatar: View {
 
     private var monogram: some View {
         Text(String(name.prefix(1)).uppercased()).font(.system(size: 10, weight: .semibold)).foregroundStyle(Theme.textStrong)
-            .frame(width: size, height: size).background(Theme.ink4)
+            // Over the sheet's own ground, so the tile also shows on the selected owner's ink chip.
+            .frame(width: size, height: size).background(Theme.ink4).background(Theme.sheet)
     }
 }

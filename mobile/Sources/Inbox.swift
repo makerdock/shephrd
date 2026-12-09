@@ -54,60 +54,71 @@ struct InboxView: View {
         let ideaCards = workspaceId == nil ? store.ideaCards : []
         // And the Supervisor's own cards (T9), the same.
         let supervisorCards = workspaceId == nil ? store.supervisorCards : []
+        let total = groups.reduce(0) { $0 + $1.items.count } + ideaCards.count + supervisorCards.count
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 22) {
                 if groups.isEmpty && ideaCards.isEmpty && supervisorCards.isEmpty {
                     ContentUnavailableView("Nothing needs you", systemImage: "checkmark.circle",
                                            description: Text("Questions, PRs to review and blocked Sessions show up here."))
                         .padding(.top, 40)
-                }
-                if !supervisorCards.isEmpty {
-                    VStack(alignment: .leading, spacing: 8) {
-                        HStack(spacing: 8) {
-                            Image(systemName: "sparkles").font(.system(size: 12, weight: .semibold)).foregroundStyle(Theme.needs)
-                                .frame(width: 22, height: 22)
-                                .background(Theme.needs.opacity(0.14), in: RoundedRectangle(cornerRadius: 6, style: .continuous))
-                            SectionHeader(title: "Supervisor", count: supervisorCards.count)
-                        }
-                        NeedsYouDeck(items: supervisorCards, onGo: onGo)
-                    }
-                }
-                if !ideaCards.isEmpty {
-                    VStack(alignment: .leading, spacing: 8) {
-                        HStack(spacing: 8) {
-                            Image(systemName: "lightbulb.fill").font(.system(size: 12, weight: .semibold)).foregroundStyle(Theme.needs)
-                                .frame(width: 22, height: 22)
-                                .background(Theme.needs.opacity(0.14), in: RoundedRectangle(cornerRadius: 6, style: .continuous))
-                            SectionHeader(title: "Ideas", count: ideaCards.count)
-                        }
-                        NeedsYouDeck(items: ideaCards, onGo: onGo)
-                    }
-                }
-                ForEach(groups, id: \.workspace.id) { g in
-                    VStack(alignment: .leading, spacing: 8) {
-                        if workspaceId == nil {
-                            HStack(spacing: 8) {
-                                ProjectIcon(name: g.workspace.displayName, imageURL: g.workspace.logoURL, ground: g.workspace.logo?.ground, size: 22)
-                                SectionHeader(title: g.workspace.displayName, count: g.items.count)
+                        .motionTransition(Motion.item)
+                } else {
+                    // Aqua: everything that waits on you sits on the aqua field, edge to edge, under its count; each
+                    // group (the Supervisor, Ideas, a project) is a headed deck of paper cards on it.
+                    NeedsField(count: total) {
+                        if !supervisorCards.isEmpty {
+                            VStack(alignment: .leading, spacing: 8) {
+                                NeedsFieldGroupHeader(title: "Supervisor", count: supervisorCards.count) {
+                                    Image(systemName: "sparkles").font(.system(size: 12, weight: .semibold)).foregroundStyle(Theme.onNeeds)
+                                        .frame(width: 22, height: 22)
+                                }
+                                NeedsYouDeck(items: supervisorCards, onGo: onGo)
                             }
+                            .motionTransition(Motion.item)
                         }
-                        // The Mac's card, one at a time, swiped sideways (AttentionCard.swift).
-                        NeedsYouDeck(items: g.items, onGo: onGo)
+                        if !ideaCards.isEmpty {
+                            VStack(alignment: .leading, spacing: 8) {
+                                NeedsFieldGroupHeader(title: "Ideas", count: ideaCards.count) {
+                                    Image(systemName: "lightbulb.fill").font(.system(size: 12, weight: .semibold)).foregroundStyle(Theme.onNeeds)
+                                        .frame(width: 22, height: 22)
+                                }
+                                NeedsYouDeck(items: ideaCards, onGo: onGo)
+                            }
+                            .motionTransition(Motion.item)
+                        }
+                        ForEach(groups, id: \.workspace.id) { g in
+                            VStack(alignment: .leading, spacing: 8) {
+                                if workspaceId == nil {
+                                    NeedsFieldGroupHeader(title: g.workspace.displayName, count: g.items.count) {
+                                        ProjectIcon(name: g.workspace.displayName, imageURL: g.workspace.logoURL, ground: g.workspace.logo?.ground, size: 22)
+                                    }
+                                }
+                                // The Mac's card, one at a time, swiped sideways (AttentionCard.swift).
+                                NeedsYouDeck(items: g.items, onGo: onGo)
+                            }
+                            .motionTransition(Motion.item)
+                        }
+                    }
+                    .motionTransition(Motion.item)
+                }
+                VStack(alignment: .leading, spacing: 22) {
+                    // Cards an agent is fixing (RecoveryViews.swift).
+                    RecoveringSection(workspaceId: workspaceId, showsProject: workspaceId == nil)
+                    // Snoozed cards, folded (SnoozeViews.swift).
+                    SnoozedSection(workspaceId: workspaceId, showsProject: workspaceId == nil)
+                    ClearedSection(workspaceId: workspaceId, showsProject: workspaceId == nil)
+                    if !groups.isEmpty || !ideaCards.isEmpty || !supervisorCards.isEmpty {
+                        Text("Dismiss and answering a prompt stay on your Mac. Merge a PR, and decide plans, ops results and answers, here.")
+                            .font(.footnote).foregroundStyle(Theme.text3)
+                            .frame(maxWidth: .infinity)
                     }
                 }
-                // Cards an agent is fixing (RecoveryViews.swift).
-                RecoveringSection(workspaceId: workspaceId, showsProject: workspaceId == nil)
-                // Snoozed cards, folded (SnoozeViews.swift).
-                SnoozedSection(workspaceId: workspaceId, showsProject: workspaceId == nil)
-                ClearedSection(workspaceId: workspaceId, showsProject: workspaceId == nil)
-                if !groups.isEmpty || !ideaCards.isEmpty || !supervisorCards.isEmpty {
-                    Text("Dismiss and answering a prompt stay on your Mac. Merge a PR, and decide plans, ops results and answers, here.")
-                        .font(.footnote).foregroundStyle(Theme.text3)
-                        .frame(maxWidth: .infinity)
-                }
+                .padding(.horizontal, Theme.Space.margin)
             }
-            .padding(.horizontal, Theme.Space.margin)
-            .padding(.vertical, 12)
+            .padding(.bottom, 12)
+            // Groups come and go as cards are answered here or on the Mac.
+            .motion(value: groups.map(\.workspace.id))
+            .motion(value: total == 0)
         }
         .background(Theme.sheet)
         .navigationTitle(workspaceId.flatMap { store.workspace($0)?.displayName }.map { "Needs you · \($0)" } ?? "Needs you")
@@ -237,18 +248,22 @@ struct InboxRow: View {
         switch kind {
         case .pr, .plan: return Theme.review
         case .answer: return Theme.done
-        default: return Theme.needs
+        // Aqua: as text on the page, "needs you" is `needsText` (the aqua fill fails contrast on paper).
+        default: return Theme.needsText
         }
     }
 }
 
 /// An amber count on a project tile or the inbox tile, ringed in the bar's colour so it reads over the icon.
+/// Aqua: the count is the aqua badge (`needs` fill, `onNeeds` digits), and it rolls when the number changes.
 struct CountBadge: View {
     let count: Int
     var body: some View {
         Text(count > 99 ? "99+" : "\(count)")
             .font(.system(size: 11, weight: .bold).monospacedDigit())
             .foregroundStyle(Theme.onNeeds)
+            .contentTransition(.numericText(value: Double(count)))
+            .motion(Motion.quick, value: count)
             .padding(.horizontal, 5)
             .frame(minWidth: 18, minHeight: 18)
             .background(Theme.needs, in: Capsule())
@@ -257,6 +272,7 @@ struct CountBadge: View {
 }
 
 /// A project page's compact "Needs you · N" strip; tap it for this project's items.
+/// Aqua: the strip is a small aqua field of its own (a capsule, `onNeeds` on it): the one coloured thing on the page.
 struct NeedsYouStrip: View {
     let count: Int
     var action: () -> Void
@@ -264,20 +280,149 @@ struct NeedsYouStrip: View {
     var body: some View {
         Button(action: action) {
             HStack(spacing: 8) {
-                Circle().fill(Theme.needs).frame(width: 8, height: 8)
-                Text("Needs you").font(.subheadline.weight(.semibold)).foregroundStyle(Theme.text)
-                Text("·").foregroundStyle(Theme.text3)
-                Text("\(count)").font(.subheadline.weight(.semibold).monospacedDigit()).foregroundStyle(Theme.needs)
+                Text("\(count)").font(.subheadline.weight(.bold).monospacedDigit()).foregroundStyle(Theme.onNeeds)
+                    .contentTransition(.numericText(value: Double(count)))
+                Text(count == 1 ? "needs you" : "need you").font(.subheadline.weight(.semibold)).foregroundStyle(Theme.onNeeds)
                 Spacer(minLength: 8)
-                Image(systemName: "chevron.right").font(.system(size: 12, weight: .semibold)).foregroundStyle(Theme.text3)
+                Text("Show").font(.footnote.weight(.medium)).foregroundStyle(Theme.onNeedsMuted)
+                Image(systemName: "chevron.right").font(.system(size: 12, weight: .semibold)).foregroundStyle(Theme.onNeedsMuted)
             }
-            .padding(.horizontal, 12)
+            .padding(.horizontal, 14)
             .frame(minHeight: 36)
-            .background(Theme.needs.opacity(0.10), in: RoundedRectangle(cornerRadius: Theme.Radius.row, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: Theme.Radius.row, style: .continuous).strokeBorder(Theme.needs.opacity(0.28), lineWidth: Theme.hairline))
-            .contentShape(Rectangle())
+            .background(Theme.needs, in: Capsule())
+            .contentShape(Capsule())
+            .motion(Motion.quick, value: count)
         }
         .buttonStyle(.plain)
         .accessibilityLabel("Needs you, \(count). Show them")
+    }
+}
+
+/// The aqua field (Aqua redesign): the one coloured surface in the app, and only for what needs you. A full-width
+/// `Theme.needs` block with the count set large and "need you" beside it, as on the Mac's right column, then whatever
+/// waits (a `NeedsYouDeck` of paper cards, the queue). Everything drawn on it uses `onNeeds` / `onNeedsMuted` /
+/// `onNeedsLine`. It runs edge to edge: the caller gives it no side margin. When nothing needs you the caller leaves
+/// the field out, so there is no aqua on screen.
+/// `compact` is the short form (the Supervisor segment, above a chat): the count and "need you" on one line.
+struct NeedsField<Trailing: View, Content: View>: View {
+    let count: Int
+    var compact = false
+    @ViewBuilder var trailing: () -> Trailing
+    @ViewBuilder var content: () -> Content
+
+    init(count: Int, compact: Bool = false, @ViewBuilder trailing: @escaping () -> Trailing, @ViewBuilder content: @escaping () -> Content) {
+        self.count = count
+        self.compact = compact
+        self.trailing = trailing
+        self.content = content
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: compact ? 10 : 14) {
+            HStack(alignment: .lastTextBaseline, spacing: compact ? 6 : 10) {
+                HStack(alignment: .lastTextBaseline, spacing: compact ? 6 : 10) {
+                    Text("\(count)")
+                        .font(.system(size: compact ? 30 : 76, weight: .bold))
+                        .tracking(compact ? -1.2 : -4)
+                        .contentTransition(.numericText(value: Double(count)))
+                    Text(compact ? (count == 1 ? "needs you" : "need you") : (count == 1 ? "needs\nyou" : "need\nyou"))
+                        .font(compact ? .headline : .title2.weight(.bold))
+                        .tracking(compact ? -0.2 : -0.6)
+                        .lineSpacing(-4)
+                        .fixedSize()
+                }
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel(count == 1 ? "1 needs you" : "\(count) need you")
+                .accessibilityAddTraits(.isHeader)
+                Spacer(minLength: 8)
+                trailing()
+            }
+            content()
+        }
+        .foregroundStyle(Theme.onNeeds)
+        .padding(.horizontal, Theme.Space.margin)
+        .padding(.top, compact ? 10 : 8).padding(.bottom, compact ? 12 : 18)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Theme.needs)
+        .motion(value: count)
+    }
+}
+
+extension NeedsField where Trailing == EmptyView {
+    init(count: Int, compact: Bool = false, @ViewBuilder content: @escaping () -> Content) {
+        self.init(count: count, compact: compact, trailing: { EmptyView() }, content: content)
+    }
+}
+
+/// A group's heading on the aqua field ("Shephrd  3 waiting"), over a hairline, as in the Mac's Needs-you column.
+struct NeedsFieldGroupHeader<Icon: View>: View {
+    let title: String
+    let count: Int
+    @ViewBuilder var icon: () -> Icon
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                icon().alignmentGuide(.firstTextBaseline) { $0[.bottom] - 5 }
+                Text(title).font(.headline.weight(.bold)).tracking(-0.3).foregroundStyle(Theme.onNeeds).lineLimit(1)
+                Text("\(count) waiting").font(.footnote).foregroundStyle(Theme.onNeedsMuted)
+                    .contentTransition(.numericText(value: Double(count)))
+                Spacer(minLength: 0)
+            }
+            Rectangle().fill(Theme.onNeedsLine).frame(height: Theme.hairline)
+        }
+        .accessibilityElement(children: .combine)
+        .accessibilityAddTraits(.isHeader)
+    }
+}
+
+/// A capsule button ON the aqua field: ink there is `onNeeds`, so the filled one is `onNeeds` with aqua text and the
+/// plain one an `onNeedsLine` outline ("See all", "Cleared 50").
+struct OnNeedsButtonStyle: ButtonStyle {
+    var filled = false
+    var height: CGFloat = 32
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .font(.subheadline.weight(.semibold))
+            .padding(.horizontal, 14)
+            .frame(minHeight: height)
+            .foregroundStyle(filled ? Theme.needs : Theme.onNeeds)
+            .background(filled ? Theme.onNeeds : .clear, in: Capsule())
+            .overlay(Capsule().strokeBorder(filled ? .clear : Theme.onNeedsLine, lineWidth: 1))
+            .opacity(configuration.isPressed ? 0.7 : 1)
+            .animation(Motion.quick, value: configuration.isPressed)
+    }
+}
+
+/// The one button that answers, on a paper card inside the aqua field: an aqua capsule with `onNeeds` text (the
+/// Mac card's "Reconnect"). The card's other buttons are outlined capsules (`OutlineCapsuleButtonStyle`).
+struct AnswerButtonStyle: ButtonStyle {
+    var height: CGFloat = 36
+    @Environment(\.isEnabled) private var enabled
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .font(.subheadline.weight(.semibold))
+            .padding(.horizontal, 16)
+            .frame(minHeight: height)
+            .foregroundStyle(Theme.onNeeds)
+            .background(Theme.needs, in: Capsule())
+            .opacity(configuration.isPressed ? 0.75 : enabled ? 1 : 0.5)
+            .animation(Motion.quick, value: configuration.isPressed)
+    }
+}
+
+/// A secondary capsule on paper: a hairline outline and ink text (the mocks' "Refresh", "Dismiss", "Later").
+struct OutlineCapsuleButtonStyle: ButtonStyle {
+    var height: CGFloat = 36
+    @Environment(\.isEnabled) private var enabled
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .font(.subheadline.weight(.semibold))
+            .padding(.horizontal, 14)
+            .frame(minHeight: height)
+            .foregroundStyle(enabled ? Theme.text : Theme.text3)
+            .background(configuration.isPressed ? Theme.surface2 : .clear, in: Capsule())
+            .overlay(Capsule().strokeBorder(Theme.line, lineWidth: 1))
+            .animation(Motion.quick, value: configuration.isPressed)
     }
 }

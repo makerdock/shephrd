@@ -26,28 +26,32 @@ struct WorkBlockView: View {
     var live: Bool
     var defaultOpen: Bool
     @State private var toggled = false
+    @State private var hover = false
 
     private var open: Bool { expandAll || (defaultOpen != toggled) }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            Button { toggled.toggle() } label: {
-                HStack(spacing: 7) {
+            // Aqua redesign: the mocks' quiet meta row ("worked for 4s ›"): one line of muted 12 pt text, ink on hover,
+            // the chevron turning as it opens. The hammer glyph is gone; the spinner stays while it works.
+            Button { chatAnimate { toggled.toggle() } } label: {
+                HStack(spacing: 6) {
                     if live || block.pending {
                         Spinner(size: 10, color: Theme.text)
-                    } else {
-                        Image(systemName: "hammer").font(.system(size: 10.5)).foregroundStyle(Theme.textFaint)
                     }
-                    Text(summary).font(Theme.font(12.5)).foregroundStyle(Theme.text)
+                    Text(summary).font(Theme.font(12)).foregroundStyle(hover ? Theme.textStrong : Theme.text)
                     if block.errors > 0 {
-                        Text("· \(Fmt.plural(block.errors, "error"))").font(Theme.font(12.5)).foregroundStyle(Theme.destructive)
+                        Text("· \(Fmt.plural(block.errors, "error"))").font(Theme.font(12)).foregroundStyle(Theme.destructive)
                     }
-                    Image(systemName: open ? "chevron.down" : "chevron.right")
-                        .font(.system(size: 8, weight: .semibold)).foregroundStyle(Theme.textFaint)
+                    FoldChevron(open: open, size: 8, color: hover ? Theme.textStrong : Theme.text)
                 }
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
+            .onHover { hover = $0 }
+            .motion(Motion.quick, value: hover)
+            .accessibilityLabel(summary)
+            .accessibilityHint(open ? "Hides the steps" : "Shows the steps")
 
             if open {
                 VStack(alignment: .leading, spacing: 10) {
@@ -58,6 +62,7 @@ struct WorkBlockView: View {
                 .padding(.leading, 12)
                 .padding(.top, 10)
                 .overlay(alignment: .leading) { Rectangle().fill(Theme.line).frame(width: 1).padding(.top, 10) }
+                .motionTransition(Motion.item)
             }
         }
         .frame(maxWidth: 680, alignment: .leading)
@@ -114,9 +119,10 @@ struct ToolStepView: View {
                     .padding(.horizontal, 10).padding(.vertical, 7)
                 }
             }
-            .background(RoundedRectangle(cornerRadius: Theme.radiusSm).fill(scheme == .dark ? Theme.page : Color(hex: 0xF6F6F8)))
-            .overlay(RoundedRectangle(cornerRadius: Theme.radiusSm).strokeBorder(scheme == .dark ? Theme.lineFaint : Color.black.opacity(0.08)))
-            .onTapGesture(count: 2) { showMore.toggle() }
+            // Aqua redesign: a code well is the sidebar's ground (`Theme.canvas`, light and dark) with a hairline, radius 12.
+            .background(RoundedRectangle(cornerRadius: 12).fill(Theme.canvas))
+            .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(Theme.line))
+            .onTapGesture(count: 2) { chatAnimate(Motion.quick) { showMore.toggle() } }
         case .edit(let file, let before, let after):
             HStack(spacing: 6) { label("Edited"); FileLink(path: file) }
             DiffView(before: before, after: after)
@@ -207,7 +213,7 @@ struct ToolStepView: View {
     @ViewBuilder private func todoGlyph(_ status: String) -> some View {
         switch status {
         case "completed": Image(systemName: "checkmark.circle.fill").font(.system(size: 11)).foregroundStyle(Theme.ok)
-        case "in_progress": Image(systemName: "circle.lefthalf.filled").font(.system(size: 11)).foregroundStyle(Theme.accent)
+        case "in_progress": Image(systemName: "circle.lefthalf.filled").font(.system(size: 11)).foregroundStyle(Theme.textStrong)
         default: Image(systemName: "circle").font(.system(size: 11)).foregroundStyle(Theme.textFaint)
         }
     }
@@ -222,16 +228,16 @@ struct Fold<Content: View>: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
-            Button { open.toggle() } label: {
+            Button { chatAnimate { open.toggle() } } label: {
                 HStack(spacing: 5) {
-                    Image(systemName: isOpen ? "chevron.down" : "chevron.right").font(.system(size: 7.5, weight: .semibold))
+                    FoldChevron(open: isOpen, size: 7.5)
                     Text(title).font(Theme.font(11.5))
                 }
-                .foregroundStyle(Theme.textFaint)
+                .foregroundStyle(Theme.text)
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            if isOpen { content }
+            if isOpen { content.motionTransition(Motion.item) }
         }
     }
 
@@ -257,20 +263,21 @@ struct DiffView: View {
                     Text(l.text.isEmpty ? " " : l.text).frame(maxWidth: .infinity, alignment: .leading)
                 }
                 .font(Theme.mono(11))
-                .foregroundStyle(l.op == .add ? Color(hex: 0x86EFAC) : (l.op == .remove ? Color(hex: 0xFCA5A5) : Theme.textFaint))
+                // The status colours, which have a light and a dark value (they were two fixed pastel hexes for dark).
+                .foregroundStyle(l.op == .add ? Theme.ok : (l.op == .remove ? Theme.destructive : Theme.text))
                 .padding(.horizontal, 8).padding(.vertical, 1)
                 .background(l.op == .add ? Theme.ok.opacity(0.10) : (l.op == .remove ? Theme.destructive.opacity(0.10) : .clear))
             }
             if lines.count > shown.count {
-                Button("Show all \(lines.count) lines") { showAll = true }
-                    .buttonStyle(.plain).font(Theme.font(11.5)).foregroundStyle(Theme.accent)
+                Button("Show all \(lines.count) lines") { chatAnimate { showAll = true } }
+                    .buttonStyle(.plain).font(Theme.font(11.5, .medium)).foregroundStyle(Theme.accent)
                     .padding(8)
             }
         }
-        .padding(.vertical, 4)
-        .background(RoundedRectangle(cornerRadius: Theme.radiusSm).fill(Theme.page))
-        .overlay(RoundedRectangle(cornerRadius: Theme.radiusSm).strokeBorder(Theme.lineFaint))
-        .clipShape(RoundedRectangle(cornerRadius: Theme.radiusSm))
+        .padding(.vertical, 6)
+        .background(RoundedRectangle(cornerRadius: 12).fill(Theme.canvas))
+        .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(Theme.line))
+        .clipShape(RoundedRectangle(cornerRadius: 12))
     }
 }
 

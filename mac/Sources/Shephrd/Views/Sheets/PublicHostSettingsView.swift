@@ -24,8 +24,11 @@ struct PublicHostSettingsView: View {
     private let tick = Timer.publish(every: 10, on: .main, in: .common).autoconnect()
 
     var body: some View {
-        SettingsPage { content }
+        SettingsPage(status: statusLine) { content }
         .environment(\.renderingSnapshot, snapshot)
+        .motion(value: status?.enabled)
+        .motion(value: status?.running)
+        .motion(value: error)
         .task(id: store.serverId) {
             guard !snapshot else { return }
             status = nil
@@ -40,25 +43,36 @@ struct PublicHostSettingsView: View {
         }
     }
 
+    /// The header's one line: off, serving (and where), or on but not running.
+    private var statusLine: Text {
+        if store.isRemote { return SettingsStatusText.make("", "Managed on \(store.serverName).") }
+        guard let s = status else { return SettingsStatusText.make("", "Checking the host…") }
+        if !s.enabled { return SettingsStatusText.make("Off.", "Nothing is served.") }
+        if !s.running { return SettingsStatusText.make("On,", "", needs: "but not running.") }
+        return SettingsStatusText.make("Serving", "on port \(s.port) behind one password.")
+    }
+
     @ViewBuilder private var content: some View {
         if store.isRemote {
             SettingsNotice(text: "The artifact host is managed on \(store.serverName) itself: its settings aren't reachable from this Mac.", isError: false)
         } else {
-            SettingsSection(footer: "Off by default. Serves every published artifact, read-only, on its own port (\(status?.port ?? 4850)) behind one password. Anyone with the password can read all of them and leave comments, which reach each Workspace's agent. It works on your tailnet; exposing it to the internet is a separate step.") {
+            SettingsSection(title: "Host", footer: "Off by default. Serves every published artifact, read-only, on its own port (\(status?.port ?? 4850)) behind one password. Anyone with the password can read all of them and leave comments, which reach each Workspace's agent. It works on your tailnet; exposing it to the internet is a separate step.") {
                 SettingsRow(icon: "globe", title: "Host my artifacts on a web page") {
-                    Toggle("", isOn: Binding(
+                    Toggle("Host my artifacts on a web page", isOn: Binding(
                         get: { status?.enabled ?? false },
                         set: { on in run(PublicHostUpdate(enabled: on)) }
                     ))
-                    .labelsHidden().toggleStyle(.switch)
+                    .labelsHidden().toggleStyle(.settingsSwitch)
                     .disabled(status == nil || busy)
                 }
                 if let s = status, s.enabled, !s.running, let err = s.error {
                     SettingsRow(icon: "exclamationmark.triangle", title: "Not running", subtitle: err, tone: Theme.warning)
+                        .motionTransition(Motion.item)
                 }
             }
 
             if let s = status, s.enabled, s.running {
+                Group {
                 SettingsSection(title: "Open it at") {
                     ForEach(s.urls, id: \.self) { url in
                         SettingsRow(icon: "link", title: url, monoTitle: true) { Button("Copy") { copy(url) } }
@@ -68,10 +82,12 @@ struct PublicHostSettingsView: View {
                     SettingsRow(icon: "lock", title: s.password ?? "…", monoTitle: true) {
                         HStack {
                             if let pw = s.password { Button("Copy") { copy(pw) } }
-                            Button("New password…") { confirmNewPassword = true }.disabled(busy)
+                            Button("New password…") { confirmNewPassword = true }.buttonStyle(.settingsGhost).disabled(busy)
                         }
                     }
                 }
+                }
+                .motionTransition(Motion.item)
             }
         }
         if let error { SettingsNotice(text: error) }
@@ -125,15 +141,15 @@ enum PublicHostSnapshot {
                 print("render-public-host: couldn't decode the \(name) fixture"); exit(1)
             }
             let view = PublicHostSettingsView(initial: status)
-                .padding(20)
+                .environment(\.settingsTitle, "Artifact host")
                 .environment(AppStore(demo: true))
-                .background(Color(nsColor: .windowBackgroundColor))
-                .environment(\.colorScheme, .dark)
+                .background(Theme.sheet)
+                .environment(\.colorScheme, SnapshotLook.scheme)
             let host = NSHostingView(rootView: view)
-            host.appearance = NSAppearance(named: .darkAqua)
+            host.appearance = SnapshotLook.appearance
             let size = host.fittingSize
             let window = NSWindow(contentRect: NSRect(origin: .zero, size: size), styleMask: [.borderless], backing: .buffered, defer: false)
-            window.appearance = NSAppearance(named: .darkAqua)
+            window.appearance = SnapshotLook.appearance
             window.contentView = host
             host.frame = NSRect(origin: .zero, size: size)
             host.layoutSubtreeIfNeeded()

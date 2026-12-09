@@ -9,19 +9,19 @@ struct SessionChip: View {
     @Environment(AppStore.self) private var store
     var call: ToolCall
     @State private var open = false
+    @State private var hover = false
 
     var body: some View {
         let tool = ChatItem.shephrdTool(call) ?? call.name
         let input = Self.input(call)
         let target = resolve(tool: tool, input: input)
         VStack(alignment: .leading, spacing: 8) {
-            HStack(spacing: 8) {
+            HStack(spacing: 10) {
                 mark
-                Image(systemName: icon(tool)).font(.system(size: 11)).foregroundStyle(Theme.icon)
                 Text(verb(tool)).font(Theme.font(13)).foregroundStyle(Theme.text)
                 if let o = target {
                     Button { store.jump(to: o.id) } label: {
-                        Text(store.title(of: o)).font(Theme.font(13, .medium)).foregroundStyle(Theme.textStrong).lineLimit(1)
+                        Text(store.title(of: o)).font(Theme.font(13, .semibold)).foregroundStyle(Theme.textStrong).lineLimit(1)
                             .underline(false)
                     }
                     .buttonStyle(.plain)
@@ -31,30 +31,45 @@ struct SessionChip: View {
                         OpenInSideChatMenuItem(paneId: o.leadPaneId)
                     }
                 } else {
-                    Text(name(tool: tool, input: input)).font(Theme.font(13, .medium)).foregroundStyle(Theme.textStrong).lineLimit(1)
+                    Text(name(tool: tool, input: input)).font(Theme.font(13, .semibold)).foregroundStyle(Theme.textStrong).lineLimit(1)
                 }
                 if let branch = target?.session?.branch ?? (input["branch"] as? String) {
-                    BranchBadge(branch: branch)
+                    // The mocks' receipt writes the branch as plain mono text, not a badge.
+                    Text(branch).font(Theme.mono(12)).foregroundStyle(Theme.text).lineLimit(1).truncationMode(.middle)
                 }
                 Spacer(minLength: 0)
                 if detailText(tool: tool, input: input) != nil {
-                    Button { open.toggle() } label: {
-                        Image(systemName: open ? "chevron.down" : "chevron.right").font(.system(size: 8, weight: .semibold))
-                            .foregroundStyle(Theme.textFaint).frame(width: 16, height: 16).contentShape(Rectangle())
+                    Button { chatAnimate { open.toggle() } } label: {
+                        FoldChevron(open: open, size: 8)
+                            .frame(width: 16, height: 16).contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
+                    .accessibilityLabel(open ? "Hide what was sent" : "Show what was sent")
+                }
+                if let o = target {
+                    Button { store.jump(to: o.id) } label: {
+                        Image(systemName: "arrow.right").font(.system(size: 11, weight: .medium)).foregroundStyle(Theme.text)
+                            .frame(width: 16, height: 16).contentShape(Rectangle())
+                            .offset(x: hover ? 3 : 0)
+                    }
+                    .buttonStyle(.plain)
+                    .help("Open its tab")
+                    .accessibilityLabel("Open its tab")
                 }
             }
             if open, let d = detailText(tool: tool, input: input) {
                 Text(d).font(Theme.font(12.5)).foregroundStyle(Theme.text).textSelection(.enabled)
                     .fixedSize(horizontal: false, vertical: true)
-                    .padding(.leading, 22)
+                    .motionTransition(Motion.item)
             }
         }
-        .padding(.horizontal, 12).padding(.vertical, 9)
-        .frame(maxWidth: 620, alignment: .leading)
-        .background(RoundedRectangle(cornerRadius: Theme.radiusMd).fill(Theme.ink1))
-        .overlay(RoundedRectangle(cornerRadius: Theme.radiusMd).strokeBorder(Theme.lineFaint))
+        // Aqua redesign: the mocks' `.receipt` ("Sent to <title> <branch> →"): the sidebar's ground, radius 12, no
+        // border, no tool icon.
+        .padding(.horizontal, 14).padding(.vertical, 10)
+        .frame(maxWidth: 660, alignment: .leading)
+        .chatWell()
+        .onHover { hover = $0 }
+        .motion(Motion.quick, value: hover)
     }
 
     @ViewBuilder private var mark: some View {
@@ -129,6 +144,7 @@ struct SessionChip: View {
 struct SystemChipView: View {
     var chip: SystemChip
     @State private var open: Bool
+    @State private var hover = false
 
     /// `open`: start opened (the `--render-system-chips` snapshot); the thread always starts it closed.
     init(chip: SystemChip, open: Bool = false) {
@@ -137,25 +153,26 @@ struct SystemChipView: View {
     }
 
     var body: some View {
-        VStack(spacing: 10) {
-            Button { withAnimation(.snappy(duration: 0.18)) { open.toggle() } } label: {
-                HStack(spacing: 6) {
+        // Aqua redesign: the mocks' `.meta` row ("1 update read · 53m ago ›"): one quiet line at the thread's leading
+        // edge, ink on hover. It was a centered capsule chip.
+        VStack(alignment: .leading, spacing: 10) {
+            Button { chatAnimate { open.toggle() } } label: {
+                HStack(spacing: 5) {
                     if chip.kind == .compaction {
                         Image(systemName: "rectangle.compress.vertical").font(.system(size: 10.5))
                     }
-                    Text(chip.label).font(Theme.font(12, .medium)).lineLimit(1)
+                    Text(chip.label).lineLimit(1)
                     Text("·")
                     AgoText(prefix: "", ts: chip.ts)
-                    Image(systemName: open ? "chevron.up" : "chevron.down").font(.system(size: 8.5, weight: .semibold))
+                    FoldChevron(open: open, size: 8, color: hover ? Theme.textStrong : Theme.text)
                 }
-                .font(Theme.font(11.5))
-                .foregroundStyle(Theme.textFaint)
-                .padding(.horizontal, 11).padding(.vertical, 5)
-                .background(Capsule().fill(Theme.ink2.opacity(0.7)))
-                .overlay(Capsule().stroke(Theme.line, lineWidth: 1))
-                .contentShape(Capsule())
+                .font(Theme.font(12))
+                .foregroundStyle(hover ? Theme.textStrong : Theme.text)
+                .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
+            .onHover { hover = $0 }
+            .motion(Motion.quick, value: hover)
             .help(open ? "Hide" : "Show what Shephrd sent the agent")
             if open {
                 VStack(alignment: .leading, spacing: 8) {
@@ -170,12 +187,13 @@ struct SystemChipView: View {
                             .frame(maxWidth: .infinity, alignment: .leading)
                     }
                 }
-                .padding(12)
-                .background(RoundedRectangle(cornerRadius: Theme.radiusMd).fill(Theme.ink2.opacity(0.45)))
+                .padding(.horizontal, 14).padding(.vertical, 12)
+                .chatWell()
                 .frame(maxWidth: 680)
+                .motionTransition(Motion.item)
             }
         }
-        .frame(maxWidth: .infinity, alignment: .center)
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 }
 
@@ -191,22 +209,23 @@ struct ReportRow: View {
         let parsed = message.notice.map(Self.parsed) ?? Self.parse(message.text)
         VStack(alignment: .leading, spacing: 6) {
             HStack(alignment: .firstTextBaseline, spacing: 6) {
-                Text("↳").font(Theme.font(12.5)).foregroundStyle(Theme.textFaint)
+                Text("↳").font(Theme.font(12.5)).foregroundStyle(Theme.text)
                 if let name = parsed.name {
                     Button { if let id = parsed.tabId { store.open(Links.orchestrator(id)) } } label: {
-                        Text(name).font(Theme.font(12.5, .medium)).foregroundStyle(Theme.text)
+                        Text(name).font(Theme.font(12.5, .semibold)).foregroundStyle(Theme.textStrong)
                     }
                     .buttonStyle(.plain)
                     .help("Open its tab")
                 }
-                Text(parsed.summary).font(Theme.font(12.5)).foregroundStyle(Theme.textFaint).lineLimit(open ? nil : 1)
+                Text(parsed.summary).font(Theme.font(12.5)).foregroundStyle(Theme.text).lineLimit(open ? nil : 1)
                 Spacer(minLength: 4)
-                AgoText(prefix: "", ts: message.ts).font(Theme.font(11)).foregroundStyle(Theme.textFaint)
+                AgoText(prefix: "", ts: message.ts).font(Theme.mono(11)).foregroundStyle(Theme.text)
             }
             .contentShape(Rectangle())
-            .onTapGesture { open.toggle() }
+            .onTapGesture { chatAnimate { open.toggle() } }
             if open, !parsed.rest.isEmpty {
                 MarkdownText(text: parsed.rest, size: 12.5, color: Theme.text).padding(.leading, 18)
+                    .motionTransition(Motion.item)
             }
         }
         .frame(maxWidth: 680, alignment: .leading)
@@ -251,34 +270,37 @@ struct ReminderRow: View {
         let parsed = message.notice.map(Self.parsed) ?? Self.parse(message.text)
         VStack(alignment: .leading, spacing: 8) {
             HStack(alignment: .firstTextBaseline, spacing: 7) {
-                Image(systemName: "bell.fill").font(.system(size: 10.5)).foregroundStyle(Theme.accent)
-                Text("Reminder").font(Theme.font(12.5, .medium)).foregroundStyle(Theme.accent)
+                Image(systemName: "bell.fill").font(.system(size: 10.5)).foregroundStyle(Theme.textStrong)
+                Text("Reminder").font(Theme.font(12.5, .medium)).foregroundStyle(Theme.text)
                 Text(parsed.title).font(Theme.font(12.5, .semibold)).foregroundStyle(Theme.textStrong).lineLimit(1).layoutPriority(1)
                 if !parsed.summary.isEmpty {
                     Text(parsed.summary).font(Theme.font(12.5)).foregroundStyle(Theme.text).lineLimit(open ? nil : 1)
                 }
                 Spacer(minLength: 4)
-                AgoText(prefix: "", ts: message.ts).font(Theme.font(11)).foregroundStyle(Theme.textFaint)
+                AgoText(prefix: "", ts: message.ts).font(Theme.mono(11)).foregroundStyle(Theme.text)
             }
             if open {
                 if !parsed.rest.isEmpty {
                     MarkdownText(text: parsed.rest, size: 12.5, color: Theme.text).padding(.leading, 18)
+                        .motionTransition(Motion.item)
                 }
                 if let name = parsed.sessionName {
                     Button { if let id = parsed.sessionId { store.open(Links.orchestrator(id)) } } label: {
-                        Text("About \(name)").font(Theme.font(12, .medium)).foregroundStyle(Theme.text)
+                        Text("About \(name)").font(Theme.font(12, .medium)).foregroundStyle(Theme.accent)
                     }
                     .buttonStyle(.plain)
                     .padding(.leading, 18)
                     .help("Open its tab")
+                    .motionTransition(Motion.item)
                 }
             }
         }
-        .padding(.horizontal, 12).padding(.vertical, 9)
-        .background(RoundedRectangle(cornerRadius: Theme.radiusMd).fill(Theme.accent.opacity(0.07)))
-        .overlay(RoundedRectangle(cornerRadius: Theme.radiusMd).stroke(Theme.accent.opacity(0.22), lineWidth: 1))
+        // Aqua redesign: a reminder that fired is history, not something waiting on you, so it is a paper row with a
+        // hairline (it was tinted in the accent).
+        .padding(.horizontal, 14).padding(.vertical, 10)
+        .chatCard(radius: 12)
         .contentShape(Rectangle())
-        .onTapGesture { open.toggle() }
+        .onTapGesture { chatAnimate { open.toggle() } }
         .frame(maxWidth: 680, alignment: .leading)
     }
 
@@ -329,7 +351,8 @@ struct BranchBadge: View {
             Text(branch).font(Theme.mono(size - 0.5)).lineLimit(1).truncationMode(.middle)
         }
         .foregroundStyle(Theme.text)
-        .padding(.horizontal, 6).padding(.vertical, 2)
-        .background(Capsule().fill(Theme.ink2))
+        // Aqua redesign: a hairline capsule, as the mocks' branch badge in a Session's header (it was a filled one).
+        .padding(.horizontal, 7).padding(.vertical, 2)
+        .overlay(Capsule().strokeBorder(Theme.line, lineWidth: 1))
     }
 }

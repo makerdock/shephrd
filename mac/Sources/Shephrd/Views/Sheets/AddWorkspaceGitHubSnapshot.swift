@@ -85,12 +85,12 @@ enum AddWorkspaceGitHubSnapshot {
             let host = NSHostingView(rootView: sheet
                 .environment(AppStore(demo: true))
                 .environment(\.renderingSnapshot, true)
-                .environment(\.colorScheme, .dark))
-            host.appearance = NSAppearance(named: .darkAqua)
+                .environment(\.colorScheme, SnapshotLook.scheme))
+            host.appearance = SnapshotLook.appearance
             let size = host.fittingSize
             let window = NSWindow(contentRect: NSRect(origin: .zero, size: size), styleMask: [.borderless], backing: .buffered, defer: false)
             window.isReleasedWhenClosed = false
-            window.appearance = NSAppearance(named: .darkAqua)
+            window.appearance = SnapshotLook.appearance
             window.contentView = host
             host.frame = NSRect(origin: .zero, size: size)
             host.layoutSubtreeIfNeeded()

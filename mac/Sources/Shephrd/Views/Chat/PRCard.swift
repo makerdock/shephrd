@@ -89,15 +89,15 @@ struct PRDetail: View {
             HStack(alignment: .firstTextBaseline, spacing: 8) {
                 Image(systemName: pr.state.symbol)
                     .font(.system(size: 11.5)).foregroundStyle(PRStateBadge.color(pr.state))
-                Text(pr.title ?? "Pull request").font(Theme.font(13.5, .semibold)).foregroundStyle(Theme.textStrong)
+                Text(pr.title ?? "Pull request").font(Theme.font(15, .semibold)).tracking(-0.15).foregroundStyle(Theme.textStrong)
                     .multilineTextAlignment(.leading).fixedSize(horizontal: false, vertical: true)
                 Spacer(minLength: 8)
                 PRStateBadge(state: pr.state)
             }
             HStack(spacing: 8) {
-                Text(pr.repoRef).font(Theme.font(12)).foregroundStyle(Theme.text).lineLimit(1)
-                if let a = pr.additions { Text("+\(a)").font(Theme.font(12, .medium)).foregroundStyle(Theme.ok).fixedSize() }
-                if let d = pr.deletions { Text("−\(d)").font(Theme.font(12, .medium)).foregroundStyle(Theme.destructive).fixedSize() }
+                Text(pr.repoRef).font(Theme.mono(11.5)).foregroundStyle(Theme.text).lineLimit(1)
+                if let a = pr.additions { Text("+\(a)").font(Theme.mono(11.5, .medium)).foregroundStyle(Theme.ok).fixedSize() }
+                if let d = pr.deletions { Text("−\(d)").font(Theme.mono(11.5, .medium)).foregroundStyle(Theme.destructive).fixedSize() }
                 if let head = pr.head {
                     HStack(spacing: 4) {
                         Image(systemName: "arrow.triangle.branch").font(.system(size: 10))
@@ -125,10 +125,15 @@ struct PRDetail: View {
                     }
                     Spacer(minLength: 0)
                     Text([pr.author, pr.updatedAt.map { "updated \(Fmt.ago($0))" }].compactMap { $0 }.joined(separator: " · "))
-                        .font(Theme.font(11.5)).foregroundStyle(Theme.textFaint).lineLimit(1)
+                        .font(Theme.font(11.5)).foregroundStyle(Theme.text).lineLimit(1)
                 }
+                .motionTransition(Motion.item)
             }
         }
+        // Live status arriving, and the state or the checks changing, settle in rather than jump.
+        .motion(value: pr.live)
+        .motion(Motion.quick, value: pr.state)
+        .motion(Motion.quick, value: pr.checks)
     }
 }
 
@@ -163,11 +168,10 @@ struct MergeButton: View {
                 Image(systemName: "lock.fill").font(.system(size: 10))
                 Text("Merge").font(Theme.font(13, .semibold))
             }
-            .foregroundStyle(Theme.page)
-            .padding(.horizontal, 14).padding(.vertical, 7)
-            .background(Capsule().fill(Theme.textStrong))
         }
-        .buttonStyle(.plain)
+        // Aqua redesign: a PR that is ready is waiting on you, so Merge is the one aqua button (the mocks' `Merge`
+        // pill, `field` with `onField` text). It was a white pill.
+        .buttonStyle(MergePillStyle(horizontal: 14))
         .help("Squash-merge (asks to confirm in place)")
     }
 }
@@ -254,10 +258,24 @@ struct MergeControl: View {
                         Text("Retry merge")
                     }
                 }
-                .buttonStyle(QuietButtonStyle(fill: Theme.ink3, foreground: Theme.textStrong, size: 12.5))
+                .buttonStyle(ChatButtonStyle(kind: .outline, size: 12.5))
             }
         }
-        .animation(.easeOut(duration: 0.15), value: phase)
+        .motionTransition(Motion.item)
+        .id(Self.phaseKey(phase))
+        .motion(value: phase)
+    }
+
+    /// One identity per phase, so a phase change swaps the control through its transition. A failure's text is left
+    /// out: a changed message is the same phase.
+    private static func phaseKey(_ phase: MergeControlPhase) -> Int {
+        switch phase {
+        case .idle: return 0
+        case .confirming: return 1
+        case .merging: return 2
+        case .merged: return 3
+        case .failed: return 4
+        }
     }
 
     private var confirmRow: some View {
@@ -299,11 +317,8 @@ struct MergeControl: View {
                 Image(systemName: "lock.open.fill").font(.system(size: 10))
                 Text("Confirm").font(Theme.font(13, .semibold))
             }
-            .foregroundStyle(Theme.page)
-            .padding(.horizontal, 12).padding(.vertical, 7)
-            .background(Capsule().fill(Theme.textStrong))
         }
-        .buttonStyle(.plain)
+        .buttonStyle(MergePillStyle(horizontal: 12))
         .focusable(false)
         .help("Squash-merge \(detail) (Return)")
     }
@@ -311,13 +326,14 @@ struct MergeControl: View {
     private var cancelButton: some View {
         Button(action: cancel) {
             Image(systemName: "xmark").font(.system(size: 10.5, weight: .semibold)).foregroundStyle(Theme.text)
-                .frame(width: 26, height: 26)
-                .background(Circle().fill(Theme.ink3))
+                .frame(width: 28, height: 28)
+                .overlay(Circle().strokeBorder(Theme.line))
                 .contentShape(Circle())
         }
         .buttonStyle(.plain)
         .focusable(false)
         .help("Cancel (Esc)")
+        .accessibilityLabel("Cancel the merge")
     }
 
     private func confirm() {
@@ -344,9 +360,9 @@ struct MergeErrorLine: View {
                         .lineLimit(2).fixedSize(horizontal: false, vertical: true)
                     Spacer(minLength: 4)
                     if failure.detail != nil {
-                        Button(showDetail ? "Hide details" : "Details") { showDetail.toggle() }
+                        Button(showDetail ? "Hide details" : "Details") { chatAnimate { showDetail.toggle() } }
                             .buttonStyle(.plain)
-                            .font(Theme.font(11.5)).foregroundStyle(Theme.textFaint)
+                            .font(Theme.font(11.5)).foregroundStyle(Theme.text)
                             .fixedSize()
                     }
                 }
@@ -355,8 +371,10 @@ struct MergeErrorLine: View {
                         .lineLimit(8).fixedSize(horizontal: false, vertical: true)
                         .textSelection(.enabled)
                         .frame(maxWidth: .infinity, alignment: .leading)
+                        .motionTransition(Motion.item)
                 }
             }
+            .motionTransition(Motion.item)
         }
     }
 
@@ -391,7 +409,7 @@ struct PRCard: View {
                         Text("Open on GitHub")
                     }
                 }
-                .buttonStyle(QuietButtonStyle(fill: Theme.ink3, foreground: Theme.text, size: 12.5))
+                .buttonStyle(ChatButtonStyle(kind: .outline, size: 12.5))
                 Spacer()
                 // Stays after the merge (the PR is no longer open) so the card shows the ✓ or the error.
                 if let item = pr.mergeItem, pr.canMerge || store.mergeProgress[AppStore.mergeKey(item)] != nil {
@@ -400,15 +418,42 @@ struct PRCard: View {
                 }
             }
         }
-        .padding(.horizontal, 14).padding(.vertical, 12)
+        .padding(.horizontal, 18).padding(.vertical, 16)
         .frame(maxWidth: 620, alignment: .leading)
-        .background(RoundedRectangle(cornerRadius: Theme.radiusMd).fill(Theme.ink1))
-        .overlay(RoundedRectangle(cornerRadius: Theme.radiusMd).strokeBorder(Theme.lineFaint))
+        .chatCard()
+        .motion(value: store.mergeFailures[pr.mergeItem.map(AppStore.mergeKey) ?? ""] != nil)
         .task(id: url) {
             while !Task.isCancelled {
                 await store.refreshPRs([url])
                 try? await Task.sleep(for: .seconds(60))
             }
+        }
+    }
+}
+
+/// The Merge and Confirm pills (Aqua redesign): the aqua field with `onField` text, a little darker when pressed.
+private struct MergePillStyle: ButtonStyle {
+    var horizontal: CGFloat
+
+    func makeBody(configuration: Configuration) -> some View { Styled(configuration: configuration, horizontal: horizontal) }
+
+    private struct Styled: View {
+        var configuration: Configuration
+        var horizontal: CGFloat
+        @State private var hover = false
+
+        var body: some View {
+            configuration.label
+                .foregroundStyle(Theme.onField)
+                .padding(.horizontal, horizontal).padding(.vertical, 7)
+                .background(Capsule().fill(Theme.field))
+                .overlay(Capsule().strokeBorder(Theme.onFieldLine.opacity(hover ? 1 : 0)))
+                .contentShape(Capsule())
+                .opacity(configuration.isPressed ? 0.8 : 1)
+                .scaleEffect(configuration.isPressed ? 0.97 : 1)
+                .onHover { hover = $0 }
+                .motion(Motion.quick, value: hover)
+                .motion(Motion.quick, value: configuration.isPressed)
         }
     }
 }

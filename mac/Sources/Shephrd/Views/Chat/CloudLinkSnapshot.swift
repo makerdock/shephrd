@@ -68,7 +68,7 @@ enum CloudLinkSnapshot {
     }
 
     private static func write<V: View>(_ view: V, store: AppStore, to file: URL) -> Bool {
-        let r = ImageRenderer(content: view.environment(store).environment(\.renderingSnapshot, true).environment(\.colorScheme, .dark))
+        let r = ImageRenderer(content: view.environment(store).environment(\.renderingSnapshot, true).environment(\.colorScheme, ChatRenderAppearance.scheme))
         r.scale = 2
         r.proposedSize = ProposedViewSize(width: 760, height: nil)
         guard let img = r.nsImage, let tiff = img.tiffRepresentation, let rep = NSBitmapImageRep(data: tiff),

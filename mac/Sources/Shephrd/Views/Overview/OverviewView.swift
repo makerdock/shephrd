@@ -18,6 +18,10 @@ import SwiftUI
 /// #177: the sidebar is the floating Needs-you bar (`NeedsYouDock`), as on the Workspace agent tab: an inset panel the
 /// updates reflow beside, collapsed (⌥⌘N, `LayoutPrefs.needsYouCollapsed`, shared with that tab) to the "Needs you N"
 /// pill in the Updates header. A page too narrow for both floats the expanded panel over the updates instead.
+///
+/// Aqua redesign (`design/redesign/mock/app-overview.html`): the page opens with the huge "Overview" title, its status
+/// sentence and a Refresh capsule (`FolioHead`); the standup cards are hairline cards (radius 18) in the same masonry;
+/// the Needs-you column is the aqua field (`OverviewNeedsYouSidebar`). Cards enter, leave and reorder through `Motion`.
 struct OverviewView: View {
     @Environment(AppStore.self) private var store
     @Environment(\.renderingSnapshot) private var snapshot
@@ -43,7 +47,7 @@ struct OverviewView: View {
     static let standupMinWidth: CGFloat = 360
     static let standupMaxColumns = 4
     static let standupSpacing: CGFloat = 18
-    static let pagePadding: CGFloat = 28
+    static let pagePadding: CGFloat = 40
 
     var body: some View {
         let column = renderColumn ?? detailPrefs.column
@@ -97,7 +101,17 @@ struct OverviewView: View {
         let content = VStack(alignment: .leading, spacing: 14) {
             if list.isEmpty {
                 Text(store.loadingStandups ? "Asking the agents…" : "No active projects right now.")
-                    .font(Theme.font(13)).foregroundStyle(Theme.text).padding(.vertical, 6)
+                    .font(Theme.font(14)).foregroundStyle(Theme.text).padding(.vertical, 6)
+                    .motionTransition(Motion.item)
+                // Loading with nothing to show yet: two standing skeleton cards, replaced by the real ones.
+                if store.loadingStandups {
+                    masonry {
+                        ForEach(0..<2, id: \.self) { _ in
+                            FolioSkeleton(lines: 5).padding(20).folioCard()
+                        }
+                    }
+                    .motionTransition(Motion.item)
+                }
             }
             // Pinterest-style: equal columns, natural heights, each card into the shortest column, so the
             // waiting-on-you and newest projects read left to right across the top. A change in the column count
@@ -107,17 +121,25 @@ struct OverviewView: View {
             masonry {
                 if let slack = store.slackSummary, slack.showsCard {
                     SlackSummaryCard(summary: slack)
+                        .motionTransition(Motion.item)
                 }
                 ForEach(list) { s in
                     ProjectStandupCard(standup: s, workspace: store.workspaces.first { $0.id == s.workspaceId },
                                        onCall: snapshot ? nil : { startCall(s) })
+                        .motionTransition(Motion.item)
                 }
             }
-            .animation(reduceMotion ? nil : .smooth(duration: 0.25), value: masonry.columnCount(for: inner))
+            // (Was `.smooth(duration: 0.25)`; now the app's one curve, and `motion` drops it with Reduce Motion.)
+            .motion(Motion.standard, value: masonry.columnCount(for: inner))
         }
         .padding(.horizontal, Self.pagePadding)
-        .padding(.bottom, 24)
+        .padding(.bottom, 28)
         .frame(maxWidth: .infinity, alignment: .leading)
+        // Cards entering, leaving and changing order (a project starts waiting on you, a fresh standup), and the Slack
+        // card coming and going.
+        .motion(Motion.standard, value: list.map(\.id))
+        .motion(Motion.standard, value: store.slackSummary?.showsCard == true)
+        .motion(Motion.standard, value: store.loadingStandups)
         VStack(alignment: .leading, spacing: 0) {
             updatesHeader(list, collapsed: collapsed)
             // ImageRenderer can't draw an NSScrollView: the snapshot draws the page whole.
@@ -125,23 +147,44 @@ struct OverviewView: View {
         }
     }
 
+    /// The page's head: "Overview", the status sentence ("4 Workspaces, 13 agents, none running. 21 need you. Updated
+    /// 4m ago"), Refresh, and the collapsed bar's pill. (It was a small "Updates · N projects" row with an icon button.)
     private func updatesHeader(_ list: [Standup], collapsed: Bool) -> some View {
-        HStack(spacing: 8) {
-            Text("Updates").font(Theme.font(15, .semibold)).foregroundStyle(Theme.textStrong)
-            Text(list.count == 1 ? "1 project" : "\(list.count) projects").font(Theme.font(12)).foregroundStyle(Theme.textFaint)
-            if store.loadingStandups { Spinner(size: 11) }
-            Spacer()
-            Button { Task { await store.loadStandups() } } label: {
-                Image(systemName: "arrow.clockwise").font(.system(size: 11, weight: .medium)).foregroundStyle(Theme.icon)
-                    .frame(width: 22, height: 22).contentShape(Rectangle())
+        let waiting = store.overviewNeedsYou.count + store.supervisorCards.count
+        let running = store.totalRunning
+        let agents = list.reduce(0) { $0 + $1.agents }
+        let updated = list.map(\.generatedAt).max()
+        return FolioHead(title: "Overview") {
+            (FolioSentence.strong("\(Fmt.plural(list.count, "Workspace")), \(Fmt.plural(agents, "agent")), \(running == 0 ? "none" : "\(running)") running.")
+                + (waiting > 0 ? FolioSentence.need("  \(waiting) need\(waiting == 1 ? "s" : "") you.") : FolioSentence.muted("  Nothing needs you."))
+                + (updated.map { FolioSentence.muted("  Updated \(Fmt.ago($0))") } ?? Text("")))
+                .lineLimit(2)
+                .contentTransition(.numericText())
+                .motion(Motion.standard, value: [list.count, agents, running, waiting])
+                .accessibilityElement(children: .combine)
+        } action: {
+            HStack(spacing: 8) {
+                Button { Task { await store.loadStandups() } } label: {
+                    HStack(spacing: 6) {
+                        Text(store.loadingStandups ? "Refreshing" : "Refresh")
+                        if store.loadingStandups {
+                            Spinner(size: 11).motionTransition(Motion.item)
+                        } else {
+                            Image(systemName: "arrow.clockwise").font(.system(size: 10.5, weight: .semibold)).motionTransition(Motion.item)
+                        }
+                    }
+                }
+                .buttonStyle(FolioButtonStyle())
+                .disabled(store.loadingStandups)
+                .motion(Motion.quick, value: store.loadingStandups)
+                .help("Refresh the updates").accessibilityLabel("Refresh the updates")
+                OverviewNeedsYouToggle(collapsed: collapsed)
             }
-            .buttonStyle(.plain).help("Refresh the updates").accessibilityLabel("Refresh the updates")
-            OverviewNeedsYouToggle(collapsed: collapsed)
+            .motion(Motion.standard, value: collapsed)
         }
-        .frame(minHeight: 26)
         .padding(.horizontal, Self.pagePadding)
-        .padding(.top, 22)
-        .padding(.bottom, 14)
+        .padding(.top, 34)
+        .padding(.bottom, 22)
     }
 }
 
@@ -156,7 +199,7 @@ struct OverviewNeedsYouToggle: View {
     var body: some View {
         if collapsed {
             NeedsYouPill(count: store.overviewNeedsYou.count)
-                .transition(.opacity.combined(with: .scale(scale: 0.9, anchor: .trailing)))
+                .motionTransition(Motion.item)
         }
     }
 }
@@ -165,9 +208,19 @@ struct OverviewNeedsYouToggle: View {
 /// `OverviewProjectHeader` over its paged `NeedsYouView` (every button as in the Workspace agent tab: options, reply,
 /// merge, dismiss, ↑/↓). Scrolls on its own. With nothing waiting, `OverviewAllClear` holds the column.
 /// #177: the floating Needs-you bar's content; its title row (`NeedsYouBarHeader`) carries the collapse button.
+///
+/// Aqua redesign: the column is the aqua field while anything waits (paper again on All clear). It opens with the huge
+/// total ("21 need you"), then ONE current card (the paged `NeedsYouView` of the Workspace in focus, as it is), then the
+/// queue: each Workspace's other cards as one-line rows with a mono age, under its name and "showing 2 of 10 more".
+/// Clicking a row brings that card up as the current one; a Workspace's name still opens its agent tab.
 struct OverviewNeedsYouSidebar: View {
     @Environment(AppStore.self) private var store
     @Environment(\.renderingSnapshot) private var snapshot
+    /// The Workspace whose card is the current one; nil (or one with nothing left) means the newest group's.
+    @State private var focus: String?
+
+    /// How many queued rows a Workspace shows before "showing N of M more".
+    static let queueRows = 3
 
     var body: some View {
         let groups = store.overviewNeedsYouGroups
@@ -175,9 +228,12 @@ struct OverviewNeedsYouSidebar: View {
         let systemCards = store.systemCards.count
         let supervisorCards = store.supervisorCards.count
         let waiting = groups.reduce(0) { $0 + $1.count } + ideaCards + systemCards + supervisorCards
+        let clear = groups.isEmpty && ideaCards == 0 && systemCards == 0 && supervisorCards == 0
+        let current = groups.first { $0.id == focus } ?? groups.first
         let content = VStack(alignment: .leading, spacing: 22) {
-            if groups.isEmpty && ideaCards == 0 && systemCards == 0 && supervisorCards == 0 {
+            if clear {
                 OverviewAllClear().padding(.top, 60)
+                    .motionTransition(Motion.item)
             } else {
                 // The load guard's cards (#181): this Mac, not a Workspace, so a group of their own, first.
                 SystemNeedsYouGroup()
@@ -185,53 +241,190 @@ struct OverviewNeedsYouSidebar: View {
                 SupervisorNeedsYouGroup()
                 // The idea checklist's cards (#90), as one more group: they belong to no Workspace.
                 IdeaNeedsYouGroup()
+                // The current card: the focused Workspace's paged card (↑/↓, every button), unchanged.
+                if let current {
+                    NeedsYouView(workspace: current.workspace)
+                        .id(current.id)
+                        .motionTransition(Motion.pageSwap)
+                }
                 ForEach(groups) { g in
-                    VStack(alignment: .leading, spacing: 8) {
-                        OverviewProjectHeader(workspace: g.workspace, detail: "\(g.count) waiting")
-                        NeedsYouView(workspace: g.workspace)
+                    OverviewQueueGroup(group: g, isCurrent: g.id == current?.id) { item in
+                        withAnimation(Motion.standard) {
+                            store.attentionCurrent[g.id] = item.id
+                            focus = g.id
+                        }
                     }
+                    .motionTransition(Motion.item)
                 }
             }
         }
-        .padding(.horizontal, 12)
-        .padding(.bottom, 20)
+        .padding(.horizontal, 16)
+        .padding(.bottom, 24)
         .frame(maxWidth: .infinity, alignment: .leading)
+        .motion(Motion.standard, value: groups.map(\.id))
+        .motion(Motion.standard, value: current?.id)
         VStack(alignment: .leading, spacing: 0) {
             // Open over the updates in a narrow window: the Updates header's button is under this column.
             // (#177: the collapse button in the title row closes it, wide or narrow.)
-            NeedsYouBarHeader(count: waiting)
-                .padding(.horizontal, 14)
-                .padding(.top, 16)
-                .padding(.bottom, 12)
+            // (Aqua redesign: the title row is the huge total, `OverviewNeedsYouTotal`, in place of `NeedsYouBarHeader`.)
+            OverviewNeedsYouTotal(count: waiting)
+                .padding(.horizontal, 16)
+                .padding(.top, 18)
+                .padding(.bottom, 20)
             if snapshot { content } else { ScrollView { content }.scrollIndicators(.automatic) }
         }
         .frame(maxHeight: .infinity, alignment: .top)
+        // Aqua only while something waits on you.
+        .background(clear ? Theme.page : Theme.field)
+        .motion(Motion.page, value: clear)
+    }
+}
+
+/// The aqua column's title: the total, huge, with "need you" beside it, and the collapse button (⌥⌘N). With nothing
+/// waiting it is a plain "Needs you" on paper.
+struct OverviewNeedsYouTotal: View {
+    @Environment(LayoutPrefs.self) private var layout: LayoutPrefs?
+    var count: Int
+
+    var body: some View {
+        HStack(alignment: .bottom, spacing: 10) {
+            if count > 0 {
+                Text("\(count)")
+                    .font(Theme.font(104, .bold)).tracking(-7).monospacedDigit()
+                    .foregroundStyle(Theme.onField)
+                    .lineLimit(1).minimumScaleFactor(0.5)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.leading, -5)
+                    // The glyphs' own line box is taller than the digits: pull the row in to the mock's 0.78 leading.
+                    .padding(.vertical, -18)
+                    .contentTransition(.numericText())
+                    .motion(Motion.standard, value: count)
+                Text(count == 1 ? "needs\nyou" : "need\nyou")
+                    .font(Theme.font(22, .bold)).tracking(-0.66).lineSpacing(-4)
+                    .foregroundStyle(Theme.onField)
+                    .fixedSize()
+                    .padding(.bottom, 6)
+            } else {
+                Text("Needs you").font(Theme.font(20, .bold)).tracking(-0.6).foregroundStyle(Theme.textStrong)
+            }
+            Spacer(minLength: 0)
+            Button { layout?.toggleNeedsYou() } label: {
+                Image(systemName: "sidebar.right").font(.system(size: 12, weight: .medium))
+                    .foregroundStyle(count > 0 ? Theme.onFieldMuted : Theme.icon)
+                    .frame(width: 26, height: 26).contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .focusEffectDisabled()
+            .help("Collapse Needs you (⌥⌘N)")
+            .accessibilityLabel("Collapse Needs you")
+            .frame(maxHeight: .infinity, alignment: .top)
+        }
+        .fixedSize(horizontal: false, vertical: true)
+    }
+}
+
+/// One Workspace in the aqua queue: its name (opens its agent tab) with "showing 2 of 10 more" or "3 waiting", then its
+/// cards that are not the current one, a line each: the title and a mono age. A row's click makes it the current card.
+struct OverviewQueueGroup: View {
+    @Environment(AppStore.self) private var store
+    var group: OverviewNeedsYouGroup
+    /// This Workspace's card is the one shown above: its current item is left out of the rows.
+    var isCurrent: Bool
+    var show: (AttentionItem) -> Void
+
+    var body: some View {
+        let items = store.attentionItems(group.id)
+        let shownId: String? = isCurrent && !items.isEmpty ? items[min(store.currentAttentionIndex(group.id), items.count - 1)].id : nil
+        let queue = items.filter { $0.id != shownId }
+        let rows = Array(queue.prefix(OverviewNeedsYouSidebar.queueRows))
+        if !queue.isEmpty {
+            VStack(alignment: .leading, spacing: 0) {
+                Button { store.openWorkspaceAgentTab(group.workspace.id) } label: {
+                    HStack(alignment: .firstTextBaseline, spacing: 8) {
+                        Text(group.workspace.displayName).font(Theme.font(18, .bold)).tracking(-0.54)
+                            .foregroundStyle(Theme.onField).lineLimit(1)
+                        Text(Self.note(shown: rows.count, queued: queue.count, isCurrent: isCurrent))
+                            .font(Theme.font(12)).foregroundStyle(Theme.onFieldMuted).lineLimit(1)
+                            .contentTransition(.numericText())
+                        Spacer(minLength: 0)
+                    }
+                    .padding(.bottom, 8)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .help("Open \(group.workspace.displayName)")
+                ForEach(rows) { item in
+                    VStack(spacing: 0) {
+                        Rectangle().fill(Theme.onFieldLine).frame(height: 1)
+                        OverviewQueueRow(item: item) { show(item) }
+                    }
+                    .motionTransition(Motion.item)
+                }
+            }
+            .motion(Motion.standard, value: rows.map(\.id))
+        }
+    }
+
+    /// "showing 2 of 10 more" when the rows are cut short; "3 more" under the current card; else "3 waiting".
+    static func note(shown: Int, queued: Int, isCurrent: Bool) -> String {
+        if shown < queued { return "showing \(shown) of \(queued)\(isCurrent ? " more" : "")" }
+        return isCurrent ? "\(queued) more" : "\(queued) waiting"
+    }
+}
+
+/// One queued card: its title on one line and how long it has waited, mono. Hover slides the title 6 pt.
+struct OverviewQueueRow: View {
+    var item: AttentionItem
+    var action: () -> Void
+    @State private var hovering = false
+
+    var body: some View {
+        Button(action: action) {
+            HStack(alignment: .firstTextBaseline, spacing: 12) {
+                Text(item.title).font(Theme.font(14, .medium)).foregroundStyle(Theme.onField)
+                    .lineLimit(1).truncationMode(.tail)
+                    .offset(x: hovering ? 6 : 0)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                Text(Fmt.duration(since: item.at)).font(Theme.mono(12)).foregroundStyle(Theme.onFieldMuted)
+            }
+            .padding(.vertical, 13)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .onHover { hovering = $0 }
+        .motion(Motion.standard, value: hovering)
+        .help("Show this card")
+        .accessibilityLabel("\(item.title), waiting \(Fmt.duration(since: item.at))")
+        .accessibilityHint("Shows this card")
     }
 }
 
 /// The sidebar when nothing waits on you: a calm check and one line, so the column keeps its place.
+/// Aqua redesign: paper, a dashed hairline card (radius 18), the check small in the ok colour. No aqua: nothing waits.
 struct OverviewAllClear: View {
     var body: some View {
         VStack(spacing: 8) {
-            Image(systemName: "checkmark.circle").font(.system(size: 20, weight: .regular)).foregroundStyle(Theme.ok)
-                .frame(width: 42, height: 42)
-                .background(Circle().fill(Theme.ok.opacity(0.1)))
-            Text("All clear").font(Theme.font(14, .semibold)).foregroundStyle(Theme.textStrong)
+            Image(systemName: "checkmark").font(.system(size: 13, weight: .semibold)).foregroundStyle(Theme.ok)
+                .frame(width: 30, height: 30)
+                .overlay(Circle().strokeBorder(Theme.line))
+            Text("All clear").font(Theme.font(20, .bold)).tracking(-0.6).foregroundStyle(Theme.textStrong)
             Text("Nothing is waiting on you. New questions, plans and PRs to merge land here.")
-                .font(Theme.font(12.5)).foregroundStyle(Theme.text).multilineTextAlignment(.center)
+                .font(Theme.font(13)).foregroundStyle(Theme.text).multilineTextAlignment(.center)
                 .fixedSize(horizontal: false, vertical: true)
                 .frame(maxWidth: 260)
         }
         .padding(.vertical, 36).padding(.horizontal, 24)
         .frame(maxWidth: .infinity)
-        .background(RoundedRectangle(cornerRadius: Theme.radiusWindow).fill(Theme.ok.opacity(0.03)))
-        .overlay(RoundedRectangle(cornerRadius: Theme.radiusWindow).strokeBorder(Theme.line, style: StrokeStyle(lineWidth: 1, dash: [4, 3])))
+        .overlay(RoundedRectangle(cornerRadius: Theme.radiusCard, style: .continuous).strokeBorder(Theme.line, style: StrokeStyle(lineWidth: 1, dash: [4, 3])))
         .accessibilityElement(children: .combine)
     }
 }
 
 /// A Workspace's heading over its Needs-you card and on its standup card: logo, name, "2 waiting". Click opens its
 /// Workspace agent tab.
+/// Aqua redesign: type only: the name 20 bold and tight on the first line, and the detail on its own second line
+/// directly under it, muted and never truncated (it wraps if it must). The mock put both on one line, where the detail
+/// was cut ("53m…"); the user corrected that. The logo is gone from the heading; the harness mark stays.
 struct OverviewProjectHeader: View {
     @Environment(AppStore.self) private var store
     var workspace: Workspace
@@ -239,13 +432,17 @@ struct OverviewProjectHeader: View {
 
     var body: some View {
         Button { store.openWorkspaceAgentTab(workspace.id) } label: {
-            HStack(spacing: 8) {
-                WorkspaceLogoView(workspace: workspace, size: 18)
-                Text(workspace.displayName).font(Theme.font(13, .semibold)).foregroundStyle(Theme.textStrong).lineLimit(1)
-                // The harness its Workspace agent runs on (the heading opens that agent).
-                if let harness = store.agentState(workspace.id).harness { HarnessMark(harness: harness, size: 13) }
-                Text(detail).font(Theme.font(12)).foregroundStyle(Theme.textFaint).lineLimit(1)
-                Spacer(minLength: 0)
+            VStack(alignment: .leading, spacing: 4) {
+                HStack(alignment: .firstTextBaseline, spacing: 8) {
+                    Text(workspace.displayName).font(Theme.font(20, .bold)).tracking(-0.6).foregroundStyle(Theme.textStrong)
+                        .lineLimit(1)
+                    // The harness its Workspace agent runs on (the heading opens that agent).
+                    if let harness = store.agentState(workspace.id).harness { HarnessMark(harness: harness, size: 13) }
+                    Spacer(minLength: 0)
+                }
+                Text(detail).font(Theme.font(12)).foregroundStyle(Theme.text)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .frame(maxWidth: .infinity, alignment: .leading)
             }
             .contentShape(Rectangle())
         }
@@ -255,16 +452,26 @@ struct OverviewProjectHeader: View {
 }
 
 /// A standup's PR as a chip: merged purple, failing checks red, draft grey, else green. Click opens the PR.
+/// Aqua redesign: a hairline mono chip ("#403"); the state colour is only its small dot. Hover inks the border.
 struct StandupPRChip: View {
     var pr: StandupPr
 
     var body: some View {
         let color: Color = pr.state == "merged" ? Theme.merged : pr.checks == "failing" ? Theme.destructive : pr.state == "draft" ? Theme.textFaint : Theme.ok
+        // A `String`, so the number is not grouped ("#2,477") as an interpolated `LocalizedStringKey` would be.
+        let label: String = pr.number.map { "#\($0)" } ?? "PR"
         Button {
             if let u = URL(string: pr.url) { NSWorkspace.shared.open(u) }
         } label: {
-            Pill(text: pr.number.map { "#\($0)" } ?? "PR", fill: color.opacity(0.15), color: color, size: 11) {
-                Image(systemName: pr.state == "merged" ? "arrow.triangle.merge" : "arrow.triangle.pull").font(.system(size: 9)).foregroundStyle(color)
+            HoverWrap { hovering in
+                HStack(spacing: 5) {
+                    Circle().fill(color).frame(width: 6, height: 6)
+                    Text(label).font(Theme.mono(11)).foregroundStyle(Theme.textStrong)
+                }
+                .padding(.horizontal, 7).frame(height: 20)
+                .overlay(RoundedRectangle(cornerRadius: Theme.radiusSm).strokeBorder(hovering ? Theme.ink : Theme.line))
+                .contentShape(Rectangle())
+                .motion(Motion.quick, value: hovering)
             }
         }
         .buttonStyle(.plain)

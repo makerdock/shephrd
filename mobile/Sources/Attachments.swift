@@ -210,9 +210,9 @@ struct AttachmentStrip: View {
     var body: some View {
         AttachmentFlow {
             ForEach(tray.items) { item in
-                let remove = { withAnimation(.snappy) { tray.remove(item.id) } }
-                if item.isFile { AttachmentChip(item: item, remove: remove, retry: { retry(item.id) }) }
-                else { AttachmentThumb(item: item, remove: remove, retry: { retry(item.id) }) }
+                let remove = { withAnimation(Motion.standard) { tray.remove(item.id) } }
+                if item.isFile { AttachmentChip(item: item, remove: remove, retry: { retry(item.id) }).motionTransition(Motion.overlay) }
+                else { AttachmentThumb(item: item, remove: remove, retry: { retry(item.id) }).motionTransition(Motion.overlay) }
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -229,10 +229,11 @@ private struct RemoveBadge: View {
         Button(action: action) {
             Image(systemName: "xmark")
                 .font(.system(size: 9, weight: .heavy))
-                .foregroundStyle(.white)
+                // Aqua: an ink dot with a paper ring, in both appearances (it was white on black).
+                .foregroundStyle(Theme.onAccent)
                 .frame(width: 20, height: 20)
-                .background(Color.black.opacity(0.7), in: Circle())
-                .overlay(Circle().strokeBorder(Color.white.opacity(0.9), lineWidth: 1))
+                .background(Theme.accent, in: Circle())
+                .overlay(Circle().strokeBorder(Theme.bg, lineWidth: 1.5))
                 .frame(width: 32, height: 32)
                 .contentShape(Rectangle())
         }
@@ -262,6 +263,7 @@ struct AttachmentChip: View {
         .background(Theme.surface2, in: RoundedRectangle(cornerRadius: AttachmentMetrics.radius, style: .continuous))
         .overlay(RoundedRectangle(cornerRadius: AttachmentMetrics.radius, style: .continuous)
             .strokeBorder(item.failed ? Theme.destructive : Theme.line, lineWidth: item.failed ? 1.5 : Theme.hairline))
+        .motion(value: item.failed)
         .contentShape(Rectangle())
         .onTapGesture { if item.failed, item.data != nil { retry() } }
         .overlay(alignment: .topTrailing) { RemoveBadge(label: "Remove \(item.name)", action: remove) }
@@ -273,7 +275,7 @@ struct AttachmentChip: View {
     @ViewBuilder private var icon: some View {
         switch item.phase {
         case .preparing: ProgressView().controlSize(.small)
-        case .uploading(let f): ProgressRing(fraction: f, track: Theme.text3.opacity(0.4), tint: Theme.accent).frame(width: 20, height: 20)
+        case .uploading(let f): ProgressRing(fraction: f, track: Theme.surface3, tint: Theme.accent).frame(width: 20, height: 20)
         case .failed: Image(systemName: item.data == nil ? "exclamationmark.triangle" : "arrow.clockwise").font(.system(size: 17, weight: .semibold)).foregroundStyle(Theme.destructive)
         case .uploaded: Image(systemName: item.symbol).font(.system(size: 20)).foregroundStyle(Theme.text2)
         }
@@ -319,6 +321,7 @@ struct AttachmentThumb: View {
         .accessibilityLabel(label)
     }
 
+    // The scrims and marks here sit over a photo, so they stay black and white in both appearances.
     @ViewBuilder private var overlay: some View {
         switch item.phase {
         case .preparing:
@@ -359,7 +362,7 @@ struct ProgressRing: View {
             Circle().stroke(track, lineWidth: 3)
             Circle().trim(from: 0, to: max(0.04, fraction)).stroke(tint, style: StrokeStyle(lineWidth: 3, lineCap: .round)).rotationEffect(.degrees(-90))
         }
-        .animation(.linear(duration: 0.15), value: fraction)
+        .animation(Motion.quick, value: fraction)
     }
 }
 

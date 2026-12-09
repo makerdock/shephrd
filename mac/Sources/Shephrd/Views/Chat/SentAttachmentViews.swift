@@ -53,11 +53,11 @@ struct SentImageThumb: View {
         let shape = RoundedRectangle(cornerRadius: AttachmentMetrics.radius)
         Button(action: open) {
             ZStack {
-                shape.fill(Theme.ink3)
+                shape.fill(Theme.canvas)
                 if let image {
-                    Image(nsImage: image).resizable().scaledToFill()
+                    Image(nsImage: image).resizable().scaledToFill().transition(.opacity)
                 } else if missing || snapshot {
-                    Image(systemName: "photo").font(.system(size: 16)).foregroundStyle(Theme.textFaint)
+                    Image(systemName: "photo").font(.system(size: 16)).foregroundStyle(Theme.text)
                 } else {
                     ProgressView().controlSize(.small)
                 }
@@ -68,6 +68,7 @@ struct SentImageThumb: View {
             .contentShape(shape)
         }
         .buttonStyle(.plain)
+        .motion(Motion.quick, value: image == nil)
         .disabled(image == nil)
         .help(missing ? "Image no longer available" : media.fileName)
         .accessibilityLabel(missing ? "Image no longer available" : "Image \(media.fileName)")
@@ -102,11 +103,11 @@ struct SentFileChip: View {
             VStack(alignment: .leading, spacing: 1) {
                 Text(item.title).font(Theme.font(12, .medium)).foregroundStyle(Theme.textStrong).lineLimit(1)
                 Text(size.map { ByteCountFormatter.string(fromByteCount: Int64($0), countStyle: .file) } ?? item.ext.uppercased())
-                    .font(Theme.font(11)).foregroundStyle(Theme.textFaint).lineLimit(1)
+                    .font(Theme.mono(11)).foregroundStyle(Theme.text).lineLimit(1)
             }
         }
         .padding(.horizontal, 12).frame(height: AttachmentMetrics.height).frame(maxWidth: AttachmentMetrics.chipMaxWidth)
-        .background(RoundedRectangle(cornerRadius: AttachmentMetrics.radius).fill(Theme.ink3))
+        .background(RoundedRectangle(cornerRadius: AttachmentMetrics.radius).fill(Theme.page))
         .overlay(RoundedRectangle(cornerRadius: AttachmentMetrics.radius).strokeBorder(Theme.line))
         .help(item.path)
         .accessibilityElement(children: .combine)

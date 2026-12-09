@@ -35,7 +35,7 @@ struct ScreenPromptView: View {
                 VStack(alignment: .leading, spacing: 6) {
                     ForEach(Array(prompt.options.enumerated()), id: \.offset) { i, opt in
                         Button { answer(ScreenPromptAnswer(option: i)) } label: { NeedsYouOptionLabel(option: opt) }
-                            .buttonStyle(RowButtonStyle())
+                            .buttonStyle(RowButtonStyle(radius: Theme.radiusLg))
                             .help(opt.description ?? opt.label)
                             .accessibilityHint(prompt.destructive ? "Careful: \(prompt.reason ?? "this may be destructive")" : "")
                     }
@@ -77,8 +77,9 @@ struct ScreenPromptView: View {
             .fixedSize(horizontal: false, vertical: true)
             .padding(.horizontal, 10).padding(.vertical, 8)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(RoundedRectangle(cornerRadius: Theme.radiusMd).fill(Theme.page))
-            .overlay(RoundedRectangle(cornerRadius: Theme.radiusMd).strokeBorder(Theme.line))
+            // On the paper card the screen is a tinted well, so it still reads as a box.
+            .background(RoundedRectangle(cornerRadius: Theme.radiusLg).fill(Theme.ink1))
+            .overlay(RoundedRectangle(cornerRadius: Theme.radiusLg).strokeBorder(Theme.line))
     }
 
     private var replyRow: some View {
@@ -93,11 +94,12 @@ struct ScreenPromptView: View {
                     .onSubmit(sendReply)
             }
             Button("Send", action: sendReply)
-                .buttonStyle(QuietButtonStyle(fill: Theme.ink3, size: 12))
+                // Aqua: sending the reply answers the card, so it is the aqua capsule.
+                .buttonStyle(QuietButtonStyle(fill: Theme.field, foreground: Theme.onField, size: 12, horizontal: 14, radius: 99))
                 .disabled(typed.trimmingCharacters(in: .whitespaces).isEmpty)
         }
-        .padding(.horizontal, 12).padding(.vertical, 6)
-        .background(RoundedRectangle(cornerRadius: Theme.radiusSm).strokeBorder(Theme.line))
+        .padding(.leading, 14).padding(.trailing, 6).padding(.vertical, 6)
+        .background(Capsule().strokeBorder(Theme.line))
     }
 
     private func sendReply() {

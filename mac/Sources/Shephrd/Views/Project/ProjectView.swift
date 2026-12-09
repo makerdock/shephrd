@@ -3,6 +3,9 @@ import SwiftUI
 
 /// Tab 02: one Project. Header and wave progress on top; chat (or voice mode) with the Project agent on the left;
 /// Todos by wave, Pull requests and the root-branch → main footer on the right.
+/// Aqua redesign (mock `app-session.html`): the header and the wave bars now sit INSIDE the chat column, above the
+/// chat, and the detail column runs the window's full height on the sidebar's ground (`Theme.canvas`, the mock's
+/// `.det`), each of its sections under a bold head with an ink rule (`DetailHead`).
 struct ProjectView: View {
     @Environment(AppStore.self) private var store
     var workspace: Workspace
@@ -22,40 +25,52 @@ struct ProjectView: View {
         let chatPane = store.chatPane(for: orchestrator)
         let column = detailPrefs.column
         GeometryReader { geo in
-        VStack(alignment: .leading, spacing: 0) {
-            ProjectHeader(orchestrator: orchestrator, plan: plan, detail: column, total: geo.size.width)
-            if let plan, plan.totalCount > 0 {
-                WaveProgress(plan: plan)
-                    .padding(.horizontal, 32)
-                    .padding(.top, 22)
-            }
             // Chat first: it takes what the detail column (default ~28% of the width, 360–420 pt, draggable) leaves.
-            ChatDetailSplit(column: column, total: geo.size.width, dividerTopInset: 4) {
-                VStack(spacing: 0) {
-                    AgentHeader(orchestrator: orchestrator, plan: plan, inVoice: inVoice, chatPane: chatPane)
-                        // Without the detail column beside it, keep the window's 32 pt margin on the right too.
-                        .padding(.trailing, column.isShown(total: geo.size.width) && !ChatDetailLayout.isNarrow(total: geo.size.width) ? 0 : 32)
-                    if inVoice {
-                        ProjectVoiceColumn()
-                    } else {
-                        ChatView(
-                            paneId: chatPane,
-                            orchestrator: orchestrator,
-                            placeholder: chatPane == orchestrator.leadPaneId ? "Message the \(agentName)…"
-                                : "Message @\(orchestrator.agents.first { $0.paneId == chatPane }?.handle ?? "agent")…",
-                            hint: plan?.allTodos.contains(where: { $0.paneId != nil }) == true
-                                ? "@ a todo to talk to the subagent working on it"
-                                : "@ an agent or Worker in this tab to talk to it",
-                            mentionables: mentionables(plan),
-                            maxWidth: .infinity,
-                            horizontalPadding: 0,
-                            // The scroller sits in the gutter beside the divider, not over the cards.
-                            scrollGutter: 32,
-                            onMic: { store.startVoice(orchestratorId: orchestrator.id, topic: "What should we align on for \(plan?.title ?? orchestrator.displayName)?") }
-                        )
+            ChatDetailSplit(column: column, total: geo.size.width) {
+                VStack(alignment: .leading, spacing: 0) {
+                    ProjectHeader(orchestrator: orchestrator, plan: plan, detail: column, total: geo.size.width)
+                    if let plan, plan.totalCount > 0 {
+                        WaveProgress(plan: plan)
+                            .padding(.horizontal, ProjectHeader.margin)
+                            .padding(.top, 20)
+                            .motionTransition(Motion.item)
                     }
+                    VStack(spacing: 0) {
+                        AgentHeader(orchestrator: orchestrator, plan: plan, inVoice: inVoice, chatPane: chatPane)
+                            // Without the detail column beside it, keep the window's 32 pt margin on the right too.
+                            // (Aqua redesign: the margin is `ProjectHeader.margin` on both sides, with or without the column.)
+                            .padding(.trailing, ProjectHeader.margin)
+                        // The chat itself (transcript, composer) belongs to `ChatView`; this page only places it.
+                        Group {
+                            if inVoice {
+                                ProjectVoiceColumn()
+                                    .motionTransition(Motion.pageSwap)
+                            } else {
+                                ChatView(
+                                    paneId: chatPane,
+                                    orchestrator: orchestrator,
+                                    placeholder: chatPane == orchestrator.leadPaneId ? "Message the \(agentName)…"
+                                        : "Message @\(orchestrator.agents.first { $0.paneId == chatPane }?.handle ?? "agent")…",
+                                    hint: plan?.allTodos.contains(where: { $0.paneId != nil }) == true
+                                        ? "@ a todo to talk to the subagent working on it"
+                                        : "@ an agent or Worker in this tab to talk to it",
+                                    mentionables: mentionables(plan),
+                                    maxWidth: .infinity,
+                                    horizontalPadding: 0,
+                                    // The scroller sits in the gutter beside the divider, not over the cards.
+                                    scrollGutter: ProjectHeader.margin,
+                                    onMic: { store.startVoice(orchestratorId: orchestrator.id, topic: "What should we align on for \(plan?.title ?? orchestrator.displayName)?") }
+                                )
+                                .motionTransition(Motion.pageSwap)
+                            }
+                        }
+                    }
+                    .padding(.leading, ProjectHeader.margin)
+                    .padding(.top, 18)
+                    // Entering or leaving voice mode swaps the chat for the voice stage.
+                    .motion(Motion.page, value: inVoice)
                 }
-                .padding(.leading, 32)
+                .motion(Motion.standard, value: plan.map { $0.totalCount > 0 } ?? false)
             } detail: {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 0) {
@@ -69,25 +84,28 @@ struct ProjectView: View {
                         }
                         // The Session's PRs as GitHub has them now (open or merged, ready to merge or not); the plan's own list above is what its agent reported.
                         if plan?.pullRequests.isEmpty != false {
-                            WorkspacePullRequestsSection(workspaceId: orchestrator.workspaceId, orchestratorId: orchestrator.id).padding(.top, 32)
+                            WorkspacePullRequestsSection(workspaceId: orchestrator.workspaceId, orchestratorId: orchestrator.id)
+                                .padding(.top, DetailColumnMetrics.sectionGap)
                         }
+                        // Artifacts belongs to Views/Artifacts: it is only placed here.
                         ArtifactsSection(orchestrator: orchestrator)
                         // Real tabs often have no plan, several agents, or Workers: always list who is in the tab.
                         if plan == nil || orchestrator.agents.count > 1 || !orchestrator.spawned.isEmpty {
                             AgentsWorkersPanel(orchestrator: orchestrator, chatPane: chatPane)
-                                .padding(.top, plan == nil ? 32 : 44)
                         }
                     }
-                    .padding(.horizontal, 24)
+                    .padding(.horizontal, DetailColumnMetrics.side)
                     .padding(.bottom, 24)
                     // The Session's PR section hides until it has a PR, so the read starts here, only while that section is the one shown.
                     .loadsWorkspacePullRequests(orchestrator.workspaceId, active: plan?.pullRequests.isEmpty != false)
+                    // Sections coming and going (a plan arriving, the first Worker) settle rather than jump.
+                    .motion(Motion.standard, value: plan == nil)
+                    .motion(Motion.standard, value: orchestrator.spawned.count)
                 }
                 .scrollIndicators(.never)
+                .background(Theme.canvas)
             }
-            .padding(.top, 22)
-        }
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         }
     }
 
@@ -113,62 +131,55 @@ struct ProjectView: View {
     }
 }
 
+/// The Session page's detail column, in numbers (the mock's `.det`): 20 pt at the sides, 26 pt above each section head.
+enum DetailColumnMetrics {
+    static let side: CGFloat = 20
+    static let sectionGap: CGFloat = 26
+}
+
 // MARK: - Header
 
 // `ProjectHeader` (title + actions, then one metadata line) lives in ProjectHeader.swift.
 
 /// "6 of 11 todos done", the legend, and one segmented bar per wave.
+/// Aqua redesign (the mock's `.waves`): the count moved into the header's status sentence and the legend is gone.
+/// What is left is one thin bar per wave, filled in ink by how much of it has merged, over "Wave 2 · 2 of 3"
+/// ("· merged" once it has, "· waiting" before it starts). A bar fills, and a wave completes, with `Motion.standard`.
 struct WaveProgress: View {
     var plan: ProjectPlan
 
     var body: some View {
         let current = plan.currentWave?.n
-        VStack(alignment: .leading, spacing: 14) {
-            HStack(alignment: .lastTextBaseline) {
-                Text("\(plan.doneCount) of \(plan.totalCount)").font(Theme.font(27, .semibold)).foregroundStyle(Theme.textStrong)
-                Text("todos done").font(Theme.font(15)).foregroundStyle(Theme.text)
-                Spacer()
-                legend(Theme.textStrong, "\(plan.doneCount) done")
-                legend(Theme.accent, "\(plan.runningCount) running")
-                legend(Theme.textFaint, "\(plan.queuedCount) queued")
-            }
-            HStack(alignment: .top, spacing: 14) {
-                ForEach(plan.waves) { wave in
-                    VStack(alignment: .leading, spacing: 9) {
-                        Pips(colors: wave.todos.map(color), height: 6, spacing: 4)
-                        HStack {
-                            Text(wave.n == current ? "Wave \(wave.n) · now" : "Wave \(wave.n)")
-                                .foregroundStyle(wave.n == current ? Theme.textStrong : Theme.text)
-                                .fontWeight(wave.n == current ? .medium : .regular)
-                            Spacer()
-                            Text("\(wave.todos.filter { $0.status == .merged }.count) of \(wave.todos.count)")
-                                .foregroundStyle(wave.n == current ? Theme.textStrong : Theme.text)
-                        }
-                        .font(Theme.font(12.5))
-                    }
-                    .frame(maxWidth: .infinity)
-                    .layoutPriority(Double(max(wave.todos.count, 1)))
-                    .frame(minWidth: CGFloat(max(wave.todos.count, 1)) * 40)
+        HStack(alignment: .top, spacing: 6) {
+            ForEach(plan.waves) { wave in
+                let total = wave.todos.count
+                let done = wave.todos.filter { $0.status == .merged }.count
+                let merged = wave.status == .merged
+                VStack(alignment: .leading, spacing: 7) {
+                    InkProgress(value: merged ? 1 : (total == 0 ? 0 : Double(done) / Double(total)), height: 6,
+                                fill: wave.status == .failed ? Theme.destructive : Theme.ink)
+                    (Text("Wave \(wave.n)").fontWeight(.semibold).foregroundStyle(Theme.textStrong)
+                        + Text(" · \(Self.note(wave, done: done, total: total, current: wave.n == current))").foregroundStyle(Theme.text))
+                        .font(Theme.font(12))
+                        .lineLimit(1)
+                        .contentTransition(.numericText())
                 }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel("Wave \(wave.n), \(Self.note(wave, done: done, total: total, current: wave.n == current))")
+                .motionTransition(Motion.item)
             }
         }
+        .frame(maxWidth: 660, alignment: .leading)
+        .motion(Motion.standard, value: plan.waves)
     }
 
-    private func legend(_ color: Color, _ text: String) -> some View {
-        HStack(spacing: 6) {
-            Circle().fill(color).frame(width: 6, height: 6)
-            Text(text).font(Theme.font(12.5)).foregroundStyle(Theme.text)
-        }
-        .padding(.leading, 12)
-    }
-
-    private func color(_ t: Todo) -> Color {
-        switch t.status {
-        case .merged: return Theme.textStrong
-        case .running, .review: return Theme.accent
-        case .blocked: return Theme.warning
-        case .failed: return Theme.destructive
-        default: return Theme.ink4
+    /// "merged", "2 of 3" (the wave in flight, or any wave with something merged), "failed", else "waiting".
+    static func note(_ wave: Wave, done: Int, total: Int, current: Bool) -> String {
+        switch wave.status {
+        case .merged: return "merged"
+        case .failed: return "failed · \(done) of \(total)"
+        default: return current || done > 0 || wave.status == .running ? "\(done) of \(total)" : "waiting"
         }
     }
 }
@@ -197,6 +208,7 @@ struct AgentHeader: View {
                         }
                     }
                     .font(Theme.font(12.5)).foregroundStyle(Theme.text)
+                    .motionTransition(.opacity)
                 }
                 Spacer()
                 if let prd = plan?.prd {
@@ -206,7 +218,7 @@ struct AgentHeader: View {
                             Text("PRD · \(prd)")
                         }
                     }
-                    .buttonStyle(QuietButtonStyle(fill: Theme.ink2, foreground: Theme.text, size: 12, horizontal: 10, vertical: 5))
+                    .buttonStyle(PageCapsuleStyle(height: 26, horizontal: 11, size: 12))
                 }
             }
             .padding(.bottom, 14)
@@ -214,29 +226,36 @@ struct AgentHeader: View {
             if orchestrator.agents.count > 1 && !inVoice {
                 // Several agents in one tab: pick whose chat to show.
                 ScrollView(.horizontal) {
-                    HStack(spacing: 6) {
+                    HStack(spacing: 4) {
                         ForEach(orchestrator.agents) { a in
-                            Button { store.chatPaneByOrchestrator[orchestrator.id] = a.paneId } label: {
+                            let selected = a.paneId == chatPane
+                            Button { withAnimation(Motion.standard) { store.chatPaneByOrchestrator[orchestrator.id] = a.paneId } } label: {
                                 HStack(spacing: 6) {
-                                    AgentStatusMark(status: a.status)
+                                    AgentStatusMark(status: a.status, onInk: selected)
                                     Text("@\(a.handle ?? a.kind)").font(Theme.font(12, .medium))
-                                    if a.paneId == orchestrator.leadPaneId { Text("lead").font(Theme.font(11)).foregroundStyle(Theme.textFaint) }
+                                    if a.paneId == orchestrator.leadPaneId {
+                                        Text("lead").font(Theme.font(11)).opacity(0.7)
+                                    }
                                 }
-                                .foregroundStyle(a.paneId == chatPane ? Theme.textStrong : Theme.text)
-                                .padding(.horizontal, 9).padding(.vertical, 4)
-                                .background(Capsule().fill(a.paneId == chatPane ? Theme.ink4 : Theme.ink1))
+                                // The selected one is ink, like the selected tab (`.tab[aria-selected]`).
+                                .foregroundStyle(selected ? Theme.onInk : Theme.text)
+                                .padding(.horizontal, 11).frame(height: 26)
+                                .background(Capsule().fill(selected ? Theme.ink : .clear))
+                                .contentShape(Capsule())
                             }
                             .buttonStyle(.plain)
                             .help(a.topic ?? a.name)
+                            .accessibilityAddTraits(selected ? .isSelected : [])
                         }
                     }
+                    .motion(Motion.standard, value: chatPane)
                 }
                 .scrollIndicators(.never)
                 .padding(.bottom, 12)
             }
             // Only under something: with no row above, the chat starts clean.
             if inVoice || plan?.prd != nil || orchestrator.agents.count > 1 {
-                Rectangle().fill(Theme.lineFaint).frame(height: 1)
+                Hairline()
             }
         }
     }
@@ -278,24 +297,40 @@ struct ProjectVoiceColumn: View {
 
 struct NoPlanYet: View {
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Text("Todos").font(Theme.font(15, .semibold)).foregroundStyle(Theme.textStrong)
+        VStack(alignment: .leading, spacing: 0) {
+            DetailHead(title: "Todos")
             Text("No plan yet. The Project agent reports its waves and todos with the report_plan tool once it has sliced the PRD.")
                 .font(Theme.font(13)).foregroundStyle(Theme.text).lineSpacing(3)
+                .padding(.vertical, 12)
         }
-        .padding(.top, 4)
+        .padding(.top, DetailColumnMetrics.sectionGap)
     }
 }
 
+/// An agent's or Worker's status as a small mark (the mock's `.dot`): a spinner while it works, the aqua dot with an
+/// ink ring when it waits on the user, a check when done, a dim dot otherwise. `onInk` draws it on an ink fill
+/// (the selected agent chip).
 struct AgentStatusMark: View {
     var status: AgentStatus
+    var onInk = false
     var body: some View {
-        switch status {
-        case .working: Spinner(size: 10)
-        case .blocked: Circle().fill(Theme.warning).frame(width: 6, height: 6).frame(width: 10)
-        case .done: Image(systemName: "checkmark").font(.system(size: 8, weight: .bold)).foregroundStyle(Theme.text).frame(width: 10)
-        default: Circle().fill(Theme.textFaint).frame(width: 6, height: 6).frame(width: 10)
+        let ink = onInk ? Theme.onInk : Theme.ink
+        ZStack {
+            Group {
+                switch status {
+                case .working: Spinner(size: 10, color: onInk ? Theme.onInk : Theme.text)
+                case .blocked:
+                    Circle().fill(Theme.field).frame(width: 7, height: 7)
+                        .overlay(Circle().strokeBorder(ink, lineWidth: 1.5).frame(width: 10, height: 10))
+                case .done: Image(systemName: "checkmark").font(.system(size: 8, weight: .bold)).foregroundStyle(ink)
+                default: Circle().fill(onInk ? Theme.onInk.opacity(0.5) : Theme.iconFaint).frame(width: 7, height: 7)
+                }
+            }
+            .motionTransition(.opacity)
+            .id(status)
         }
+        .frame(width: 10, height: 10)
+        .motion(Motion.standard, value: status)
     }
 }
 
@@ -307,67 +342,76 @@ struct AgentsWorkersPanel: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            HStack(alignment: .firstTextBaseline, spacing: 8) {
-                Text("Agents").font(Theme.font(15, .semibold)).foregroundStyle(Theme.textStrong)
-                Text("\(orchestrator.agents.count)").font(Theme.font(13)).foregroundStyle(Theme.text)
-                Spacer()
-                Text("In this herdr tab").font(Theme.font(12.5)).foregroundStyle(Theme.text)
-            }
-            .padding(.bottom, 14)
-            Rectangle().fill(Theme.lineFaint).frame(height: 1)
+            DetailHead(title: "Agents", note: "\(orchestrator.agents.count) in this herdr tab")
+                .padding(.top, DetailColumnMetrics.sectionGap)
             ForEach(orchestrator.agents) { a in
                 Button { store.chatPaneByOrchestrator[orchestrator.id] = a.paneId } label: {
                     row(status: a.status, title: a.topic?.isEmpty == false ? a.topic! : a.name,
                         detail: "@\(a.handle ?? a.kind) · \(a.kind) · \(a.paneId == orchestrator.leadPaneId ? "Lead" : "Co-located")",
                         meta: a.paneId == chatPane ? "In chat" : Fmt.ago(a.lastActivityAt))
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(DetailRowButtonStyle())
                 .contextMenu { OpenInSideChatMenuItem(paneId: a.paneId) }
-                Rectangle().fill(Theme.lineFaint).frame(height: 1)
+                .motionTransition(Motion.item)
+                Hairline()
             }
 
-            HStack(alignment: .firstTextBaseline, spacing: 8) {
-                Text("Workers").font(Theme.font(15, .semibold)).foregroundStyle(Theme.textStrong)
-                Text("\(orchestrator.spawned.count)").font(Theme.font(13)).foregroundStyle(Theme.text)
-                Spacer()
+            DetailHead(title: "Workers", note: "\(orchestrator.spawned.count)") {
                 if !orchestrator.spawned.isEmpty {
                     Button("Transcripts") { store.subagentsFor = orchestrator.id }
-                        .buttonStyle(QuietButtonStyle(fill: Theme.ink2, foreground: Theme.text, size: 12, horizontal: 10, vertical: 4))
+                        .buttonStyle(PageCapsuleStyle(height: 22, horizontal: 9, size: 11.5))
                 }
             }
-            .padding(.top, 32)
-            .padding(.bottom, 14)
-            Rectangle().fill(Theme.lineFaint).frame(height: 1)
+            .padding(.top, DetailColumnMetrics.sectionGap)
             if orchestrator.spawned.isEmpty {
                 Text("No Workers. A Project agent's Workers show up here once it spawns them.")
                     .font(Theme.font(12.5)).foregroundStyle(Theme.textFaint).padding(.vertical, 12)
+                    .motionTransition(.opacity)
             }
             ForEach(orchestrator.spawned) { w in
                 Button { store.subagentsFor = orchestrator.id } label: {
                     row(status: w.status, title: w.topic ?? w.paneId, detail: "\(w.kind) · \(w.role ?? "worker")", meta: w.status.rawValue)
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(DetailRowButtonStyle())
                 .contextMenu {
                     Button("Show transcript") { store.subagentsFor = orchestrator.id }
                     OpenInSideChatMenuItem(paneId: w.paneId)
                 }
-                Rectangle().fill(Theme.lineFaint).frame(height: 1)
+                .motionTransition(Motion.item)
+                Hairline()
             }
         }
+        .motion(Motion.standard, value: orchestrator.agents.map(\.paneId))
+        .motion(Motion.standard, value: orchestrator.spawned.map(\.paneId))
     }
 
     private func row(status: AgentStatus, title: String, detail: String, meta: String) -> some View {
-        HStack(spacing: 12) {
-            AgentStatusMark(status: status).frame(width: 14)
-            VStack(alignment: .leading, spacing: 3) {
-                Text(title).font(Theme.font(13.5, .medium)).foregroundStyle(Theme.textStrong).lineLimit(1).help(title)
-                Text(detail).font(Theme.font(12.5)).foregroundStyle(Theme.text).lineLimit(1)
+        HStack(alignment: .top, spacing: 10) {
+            AgentStatusMark(status: status).padding(.top, 4)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title).font(Theme.font(13, .medium)).foregroundStyle(Theme.textStrong).lineLimit(1).help(title)
+                Text(detail).font(Theme.font(12)).foregroundStyle(Theme.text).lineLimit(1)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .layoutPriority(1)
-            Text(meta).font(Theme.font(12.5)).foregroundStyle(Theme.text).lineLimit(1).fixedSize()
+            Text(meta).font(Theme.font(12)).foregroundStyle(Theme.text).lineLimit(1).fixedSize()
+                .contentTransition(.opacity)
         }
-        .padding(.vertical, 10)
+        .padding(.vertical, 8)
         .contentShape(Rectangle())
+    }
+}
+
+/// A detail-column row that is a button: the row nudges right on hover (the mocks' `translate` on hover) and dims
+/// while pressed, through `Motion.quick`.
+struct DetailRowButtonStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        HoverWrap { hovering in
+            configuration.label
+                .offset(x: hovering ? 3 : 0)
+                .opacity(configuration.isPressed ? 0.6 : 1)
+                .motion(Motion.quick, value: hovering)
+                .motion(Motion.quick, value: configuration.isPressed)
+        }
     }
 }

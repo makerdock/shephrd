@@ -45,7 +45,7 @@ enum RecoverySnapshot {
             store.attention["wA"] = items
             store.attentionRecovering["wA"] = recovering
             let view = NeedsYouView(scope: "wA").padding(12).frame(width: 380).background(Theme.surface)
-                .environment(store).environment(\.renderingSnapshot, true).environment(\.colorScheme, .dark)
+                .environment(store).environment(\.renderingSnapshot, true).environment(\.colorScheme, RenderAppearance.scheme)
             let r = ImageRenderer(content: view)
             r.scale = 2
             guard let img = r.nsImage, let tiff = img.tiffRepresentation, let rep = NSBitmapImageRep(data: tiff),

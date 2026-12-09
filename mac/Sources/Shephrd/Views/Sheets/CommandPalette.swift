@@ -21,33 +21,46 @@ struct CommandPalette: View {
     /// This opening's rows, snapshotted from the store once and memoized per query (`CommandPaletteRows.swift`), so
     /// neither a state update nor a re-render re-ranks them.
     @State private var cache = PaletteRowsCache()
+    /// The highlighted row's ink shape is one matched shape, so ↑/↓ slide it from row to row.
+    @Namespace private var highlight
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    /// False for the first frame, so the sheet scales up into place.
+    @State private var settled = false
 
+    // Aqua redesign (the mock's `.pal`): a raised sheet (radius 22, `Theme.sheet`, the one place a shadow is right: it
+    // floats over the window), a large borderless input over an ink underline, grouped rows with the name over a small
+    // muted line, the highlighted row ink, and a mono footer of key hints. The scrim fades; the sheet settles from
+    // slightly small (`Motion.overlay`, from `RootView`).
     var body: some View {
         let sections = cache.rows(for: query, in: store)
         let list = sections.ids
+        let shape = RoundedRectangle(cornerRadius: Theme.radiusSheet, style: .continuous)
         ZStack(alignment: .top) {
-            Color.black.opacity(0.45)
+            // The scrim is dark in both appearances (the mock's rgba(4, 10, 11, 0.55)).
+            Color(hex: 0x040A0B, opacity: 0.55)
                 .onTapGesture { store.showPalette = false }
+                .accessibilityHidden(true)
             VStack(spacing: 0) {
-                HStack(spacing: 10) {
-                    Image(systemName: "magnifyingglass").font(.system(size: 14)).foregroundStyle(Theme.icon)
+                HStack(spacing: 12) {
                     if snapshot {
-                        Text(query.isEmpty ? Self.prompt : query).font(Theme.font(16))
-                            .foregroundStyle(query.isEmpty ? Theme.textFaint : Theme.textStrong)
+                        Text(query.isEmpty ? Self.prompt : query).font(Theme.font(18, .medium)).tracking(-0.18)
+                            .foregroundStyle(query.isEmpty ? Theme.text : Theme.textStrong)
                         Spacer()
                     } else {
-                        TextField("", text: $query, prompt: Text(Self.prompt).foregroundStyle(Theme.textFaint))
-                            .textFieldStyle(.plain).font(Theme.font(16)).foregroundStyle(Theme.textStrong)
+                        TextField("", text: $query, prompt: Text(Self.prompt).foregroundStyle(Theme.text))
+                            .textFieldStyle(.plain).font(Theme.font(18, .medium)).tracking(-0.18).foregroundStyle(Theme.textStrong)
                             .focused($focused)
                             .onSubmit { open(sections) }
                             .onKeyPress(.upArrow) { move(-1, count: list.count) }
                             .onKeyPress(.downArrow) { move(1, count: list.count) }
                             .onKeyPress(.escape) { store.showPalette = false; return .handled }
                             .onChange(of: query) { highlighted = 0 }
+                            .accessibilityLabel("Jump to")
                     }
                 }
-                .padding(.horizontal, 16).padding(.vertical, 14)
-                Rectangle().fill(Theme.line).frame(height: 1)
+                .padding(.horizontal, 22)
+                .frame(height: 64)
+                Rectangle().fill(Theme.ink).frame(height: 1.5)
                 // An off-screen render can't draw a ScrollView, so it gets the rows clipped to the same height.
                 if snapshot {
                     rows(sections).frame(height: 400, alignment: .top).clipped()
@@ -62,20 +75,40 @@ struct CommandPalette: View {
                     }
                     .frame(maxHeight: 400)
                 }
+                // The key hints (the mock's `.foot`).
+                HStack(spacing: 18) {
+                    Text("↑↓ move")
+                    Text("↩ open")
+                    Text("esc close")
+                    Spacer(minLength: 0)
+                }
+                .font(Theme.mono(12)).foregroundStyle(Theme.text)
+                .padding(.horizontal, 22).padding(.vertical, 12)
+                .overlay(alignment: .top) { Rectangle().fill(Theme.line).frame(height: 1) }
+                .accessibilityElement(children: .combine)
             }
-            .frame(width: 560)
-            .background(RoundedRectangle(cornerRadius: Theme.radiusWindow).fill(Theme.raised))
-            .overlay(RoundedRectangle(cornerRadius: Theme.radiusWindow).strokeBorder(Theme.line))
-            .shadow(color: .black.opacity(0.5), radius: 30, y: 14)
-            .padding(.top, 110)
+            .frame(width: 660)
+            .background(shape.fill(Theme.sheet))
+            .clipShape(shape)
+            .overlay(shape.strokeBorder(Theme.line))
+            .shadow(color: Color(hex: 0x000000, opacity: 0.4), radius: 40, y: 30)
+            .padding(.top, 104)
+            // It settles from slightly small as it opens (the scale of `Motion.overlay`; `RootView` fades the whole layer).
+            .scaleEffect(settled || snapshot || reduceMotion ? 1 : 0.97, anchor: .top)
+            // The ink shape slides to the highlighted row; the list settles as typing narrows it.
+            .motion(Motion.quick, value: highlighted)
+            .motion(Motion.standard, value: list)
         }
-        .onAppear { focused = true }
+        .onAppear {
+            focused = true
+            withAnimation(Motion.standard) { settled = true }
+        }
     }
 
     private static let prompt = "Jump to Workspace, project or idea…"
 
     private func rows(_ sections: PaletteIndex.Rows) -> some View {
-        LazyVStack(alignment: .leading, spacing: 2) {
+        LazyVStack(alignment: .leading, spacing: 0) {
             if !sections.workspaces.isEmpty {
                 header("Workspaces")
                 ForEach(Array(sections.workspaces.enumerated()), id: \.element.id) { i, row in
@@ -95,23 +128,44 @@ struct CommandPalette: View {
                 }
             }
             if sections.isEmpty {
-                Text("No Workspace, project or idea matches").font(Theme.font(13)).foregroundStyle(Theme.textFaint).padding(16)
+                Text("No Workspace, project or idea matches").font(Theme.font(13)).foregroundStyle(Theme.text)
+                    .padding(.horizontal, 10).padding(.vertical, 18)
+                    .motionTransition(Motion.item)
             }
         }
-        .padding(6)
+        .padding(.horizontal, 12)
+        .padding(.bottom, 10)
     }
 
     private func header(_ title: String) -> some View {
-        Text(title).font(Theme.font(11.5, .semibold)).foregroundStyle(Theme.textFaint)
-            .padding(.horizontal, 12).padding(.top, 8).padding(.bottom, 2)
+        Text(title).font(Theme.font(12, .semibold)).foregroundStyle(Theme.text)
+            .padding(.horizontal, 10).padding(.top, 14).padding(.bottom, 4)
             .accessibilityAddTraits(.isHeader)
+    }
+
+    /// A row's two lines (the mock's `.row b` and `.row small`): the name, and a small muted line under it.
+    private func lines(_ name: String, _ detail: String) -> some View {
+        VStack(alignment: .leading, spacing: 1) {
+            Text(name).font(Theme.font(14, .semibold)).tracking(-0.14).foregroundStyle(Theme.textStrong).lineLimit(1)
+            if !detail.isEmpty {
+                Text(detail).font(Theme.font(12)).foregroundStyle(Theme.text).lineLimit(1).monospacedDigit()
+            }
+        }
+    }
+
+    /// "Current", "Archived" (the mock's `.tag`).
+    private func tag(_ text: String) -> some View {
+        Text(text).font(Theme.font(11, .semibold)).foregroundStyle(Theme.textStrong)
+            .padding(.horizontal, 8).frame(height: 20)
+            .background(Capsule().fill(Theme.raised))
     }
 
     /// A Workspace row selects it as the sidebar does.
     private func workspaceRow(_ row: PaletteIndex.WorkspaceRow, index: Int) -> some View {
-        rowButton(id: row.id, index: index, action: { store.select(workspace: row.workspace.id) }) {
-            WorkspaceLogoView(workspace: row.workspace, size: 16)
-            Text(row.workspace.displayName).font(Theme.font(13.5, .medium)).foregroundStyle(Theme.textStrong).lineLimit(1)
+        let n = row.projectCount
+        return rowButton(id: row.id, index: index, action: { store.select(workspace: row.workspace.id) }) {
+            WorkspaceLogoView(workspace: row.workspace, size: 20)
+            lines(row.workspace.displayName, n == 1 ? "1 project" : "\(n) projects")
             Spacer()
             workspaceTrailing(row)
         }
@@ -119,12 +173,11 @@ struct CommandPalette: View {
 
     /// A Project row jumps to its tab.
     private func projectRow(_ row: PaletteIndex.ProjectRow, index: Int) -> some View {
-        rowButton(id: row.id, index: index, action: { store.jump(to: row.orchestrator.id) }) {
-            ProjectMarkIcon(mark: .of(row.orchestrator, plan: row.plan))
-            Text(row.title).font(Theme.font(13.5, .medium)).foregroundStyle(Theme.textStrong).lineLimit(1)
-            Text(row.workspace).font(Theme.font(12.5)).foregroundStyle(Theme.textFaint).lineLimit(1)
+        let fraction = ProjectSummary.fraction(row.plan)
+        return rowButton(id: row.id, index: index, action: { store.jump(to: row.orchestrator.id) }) {
+            ProjectMarkIcon(mark: .of(row.orchestrator, plan: row.plan), size: 12).frame(width: 20)
+            lines(row.title, fraction.isEmpty ? row.workspace : "\(row.workspace) · \(fraction)")
             Spacer()
-            Text(ProjectSummary.fraction(row.plan)).font(Theme.font(12.5)).foregroundStyle(Theme.text)
         }
     }
 
@@ -133,50 +186,42 @@ struct CommandPalette: View {
         let idea = row.idea
         return rowButton(id: row.id, index: index, action: { store.openIdeaFromPalette(idea) }) {
             Image(systemName: idea.isNote ? "note.text" : "lightbulb").font(.system(size: 13)).foregroundStyle(Theme.icon)
-                .frame(width: 16)
-            Text(idea.name).font(Theme.font(13.5, .medium)).foregroundStyle(Theme.textStrong).lineLimit(1)
+                .frame(width: 20)
+            lines(idea.name, idea.isNote ? "Note" : IdeaProgressSummary.label(idea))
             Spacer()
-            if idea.isArchived {
-                Text("Archived").font(Theme.font(11, .medium)).foregroundStyle(Theme.textStrong)
-                    .padding(.horizontal, 6).padding(.vertical, 2)
-                    .background(Capsule().fill(Theme.ink4))
-            }
-            if !idea.isNote {
-                Text(IdeaProgressSummary.label(idea)).font(Theme.font(12.5)).foregroundStyle(Theme.text).monospacedDigit()
-            }
+            if idea.isArchived { tag("Archived") }
         }
     }
 
     private func rowButton<Label: View>(id: String, index: Int, action: @escaping () -> Void,
                                         @ViewBuilder label: () -> Label) -> some View {
-        Button {
+        let on = index == highlighted
+        let shape = RoundedRectangle(cornerRadius: Theme.radiusLg, style: .continuous)
+        return Button {
             store.showPalette = false
             action()
         } label: {
-            HStack(spacing: 12) { label() }
-                .padding(.horizontal, 12).padding(.vertical, 9)
-                .background(RoundedRectangle(cornerRadius: Theme.radiusSm).fill(index == highlighted ? Theme.ink3 : .clear))
+            // The highlighted row is ink; what is in it draws for an ink ground (`onInk`).
+            HStack(spacing: 10) { label() }
+                .onInk(on)
+                .padding(.horizontal, 10).padding(.vertical, 8)
+                .background {
+                    if on { shape.fill(Theme.ink).matchedGeometryEffect(id: "highlight", in: highlight) }
+                }
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .id(id)
-        .accessibilityAddTraits(index == highlighted ? .isSelected : [])
+        .accessibilityAddTraits(on ? .isSelected : [])
     }
 
     /// The current Workspace says so; the others show how many Projects they have, and Archived when they are.
+    /// Aqua redesign: the project count is the row's small line now; this is only the tag.
     @ViewBuilder private func workspaceTrailing(_ row: PaletteIndex.WorkspaceRow) -> some View {
         if row.isCurrent {
-            Text("Current").font(Theme.font(11, .medium)).foregroundStyle(Theme.textStrong)
-                .padding(.horizontal, 6).padding(.vertical, 2)
-                .background(Capsule().fill(Theme.ink4))
-        } else {
-            let n = row.projectCount
-            HStack(spacing: 8) {
-                if row.archived {
-                    Text("Archived").font(Theme.font(11.5)).foregroundStyle(Theme.textFaint)
-                }
-                Text(n == 1 ? "1 project" : "\(n) projects").font(Theme.font(12.5)).foregroundStyle(Theme.text)
-            }
+            tag("Current")
+        } else if row.archived {
+            tag("Archived")
         }
     }
 

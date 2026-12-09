@@ -62,6 +62,10 @@ struct NewIdeaSheet: View {
             }
             .scrollContentBackground(.hidden)
             .background(Theme.sheet)
+            // The sheet's inner changes: the image strip appearing, an error line, Create → the spinner.
+            .motion(value: tray.isEmpty)
+            .motion(value: error)
+            .motion(Motion.quick, value: creating)
             .scrollDismissesKeyboard(.interactively)
             .navigationTitle("New idea")
             .navigationBarTitleDisplayMode(.inline)

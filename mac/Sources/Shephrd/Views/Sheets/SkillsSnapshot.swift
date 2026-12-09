@@ -98,12 +98,12 @@ enum SkillsSnapshot {
     }
 
     static func render<V: View>(_ view: V, to file: URL) {
-        let root = view.background(Color(nsColor: .windowBackgroundColor)).environment(\.colorScheme, .dark)
+        let root = view.background(Theme.sheet).environment(\.colorScheme, SnapshotLook.scheme)
         let host = NSHostingView(rootView: root)
-        host.appearance = NSAppearance(named: .darkAqua)
+        host.appearance = SnapshotLook.appearance
         let size = host.fittingSize
         let window = NSWindow(contentRect: NSRect(origin: .zero, size: size), styleMask: [.borderless], backing: .buffered, defer: false)
-        window.appearance = NSAppearance(named: .darkAqua)
+        window.appearance = SnapshotLook.appearance
         window.contentView = host
         host.frame = NSRect(origin: .zero, size: size)
         host.layoutSubtreeIfNeeded()

@@ -51,7 +51,7 @@ enum TodoOpenSnapshot {
         let r = ImageRenderer(content: view.frame(width: 1208, height: 820)
             .environment(store)
             .environment(\.renderingSnapshot, true)
-            .environment(\.colorScheme, .dark))
+            .environment(\.colorScheme, SnapshotScheme.current))
         r.scale = 2
         r.proposedSize = ProposedViewSize(width: 1208, height: 820)
         guard let img = r.nsImage, let tiff = img.tiffRepresentation, let rep = NSBitmapImageRep(data: tiff),
@@ -74,35 +74,31 @@ enum TodoOpenSnapshot {
         var body: some View {
             HStack(spacing: 0) {
                 VStack(alignment: .leading, spacing: 0) {
-                    VStack(alignment: .leading, spacing: 6) {
-                        HStack(spacing: 8) {
-                            Text(title).font(Theme.font(17, .semibold)).foregroundStyle(Theme.textStrong)
-                            if let branch { BranchBadge(branch: branch, size: 11).frame(maxWidth: 220, alignment: .leading) }
-                        }
-                        Text(subtitle).font(Theme.font(12.5)).foregroundStyle(Theme.text)
-                    }
-                    .padding(.horizontal, 32).padding(.top, 18)
+                    // Aqua redesign: the closed Session's own header (`ClosedSessionHeader`), on paper.
+                    ClosedSessionHeader(title: title, branch: branch, line: subtitle)
+                        .padding(.horizontal, ProjectHeader.margin).padding(.top, 30)
                     Color.clear
                         .overlay(alignment: .bottomLeading) {
                             TranscriptView(messages: Array(messages.suffix(20)), orchestrator: nil, working: false)
-                                .padding(.horizontal, 32).padding(.vertical, 20)
+                                .padding(.horizontal, ProjectHeader.margin).padding(.vertical, 20)
                         }
                         .clipped()
-                    footer().padding(.horizontal, 32).padding(.bottom, 18)
+                    footer().padding(.horizontal, ProjectHeader.margin).padding(.bottom, 18)
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
                 Rectangle().fill(Theme.line).frame(width: 1)
                 Color.clear
                     .overlay(alignment: .top) {
                         VStack(alignment: .leading, spacing: 0) {
-                            if let plan { TodosSection(plan: plan) } else { NoPlanYet() }
+                            if let plan { TodosSection(plan: plan); PullRequestsSection(plan: plan) } else { NoPlanYet() }
                         }
-                        .padding(.horizontal, 24).padding(.top, 24)
+                        .padding(.horizontal, DetailColumnMetrics.side)
                     }
                     .frame(width: 380)
                     .clipped()
+                    .background(Theme.canvas)
             }
-            .background(Theme.canvas)
+            .background(Theme.page)
         }
     }
 }

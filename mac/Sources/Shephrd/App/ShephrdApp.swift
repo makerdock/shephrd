@@ -218,9 +218,9 @@ struct ShephrdApp: App {
                     .padding(28)
                     .frame(width: 900, height: 280)
                     .background(Theme.page)
-                    .preferredColorScheme(.dark)
+                    .appAppearance()
             } else if callDemo {
-                CallDemoWindow().preferredColorScheme(.dark)
+                CallDemoWindow().appAppearance()
             } else {
                 ServerWindow(request: request).environment(registry)
             }
@@ -363,7 +363,10 @@ struct ShephrdCommands: Commands {
 struct SettingsView: View {
     var body: some View {
         @Bindable var updater = AppUpdate.shared
-        SettingsShell(selection: $updater.settingsTab) { tab in
+        // The sidebar's aqua badges: what each page reported as waiting on you, plus a waiting app update.
+        var badges = SettingsBadges.shared.counts
+        if updater.available { badges[.updates] = max(badges[.updates, default: 0], 1) }
+        return SettingsShell(selection: $updater.settingsTab, badges: badges) { tab in
             switch tab {
             case .general: GeneralSettingsView()
             case .setup: SetupSettingsView()
@@ -381,13 +384,17 @@ struct SettingsView: View {
             case .move: MachineMoveView()
             }
         }
-        .preferredColorScheme(.dark)
+        .appAppearance()
     }
 }
 
 /// Settings → General: this Mac's mode, the harnesses new agents run on, file links, notifications and Developer mode.
+///
+/// Aqua redesign: Appearance comes first (System / Light / Dark, `Appearance.key`; every window follows it through
+/// `.appAppearance()`).
 struct GeneralSettingsView: View {
     @Environment(AppStore.self) private var store
+    @AppStorage(Appearance.key) private var appearance = Appearance.system.rawValue
     @AppStorage("editor") private var editor = Links.Editor.auto.rawValue
     @AppStorage(MacNotifications.mutedKey) private var notificationsMuted = false
     @AppStorage(DevMode.key) private var devMode = false
@@ -402,24 +409,28 @@ struct GeneralSettingsView: View {
     init(previewHarness: HarnessSettings? = nil) { _harness = State(initialValue: previewHarness) }
 
     var body: some View {
-        SettingsPage {
+        SettingsPage(status: SettingsStatusText.make("", "This Mac and this window.")) {
+            SettingsSection(title: "Appearance") {
+                SettingsRow(title: "Theme", subtitle: "Light, dark, or whatever macOS is set to") {
+                    SettingsSegmented("Theme", selection: $appearance, options: Appearance.allCases.map { ($0.rawValue, $0.title) })
+                }
+            }
+
             MacModeSettings()
 
             SettingsSection(title: "Agents", footer: harness == nil ? nil : "The primary agent runs new sessions and Workspace chats. Changing it migrates open local Claude, Codex and Devin sessions when idle, preserving context and worktrees. Workers keep their own setting. Cloud sessions currently use Claude.") {
                 if let harness {
                     SettingsRow(icon: "person.crop.circle", title: "Primary agent", subtitle: "Runs new sessions and Workspace chats") {
-                        Picker("Primary agent", selection: Binding(
+                        SettingsSegmented("Primary agent", selection: Binding(
                             get: { harness.orchestrator },
                             set: { kind in saveHarness { $0.orchestrator = kind } }
-                        )) { ForEach(TabAgentKind.allCases, id: \.self) { k in Text(k.displayName).tag(k) } }
-                        .labelsHidden().frame(width: 150)
+                        ), options: TabAgentKind.allCases.map { ($0, $0.displayName) })
                     }
                     SettingsRow(icon: "hammer", title: "New Workers run on", subtitle: "The harness a Worker starts on") {
-                        Picker("New Workers run on", selection: Binding(
+                        SettingsSegmented("New Workers run on", selection: Binding(
                             get: { harness.worker },
                             set: { kind in saveHarness { $0.worker = kind } }
-                        )) { ForEach(TabAgentKind.allCases, id: \.self) { k in Text(k.displayName).tag(k) } }
-                        .labelsHidden().frame(width: 150)
+                        ), options: TabAgentKind.allCases.map { ($0, $0.displayName) })
                     }
                 } else if store.demo {
                     SettingsRow(icon: "person.crop.circle", title: "Primary agent", subtitle: "Not available in demo mode")
@@ -440,31 +451,35 @@ struct GeneralSettingsView: View {
 
             SettingsSection(title: "Files", footer: store.isRemote ? "File links open only for This Mac. \(store.serverName)'s files are on that box." : nil) {
                 SettingsRow(icon: "doc.text", title: "Open file links in") {
-                    Picker("Open file links in", selection: $editor) {
-                        ForEach(Links.Editor.allCases) { e in Text(e.label).tag(e.rawValue) }
-                    }
-                    .labelsHidden().frame(width: 230)
+                    SettingsMenuPicker("Open file links in", selection: $editor, options: Links.Editor.allCases.map { ($0.rawValue, $0.label) })
                 }
             }
 
             SettingsSection(title: "Notifications", footer: "A notification for each new Needs-you card: a decision, an answer, a PR or plan ready, a blocked Session. This Mac only; the phone has its own switch.") {
                 // This Mac only: the phone has its own switch (and the server stops pushing to it while it is off).
                 SettingsRow(icon: "bell", title: "Notify me when something needs me") {
-                    Toggle("", isOn: Binding(get: { !notificationsMuted }, set: { notificationsMuted = !$0 })).labelsHidden().toggleStyle(.switch)
+                    Toggle("Notify me when something needs me", isOn: Binding(get: { !notificationsMuted }, set: { notificationsMuted = !$0 })).labelsHidden().toggleStyle(.settingsSwitch)
                 }
             }
 
             SettingsSection(title: "Developer", footer: devMode ? "Shows this app's log, every call it makes to the server (method, path, status, time, request id; never a body) and the server's log, read-only and redacted. Click a request id to see the server's lines for that call." : "Adds Developer Tools to the View menu (⌥⌘L): this app's log, its requests to the server, and the server's own log.") {
                 SettingsRow(icon: "wrench.and.screwdriver", title: "Developer mode") {
-                    Toggle("", isOn: $devMode).labelsHidden().toggleStyle(.switch)
+                    Toggle("Developer mode", isOn: $devMode).labelsHidden().toggleStyle(.settingsSwitch)
                 }
                 if devMode {
                     SettingsRow(icon: "terminal", title: "Developer Tools") {
                         Button("Open") { openWindow(id: "dev") }
                     }
+                    .motionTransition(Motion.item)
                 }
             }
         }
+        // Skeleton → pickers, a save pending → saved or failed, the Developer Tools row, the migration notes.
+        .motion(value: harness == nil)
+        .motion(Motion.quick, value: savingHarness)
+        .motion(value: harnessError)
+        .motion(value: devMode)
+        .motion(value: migrationJobs.map(\.state))
         // In --demo `api` is still the live localhost client: leave the pickers out rather than touch a real server.
         .task(id: store.serverId) {
             guard !store.demo else { return }

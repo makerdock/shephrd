@@ -57,7 +57,9 @@ final class LayoutPrefs {
     }
 
     /// The shell's open/close animation: the page between the panels reflows with it.
-    static let animation: Animation = .easeOut(duration: 0.2)
+    /// (Aqua redesign: the app's one curve, `Motion.standard`; it was `.easeOut(duration: 0.2)`. Not `Motion.page`:
+    /// a panel should be back within the 0.35 s `SideChatMountTests` allows a toggle.)
+    static let animation: Animation = Motion.standard
 
     func toggleSidebar() { withAnimation(Self.animation) { sidebarCollapsed.toggle() } }
     func toggleSideChat() { withAnimation(Self.animation) { sideChatOpen.toggle() } }

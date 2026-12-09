@@ -8,6 +8,8 @@ import SwiftUI
 /// - Not while zoomed in: then a drag pans the image.
 /// - Done in the top bar still closes it, and so does Esc on a hardware keyboard.
 /// Present it with `.fullScreenCover`; the cover's own background is cleared so the fade shows what is underneath.
+/// It stays dark in both appearances (black behind the media, white chrome), like Photos: the Aqua redesign kept its
+/// `.preferredColorScheme(.dark)`. It opens with the system's cover transition; the swipe-down's finish uses `Motion`.
 ///
 /// SwiftUI content is dragged by this view's own gesture. A UIKit view that has gestures of its own (the zoomable
 /// image's `UIScrollView`: a SwiftUI drag over it took its pinch and double-tap) sets `drivesOwnDrag` and feeds
@@ -105,9 +107,9 @@ final class ViewerDismissal {
 
     func ended(predictedEnd: CGFloat) {
         if drag.shouldDismiss(predictedEnd: predictedEnd) {
-            withAnimation(.easeOut(duration: 0.18)) { drag.offset = size.height } completion: { [close] in close() }
+            withAnimation(Motion.quick) { drag.offset = size.height } completion: { [close] in close() }
         } else {
-            withAnimation(.spring(duration: 0.3, bounce: 0.25)) { drag.reset() }
+            withAnimation(Motion.standard) { drag.reset() }
         }
     }
 }

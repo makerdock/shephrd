@@ -55,15 +55,15 @@ enum MacModeSnapshot {
         let root = view
             .environment(registry)
             .environment(\.renderingSnapshot, true)
-            .environment(\.colorScheme, .dark)
+            .environment(\.colorScheme, RenderAppearance.scheme)
             .frame(width: size.width, height: size.height)
             .background(Theme.surface)
         let host = NSHostingView(rootView: root)
-        host.appearance = NSAppearance(named: .darkAqua)
+        host.appearance = RenderAppearance.ns
         host.frame = NSRect(origin: .zero, size: size)
         let window = NSWindow(contentRect: host.frame, styleMask: [.borderless], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
-        window.appearance = NSAppearance(named: .darkAqua)
+        window.appearance = RenderAppearance.ns
         window.contentView = host
         defer { window.contentView = nil; window.close() }
         host.layoutSubtreeIfNeeded()

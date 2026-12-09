@@ -3,6 +3,7 @@ import SwiftUI
 /// Settings → General, first row: how this Mac runs Shephrd (`MacMode`), and the one switch to the other mode.
 /// Local is only turned on here by an explicit, confirmed press. Client mode needs a paired server to land on: with none,
 /// the windows show onboarding's "Connect to a server".
+/// Aqua redesign: the switch is an outlined capsule (it changes nothing until the confirm is answered).
 struct MacModeSettings: View {
     @Environment(StoreRegistry.self) private var registry
     @State private var confirm: MacMode?
@@ -13,9 +14,11 @@ struct MacModeSettings: View {
         SettingsSection(title: "This Mac", footer: Self.explain(mode, remotes: remotes.map(\.name))) {
             SettingsRow(icon: mode == .client ? "laptopcomputer.and.iphone" : "server.rack", title: mode == .client ? "Client only" : "Runs a server") {
                 Button(mode == .client ? "Run a Server on This Mac…" : "Use as a Client Only…") { confirm = mode == .client ? .local : .client }
+                    .buttonStyle(FolioButtonStyle())
                     .disabled(registry.demo)
             }
         }
+        .motion(Motion.standard, value: mode)
         .confirmationDialog(confirm.map(Self.confirmTitle) ?? "", isPresented: Binding(get: { confirm != nil }, set: { if !$0 { confirm = nil } }),
                             presenting: confirm) { target in
             Button(target == .local ? "Run Locally" : "Use as Client Only") {

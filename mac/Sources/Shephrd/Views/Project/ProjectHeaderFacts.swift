@@ -24,6 +24,24 @@ struct ProjectHeaderFacts: Equatable {
     var startedAt: Double?
     /// "0 of 1 PRs merged"; nil without PRs.
     var merged: String?
+    /// "4 of 6 todos done"; nil without a plan or with a plan that has no todos (Aqua redesign: the status sentence).
+    var progress: String?
+
+    /// The header's status sentence, the semibold part: "4 of 6 todos done, wave 2 of 3." With no plan it says how
+    /// many agents run ("2 agents running."). The status follows it as a tag (`ProjectStatusPill`, aqua for needs you).
+    var sentence: String {
+        let parts = [progress, wave.map { $0.prefix(1).lowercased() + $0.dropFirst() }].compactMap { $0 }
+        return (parts.isEmpty ? "\(Fmt.plural(running, "agent")) running" : parts.joined(separator: ", ")) + "."
+    }
+
+    /// What follows the sentence and the status tag, quietly: the agents running (when the sentence did not already
+    /// say so) and the PRs merged.
+    var sentenceTail: [String] {
+        var out: [String] = []
+        if progress != nil || wave != nil { out.append("\(Fmt.plural(running, "agent")) running") }
+        if let merged { out.append(merged) }
+        return out
+    }
 
     init(orchestrator o: Orchestrator, plan: ProjectPlan?, reviewPR: Int?, running: Int) {
         mark = ProjectMark.of(o, plan: plan)
@@ -37,6 +55,7 @@ struct ProjectHeaderFacts: Equatable {
         wave = plan.flatMap { p in p.currentWave.map { "Wave \($0.n) of \(p.waves.count)" } }
         self.running = running
         startedAt = plan?.startedAt
+        progress = plan.flatMap { $0.totalCount > 0 ? "\($0.doneCount) of \($0.totalCount) todos done" : nil }
         merged = plan.flatMap { p in
             guard !p.pullRequests.isEmpty else { return nil }
             let n = p.pullRequests.filter { $0.state == .merged || $0.detail?.hasPrefix("Merged") == true }.count

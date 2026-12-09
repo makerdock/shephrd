@@ -5,6 +5,9 @@ import SwiftUI
 /// in screen order. A destructive prompt says why on an amber line and no option looks like the default: every button
 /// is the same plain row, and only a tap answers. An `unknown` screen shows its last lines and a reply field.
 /// Answered with `POST /api/screen-prompts/:id/answer` (on the LAN allowlist, by the card's prompt id).
+///
+/// Aqua redesign: the body is the aqua "ask" block (`askBlock`, ChatCards.swift). The "Careful" line is bold `onNeeds`
+/// text (no amber), and every option is still the same hairline row: nothing looks like the default.
 struct ScreenPromptCard: View {
     @Environment(MobileStore.self) private var store
     let item: AttentionItem
@@ -17,12 +20,12 @@ struct ScreenPromptCard: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             Text(prompt.agent ?? "An agent")
-                .font(.footnote.weight(.semibold)).foregroundStyle(Theme.needs)
+                .font(.footnote.weight(.semibold)).foregroundStyle(Theme.onNeedsMuted)
                 .fixedSize(horizontal: false, vertical: true)
             if let detail = prompt.detail, !detail.isEmpty { mono(detail, lines: 8) }
             if prompt.destructive {
                 Label("Careful: \(prompt.reason ?? "this may not be undoable"). Nothing is picked for you.", systemImage: "exclamationmark.triangle.fill")
-                    .font(.footnote.weight(.medium)).foregroundStyle(Theme.needs)
+                    .font(.footnote.weight(.semibold)).foregroundStyle(Theme.onNeeds)
                     .fixedSize(horizontal: false, vertical: true)
             }
             if prompt.kind == .unknown { mono(prompt.screen, lines: 14) }
@@ -31,14 +34,14 @@ struct ScreenPromptCard: View {
                     VStack(alignment: .leading, spacing: 2) {
                         Text(opt.label).font(.subheadline.weight(.semibold)).fixedSize(horizontal: false, vertical: true)
                         if let d = opt.description {
-                            Text(d).font(.caption).foregroundStyle(Theme.text2).fixedSize(horizontal: false, vertical: true)
+                            Text(d).font(.caption).foregroundStyle(Theme.onNeedsMuted).fixedSize(horizontal: false, vertical: true)
                         }
                     }
                     .multilineTextAlignment(.leading)
-                    .foregroundStyle(Theme.text)
+                    .foregroundStyle(Theme.onNeeds)
                     .padding(.horizontal, 14).padding(.vertical, 10)
                     .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
-                    .background(Theme.surface2, in: RoundedRectangle(cornerRadius: 14))
+                    .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(Theme.onNeedsLine, lineWidth: 1))
                     .contentShape(RoundedRectangle(cornerRadius: 14))
                 }
                 .buttonStyle(.plain)
@@ -48,38 +51,45 @@ struct ScreenPromptCard: View {
             if sending {
                 HStack(spacing: 8) {
                     ProgressView()
-                    Text("Typing it into the terminal…").font(.footnote).foregroundStyle(Theme.text2)
+                    Text("Typing it into the terminal…").font(.footnote).foregroundStyle(Theme.onNeedsMuted)
                 }
+                .motionTransition(Motion.item)
             }
             if let problem {
-                Label(problem, systemImage: "exclamationmark.circle").font(.footnote).foregroundStyle(Theme.needs)
+                Label(problem, systemImage: "exclamationmark.circle").font(.footnote.weight(.semibold)).foregroundStyle(Theme.onNeeds)
                     .fixedSize(horizontal: false, vertical: true)
+                    .motionTransition(Motion.item)
             }
         }
         .disabled(sending)
+        .askBlock()
+        .motion(value: sending)
+        .motion(value: problem)
         .sensoryFeedback(.impact(weight: .light), trigger: tapped)
     }
 
     private func mono(_ text: String, lines: Int) -> some View {
-        Text(text).font(.footnote.monospaced()).foregroundStyle(Theme.text).textSelection(.enabled)
+        Text(text).font(.footnote.monospaced()).foregroundStyle(Theme.onNeeds).textSelection(.enabled)
             .lineLimit(lines)
             .fixedSize(horizontal: false, vertical: true)
             .padding(10).frame(maxWidth: .infinity, alignment: .leading)
-            .background(Theme.surface2, in: RoundedRectangle(cornerRadius: 10))
+            .background(Theme.onNeeds.opacity(0.08), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
     }
 
     private var replyRow: some View {
         HStack(spacing: 8) {
-            TextField("Type a reply…", text: $typed)
+            TextField("", text: $typed, prompt: Text("Type a reply…").foregroundStyle(Theme.onNeedsMuted))
                 .font(.subheadline)
+                .foregroundStyle(Theme.onNeeds)
                 .submitLabel(.send)
                 .onSubmit(sendReply)
             Button("Send", action: sendReply)
-                .font(.subheadline.weight(.semibold))
+                .buttonStyle(AskButtonStyle(primary: true, height: 32))
                 .disabled(typed.trimmingCharacters(in: .whitespaces).isEmpty)
         }
-        .padding(.horizontal, 12).frame(minHeight: 44)
-        .background(Theme.surface2, in: RoundedRectangle(cornerRadius: 14))
+        .padding(.leading, 14).padding(.trailing, 6).frame(minHeight: 44)
+        // Aqua: an ink-bordered capsule on the aqua block, like the composer.
+        .overlay(Capsule().strokeBorder(Theme.onNeeds, lineWidth: 1.5))
     }
 
     private func sendReply() {

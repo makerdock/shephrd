@@ -26,72 +26,84 @@ extension AppStore {
 /// on what and for how long. Absent when nothing is being fixed.
 struct RecoveringRow: View {
     @Environment(AppStore.self) private var store
+    @Environment(\.onNeedsField) private var onField
     var workspaceId: String
     @State var open = true
 
     var body: some View {
         let items = store.recoveringItems(workspaceId)
         if !items.isEmpty {
+            // Aqua: no filled box; a hairline-separated disclosure row in the inks of what it sits on (`NeedsInk`).
+            let ink = NeedsInk(onField: onField)
             VStack(alignment: .leading, spacing: 0) {
-                Button { withAnimation(.easeOut(duration: 0.15)) { open.toggle() } } label: {
+                Button { withAnimation(Motion.standard) { open.toggle() } } label: {
                     HStack(spacing: 6) {
                         Image(systemName: "wrench.and.screwdriver").font(.system(size: 10.5, weight: .semibold))
-                        Text("Agents fixing (\(items.count))").font(Theme.font(12.5, .medium))
+                        Text("Agents fixing").font(Theme.font(12.5, .medium))
+                        Text("\(items.count)").font(Theme.mono(11.5)).contentTransition(.numericText())
                         Spacer()
-                        Image(systemName: open ? "chevron.down" : "chevron.right").font(.system(size: 9.5, weight: .semibold))
+                        Image(systemName: "chevron.right").font(.system(size: 9.5, weight: .semibold))
+                            .rotationEffect(.degrees(open ? 90 : 0))
                     }
-                    .foregroundStyle(Theme.text)
-                    .padding(.horizontal, 12).padding(.vertical, 8)
+                    .foregroundStyle(ink.muted)
+                    .padding(.vertical, 11)
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
+                .accessibilityLabel("Agents fixing, \(items.count)")
+                .accessibilityValue(open ? "expanded" : "collapsed")
                 if open {
                     ForEach(items) { item in
-                        Rectangle().fill(Theme.lineFaint).frame(height: 1)
+                        Rectangle().fill(ink.line).frame(height: 1)
                         RecoveringItemRow(item: item)
+                            .motionTransition(Motion.item)
                     }
                 }
             }
-            .background(RoundedRectangle(cornerRadius: Theme.radiusWindow).fill(Theme.ink1))
+            .overlay(alignment: .top) { Rectangle().fill(ink.line).frame(height: 1) }
+            .motion(Motion.standard, value: items.map(\.id))
+            .motionTransition(Motion.item)
         }
     }
 }
 
 struct RecoveringItemRow: View {
     @Environment(AppStore.self) private var store
+    @Environment(\.onNeedsField) private var onField
     var item: AttentionItem
 
     var body: some View {
+        let ink = NeedsInk(onField: onField)
         HStack(alignment: .top, spacing: 8) {
             Group {
-                if item.recovery?.status == .fixing { Spinner(size: 10, color: Theme.accent) } else {
-                    Image(systemName: "clock.fill").font(.system(size: 10)).foregroundStyle(Theme.textFaint)
+                if item.recovery?.status == .fixing { Spinner(size: 10, color: onField ? Theme.onField : Theme.accent) } else {
+                    Image(systemName: "clock.fill").font(.system(size: 10)).foregroundStyle(ink.muted)
                 }
             }
             .frame(width: 12, height: 15)
             VStack(alignment: .leading, spacing: 2) {
-                Text(item.title).font(Theme.font(12.5)).foregroundStyle(Theme.textStrong).lineLimit(2)
+                Text(item.title).font(Theme.font(12.5)).foregroundStyle(ink.strong).lineLimit(2)
                 if let r = item.recovery {
-                    Text(r.headline).font(Theme.font(11.5)).foregroundStyle(Theme.text).lineLimit(2)
+                    Text(r.headline).font(Theme.font(11.5)).foregroundStyle(ink.muted).lineLimit(2)
                         .fixedSize(horizontal: false, vertical: true)
                     Text([item.pr.map { "\($0.repo?.split(separator: "/").last.map(String.init) ?? "PR")#\($0.number.map(String.init) ?? "")" },
                           "started \(Fmt.agoLong(r.startedAt))"].compactMap { $0 }.joined(separator: " · "))
-                        .font(Theme.font(11)).foregroundStyle(Theme.textFaint).lineLimit(1)
+                        .font(Theme.font(11)).foregroundStyle(ink.muted).lineLimit(1)
                 }
             }
             Spacer(minLength: 4)
             if let url = item.pr.flatMap({ URL(string: $0.url) }) {
                 Button("PR") { NSWorkspace.shared.open(url) }
-                    .buttonStyle(.plain).font(Theme.font(11.5, .medium)).foregroundStyle(Theme.text).fixedSize()
+                    .buttonStyle(.plain).font(Theme.font(11.5, .medium)).foregroundStyle(ink.muted).fixedSize()
                     .help("Open the pull request")
             }
             if store.canOpenSession(item) {
                 Button("Session") { store.openAttention(item) }
-                    .buttonStyle(.plain).font(Theme.font(11.5, .medium)).foregroundStyle(Theme.accent).fixedSize()
+                    .buttonStyle(.plain).font(Theme.font(11.5, .semibold)).foregroundStyle(onField ? Theme.onField : Theme.accent).fixedSize()
                     .help(store.openLabel(item))
             }
         }
-        .padding(.horizontal, 12).padding(.vertical, 8)
+        .padding(.vertical, 9)
     }
 }
 
@@ -111,7 +123,8 @@ struct RecoveryBlock: View {
             }
             .padding(.horizontal, 11).padding(.vertical, 9)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(RoundedRectangle(cornerRadius: Theme.radiusMd).fill(Theme.warning.opacity(0.10)))
+            // Aqua: a status colour stays small (the warning icon), so the block is a hairline box, not a tinted fill.
+            .background(RoundedRectangle(cornerRadius: Theme.radiusLg).strokeBorder(Theme.line))
         case .fixed:
             line("checkmark.circle.fill", Theme.ok, recovery.headline, strong: false)
         case .fixing, .waiting:

@@ -128,7 +128,7 @@ struct GitHubSections: View {
                 default: plain("GitHub isn’t signed in on your Mac.", "Run gh auth login there, then pull down to check again.", icon: "person.crop.circle.badge.exclamationmark")
                 }
             } else if let error = browser.error {
-                Section { Label(error, systemImage: "wifi.exclamationmark").foregroundStyle(Theme.needs).font(.footnote).listRowBackground(Theme.surface1) }
+                Section { Label(error, systemImage: "wifi.exclamationmark").foregroundStyle(HomeTone.warning).font(.footnote).listRowBackground(Theme.surface1) }
                 Section { Button("Try again") { Task { await browser.loadOwners(feed) } }.listRowBackground(Theme.surface1) }
             } else {
                 Section { HStack(spacing: 10) { ProgressView(); Text("Checking GitHub…").foregroundStyle(Theme.text2) }.listRowBackground(Theme.surface1) }
@@ -182,7 +182,7 @@ struct GitHubSections: View {
             }
         }
         if let error = browser.error, browser.owners != nil {
-            Section { Label(error, systemImage: "exclamationmark.triangle").foregroundStyle(Theme.needs).font(.footnote).listRowBackground(Theme.surface1) }
+            Section { Label(error, systemImage: "exclamationmark.triangle").foregroundStyle(HomeTone.warning).font(.footnote).listRowBackground(Theme.surface1) }
         }
     }
 
@@ -255,7 +255,7 @@ struct GitHubSections: View {
     private func needsAccess(_ o: GithubOwner) -> some View {
         Section {
             VStack(alignment: .leading, spacing: 10) {
-                Label("Needs access", systemImage: "lock.trianglebadge.exclamationmark").font(.callout.weight(.semibold)).foregroundStyle(Theme.needs)
+                Label("Needs access", systemImage: "lock.trianglebadge.exclamationmark").font(.callout.weight(.semibold)).foregroundStyle(HomeTone.warning)
                 Text(o.accessHint ?? "Your Mac’s GitHub login can’t list \(o.login)’s repos.").font(.footnote).foregroundStyle(Theme.text2)
                 HStack(spacing: 10) {
                     if let s = o.accessUrl, let u = URL(string: s), u.scheme == "https" {
@@ -290,7 +290,7 @@ struct OwnerChip: View {
                 RepoAvatar(url: owner.avatarUrl, name: owner.login, round: owner.kind == .user)
                 Text(owner.kind == .user ? "\(owner.login) (you)" : owner.login)
                     .font(.subheadline.weight(selected ? .semibold : .regular)).lineLimit(1)
-                if !owner.canList { Image(systemName: "lock.trianglebadge.exclamationmark").font(.caption).foregroundStyle(Theme.needs) }
+                if !owner.canList { Image(systemName: "lock.trianglebadge.exclamationmark").font(.caption).foregroundStyle(HomeTone.warning) }
             }
             .foregroundStyle(selected ? Theme.onAccent : Theme.text)
             .padding(.leading, 6).padding(.trailing, 12)
@@ -321,7 +321,7 @@ struct RepoRow: View {
                     HStack(spacing: 4) {
                         if repo.private { RepoBadge(text: "Private", icon: "lock.fill") }
                         if repo.fork { RepoBadge(text: "Fork", icon: "tuningfork") }
-                        if repo.archived { RepoBadge(text: "Archived", icon: "archivebox", tint: Theme.needs) }
+                        if repo.archived { RepoBadge(text: "Archived", icon: "archivebox", tint: HomeTone.warning) }
                     }
                 }
                 if let d = repo.description, !d.isEmpty { Text(d).font(.footnote).foregroundStyle(Theme.text2).lineLimit(2) }
@@ -413,7 +413,7 @@ struct CloneCard: View {
         VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 8) {
                 switch job.state {
-                case .failed: Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(Theme.needs)
+                case .failed: Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(HomeTone.warning)
                 case .done: Image(systemName: "checkmark.circle.fill").foregroundStyle(Theme.done)
                 default: ProgressView()
                 }
@@ -460,6 +460,8 @@ struct ProgressBar: View {
             .overlay(alignment: .leading) {
                 GeometryReader { g in Capsule().fill(Theme.accent).frame(width: max(6, g.size.width * fraction)) }
             }
+            // The bar grows smoothly between the clone's progress reports.
+            .motion(value: fraction)
             .accessibilityElement()
             .accessibilityLabel("Clone progress")
             .accessibilityValue("\(Int((fraction * 100).rounded())) percent")

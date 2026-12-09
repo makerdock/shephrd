@@ -138,7 +138,7 @@ enum MediaSnapshot {
         let r = ImageRenderer(content: view
             .environment(store)
             .environment(\.renderingSnapshot, true)
-            .environment(\.colorScheme, .dark))
+            .environment(\.colorScheme, ChatRenderAppearance.scheme))
         r.scale = 2
         r.proposedSize = ProposedViewSize(width: width, height: nil)
         guard let img = r.nsImage, let tiff = img.tiffRepresentation, let rep = NSBitmapImageRep(data: tiff),

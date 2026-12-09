@@ -96,16 +96,16 @@ enum MachinesSnapshot {
         let view = MachinesView(machines: machines, snapshot: true, now: now)
             .environment(store)
             .environment(\.renderingSnapshot, true)
-            .environment(\.colorScheme, .dark)
-            .frame(width: 820)
-            .background(Color(nsColor: .windowBackgroundColor))
+            .environment(\.colorScheme, RenderAppearance.scheme)
+            .frame(width: RenderAppearance.width(1180))
+            .background(Theme.page)
         // NSHostingView + cacheDisplay, not ImageRenderer: ImageRenderer draws AppKit-backed controls (Button, Menu) as
         // placeholders.
         let host = NSHostingView(rootView: view)
-        host.appearance = NSAppearance(named: .darkAqua)
+        host.appearance = RenderAppearance.ns
         let size = host.fittingSize
         let window = NSWindow(contentRect: NSRect(origin: .zero, size: size), styleMask: [.borderless], backing: .buffered, defer: false)
-        window.appearance = NSAppearance(named: .darkAqua)
+        window.appearance = RenderAppearance.ns
         window.contentView = host
         host.frame = NSRect(origin: .zero, size: size)
         host.layoutSubtreeIfNeeded()

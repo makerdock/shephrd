@@ -13,7 +13,7 @@ struct ConnectionErrorView: View {
         if let problem = store.problem {
             ConnectionProblemBanner(problem: problem, server: store.connection?.displayName ?? "the server", compact: compact)
         } else if let error = store.error {
-            Label(error, systemImage: "wifi.exclamationmark").foregroundStyle(compact ? Theme.needs : Palette.warning)
+            Label(error, systemImage: "wifi.exclamationmark").foregroundStyle(Theme.needsText)
                 .font(compact ? .caption : .footnote)
                 .frame(maxWidth: compact ? .infinity : nil, alignment: .leading)
         }
@@ -44,15 +44,16 @@ struct ConnectionProblemBanner: View {
                         .fixedSize(horizontal: false, vertical: true)
                 }
             } icon: {
-                Image(systemName: symbol).foregroundStyle(problem.needsRepair ? Palette.warning : Theme.needs)
+                Image(systemName: symbol).foregroundStyle(Theme.needsText)
             }
+            // Aqua: the fix that leads is the one button that answers (the aqua fill); the other is an outlined capsule.
             HStack(spacing: 8) {
                 if problem.needsRepair {
-                    Button("Re-pair") { store.startRepair() }.buttonStyle(.borderedProminent)
-                    Button("Edit address") { store.editingAddress = true }.buttonStyle(.bordered)
+                    Button("Re-pair") { store.startRepair() }.buttonStyle(NeedsButtonStyle(answers: true, height: compact ? 30 : 36))
+                    Button("Edit address") { store.editingAddress = true }.buttonStyle(NeedsButtonStyle(answers: false, height: compact ? 30 : 36))
                 } else {
-                    Button("Edit address") { store.editingAddress = true }.buttonStyle(.borderedProminent)
-                    Button("Re-pair") { store.startRepair() }.buttonStyle(.bordered)
+                    Button("Edit address") { store.editingAddress = true }.buttonStyle(NeedsButtonStyle(answers: true, height: compact ? 30 : 36))
+                    Button("Re-pair") { store.startRepair() }.buttonStyle(NeedsButtonStyle(answers: false, height: compact ? 30 : 36))
                 }
             }
             .controlSize(compact ? .small : .regular)
@@ -60,7 +61,9 @@ struct ConnectionProblemBanner: View {
         }
         .padding(compact ? 10 : 14)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Theme.surface1, in: RoundedRectangle(cornerRadius: 14))
+        // Aqua: a quiet note on the tinted ground (the mock's `.note`).
+        .background(Theme.surface2, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .motionTransition(Motion.item)
         .accessibilityElement(children: .contain)
     }
 }
@@ -92,10 +95,11 @@ struct EditAddressSheet: View {
                          ? "An address looks like https://192.168.1.5:4849."
                          : "The same pairing at a new address: the certificate pin and the token stay. If the server was reinstalled, re-pair instead.")
                 }
-                .listRowBackground(Theme.surface1)
+                .listRowBackground(Theme.surface2)
             }
             .scrollContentBackground(.hidden)
             .background(Theme.sheet)
+            .tint(Theme.accent)
             .navigationTitle("Edit address")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {

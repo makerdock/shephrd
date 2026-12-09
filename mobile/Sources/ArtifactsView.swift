@@ -22,11 +22,12 @@ struct ArtifactsList: View {
                 } description: {
                     Text("Reports, plans, mockups and dashboards your agents publish show up here.")
                 }
+                .motionTransition(Motion.pageSwap)
             } else {
                 ScrollView {
                     LazyVStack(spacing: 0) {
                         ForEach(list) { a in
-                            ArtifactRowView(artifact: a)
+                            ArtifactRowView(artifact: a).motionTransition(Motion.item)
                             if a.id != list.last?.id { Rectangle().fill(Theme.line).frame(height: Theme.hairline).padding(.leading, 52) }
                         }
                     }
@@ -34,8 +35,11 @@ struct ArtifactsList: View {
                     .padding(.horizontal, Theme.Space.margin)
                     .padding(.vertical, Theme.Space.s)
                 }
+                .motionTransition(Motion.pageSwap)
             }
         }
+        // The first artifact arrives, a new version moves to the top, a pull-to-refresh lands.
+        .motion(value: list.map(\.id))
         .refreshable { await store.loadArtifacts(workspaceId) }
     }
 }
@@ -278,17 +282,19 @@ struct PhoneArtifactActionBar<More: View>: View {
                 Text(note).font(.footnote).foregroundStyle(Theme.text2).lineLimit(2)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(.horizontal, Theme.Space.margin).padding(.top, 8)
-                    .transition(.opacity)
+                    .motionTransition(Motion.item)
             }
             HStack(spacing: 4) {
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 8) {
                         if let actions {
-                            ForEach(Array(actions.enumerated()), id: \.offset) { i, a in button(a, index: i) }
+                            ForEach(Array(actions.enumerated()), id: \.offset) { i, a in button(a, index: i).motionTransition(Motion.item) }
                         } else {
-                            ProgressView().controlSize(.small).accessibilityLabel("Suggesting actions")
+                            ProgressView().controlSize(.small).accessibilityLabel("Suggesting actions").motionTransition(Motion.item)
                         }
                     }
+                    // The suggested actions replace the spinner.
+                    .motion(value: actions == nil)
                     .padding(.leading, Theme.Space.margin)
                     .padding(.vertical, 8)
                 }
@@ -313,9 +319,9 @@ struct PhoneArtifactActionBar<More: View>: View {
                 do {
                     let name = try await store.runArtifactAction(artifact, index: i)
                     sent = i
-                    withAnimation { note = "Sent “\(a.label)” to \(name)" }
+                    withAnimation(Motion.standard) { note = "Sent “\(a.label)” to \(name)" }
                 } catch {
-                    withAnimation { note = "Couldn't send: \(error.localizedDescription)" }
+                    withAnimation(Motion.standard) { note = "Couldn't send: \(error.localizedDescription)" }
                 }
                 sending = nil
             }

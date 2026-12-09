@@ -2,6 +2,9 @@ import AppKit
 import SwiftUI
 
 /// "Todos 11": one collapsible row per wave, then its todos (status, title, detail, tag, assignee, meta).
+/// Aqua redesign (the mock's `.det`, `.todo`): a bold head with an ink rule and "4 of 6" at the right, a quiet
+/// sub-head per wave ("Wave 1 · merged   2 ›"), and hairline rows with round checks (`RoundCheck`). Opening a wave,
+/// a todo changing state and a row arriving all move with `Motion.standard`.
 struct TodosSection: View {
     @Environment(AppStore.self) private var store
     var plan: ProjectPlan
@@ -10,31 +13,29 @@ struct TodosSection: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            HStack(alignment: .firstTextBaseline, spacing: 8) {
-                Text("Todos").font(Theme.font(15, .semibold)).foregroundStyle(Theme.textStrong)
-                Text("\(plan.totalCount)").font(Theme.font(13)).foregroundStyle(Theme.text)
-                Spacer()
-                if let started = plan.startedAt {
-                    Text("Sliced from the PRD \(Fmt.ago(started))").font(Theme.font(12.5)).foregroundStyle(Theme.text).lineLimit(1)
-                }
-            }
-            .padding(.bottom, 14)
-            Rectangle().fill(Theme.lineFaint).frame(height: 1)
+            DetailHead(title: "Todos", note: "\(plan.doneCount) of \(plan.totalCount)")
+                .help(plan.startedAt.map { "Sliced from the PRD \(Fmt.ago($0))" } ?? "")
 
             ForEach(plan.waves) { wave in
                 let open = isOpen(wave)
                 WaveRow(wave: wave, open: open) {
-                    if toggled.contains(wave.n) { toggled.remove(wave.n) } else { toggled.insert(wave.n) }
+                    withAnimation(Motion.standard) {
+                        if toggled.contains(wave.n) { toggled.remove(wave.n) } else { toggled.insert(wave.n) }
+                    }
                 }
-                Rectangle().fill(Theme.lineFaint).frame(height: 1)
                 if open {
                     ForEach(wave.todos) { todo in
                         TodoRow(todo: todo, highlighted: todo.id == highlighted)
-                        Rectangle().fill(Theme.lineFaint).frame(height: 1).padding(.leading, 20)
+                            .motionTransition(Motion.item)
+                        Hairline()
                     }
+                } else {
+                    Hairline()
                 }
             }
         }
+        .padding(.top, DetailColumnMetrics.sectionGap)
+        .motion(Motion.standard, value: plan.waves)
     }
 
     /// The todo this Session was opened from in the todo list (`AppStore.highlightedTodo`).
@@ -55,39 +56,42 @@ struct WaveRow: View {
         let done = wave.todos.filter { $0.status == .merged }.count
         let total = wave.todos.count
         Button(action: toggle) {
-            HStack(spacing: 10) {
-                Image(systemName: open ? "chevron.down" : "chevron.right")
-                    .font(.system(size: 9, weight: .semibold)).foregroundStyle(Theme.textFaint).frame(width: 12)
-                Text("Wave \(wave.n)").font(Theme.font(13.5, .medium)).foregroundStyle(Theme.textStrong).fixedSize()
+            HStack(spacing: 8) {
+                Text("Wave \(wave.n)").fixedSize()
                 switch wave.status {
                 case .running:
-                    Pill(text: "Running", fill: Theme.ink3, size: 11.5) { Spinner(size: 9) }.fixedSize()
+                    Spinner(size: 9, color: Theme.text)
+                    Text("Running").fixedSize()
                     Spacer(minLength: 8)
                 case .merged:
                     // "Merged" leads the summary (it used to be its own column), so the summary truncates, not it.
-                    Text("Merged · \(wave.summary)").font(Theme.font(13.5)).foregroundStyle(Theme.text).lineLimit(1)
+                    Text("· merged · \(wave.summary)").fontWeight(.regular).lineLimit(1)
                         .help(wave.summary)
                     Spacer(minLength: 8)
                 default:
-                    Text(wave.note ?? wave.summary).font(Theme.font(13.5)).foregroundStyle(Theme.text).lineLimit(1)
+                    Text("· \(wave.note ?? wave.summary)").fontWeight(.regular).lineLimit(1)
                         .help(wave.note ?? wave.summary)
                     Spacer(minLength: 8)
                 }
-                Text("\(done) of \(total)").font(Theme.font(12.5)).foregroundStyle(Theme.textStrong).fixedSize()
-                ThinProgress(value: total == 0 ? 0 : progress, fill: wave.status == .running ? Theme.accent : Theme.text)
-                    .overlay(alignment: .leading) {
-                        if wave.status == .running && total > 0 {
-                            Capsule().fill(Theme.textStrong).frame(width: 64 * Double(done) / Double(total), height: 3)
-                        }
-                    }
+                if wave.status != .merged && total > 0 {
+                    InkProgress(value: progress, height: 3).frame(width: 40)
+                }
+                Text("\(done) of \(total)").monospacedDigit().fixedSize().contentTransition(.numericText())
+                Image(systemName: "chevron.right")
+                    .font(.system(size: 8, weight: .semibold))
+                    .rotationEffect(.degrees(open ? 90 : 0))
             }
-            .padding(.vertical, 12)
+            .font(Theme.font(12, .semibold)).foregroundStyle(Theme.text)
+            .padding(.top, 12).padding(.bottom, 6)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .accessibilityLabel("Wave \(wave.n), \(done) of \(total) merged")
+        .accessibilityHint(open ? "Hides its todos" : "Shows its todos")
     }
 
     /// Running waves show merged (white) plus in-flight (blue) progress.
+    /// (Aqua redesign: one ink fill; in-flight todos still count for half.)
     private var progress: Double {
         let total = Double(max(wave.todos.count, 1))
         let done = Double(wave.todos.filter { $0.status == .merged }.count)
@@ -104,27 +108,33 @@ struct TodoRow: View {
     var todo: Todo
     /// The todo the Session was opened from (todo list): tinted so it is found at a glance.
     var highlighted = false
+    @State private var hovering = false
 
     var body: some View {
         // Sized for a ~360–420 pt column: title and a secondary line ("detail · assignee", or "Unassigned") on the
         // left, the Worker tag and the meta/PR number trailing. Long labels truncate.
-        HStack(spacing: 10) {
-            TodoStatusIcon(status: todo.status).frame(width: 14).padding(.leading, 20)
-            VStack(alignment: .leading, spacing: 3) {
-                Text(todo.title).font(Theme.font(13.5, todo.status == .merged ? .regular : .medium))
-                    .foregroundStyle(todo.status == .merged ? Theme.text : Theme.textStrong).lineLimit(1).truncationMode(.tail)
+        HStack(alignment: .top, spacing: 10) {
+            TodoStatusIcon(status: todo.status).padding(.top, 1)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(todo.title).font(Theme.font(13, .medium))
+                    .foregroundStyle(todo.status == .merged ? Theme.text : Theme.textStrong)
+                    .strikethrough(todo.status == .merged, color: Theme.text)
+                    .lineLimit(1).truncationMode(.tail)
                     .help(todo.title)
                 if let secondary {
-                    Text(secondary).font(Theme.font(12.5)).foregroundStyle(Theme.text).lineLimit(1).truncationMode(.tail)
+                    Text(secondary).font(Theme.font(12)).foregroundStyle(Theme.text).lineLimit(1).truncationMode(.tail)
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .layoutPriority(1)
 
             if let tag = todo.tag {
-                Pill(text: tag, fill: Theme.ink2, color: Theme.textStrong, size: 12) {
-                    Image(systemName: isCloud ? "cloud" : "chevron.right").font(.system(size: 8.5, weight: .semibold)).foregroundStyle(Theme.text)
+                HStack(spacing: 4) {
+                    Image(systemName: isCloud ? "cloud" : "chevron.right").font(.system(size: 8, weight: .semibold)).foregroundStyle(Theme.text)
+                    Text(tag).font(Theme.font(11, .semibold)).foregroundStyle(Theme.textStrong).lineLimit(1)
                 }
+                .padding(.horizontal, 8).frame(height: 20)
+                .background(Capsule().fill(Theme.raised))
                 // Ahead of the title for space (up to 110 pt), so the tag keeps its words and the title truncates.
                 .frame(maxWidth: 110, alignment: .trailing)
                 .layoutPriority(2)
@@ -132,26 +142,32 @@ struct TodoRow: View {
 
             Group {
                 if let pr = todo.pr, todo.status == .merged {
-                    HStack(spacing: 4) {
-                        Image(systemName: "arrow.triangle.pull").font(.system(size: 10)).foregroundStyle(Theme.icon)
-                        Text("#\(pr)")
-                    }
+                    // The mock's `.chip`: the PR number in mono in a hairline box.
+                    Text(verbatim: "#\(pr)").font(Theme.mono(11)).foregroundStyle(Theme.textStrong)
+                        .padding(.horizontal, 6).padding(.vertical, 1)
+                        .overlay(RoundedRectangle(cornerRadius: 7).strokeBorder(Theme.line))
                 } else if let meta = todo.meta {
-                    Text(meta)
+                    Text(meta).font(Theme.font(12)).foregroundStyle(Theme.text)
                 }
             }
-            .font(Theme.font(12.5)).foregroundStyle(Theme.textStrong).lineLimit(1)
+            .lineLimit(1)
             .fixedSize()
         }
-        .padding(.vertical, 10)
-        .background(RoundedRectangle(cornerRadius: Theme.radiusSm).fill(highlighted ? Theme.ink2 : .clear))
+        .padding(.vertical, 8)
+        .padding(.horizontal, highlighted ? 8 : 0)
+        .background(RoundedRectangle(cornerRadius: Theme.radiusLg).fill(highlighted ? Theme.raised : .clear))
+        .offset(x: hovering && todo.paneId != nil ? 3 : 0)
         .contentShape(Rectangle())
+        .onHover { hovering = $0 }
         .onTapGesture {
             // A todo with a Worker links to that Worker's transcript.
             if let pane = todo.paneId { store.open(Links.agent(pane)) }
         }
         .contextMenu { if let pane = todo.paneId { OpenInSideChatMenuItem(paneId: pane) } }
         .help(todo.paneId == nil ? todo.id : "Open its Worker's transcript")
+        .motion(Motion.quick, value: hovering)
+        .motion(Motion.standard, value: todo.status)
+        .motion(Motion.standard, value: highlighted)
     }
 
     /// "Running tests · Claude Code"; an unassigned todo says so here instead of in its own column.
@@ -166,20 +182,21 @@ struct TodoRow: View {
     }
 }
 
+/// A plan todo's status as a round check (`RoundCheck`): merged is the ink check, running and in review the dashed
+/// ring, blocked (it waits on you) the aqua fill with an ink border, failed a destructive ✕, queued an empty ring.
 struct TodoStatusIcon: View {
     var status: TodoStatus
     var body: some View {
+        RoundCheck(mark: Self.mark(status))
+    }
+
+    static func mark(_ status: TodoStatus) -> RoundCheck.Mark {
         switch status {
-        case .merged:
-            ZStack {
-                Circle().fill(Theme.ink5)
-                Image(systemName: "checkmark").font(.system(size: 7, weight: .heavy)).foregroundStyle(Theme.textStrong)
-            }
-            .frame(width: 14, height: 14)
-        case .running, .review: Spinner(size: 12)
-        case .blocked: Circle().fill(Theme.warning).frame(width: 8, height: 8)
-        case .failed: Image(systemName: "xmark.circle").font(.system(size: 13)).foregroundStyle(Theme.destructive)
-        default: Circle().strokeBorder(Theme.text, lineWidth: 1.3).frame(width: 14, height: 14)
+        case .merged: return .done
+        case .running, .review: return .running
+        case .blocked: return .needsYou
+        case .failed: return .failed
+        default: return .open
         }
     }
 }
@@ -196,44 +213,49 @@ struct PullRequestsSection: View {
         let merged = plan.pullRequests.filter(isMerged)
         let mergedTotal = plan.pullRequests.filter { isMerged($0) || $0.detail?.hasPrefix("Merged") == true }.count
         VStack(alignment: .leading, spacing: 0) {
-            HStack(alignment: .firstTextBaseline, spacing: 8) {
-                Text("Pull requests").font(Theme.font(15, .semibold)).foregroundStyle(Theme.textStrong)
-                Text("\(plan.pullRequests.count)").font(Theme.font(13)).foregroundStyle(Theme.text)
-                Spacer()
-                if let branch = plan.branch {
-                    Text("\(mergedTotal) merged into \(branch)").font(Theme.font(12.5)).foregroundStyle(Theme.text)
-                        .lineLimit(1).truncationMode(.middle)
-                }
-            }
-            .padding(.top, 52)
-            .padding(.bottom, 14)
-            Rectangle().fill(Theme.lineFaint).frame(height: 1)
+            DetailHead(title: "Pull requests", note: open.isEmpty ? "\(plan.pullRequests.count)" : "\(open.count) open")
+                .help(plan.branch.map { "\(mergedTotal) merged into \($0)" } ?? "")
+                .padding(.top, DetailColumnMetrics.sectionGap)
 
             ForEach(open) { pr in
-                PRRow(pr: pr)
-                Rectangle().fill(Theme.lineFaint).frame(height: 1)
+                PRRow(pr: pr).motionTransition(Motion.item)
+                Hairline()
             }
             if !merged.isEmpty {
-                Button { showMerged.toggle() } label: {
-                    HStack(spacing: 12) {
-                        Image(systemName: showMerged ? "chevron.down" : "chevron.right")
-                            .font(.system(size: 9, weight: .semibold)).foregroundStyle(Theme.textFaint).frame(width: 14)
-                        Text("\(merged.count) merged\(wavesText(merged))").font(Theme.font(13.5)).foregroundStyle(Theme.textStrong)
-                        Text(merged.map { "#\($0.number)" }.joined(separator: ", ")).font(Theme.font(13.5)).foregroundStyle(Theme.text).lineLimit(1)
+                Button { withAnimation(Motion.standard) { showMerged.toggle() } } label: {
+                    HStack(alignment: .top, spacing: 10) {
+                        RoundCheck(mark: .done).padding(.top, 1)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("\(merged.count) merged\(wavesText(merged))").font(Theme.font(13, .medium)).foregroundStyle(Theme.textStrong)
+                                .lineLimit(1).contentTransition(.numericText())
+                            Text(merged.map { "#\($0.number)" }.joined(separator: ", ")).font(Theme.font(12)).foregroundStyle(Theme.text).lineLimit(1)
+                        }
                         Spacer(minLength: 8)
                         DiffText(additions: merged.compactMap(\.additions).reduce(0, +), deletions: merged.compactMap(\.deletions).reduce(0, +))
                             .lineLimit(1).fixedSize()
+                        Image(systemName: "chevron.right")
+                            .font(.system(size: 8, weight: .semibold)).foregroundStyle(Theme.text)
+                            .rotationEffect(.degrees(showMerged ? 90 : 0))
+                            .padding(.top, 4)
                     }
-                    .padding(.vertical, 13)
+                    .padding(.vertical, 8)
                     .contentShape(Rectangle())
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(DetailRowButtonStyle())
+                .accessibilityHint(showMerged ? "Hides the merged pull requests" : "Shows the merged pull requests")
+                .motionTransition(Motion.item)
+                Hairline()
                 if showMerged {
-                    ForEach(merged) { pr in PRRow(pr: pr) }
+                    ForEach(merged) { pr in
+                        PRRow(pr: pr).motionTransition(Motion.item)
+                        Hairline()
+                    }
                 }
             }
-            FinalPRFooter(plan: plan).padding(.top, 14)
+            FinalPRFooter(plan: plan)
         }
+        // A PR opening, being approved or merging moves between the groups rather than jumping.
+        .motion(Motion.standard, value: plan.pullRequests)
     }
 
     /// " in waves 1 and 2", from the todos that carry these PR numbers.
@@ -245,35 +267,68 @@ struct PullRequestsSection: View {
     }
 }
 
+/// One pull request in the detail column. The row opens it on GitHub, as before.
+/// Aqua redesign: a round check for its state (approved waits on you: the aqua mark), "#403 Title", a quiet line
+/// with its detail and diff, then a small state word in its status colour. An approved PR also carries the aqua
+/// "Merge" capsule; it is part of the row, so it opens the PR on GitHub where the merge happens (this section has
+/// no merge action of its own).
 struct PRRow: View {
     var pr: PullRequest
 
     var body: some View {
         Button { if let u = pr.url.flatMap(URL.init(string:)) { NSWorkspace.shared.open(u) } } label: {
-            HStack(spacing: 12) {
-                Image(systemName: pr.state == .merged || pr.state == .approved ? "arrow.triangle.merge" : "arrow.triangle.pull")
-                    .font(.system(size: 12))
-                    .foregroundStyle(pr.state == .review || pr.state == .draft ? Theme.accent : Theme.icon)
-                    .frame(width: 14)
-                VStack(alignment: .leading, spacing: 3) {
-                    Text(pr.title).font(Theme.font(13.5, pr.state == .review || pr.state == .draft ? .medium : .regular))
+            HStack(alignment: .top, spacing: 10) {
+                RoundCheck(mark: mark).padding(.top, 1)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("#\(pr.number) \(pr.title)").font(Theme.font(13, .medium))
                         .foregroundStyle(Theme.textStrong).lineLimit(1).truncationMode(.tail).help(pr.title)
-                    Text(["#\(pr.number)", pr.detail].compactMap { $0 }.joined(separator: " · ")).font(Theme.font(12.5)).foregroundStyle(Theme.text).lineLimit(1)
+                    HStack(spacing: 6) {
+                        if !stateText.isEmpty {
+                            Text(stateText).font(Theme.font(12, .medium)).foregroundStyle(stateColor)
+                                .contentTransition(.opacity)
+                        }
+                        if let detail = pr.detail, !detail.isEmpty {
+                            Text(detail).font(Theme.font(12)).foregroundStyle(Theme.text).lineLimit(1)
+                        }
+                    }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .layoutPriority(1)
                 // State over the diff stat, trailing: two narrow lines instead of two 90 pt columns.
-                VStack(alignment: .trailing, spacing: 3) {
-                    Text(stateText).font(Theme.font(12.5)).foregroundStyle(Theme.textStrong)
-                    DiffText(additions: pr.additions, deletions: pr.deletions)
+                // (Aqua redesign: the state word moved under the title; the diff stat stays trailing, with Merge.)
+                DiffText(additions: pr.additions, deletions: pr.deletions)
+                    .lineLimit(1)
+                    .fixedSize()
+                    .padding(.top, 1)
+                if pr.state == .approved {
+                    HStack(spacing: 4) {
+                        Text("Merge")
+                        Image(systemName: "arrow.up.forward").font(.system(size: 8, weight: .bold))
+                    }
+                    .font(Theme.font(13, .semibold)).foregroundStyle(Theme.onField)
+                    .padding(.horizontal, 13).frame(height: 30)
+                    .background(Capsule().fill(Theme.field))
+                    .fixedSize()
+                    .motionTransition(Motion.item)
+                    .accessibilityLabel("Merge on GitHub")
                 }
-                .lineLimit(1)
-                .fixedSize()
             }
-            .padding(.vertical, 12)
+            .padding(.vertical, 8)
             .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(DetailRowButtonStyle())
+        .help(pr.state == .approved ? "Approved: open it on GitHub to merge" : "Open the pull request on GitHub")
+        .motion(Motion.standard, value: pr.state)
+    }
+
+    private var mark: RoundCheck.Mark {
+        switch pr.state {
+        case .merged: return .done
+        case .approved: return .needsYou
+        case .review: return .running
+        case .closed: return .declined
+        case .draft, .unknown: return .open
+        }
     }
 
     private var stateText: String {
@@ -286,6 +341,16 @@ struct PRRow: View {
         case .unknown: return ""
         }
     }
+
+    /// The state word's colour: status colours stay, used small.
+    private var stateColor: Color {
+        switch pr.state {
+        case .approved: return Theme.ok
+        case .merged: return Theme.merged
+        case .closed: return Theme.destructive
+        default: return Theme.text
+        }
+    }
 }
 
 struct DiffText: View {
@@ -296,32 +361,40 @@ struct DiffText: View {
             if let a = additions { Text("+\(a.formatted())") }
             if let d = deletions { Text("−\(d.formatted())") }
         }
-        .font(Theme.font(12.5)).foregroundStyle(Theme.text)
+        .font(Theme.mono(11.5)).foregroundStyle(Theme.text)
+        .contentTransition(.numericText())
     }
 }
 
 /// "fleet/share-links → main · Final pull request opens when wave 4 merges · Not opened".
+/// Aqua redesign: its own section, "Root branch" with "→ main" at the right of the head (the mock's last `.det`
+/// section), then one row: the branch in mono, the note under it, and the final PR's state as a quiet word.
 struct FinalPRFooter: View {
     var plan: ProjectPlan
 
     var body: some View {
         // Two lines, so it fits a narrow column: "branch → main      state", then the note.
-        VStack(alignment: .leading, spacing: 5) {
-            HStack(spacing: 8) {
-                Image(systemName: "arrow.triangle.branch").font(.system(size: 12)).foregroundStyle(Theme.icon)
-                Text(plan.branch ?? "root branch").font(Theme.font(13.5, .medium)).foregroundStyle(Theme.textStrong)
-                    .lineLimit(1).truncationMode(.middle)
-                Image(systemName: "arrow.right").font(.system(size: 10)).foregroundStyle(Theme.text)
-                Text("main").font(Theme.font(13.5, .medium)).foregroundStyle(Theme.textStrong).fixedSize()
+        VStack(alignment: .leading, spacing: 0) {
+            DetailHead(title: "Root branch", note: "→ main")
+                .padding(.top, DetailColumnMetrics.sectionGap)
+            HStack(alignment: .top, spacing: 10) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(plan.branch ?? "root branch").font(Theme.mono(12.5, .medium)).foregroundStyle(Theme.textStrong)
+                        .lineLimit(1).truncationMode(.middle)
+                    Text(note).font(Theme.font(12)).foregroundStyle(Theme.text).lineLimit(2)
+                        .contentTransition(.opacity)
+                }
                 Spacer(minLength: 8)
-                Text(stateText).font(Theme.font(12.5)).foregroundStyle(Theme.text).fixedSize()
+                Text(stateText).font(Theme.font(12, .medium)).foregroundStyle(stateColor).fixedSize()
+                    .contentTransition(.opacity)
             }
-            Text(note).font(Theme.font(12.5)).foregroundStyle(Theme.text).lineLimit(2).padding(.leading, 20)
+            .padding(.vertical, 8)
+            .contentShape(Rectangle())
+            .onTapGesture { if let u = plan.finalPr?.url.flatMap(URL.init(string:)) { NSWorkspace.shared.open(u) } }
+            Hairline()
         }
-        .padding(.horizontal, 14)
-        .padding(.vertical, 12)
-        .background(RoundedRectangle(cornerRadius: Theme.radiusMd).fill(Theme.ink1))
-        .onTapGesture { if let u = plan.finalPr?.url.flatMap(URL.init(string:)) { NSWorkspace.shared.open(u) } }
+        .accessibilityElement(children: .combine)
+        .motion(Motion.standard, value: plan.finalPr)
     }
 
     private var note: String {
@@ -337,6 +410,15 @@ struct FinalPRFooter: View {
         case .approved: return "Approved"
         case .closed: return "Closed"
         default: return "In review"
+        }
+    }
+
+    private var stateColor: Color {
+        switch plan.finalPr?.state {
+        case .merged?: return Theme.merged
+        case .approved?: return Theme.ok
+        case .closed?: return Theme.destructive
+        default: return Theme.text
         }
     }
 }

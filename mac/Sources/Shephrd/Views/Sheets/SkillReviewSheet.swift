@@ -48,42 +48,57 @@ struct SkillReviewSheet: View {
             Group {
                 if snapshot { content } else { ScrollView { content } }
             }
-            Divider()
+            Rectangle().fill(Theme.line).frame(height: 1)
             footer
         }
         .frame(width: 600)
         .frame(minHeight: snapshot ? 0 : 520, maxHeight: snapshot ? nil : 720)
+        // The review loading in (and reloading after a 409), approving, an error.
+        .motion(value: review?.skill.hash)
+        .motion(value: detail != nil)
+        .motion(Motion.quick, value: working)
+        .motion(value: error)
+        .settingsSheet()
         .task { if !snapshot { await load() } }
     }
 
     private var content: some View {
-        VStack(alignment: .leading, spacing: 16) {
-            VStack(alignment: .leading, spacing: 4) {
-                Text(update ? "Review update: \(skill.name)" : "Review: \(skill.name)").font(.title3.weight(.semibold))
-                if !skill.description.isEmpty { Text(skill.description).font(.callout).foregroundStyle(.secondary) }
-            }
+        VStack(alignment: .leading, spacing: 20) {
+            SheetHeading(title: update ? "Review update: \(skill.name)" : "Review: \(skill.name)", subtitle: skill.description.nilIfEmpty)
             if let review {
+                Group {
                 if update {
-                    Label("The current version stays enabled until you approve this one.", systemImage: "checkmark.shield")
-                        .font(.callout).padding(10).frame(maxWidth: .infinity, alignment: .leading)
-                        .background(Color.blue.opacity(0.12), in: RoundedRectangle(cornerRadius: 8))
+                    SettingsNote(text: "The current version stays enabled until you approve this one.")
                 }
                 provenance(review)
                 if let diff = review.diffFrom { changes(diff) }
                 if !review.flags.isEmpty { flagged(review) }
                 tree(review)
                 skillMd(review)
+                }
+                .motionTransition(Motion.item)
             } else if error == nil {
-                HStack { ProgressView().controlSize(.small); Text("Loading the review…").foregroundStyle(.secondary) }
+                HStack(spacing: 8) { ProgressView().controlSize(.small); Text("Loading the review…").font(Theme.font(13)).foregroundStyle(Theme.text) }
+                    .motionTransition(.opacity)
             }
-            if let error { Text(error).foregroundStyle(.red).font(.callout).textSelection(.enabled) }
+            if let error { SettingsNotice(text: error) }
         }
-        .padding(20)
+        .padding(24)
     }
 
     // MARK: Sections
 
-    private func heading(_ t: String) -> some View { Text(t).font(.caption.weight(.semibold)).foregroundStyle(.secondary).textCase(.uppercase) }
+    /// Aqua redesign: a section label (semibold, ink) over a hairline, not an uppercase caption.
+    private func heading(_ t: String) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text(t).font(Theme.font(14, .semibold)).foregroundStyle(Theme.textStrong).accessibilityAddTraits(.isHeader)
+            Rectangle().fill(Theme.line).frame(height: 1)
+        }
+        .padding(.bottom, 2)
+    }
+
+    private static let factLabel = Theme.font(12)
+    private static let factWidth: CGFloat = 104
 
     /// The version being reviewed: for an update, the new commit and hash the review fetched, else the stored one.
     private func target(_ r: SkillReview) -> (ref: String, hash: String) {
@@ -99,17 +114,19 @@ struct SkillReviewSheet: View {
             if !s.path.isEmpty { fact("Folder", s.path) }
             if let req = s.requestedRef { fact("Asked for", req) }
             HStack(alignment: .firstTextBaseline, spacing: 8) {
-                Text("Pinned commit").font(.caption).foregroundStyle(.secondary).frame(width: 96, alignment: .leading)
+                Text("Pinned commit").font(Self.factLabel).foregroundStyle(Theme.text).frame(width: Self.factWidth, alignment: .leading)
                 Text(verbatim: t.ref.isEmpty ? "none (a Workspace folder that is not tracked)" : t.ref)
-                    .font(.system(.caption, design: .monospaced)).textSelection(.enabled)
+                    .font(Theme.mono(12)).foregroundStyle(Theme.textStrong).textSelection(.enabled)
                 if !t.ref.isEmpty {
-                    Button { copy(t.ref) } label: { Image(systemName: "doc.on.doc") }.buttonStyle(.borderless).help("Copy the full commit SHA")
+                    Button { copy(t.ref) } label: { Image(systemName: "doc.on.doc").font(.system(size: 11)).foregroundStyle(Theme.text) }
+                        .buttonStyle(.plain).help("Copy the full commit SHA").accessibilityLabel("Copy the full commit SHA")
                 }
             }
             HStack(alignment: .firstTextBaseline, spacing: 8) {
-                Text("Content hash").font(.caption).foregroundStyle(.secondary).frame(width: 96, alignment: .leading)
-                Text(verbatim: t.hash).font(.system(.caption, design: .monospaced)).textSelection(.enabled).lineLimit(2)
-                Button { copy(t.hash) } label: { Image(systemName: "doc.on.doc") }.buttonStyle(.borderless).help("Copy the hash")
+                Text("Content hash").font(Self.factLabel).foregroundStyle(Theme.text).frame(width: Self.factWidth, alignment: .leading)
+                Text(verbatim: t.hash).font(Theme.mono(12)).foregroundStyle(Theme.textStrong).textSelection(.enabled).lineLimit(2)
+                Button { copy(t.hash) } label: { Image(systemName: "doc.on.doc").font(.system(size: 11)).foregroundStyle(Theme.text) }
+                    .buttonStyle(.plain).help("Copy the hash").accessibilityLabel("Copy the hash")
             }
             if let d = detail {
                 HStack(spacing: 14) {
@@ -117,32 +134,34 @@ struct SkillReviewSheet: View {
                     if let first = d.firstSeen { Text("First seen \(first)") }
                     Label("\(SkillBrowseView.count(d.installs)) installs", systemImage: "arrow.down.circle")
                 }
-                .font(.caption).foregroundStyle(.secondary)
+                .font(Theme.font(12)).foregroundStyle(Theme.text)
+                .motionTransition(Motion.item)
             }
-            VStack(alignment: .leading, spacing: 3) {
+            VStack(alignment: .leading, spacing: 4) {
                 SkillAuditChips(audits: detail?.audits ?? r.skill.audits)
-                Text("Third-party signals, not a guarantee.").font(.caption2).foregroundStyle(.secondary)
+                Text("Third-party signals, not a guarantee.").font(Theme.font(11)).foregroundStyle(Theme.text)
             }
+            .padding(.top, 2)
         }
     }
 
     private func fact(_ k: String, _ v: String) -> some View {
         HStack(alignment: .firstTextBaseline, spacing: 8) {
-            Text(k).font(.caption).foregroundStyle(.secondary).frame(width: 96, alignment: .leading)
-            Text(verbatim: v).font(.caption).textSelection(.enabled)
+            Text(k).font(Self.factLabel).foregroundStyle(Theme.text).frame(width: Self.factWidth, alignment: .leading)
+            Text(verbatim: v).font(Theme.font(12)).foregroundStyle(Theme.textStrong).textSelection(.enabled)
         }
     }
 
     private func changes(_ d: SkillDiffFrom) -> some View {
         VStack(alignment: .leading, spacing: 4) {
             heading("Changes since \(SkillsLogic.shortSha(d.ref))")
-            if d.changed.isEmpty { Text("No file changed.").font(.caption).foregroundStyle(.secondary) }
+            if d.changed.isEmpty { Text("No file changed.").font(Theme.font(12)).foregroundStyle(Theme.text) }
             ForEach(d.changed, id: \.path) { c in
                 HStack(spacing: 8) {
                     Text(c.status == .added ? "+" : (c.status == .removed ? "−" : "~"))
-                        .font(.system(.caption, design: .monospaced).weight(.bold))
-                        .foregroundStyle(c.status == .added ? .green : (c.status == .removed ? .red : .orange)).frame(width: 12)
-                    Text(verbatim: c.path).font(.system(.caption, design: .monospaced))
+                        .font(Theme.mono(12, .bold))
+                        .foregroundStyle(c.status == .added ? Theme.ok : (c.status == .removed ? Theme.destructive : Theme.warning)).frame(width: 12)
+                    Text(verbatim: c.path).font(Theme.mono(12)).foregroundStyle(Theme.textStrong)
                 }
             }
         }
@@ -150,19 +169,19 @@ struct SkillReviewSheet: View {
 
     private func flagged(_ r: SkillReview) -> some View {
         VStack(alignment: .leading, spacing: 6) {
-            Label("Look at these before you enable it", systemImage: "exclamationmark.triangle.fill")
-                .font(.callout.weight(.semibold)).foregroundStyle(.orange)
+            // Aqua redesign: flagged files wait on your eyes before you enable it, so this is the sheet's aqua note.
+            Text("Look at these before you enable it").font(Theme.font(14, .semibold)).foregroundStyle(Theme.onField)
             ForEach(Array(r.flags.enumerated()), id: \.offset) { _, f in
                 HStack(alignment: .firstTextBaseline, spacing: 8) {
-                    Text(f.kind.rawValue).font(.caption2.weight(.semibold)).padding(.horizontal, 6).padding(.vertical, 1)
-                        .background(Color.orange.opacity(0.2), in: Capsule()).foregroundStyle(.orange)
-                    if let p = f.path { Text(verbatim: p).font(.system(.caption, design: .monospaced)) }
-                    Text(verbatim: f.note).font(.caption).foregroundStyle(.secondary)
+                    Text(f.kind.rawValue).font(Theme.font(11, .semibold)).padding(.horizontal, 8).frame(height: 20)
+                        .background(Theme.onField, in: Capsule()).foregroundStyle(Theme.field)
+                    if let p = f.path { Text(verbatim: p).font(Theme.mono(12)).foregroundStyle(Theme.onField) }
+                    Text(verbatim: f.note).font(Theme.font(12)).foregroundStyle(Theme.onFieldMuted)
                 }
             }
         }
-        .padding(10).frame(maxWidth: .infinity, alignment: .leading)
-        .background(Color.orange.opacity(0.1), in: RoundedRectangle(cornerRadius: 8))
+        .padding(14).frame(maxWidth: .infinity, alignment: .leading)
+        .background(Theme.field, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
     }
 
     private func tree(_ r: SkillReview) -> some View {
@@ -170,12 +189,12 @@ struct SkillReviewSheet: View {
             heading("Files · \(r.files.count)")
             ForEach(r.files, id: \.path) { f in
                 HStack(spacing: 8) {
-                    Image(systemName: f.flag == nil ? "doc.text" : "exclamationmark.triangle.fill")
-                        .foregroundStyle(f.flag == nil ? Color.secondary : Color.orange).frame(width: 14)
-                    Text(verbatim: f.path).font(.system(.caption, design: .monospaced)).lineLimit(1).truncationMode(.middle)
+                    Image(systemName: f.flag == nil ? "doc.text" : "exclamationmark.triangle.fill").font(.system(size: 11))
+                        .foregroundStyle(f.flag == nil ? Theme.text : Theme.warning).frame(width: 14)
+                    Text(verbatim: f.path).font(Theme.mono(12)).foregroundStyle(Theme.textStrong).lineLimit(1).truncationMode(.middle)
                     Spacer()
-                    if let flag = f.flag { Text(flag.kind.rawValue).font(.caption2).foregroundStyle(.orange) }
-                    Text(SkillsLogic.size(f.size)).font(.caption).foregroundStyle(.secondary)
+                    if let flag = f.flag { Text(flag.kind.rawValue).font(Theme.font(11, .medium)).foregroundStyle(Theme.warning) }
+                    Text(SkillsLogic.size(f.size)).font(Theme.mono(11.5)).foregroundStyle(Theme.text)
                 }
             }
         }
@@ -186,10 +205,11 @@ struct SkillReviewSheet: View {
         if let md = r.skillMd {
             VStack(alignment: .leading, spacing: 4) {
                 heading("SKILL.md (plain text)")
-                Text(verbatim: md).font(.system(.caption, design: .monospaced)).textSelection(.enabled)
+                Text(verbatim: md).font(Theme.mono(12)).foregroundStyle(Theme.textStrong).textSelection(.enabled)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .frame(maxHeight: snapshot ? 150 : nil, alignment: .top).clipped()
-                    .padding(10).background(Color.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: 8))
+                    .padding(12).background(Theme.canvas, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                    .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(Theme.line, lineWidth: 1))
             }
         }
     }
@@ -199,17 +219,19 @@ struct SkillReviewSheet: View {
     private var footer: some View {
         HStack(spacing: 12) {
             if canWrite {
-                Toggle("☁︎ Also install in cloud boxes", isOn: $cloud).toggleStyle(.checkbox).font(.callout)
+                Toggle("Also install in cloud boxes", isOn: $cloud).toggleStyle(.settingsCheckbox)
             }
             Spacer()
             Button("Close") { done() }.keyboardShortcut(.cancelAction)
             if canWrite {
-                Button(update ? "Update to this version" : "Enable for all harnesses") { Task { await approve() } }
+                // Approving is what this sheet was opened for, and it waits on you: the aqua button.
+                Button(working ? "Working…" : update ? "Update to this version" : "Enable for all harnesses") { Task { await approve() } }
+                    .buttonStyle(.settingsNeed)
                     .keyboardShortcut(.defaultAction)
                     .disabled(review == nil || working)
             }
         }
-        .padding(14)
+        .padding(.horizontal, 24).padding(.vertical, 16)
     }
 
     // MARK: Actions

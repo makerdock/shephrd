@@ -28,12 +28,12 @@ struct RichTableView: View {
                 }
                 if folded {
                     Rectangle().fill(Theme.lineFaint).frame(height: 1)
-                    Button("Show all \(props.rows.count) rows") { showAll = true }
+                    Button("Show all \(props.rows.count) rows") { chatAnimate { showAll = true } }
                         .buttonStyle(.plain).font(Theme.font(12, .medium)).foregroundStyle(Theme.accent)
                         .padding(.horizontal, 12).padding(.vertical, 8)
                 }
             }
-            .richBox(fill: chrome ? Theme.ink1 : Theme.canvas.opacity(0.5))
+            .richBox(fill: chrome ? Theme.page : Theme.canvas.opacity(0.5))
             .contextMenu { RichTableCopyItems(props: props) }
             if let note = props.note, !note.isEmpty {
                 MarkdownText(text: note, size: 12.5, color: Theme.textFaint)
@@ -340,8 +340,8 @@ struct RichTableCopyMenu: View {
             Text("Copy").font(Theme.font(11.5, .medium))
             Image(systemName: "chevron.down").font(.system(size: 7, weight: .bold))
         }
-        .foregroundStyle(Theme.textFaint)
+        .foregroundStyle(Theme.text)
         .padding(.horizontal, 7).padding(.vertical, 3)
-        .background(RoundedRectangle(cornerRadius: Theme.radiusSm).fill(Theme.ink2))
+        .overlay(Capsule().strokeBorder(Theme.line))
     }
 }

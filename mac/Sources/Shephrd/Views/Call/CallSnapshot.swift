@@ -82,7 +82,7 @@ enum CallSnapshot {
         let view = CallView(controller: controller)
             .frame(width: CallView.size.width, height: CallView.size.height)
             .environment(\.renderingSnapshot, true)
-            .environment(\.colorScheme, .dark)
+            .environment(\.colorScheme, SnapshotScheme.current)
         let r = ImageRenderer(content: view)
         r.scale = 2
         let file = dir.appendingPathComponent(name)

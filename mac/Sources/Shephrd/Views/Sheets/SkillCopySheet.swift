@@ -61,105 +61,112 @@ struct SkillCopySheet: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            VStack(alignment: .leading, spacing: 16) {
+            VStack(alignment: .leading, spacing: 18) {
                 header
-                if let r = result, !SkillCopyLogic.failed(r) { resultView(r) } else { form }
-                if let error {
-                    Text(error).foregroundStyle(.red).font(.callout).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
-                }
+                // The sheet's two steps: the form, then what was written.
+                if let r = result, !SkillCopyLogic.failed(r) { resultView(r).motionTransition(Motion.pageSwap) } else { form.motionTransition(Motion.pageSwap) }
+                if let error { SettingsNotice(text: error) }
             }
-            .padding(20)
-            Divider()
+            .padding(24)
+            Rectangle().fill(Theme.line).frame(height: 1)
             footer
         }
         .frame(width: 520)
+        .motion(Motion.page, value: finished)
+        .motion(value: mode)
+        .motion(value: dirs)
+        .motion(Motion.quick, value: working)
+        .motion(value: error)
+        .settingsSheet()
     }
 
     private var header: some View {
-        VStack(alignment: .leading, spacing: 3) {
-            Text("Copy \(source.name) to another Workspace").font(.title3.weight(.semibold))
-            Text(source.label).font(.caption).foregroundStyle(.secondary)
+        VStack(alignment: .leading, spacing: 4) {
+            SheetHeading(title: "Copy \(source.name) to another Workspace", subtitle: source.label)
             if !source.description.isEmpty {
-                Text(source.description).font(.caption).foregroundStyle(.secondary).lineLimit(2)
+                Text(source.description).font(Theme.font(12)).foregroundStyle(Theme.text).lineLimit(2)
             }
         }
     }
 
     @ViewBuilder private var form: some View {
         VStack(alignment: .leading, spacing: 6) {
-            Text("To").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+            label("To")
             if targets.isEmpty {
-                Text("There is no other Workspace to copy to.").foregroundStyle(.secondary)
+                Text("There is no other Workspace to copy to.").font(Theme.font(13)).foregroundStyle(Theme.text)
             } else {
-                Picker("Target Workspace", selection: $target) {
-                    ForEach(targets) { w in Text(w.name).tag(Optional(w.id)) }
-                }
-                .labelsHidden().frame(maxWidth: 320)
+                SettingsMenuPicker("Target Workspace", selection: $target, options: targets.map { (Optional($0.id), $0.name) })
             }
         }
         VStack(alignment: .leading, spacing: 6) {
-            Text("Folders").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+            label("Folders")
             ForEach(SkillCopyLogic.dirChoices, id: \.self) { d in
                 Toggle(isOn: Binding(get: { dirs.contains(d) }, set: { on in if on { dirs.insert(d) } else { dirs.remove(d) } })) {
                     HStack(spacing: 6) {
-                        Text(d.rawValue).font(.system(.body, design: .monospaced))
-                        Text(d == .claude ? "Claude Code" : "Codex, Devin, OpenCode").font(.caption).foregroundStyle(.secondary)
+                        Text(d.rawValue).font(Theme.mono(13)).foregroundStyle(Theme.textStrong)
+                        Text(d == .claude ? "Claude Code" : "Codex, Devin, OpenCode").font(Theme.font(12)).foregroundStyle(Theme.text)
                     }
                 }
-                .toggleStyle(.checkbox)
+                .toggleStyle(.settingsCheckbox)
             }
         }
         VStack(alignment: .leading, spacing: 6) {
-            Text("How").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
-            Picker("How", selection: $mode) {
-                Text(SkillCopyLogic.modeTitle(.pr)).tag(SkillCopyMode.pr)
-                Text(SkillCopyLogic.modeTitle(.local)).tag(SkillCopyMode.local)
-            }
-            .pickerStyle(.radioGroup).labelsHidden()
+            label("How")
+            SettingsSegmented("How", selection: $mode, options: [(SkillCopyMode.pr, SkillCopyLogic.modeTitle(.pr)), (.local, SkillCopyLogic.modeTitle(.local))])
             Text(mode == .pr
                  ? "Writes a branch on the target repo and opens a pull request. Nothing lands on its main branch until you merge it."
                  : "Writes the files into the target's checkout and hides them from git. Cloud boxes clone the repo, so they won't have it.")
-                .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                .font(Theme.font(12)).foregroundStyle(Theme.text).fixedSize(horizontal: false, vertical: true)
+                .contentTransition(.opacity)
         }
         VStack(alignment: .leading, spacing: 4) {
-            Text("Files to write").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+            label("Files to write")
             ForEach(SkillCopyLogic.destinations(name: source.name, dirs: dirs), id: \.self) { path in
-                Text(verbatim: path).font(.system(.caption, design: .monospaced))
+                Text(verbatim: path).font(Theme.mono(12)).foregroundStyle(Theme.textStrong).motionTransition(Motion.item)
             }
             if !source.files.isEmpty {
                 Text(verbatim: source.files.prefix(8).joined(separator: "  ") + (source.files.count > 8 ? "  … \(source.files.count - 8) more" : ""))
-                    .font(.system(.caption2, design: .monospaced)).foregroundStyle(.secondary).lineLimit(3)
+                    .font(Theme.mono(11)).foregroundStyle(Theme.text).lineLimit(3)
             }
             Text("Copied as it is. Skill files are code an agent runs: the target's reviewers see every file in the PR.")
-                .font(.caption2).foregroundStyle(.secondary)
+                .font(Theme.font(11.5)).foregroundStyle(Theme.text)
         }
+    }
+
+    /// A form group's label.
+    private func label(_ text: String) -> some View {
+        Text(text).font(Theme.font(13, .semibold)).foregroundStyle(Theme.textStrong)
     }
 
     private func resultView(_ r: SkillCopyResult) -> some View {
         VStack(alignment: .leading, spacing: 8) {
-            Label(SkillCopyLogic.resultLine(r), systemImage: "checkmark.circle.fill").foregroundStyle(.green)
+            HStack(spacing: 8) {
+                Image(systemName: "checkmark.circle.fill").font(.system(size: 13)).foregroundStyle(Theme.ok)
+                Text(SkillCopyLogic.resultLine(r)).font(Theme.font(14, .semibold)).foregroundStyle(Theme.textStrong)
+            }
             if let url = r.prUrl.flatMap(URL.init(string:)), url.scheme == "https" {
-                Link(r.prUrl ?? "", destination: url).font(.callout).lineLimit(1).truncationMode(.middle)
+                Link(r.prUrl ?? "", destination: url).font(Theme.font(13)).tint(Theme.accent).lineLimit(1).truncationMode(.middle)
             }
             ForEach(r.files.prefix(12), id: \.self) { f in
-                Text(verbatim: f).font(.system(.caption, design: .monospaced)).foregroundStyle(.secondary)
+                Text(verbatim: f).font(Theme.mono(12)).foregroundStyle(Theme.text)
             }
-            if r.files.count > 12 { Text("… \(r.files.count - 12) more").font(.caption).foregroundStyle(.secondary) }
+            if r.files.count > 12 { Text("… \(r.files.count - 12) more").font(Theme.font(12)).foregroundStyle(Theme.text) }
         }
     }
 
     private var footer: some View {
-        HStack {
-            if working { ProgressView().controlSize(.small) }
+        HStack(spacing: 6) {
+            if working { ProgressView().controlSize(.small).transition(.opacity) }
             Spacer()
             Button(finished ? "Done" : "Cancel") { done() }.keyboardShortcut(.cancelAction)
             if !finished && canWrite {
                 Button(SkillCopyLogic.buttonTitle(mode)) { Task { await copy() } }
+                    .buttonStyle(.settingsPrimary)
                     .keyboardShortcut(.defaultAction)
                     .disabled(!SkillCopyLogic.canSubmit(target: target, dirs: dirs, writes: canWrite, busy: working))
             }
         }
-        .padding(14)
+        .padding(.horizontal, 24).padding(.vertical, 16)
     }
 
     private func copy() async {

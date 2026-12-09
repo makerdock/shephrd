@@ -4,6 +4,7 @@ import SwiftUI
 /// (the default) is the Supervisor's chat (`SupervisorView`); **Standup** is the Updates grid the Overview has always
 /// been (`OverviewView`, unchanged). The Needs-you dock shows in both. `renderColumn` and `tab` are for the off-screen
 /// renders (`OverviewSnapshot`): a fixed sidebar, and the subtab in place of the store's.
+/// Aqua redesign: switching subtabs swaps the page inside the page (`Motion.pageSwap`).
 struct OverviewPage: View {
     @Environment(AppStore.self) private var store
     var renderColumn: DetailColumn?
@@ -15,33 +16,46 @@ struct OverviewPage: View {
     }
 
     var body: some View {
-        switch tab ?? store.overviewTab {
-        case .supervisor: SupervisorView(renderColumn: renderColumn)
-        case .standup: OverviewView(renderColumn: renderColumn)
+        let current = tab ?? store.overviewTab
+        ZStack {
+            switch current {
+            case .supervisor: SupervisorView(renderColumn: renderColumn).motionTransition(Motion.pageSwap)
+            case .standup: OverviewView(renderColumn: renderColumn).motionTransition(Motion.pageSwap)
+            }
         }
+        .motion(Motion.page, value: current)
     }
 }
 
 /// "Supervisor | Standup" in the Overview's header.
+/// Aqua redesign: capsule tabs; the selected one is ink, and the ink capsule slides to the tab picked.
 struct OverviewTabPicker: View {
     @Environment(AppStore.self) private var store
+    @Namespace private var pill
 
     var body: some View {
-        HStack(spacing: 2) {
+        HStack(spacing: 4) {
             ForEach(OverviewTab.allCases) { tab in
                 let selected = store.overviewTab == tab
                 Button { store.showOverviewTab(tab) } label: {
-                    Text(tab.title).font(Theme.font(12, .medium))
-                        .foregroundStyle(selected ? Theme.textStrong : Theme.textFaint)
-                        .padding(.horizontal, 10).padding(.vertical, 3)
-                        .background(RoundedRectangle(cornerRadius: Theme.radiusSm).fill(selected ? Theme.ink2 : Color.clear))
-                        .contentShape(Rectangle())
+                    HoverWrap { hovering in
+                        Text(tab.title).font(Theme.font(13, .medium))
+                            .foregroundStyle(selected ? Theme.onInk : hovering ? Theme.textStrong : Theme.text)
+                            .padding(.horizontal, 12)
+                            .frame(height: 26)
+                            .background {
+                                if selected { Capsule().fill(Theme.ink).matchedGeometryEffect(id: "selected", in: pill) }
+                            }
+                            .contentShape(Capsule())
+                            .motion(Motion.quick, value: hovering)
+                    }
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel(tab.title)
                 .accessibilityAddTraits(selected ? .isSelected : [])
             }
         }
+        .motion(Motion.standard, value: store.overviewTab)
     }
 }
 
@@ -86,26 +100,32 @@ struct SupervisorView: View {
 }
 
 /// The chat's title line: "Supervisor", its status, and how many turns it has used today.
+/// Aqua redesign: the name is a section head (20 bold); the mode is a small word, the turn count mono.
 struct SupervisorHeader: View {
     @Environment(AppStore.self) private var store
 
     var body: some View {
         let settings = store.supervisorSettings
         HStack(spacing: 10) {
-            Text("Supervisor").font(Theme.font(15, .semibold)).foregroundStyle(Theme.textStrong)
-            AgentStatusLabel(state: store.agentState(Supervisor.id)).font(Theme.font(12)).foregroundStyle(Theme.textFaint)
+            Text("Supervisor").font(Theme.font(20, .bold)).tracking(-0.6).foregroundStyle(Theme.textStrong)
+                .accessibilityAddTraits(.isHeader)
+            AgentStatusLabel(state: store.agentState(Supervisor.id)).font(Theme.font(13)).foregroundStyle(Theme.text)
             Spacer()
             if settings.mode != .on {
-                Text(settings.mode == .off ? "Off" : "Read-only")
-                    .font(Theme.font(12)).foregroundStyle(Theme.warning)
+                FolioTag(settings.mode == .off ? "Off" : "Read-only", tone: Theme.warning)
+                    .motionTransition(Motion.item)
             }
             if let s = store.supervisorState {
-                Text("\(s.turnsToday) / \(settings.caps.turnsPerDay) turns today").font(Theme.font(12)).foregroundStyle(Theme.textFaint)
+                Text("\(s.turnsToday) / \(settings.caps.turnsPerDay) turns today").font(Theme.font(12)).monospacedDigit()
+                    .foregroundStyle(Theme.textFaint)
+                    .contentTransition(.numericText())
+                    .motion(Motion.quick, value: s.turnsToday)
             }
         }
         .frame(minHeight: 26)
-        .padding(.horizontal, 28)
+        .padding(.horizontal, 40)
         .padding(.top, 22)
         .padding(.bottom, 10)
+        .motion(Motion.standard, value: settings.mode)
     }
 }

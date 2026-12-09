@@ -21,14 +21,13 @@ struct PendingFailedRow: View {
                     .foregroundStyle(Theme.text)
                     .lineLimit(2)
                 Button("Retry") { store.retryPending(messageId, paneId: paneId) }
-                    .buttonStyle(.plain)
-                    .foregroundStyle(Theme.accent)
+                    .buttonStyle(ChatButtonStyle(kind: .outline, size: 12, horizontal: 11, vertical: 4))
                 Button("Dismiss") { store.dismissPending(messageId, paneId: paneId) }
-                    .buttonStyle(.plain)
-                    .foregroundStyle(Theme.textFaint)
+                    .buttonStyle(ChatButtonStyle(kind: .quiet, size: 12, horizontal: 9, vertical: 4))
             }
             .font(Theme.font(12, .medium))
             .accessibilityElement(children: .contain)
+            .motionTransition(Motion.item)
         }
     }
 

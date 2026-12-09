@@ -3,6 +3,10 @@ import SwiftUI
 /// Settings → Move: projects from one paired machine to another, in four stages (Machines, Select, Review, Progress).
 /// All state is in the shared `MachineMoveStore`: Settings is rebuilt when the key window's server changes, and a
 /// transfer outlives its window. In demo mode it draws fixtures and sends nothing.
+///
+/// Aqua redesign (`design/redesign/mock/app-settings-move.html`): paper and ink. The steps are capsules (the current one
+/// ink), the cards hairline (radius 18), primary buttons ink capsules, the rest outlined; a check is an ink square.
+/// Going from one stage to the next swaps the page (`Motion.pageSwap`).
 struct MachineMoveView: View {
     @Environment(StoreRegistry.self) private var registry
     @Environment(\.renderingSnapshot) private var rendering
@@ -26,32 +30,45 @@ struct MachineMoveView: View {
     private var content: some View {
         VStack(alignment: .leading, spacing: 18) {
             MoveSteps(stage: store.stage)
-            if let error = store.error { MoveNote(text: error) }
-            switch store.stage {
-            case .machines: MoveMachinesStage(store: store, connections: (store.connections ?? registry.connections).connections)
-            case .select: MoveSelectStage(store: store)
-            case .review: MoveReviewStage(store: store)
-            case .progress: MoveProgressStage(store: store)
+            if let error = store.error { MoveNote(text: error).motionTransition(Motion.item) }
+            // Each stage is its own page inside the pane: the next one fades up as the last one fades out.
+            ZStack(alignment: .topLeading) {
+                switch store.stage {
+                case .machines: MoveMachinesStage(store: store, connections: (store.connections ?? registry.connections).connections).motionTransition(Motion.pageSwap)
+                case .select: MoveSelectStage(store: store).motionTransition(Motion.pageSwap)
+                case .review: MoveReviewStage(store: store).motionTransition(Motion.pageSwap)
+                case .progress: MoveProgressStage(store: store).motionTransition(Motion.pageSwap)
+                }
             }
         }
         .padding(20)
         .frame(maxWidth: .infinity, alignment: .leading)
+        .motion(Motion.page, value: store.stage)
+        .motion(Motion.standard, value: store.error)
     }
 }
 
 /// Where in the four stages this is.
+/// Aqua redesign: four capsules; the current one is ink (it slides to the next stage), the ones done are plain ink
+/// text, the ones ahead muted.
 private struct MoveSteps: View {
+    @Namespace private var pill
     var stage: MachineMoveStore.Stage
     private let names = ["Machines", "Select", "Review", "Progress"]
 
     var body: some View {
-        HStack(spacing: 8) {
+        HStack(spacing: 4) {
             ForEach(Array(names.enumerated()), id: \.offset) { i, name in
-                if i > 0 { Image(systemName: "chevron.right").font(.system(size: 9, weight: .semibold)).foregroundStyle(Theme.iconFaint) }
-                Text(name).font(Theme.font(13, i == stage.rawValue ? .semibold : .regular))
-                    .foregroundStyle(i == stage.rawValue ? Theme.textStrong : Theme.textFaint)
+                let current = i == stage.rawValue
+                Text(name).font(Theme.font(13, .medium))
+                    .foregroundStyle(current ? Theme.onInk : i < stage.rawValue ? Theme.textStrong : Theme.text)
+                    .padding(.horizontal, 12).frame(height: 26)
+                    .background {
+                        if current { Capsule().fill(Theme.ink).matchedGeometryEffect(id: "step", in: pill) }
+                    }
             }
         }
+        .motion(Motion.standard, value: stage)
         .accessibilityElement()
         .accessibilityLabel("Step \(stage.rawValue + 1) of 4: \(names[stage.rawValue])")
     }
@@ -66,8 +83,8 @@ private struct MoveMachinesStage: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
             Text("Move projects with their Sessions, plans, memory and unpushed work to another machine. Everything goes through this Mac. The source is archived only once the other machine has verified it, and its files stay where they are.")
-                .font(Theme.font(13)).foregroundStyle(Theme.text).fixedSize(horizontal: false, vertical: true)
-            HStack(alignment: .top, spacing: 14) {
+                .font(Theme.font(14)).foregroundStyle(Theme.text).lineSpacing(2).fixedSize(horizontal: false, vertical: true)
+            HStack(alignment: .top, spacing: 24) {
                 column("From", picked: store.sourceId, taken: store.destinationId) { store.pick(source: $0) }
                 column("To", picked: store.destinationId, taken: store.sourceId) { store.pick(destination: $0) }
             }
@@ -77,42 +94,44 @@ private struct MoveMachinesStage: View {
             }
             HStack(spacing: 10) {
                 Spacer()
-                if store.busy { Spinner(size: 13) }
+                if store.busy { Spinner(size: 13).motionTransition(Motion.item) }
                 Button(store.busy ? "Reading both machines…" : "Continue") { Task { await store.openSource() } }
-                    .buttonStyle(PrimaryButtonStyle())
+                    .buttonStyle(FolioButtonStyle(kind: .ink))
                     .moveEnabled(store.canContinue)
             }
+            .motion(Motion.standard, value: store.busy)
         }
     }
 
     private func column(_ title: String, picked: String?, taken: String?, pick: @escaping (String) -> Void) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Text(title).font(Theme.font(13, .semibold)).foregroundStyle(Theme.textStrong)
-            VStack(spacing: 0) {
-                ForEach(connections) { c in
-                    let why = MachineMoveStore.unavailable(c) ?? (c.id == taken ? "Picked on the other side" : nil)
-                    Button { pick(c.id) } label: {
-                        HStack(spacing: 10) {
-                            Image(systemName: c.id == picked ? "largecircle.fill.circle" : "circle").font(.system(size: 13))
-                                .foregroundStyle(c.id == picked ? Theme.accent : Theme.icon)
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text(c.name).font(Theme.font(13, .medium)).foregroundStyle(why == nil ? Theme.textStrong : Theme.textFaint).lineLimit(1)
-                                Text(why ?? store.hostLabel(c)).font(Theme.font(11.5))
-                                    .foregroundStyle(MachineMoveStore.unavailable(c) == nil ? Theme.text : Theme.warning).lineLimit(1)
-                            }
-                            Spacer(minLength: 0)
+        // (Was a filled card of rows with a blue radio; now a section head over hairline rows, the pick an ink radio.)
+        VStack(alignment: .leading, spacing: 0) {
+            FolioSectionHead(title: title)
+            ForEach(connections) { c in
+                let why = MachineMoveStore.unavailable(c) ?? (c.id == taken ? "Picked on the other side" : nil)
+                Button { pick(c.id) } label: {
+                    HStack(spacing: 12) {
+                        Image(systemName: c.id == picked ? "largecircle.fill.circle" : "circle").font(.system(size: 14))
+                            .foregroundStyle(c.id == picked ? Theme.ink : Theme.icon)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(c.name).font(Theme.font(14, .semibold)).foregroundStyle(why == nil ? Theme.textStrong : Theme.textFaint).lineLimit(1)
+                            Text(why ?? store.hostLabel(c)).font(Theme.font(12))
+                                .foregroundStyle(MachineMoveStore.unavailable(c) == nil ? Theme.text : Theme.warning).lineLimit(1)
                         }
-                        .padding(.horizontal, 12).padding(.vertical, 9)
-                        .contentShape(Rectangle())
+                        Spacer(minLength: 0)
                     }
-                    .buttonStyle(RowButtonStyle(radius: 0))
-                    .disabled(why != nil)
-                    .accessibilityAddTraits(c.id == picked ? .isSelected : [])
+                    .padding(.horizontal, 2).padding(.vertical, 12)
+                    .frame(minHeight: 56)
+                    .contentShape(Rectangle())
                 }
+                .buttonStyle(RowButtonStyle(radius: 0))
+                .disabled(why != nil)
+                .overlay(alignment: .bottom) { Rectangle().fill(Theme.line).frame(height: 1) }
+                .accessibilityAddTraits(c.id == picked ? .isSelected : [])
             }
-            .moveCard(padding: 0)
         }
         .frame(maxWidth: .infinity, alignment: .topLeading)
+        .motion(Motion.quick, value: picked)
     }
 }
 
@@ -138,10 +157,10 @@ struct MoveSpaceCard: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             if let source, let usage = disk.totalUsageWords(on: source) {
-                Text("Used on \(source)").font(Theme.font(13, .semibold)).foregroundStyle(Theme.textStrong)
+                Text("Used on \(source)").font(Theme.font(14, .semibold)).foregroundStyle(Theme.textStrong)
                 Text(usage).font(Theme.font(12)).foregroundStyle(Theme.text).fixedSize(horizontal: false, vertical: true)
             }
-            Text("Space on \(destination)").font(Theme.font(13, .semibold)).foregroundStyle(Theme.textStrong)
+            Text("Space on \(destination)").font(Theme.font(14, .semibold)).foregroundStyle(Theme.textStrong)
             MoveDiskMeter(disk: disk, name: destination)
         }
         .moveCard()
@@ -162,13 +181,17 @@ struct MoveDiskMeter: View {
                     ZStack(alignment: .leading) {
                         Capsule().fill(Theme.ink3)
                         HStack(spacing: 0) {
-                            Rectangle().fill(Theme.textFaint).frame(width: g.size.width * used)
-                            Rectangle().fill(disk.isShort ? Theme.destructive : Theme.accent).frame(width: disk.required == nil ? 0 : max(3, g.size.width * added))
+                            // (Aqua redesign: what is used is muted, what these projects add is ink; red only when short.)
+                            Rectangle().fill(Theme.text).frame(width: g.size.width * used)
+                            Rectangle().fill(disk.isShort ? Theme.destructive : Theme.ink).frame(width: disk.required == nil ? 0 : max(3, g.size.width * added))
                         }
                         .clipShape(Capsule())
+                        // The meter fills as the estimate arrives or the selection changes.
+                        .motion(Motion.page, value: added)
+                        .motion(Motion.page, value: used)
                     }
                 }
-                .frame(height: 6)
+                .frame(height: 8)
                 .accessibilityHidden(true)
                 Text(words(free)).font(Theme.font(12)).foregroundStyle(disk.isShort ? Theme.destructive : Theme.text).fixedSize(horizontal: false, vertical: true)
             } else {
@@ -187,14 +210,15 @@ struct MoveDiskMeter: View {
 
 extension View {
     /// The settings card look.
-    func moveCard(padding: CGFloat = 14) -> some View {
+    /// Aqua redesign: the hairline card (radius 18), no fill of its own, clipped so rows inside keep the corners.
+    func moveCard(padding: CGFloat = 16) -> some View {
         self.padding(padding)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(Theme.chrome)
-            .clipShape(RoundedRectangle(cornerRadius: Theme.radiusWindow))
-            .overlay(RoundedRectangle(cornerRadius: Theme.radiusWindow).strokeBorder(Theme.line))
+            .clipShape(RoundedRectangle(cornerRadius: Theme.radiusCard, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: Theme.radiusCard, style: .continuous).strokeBorder(Theme.line))
     }
 
     /// Disabled, and drawn so: the app's button styles don't dim by themselves.
-    func moveEnabled(_ on: Bool) -> some View { disabled(!on).opacity(on ? 1 : 0.4) }
+    /// (`FolioButtonStyle` does dim a disabled button, so this no longer adds its own opacity.)
+    func moveEnabled(_ on: Bool) -> some View { disabled(!on) }
 }

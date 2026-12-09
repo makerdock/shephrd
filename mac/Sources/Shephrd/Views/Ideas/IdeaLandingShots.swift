@@ -22,41 +22,48 @@ struct IdeaLandingShots: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            Text("Landing page").font(Theme.font(13, .semibold)).foregroundStyle(Theme.textStrong)
+        // Aqua redesign: a section of the idea page (`IdeaSectionHead`); the shots are cards (radius 18, a hairline,
+        // no shadow) that lift on hover and fade in once loaded.
+        VStack(alignment: .leading, spacing: 14) {
+            IdeaSectionHead(title: "Landing page")
             HStack(alignment: .top, spacing: 12) {
                 ForEach(urls, id: \.self) { url in
                     let caption = Self.caption(url)
                     shot(url, caption: caption)
                         // The desktop shot takes about three times the phone's width, as the two pages compare.
                         .frame(maxWidth: caption == "Phone" ? 170 : .infinity)
+                        .motionTransition(Motion.item)
                 }
             }
+            .motion(Motion.standard, value: urls)
         }
     }
 
     private func shot(_ url: String, caption: String) -> some View {
-        Button { open(url) } label: {
+        let image = store.ideaImage(url)
+        return Button { open(url) } label: {
             VStack(alignment: .leading, spacing: 6) {
                 ZStack(alignment: .top) {
-                    RoundedRectangle(cornerRadius: Theme.radiusMd).fill(Theme.ink1)
-                    if let image = store.ideaImage(url) {
+                    RoundedRectangle(cornerRadius: Theme.radiusCard).fill(Theme.canvas)
+                    if let image {
                         Image(nsImage: image).resizable().aspectRatio(contentMode: .fill)
                             .frame(maxWidth: .infinity, alignment: .top)
                             .frame(height: Self.height, alignment: .top)
+                            .motionTransition(.opacity)
                     } else {
                         Image(systemName: "photo").font(.system(size: 18)).foregroundStyle(Theme.iconFaint)
                             .frame(maxWidth: .infinity, maxHeight: .infinity)
                     }
                 }
                 .frame(height: Self.height)
-                .clipShape(RoundedRectangle(cornerRadius: Theme.radiusMd))
-                .overlay(RoundedRectangle(cornerRadius: Theme.radiusMd).strokeBorder(Theme.line))
-                Text(caption).font(Theme.font(11.5)).foregroundStyle(Theme.text)
+                .clipShape(RoundedRectangle(cornerRadius: Theme.radiusCard))
+                .overlay(RoundedRectangle(cornerRadius: Theme.radiusCard).strokeBorder(Theme.line))
+                .motion(Motion.standard, value: image != nil)
+                Text(caption).font(Theme.font(12)).foregroundStyle(Theme.text)
             }
             .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(IdeaThumbButtonStyle())
         .accessibilityLabel("Landing page, \(caption) screenshot")
         .help("Open the full \(caption.lowercased()) screenshot")
     }

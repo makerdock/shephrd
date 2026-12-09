@@ -49,13 +49,13 @@ enum AttachmentsSnapshot {
             .frame(width: width, alignment: .topLeading)
             .background(Theme.canvas)
             .environment(\.renderingSnapshot, true)
-            .environment(\.colorScheme, .dark)
+            .environment(\.colorScheme, ChatRenderAppearance.scheme)
         let host = NSHostingView(rootView: view)
-        host.appearance = NSAppearance(named: .darkAqua)
+        host.appearance = ChatRenderAppearance.ns
         host.frame = NSRect(origin: .zero, size: NSSize(width: width, height: host.fittingSize.height))
         let window = NSWindow(contentRect: host.frame, styleMask: [.borderless], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
-        window.appearance = NSAppearance(named: .darkAqua)
+        window.appearance = ChatRenderAppearance.ns
         window.contentView = host
         host.layoutSubtreeIfNeeded()
         RunLoop.main.run(until: Date().addingTimeInterval(0.5))

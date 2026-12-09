@@ -19,31 +19,51 @@ struct DecisionButtons: View {
         // A pick made here shows at once, before the server's copy of the message comes back.
         let local = store.decisionPicks[decision.requestId]
         let chosen = decision.open ? local : decision.chosen ?? local
+        // Aqua redesign: while it waits on you it is an aqua block (the mocks' `.ask`): the question, the choices (the
+        // recommended one `onField` with aqua text, the rest quiet), the reason under them. Picked or closed it folds
+        // back to one quiet line on paper.
         VStack(alignment: .leading, spacing: 8) {
-            if showQuestion {
-                Text(decision.question).font(Theme.font(13.5, .medium)).foregroundStyle(Theme.textStrong)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
             if let chosen {
+                if showQuestion { question(Theme.textStrong) }
                 PickedChoice(label: decision.choices.first { $0.key == chosen }?.label, ownWords: chosen == "reply")
+                    .motionTransition(Motion.item)
             } else if decision.open {
-                FlowRow(spacing: 8) {
-                    ForEach(decision.choices, id: \.key) { choice in
-                        DecisionChoiceButton(choice: choice) { pick(choice) }
+                VStack(alignment: .leading, spacing: 12) {
+                    if showQuestion {
+                        Text(decision.question).font(Theme.font(18, .bold)).tracking(-0.36).foregroundStyle(Theme.onField)
+                            .fixedSize(horizontal: false, vertical: true)
+                    } else {
+                        Text("Your call").font(Theme.font(12, .semibold)).foregroundStyle(Theme.onFieldMuted)
+                    }
+                    FlowRow(spacing: 6) {
+                        ForEach(decision.choices, id: \.key) { choice in
+                            DecisionChoiceButton(choice: choice) { pick(choice) }
+                        }
+                    }
+                    if let why = decision.choices.first(where: \.isRecommended)?.description {
+                        HStack(spacing: 5) {
+                            Image(systemName: "star.fill").font(.system(size: 9))
+                            Text(why).lineLimit(2)
+                        }
+                        .font(Theme.font(12)).foregroundStyle(Theme.onFieldMuted)
                     }
                 }
-                if let why = decision.choices.first(where: \.isRecommended)?.description {
-                    HStack(spacing: 5) {
-                        Image(systemName: "star.fill").font(.system(size: 9))
-                        Text(why).lineLimit(2)
-                    }
-                    .font(Theme.font(12)).foregroundStyle(Theme.textFaint)
-                }
+                .frame(maxWidth: 620, alignment: .leading)
+                .askBlock()
+                .motionTransition(Motion.item)
             } else {
-                Text("Closed").font(Theme.font(12)).foregroundStyle(Theme.textFaint)
+                if showQuestion { question(Theme.textStrong) }
+                Text("Closed").font(Theme.font(12)).foregroundStyle(Theme.text)
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
+        .motion(value: chosen)
+        .motion(value: decision.open)
+    }
+
+    private func question(_ color: Color) -> some View {
+        Text(decision.question).font(Theme.font(13.5, .medium)).foregroundStyle(color)
+            .fixedSize(horizontal: false, vertical: true)
     }
 
     private func pick(_ choice: ChatChoice) {
@@ -55,27 +75,23 @@ struct DecisionButtons: View {
 }
 
 /// One choice: the recommended one filled in the accent, the rest outlined. Its `description` is the tooltip.
+/// Since the Aqua redesign it is read by where it sits (`EnvironmentValues.onField`): on an aqua block the recommended
+/// one is `onField` with aqua text and the rest are quiet `onFieldMuted` text; off one (on paper) the recommended one
+/// is ink and the rest are hairline capsules. Never white on the accent.
 struct DecisionChoiceButton: View {
     var choice: ChatChoice
     var action: () -> Void
-    @State private var hover = false
+    @Environment(\.onField) private var onField
 
     var body: some View {
         Button(action: action) {
             HStack(spacing: 5) {
                 if choice.isRecommended { Image(systemName: "star.fill").font(.system(size: 9.5)) }
-                Text(choice.label).font(Theme.font(12.5, .medium)).lineLimit(1)
+                Text(choice.label)
             }
-            .foregroundStyle(choice.isRecommended ? Color.white : Theme.textStrong)
-            .padding(.horizontal, 12).padding(.vertical, 6)
-            .background(
-                Capsule().fill(choice.isRecommended ? Theme.accent.opacity(hover ? 0.9 : 1) : (hover ? Theme.ink4 : Theme.ink2))
-            )
-            .overlay(Capsule().strokeBorder(choice.isRecommended ? Color.clear : Theme.line))
-            .contentShape(Capsule())
         }
-        .buttonStyle(.plain)
-        .onHover { hover = $0 }
+        .buttonStyle(ChatButtonStyle(kind: choice.isRecommended ? (onField ? .onFieldPrimary : .ink) : (onField ? .onFieldQuiet : .outline),
+                                     size: 13, horizontal: 14, vertical: 7))
         .help(choice.isRecommended ? "Recommended" + (choice.description.map { ": \($0)" } ?? "") : choice.description ?? "Send “\(choice.reply ?? choice.label)”")
     }
 }
@@ -91,8 +107,7 @@ struct PickedChoice: View {
             Text(ownWords || label == nil ? "Answered in your own words" : label!)
                 .font(Theme.font(12.5, .medium)).foregroundStyle(Theme.textStrong)
         }
-        .padding(.horizontal, 11).padding(.vertical, 5)
-        .background(Capsule().fill(Theme.ink1))
-        .overlay(Capsule().strokeBorder(Theme.lineFaint))
+        .padding(.horizontal, 12).padding(.vertical, 5)
+        .overlay(Capsule().strokeBorder(Theme.line))
     }
 }

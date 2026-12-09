@@ -31,7 +31,9 @@ struct CloseTabSheet: View {
         }
         .padding(22)
         .frame(width: 460)
-        .background(Theme.surface)
+        .background(Theme.sheet)
+        .motion(value: request.summaryLoading)
+        .motion(value: request.error)
     }
 
     // MARK: Summary
@@ -57,8 +59,7 @@ struct CloseTabSheet: View {
         }
         .padding(12)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(RoundedRectangle(cornerRadius: Theme.radiusMd).fill(Theme.ink1))
-        .overlay(RoundedRectangle(cornerRadius: Theme.radiusMd).strokeBorder(Theme.lineFaint))
+        .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Theme.canvas))
     }
 
     // MARK: Facts
@@ -110,7 +111,7 @@ struct CloseTabSheet: View {
             else { parts.append("Closing stops the agent; its checkout is left as it is.") }
         }
         if f.workers > 0 { parts.append("\(Fmt.plural(f.workers, "live Worker")) will be stopped.") }
-        parts.append("You can reopen it from Closed & archived at the bottom of the sidebar.")
+        parts.append("You can reopen it from Closed and archived at the bottom of the sidebar.")
         return parts.joined(separator: " ")
     }
 
@@ -123,9 +124,11 @@ struct CloseTabSheet: View {
                 .keyboardShortcut(.cancelAction)
             if p.lossy {
                 Button { store.confirmClose(discard: true) } label: {
-                    Text("Close & discard").font(Theme.font(13, .semibold)).foregroundStyle(Theme.textStrong)
-                        .padding(.horizontal, 12).padding(.vertical, 6)
-                        .background(RoundedRectangle(cornerRadius: Theme.radiusSm).fill(Theme.destructive.opacity(0.85)))
+                    Text("Close & discard").font(Theme.font(13, .semibold)).foregroundStyle(Theme.destructive)
+                        .padding(.horizontal, 14).padding(.vertical, 7)
+                        // Aqua redesign: an outlined capsule in the destructive colour (it was a red fill).
+                        .overlay(Capsule().strokeBorder(Theme.destructive, lineWidth: 1))
+                        .contentShape(Capsule())
                 }
                 .buttonStyle(.plain)
                 .disabled(request.closing)

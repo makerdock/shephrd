@@ -23,8 +23,8 @@ struct AttachmentsFixtureScreen: View {
                 .padding(.vertical, 4)
             }
             .padding(.horizontal, 4)
-            .background(Theme.surface1, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: 22, style: .continuous).strokeBorder(Theme.line, lineWidth: Theme.hairline))
+            .background(Theme.bg, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 22, style: .continuous).strokeBorder(Theme.text, lineWidth: 1.5))
             .padding(.horizontal, 16).padding(.bottom, 24)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)

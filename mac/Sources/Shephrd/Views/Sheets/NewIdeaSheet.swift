@@ -34,19 +34,14 @@ struct NewIdeaSheet: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 18) {
-            VStack(alignment: .leading, spacing: 4) {
-                Text("New idea").font(Theme.font(17, .semibold)).foregroundStyle(Theme.textStrong)
-                Text("Shephrd makes a folder for it in your ideas folder and a planning agent shapes it: a PRD, user flows, screens and branding, each one for you to approve.")
-                    .font(Theme.font(12)).foregroundStyle(Theme.textFaint)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
+            SheetHeading(title: "New idea", subtitle: "Shephrd makes a folder for it in your ideas folder and a planning agent shapes it: a PRD, user flows, screens and branding, each one for you to approve.")
 
             VStack(alignment: .leading, spacing: 6) {
                 Text("Name").font(Theme.font(13, .semibold)).foregroundStyle(Theme.textStrong)
                 if snapshot {
                     SnapshotField(text: name, placeholder: "Optional: taken from the description when empty", minHeight: 22)
                 } else {
-                    TextField("Optional: taken from the description when empty", text: $name).textFieldStyle(.roundedBorder)
+                    TextField("Optional: taken from the description when empty", text: $name).textFieldStyle(.settingsTextField)
                 }
             }
 
@@ -59,29 +54,31 @@ struct NewIdeaSheet: View {
                     } else {
                         TextEditor(text: $description)
                             .font(Theme.font(13))
+                            .foregroundStyle(Theme.textStrong)
                             .scrollContentBackground(.hidden)
                     }
                 }
                     .padding(6)
                     // At least six lines.
                     .frame(minHeight: 132)
-                    .background(RoundedRectangle(cornerRadius: Theme.radiusSm).fill(Theme.ink1))
                     .overlay(alignment: .topLeading) {
                         if description.isEmpty {
                             Text("What is it, who is it for, what should it feel like? Paste notes, links, anything.")
-                                .font(Theme.font(13)).foregroundStyle(Theme.textFaint)
+                                .font(Theme.font(13)).foregroundStyle(Theme.text)
                                 .padding(.horizontal, 11).padding(.vertical, 6)
                                 .allowsHitTesting(false)
                         }
                     }
-                    .overlay(RoundedRectangle(cornerRadius: Theme.radiusSm).strokeBorder(dropTargeted ? Theme.accent : Theme.line))
+                    // A drop hovering over the sheet inks the field's edge.
+                    .overlay(RoundedRectangle(cornerRadius: Theme.radiusLg, style: .continuous).strokeBorder(dropTargeted ? Theme.ink : Theme.line, lineWidth: dropTargeted ? 1.5 : 1))
+                    .animation(Motion.quick, value: dropTargeted)
             }
 
             VStack(alignment: .leading, spacing: 8) {
                 HStack(spacing: 8) {
                     Text("Images").font(Theme.font(13, .semibold)).foregroundStyle(Theme.textStrong)
                     Text("Drop, paste or choose up to \(NewIdeaForm.maxAttachments): sketches, screenshots, references.")
-                        .font(Theme.font(11.5)).foregroundStyle(Theme.textFaint)
+                        .font(Theme.font(11.5)).foregroundStyle(Theme.text)
                     Spacer()
                     Button("Paste") { paste() }.disabled(attachments.count >= NewIdeaForm.maxAttachments)
                     Button("Choose…") { choose() }.disabled(attachments.count >= NewIdeaForm.maxAttachments)
@@ -90,30 +87,35 @@ struct NewIdeaSheet: View {
                     HStack(spacing: 10) {
                         ForEach(attachments) { a in
                             NewIdeaThumbnail(attachment: a) { attachments.removeAll { $0.id == a.id } }
+                                .motionTransition(Motion.item)
                         }
                     }
+                    .motionTransition(Motion.item)
                 }
             }
 
-            if let error {
-                Label(error, systemImage: "exclamationmark.triangle").font(Theme.font(12)).foregroundStyle(Theme.warning)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
+            if let error { SettingsNotice(text: error) }
 
-            HStack {
+            HStack(spacing: 6) {
                 if let problem, !description.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                    Text(problem).font(Theme.font(11.5)).foregroundStyle(Theme.warning)
+                    Text(problem).font(Theme.font(11.5)).foregroundStyle(Theme.warning).motionTransition(Motion.item)
                 }
                 Spacer()
                 Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
                 Button(busy ? "Creating…" : uploading ? "Uploading…" : "Create") { create() }
+                    .buttonStyle(.settingsPrimary)
                     .keyboardShortcut(.defaultAction)
                     .disabled(busy || uploading || problem != nil)
             }
         }
         .padding(24)
         .frame(width: 560)
-        .background(Theme.canvas)
+        // Thumbnails arriving and leaving, an upload landing, the validation line, an error, Create's states.
+        .motion(value: attachments.map { "\($0.id)\($0.path == nil)\($0.error == nil)" })
+        .motion(value: error)
+        .motion(value: problem)
+        .motion(Motion.quick, value: busy)
+        .settingsSheet()
         .onDrop(of: DroppedImages.types, isTargeted: $dropTargeted) { providers in
             add(providers)
             return true
@@ -223,21 +225,22 @@ struct NewIdeaThumbnail: View {
 
     var body: some View {
         ZStack {
-            RoundedRectangle(cornerRadius: Theme.radiusSm).fill(Theme.ink2)
+            RoundedRectangle(cornerRadius: Theme.radiusLg, style: .continuous).fill(Theme.ink2)
             if let image = attachment.image {
                 Image(nsImage: image).resizable().aspectRatio(contentMode: .fill)
             }
+            // A dark scrim over the photo in both appearances, with a white mark on it (a surface that is always dark).
             if attachment.error != nil {
                 Rectangle().fill(Color.black.opacity(0.5))
                 Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(Theme.warning)
             } else if attachment.path == nil {
-                Rectangle().fill(Color.black.opacity(0.4))
-                Spinner(size: 14, color: Theme.textStrong)
+                Rectangle().fill(Color.black.opacity(0.4)).transition(.opacity)
+                Spinner(size: 14, color: .white)
             }
         }
         .frame(width: 72, height: 72)
-        .clipShape(RoundedRectangle(cornerRadius: Theme.radiusSm))
-        .overlay(RoundedRectangle(cornerRadius: Theme.radiusSm).strokeBorder(attachment.error != nil ? Theme.warning : Theme.line))
+        .clipShape(RoundedRectangle(cornerRadius: Theme.radiusLg, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: Theme.radiusLg, style: .continuous).strokeBorder(attachment.error != nil ? Theme.warning : Theme.line))
         .overlay(alignment: .topTrailing) {
             Button(action: remove) {
                 Image(systemName: "xmark").font(.system(size: 8, weight: .bold)).foregroundStyle(Theme.textStrong)
@@ -260,10 +263,10 @@ struct SnapshotField: View {
     var minHeight: CGFloat
 
     var body: some View {
-        Text(text.isEmpty ? placeholder : text).font(Theme.font(13)).foregroundStyle(text.isEmpty ? Theme.textFaint : Theme.textStrong)
-            .frame(maxWidth: .infinity, minHeight: minHeight, alignment: .leading)
-            .padding(.horizontal, 7)
-            .background(RoundedRectangle(cornerRadius: 5).fill(Theme.ink2))
-            .overlay(RoundedRectangle(cornerRadius: 5).strokeBorder(Theme.line))
+        // Aqua redesign: the same hairline box as `SettingsFieldStyle`, so a render looks like the live field.
+        Text(text.isEmpty ? placeholder : text).font(Theme.font(13)).foregroundStyle(text.isEmpty ? Theme.text : Theme.textStrong)
+            .frame(maxWidth: .infinity, minHeight: max(minHeight, 32), alignment: .leading)
+            .padding(.horizontal, 10)
+            .overlay(RoundedRectangle(cornerRadius: Theme.radiusLg, style: .continuous).strokeBorder(Theme.line))
     }
 }

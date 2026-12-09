@@ -9,7 +9,7 @@ extension UiTone {
     var color: Color {
         switch self {
         case .neutral: return Theme.text
-        case .info: return Theme.accent
+        case .info: return Theme.textStrong
         case .success: return Theme.ok
         case .warning: return Theme.warning
         case .error: return Theme.destructive
@@ -73,7 +73,8 @@ enum RichCell {
         if ["ok", "success", "passed", "pass", "merged", "enabled", "active", "live", "green", "healthy", "up"].contains(v) { return Theme.ok }
         if ["failed", "fail", "failure", "down", "red", "broken", "closed", "disabled"].contains(v) { return Theme.destructive }
         if ["queued", "waiting", "blocked", "stale", "yellow", "degraded", "draft"].contains(v) { return Theme.warning }
-        if ["open", "in progress", "in-progress", "working", "review"].contains(v) { return Theme.accent }
+        // Aqua redesign: "in flight" is ink; the accent is kept for what waits on you.
+        if ["open", "in progress", "in-progress", "working", "review"].contains(v) { return Theme.textStrong }
         return Theme.textFaint
     }
 }
@@ -113,9 +114,10 @@ struct RichCopyButton: View {
                 Image(systemName: copied ? "checkmark" : "doc.on.doc").font(.system(size: 10, weight: .medium))
                 Text(copied ? "Copied" : label).font(Theme.font(11.5, .medium))
             }
-            .foregroundStyle(copied ? Theme.ok : Theme.textFaint)
+            .foregroundStyle(copied ? Theme.ok : Theme.text)
+            .contentTransition(.opacity)
             .padding(.horizontal, 7).padding(.vertical, 3)
-            .background(RoundedRectangle(cornerRadius: Theme.radiusSm).fill(Theme.ink2))
+            .overlay(Capsule().strokeBorder(Theme.line))
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -163,19 +165,20 @@ struct RichHScroll<Content: View>: View {
 
 /// The rounded box every rich block sits in.
 struct RichBox: ViewModifier {
-    var fill: Color = Theme.ink1
+    /// Aqua redesign: paper with a hairline at radius 18 (`Theme.radiusCard`); it was a faint grey fill at radius 10.
+    var fill: Color = Theme.page
     var stroke: Color = Theme.line
 
     func body(content: Content) -> some View {
         content
-            .background(RoundedRectangle(cornerRadius: Theme.radiusLg).fill(fill))
-            .overlay(RoundedRectangle(cornerRadius: Theme.radiusLg).strokeBorder(stroke, lineWidth: 1))
-            .clipShape(RoundedRectangle(cornerRadius: Theme.radiusLg))
+            .background(RoundedRectangle(cornerRadius: Theme.radiusCard).fill(fill))
+            .overlay(RoundedRectangle(cornerRadius: Theme.radiusCard).strokeBorder(stroke, lineWidth: 1))
+            .clipShape(RoundedRectangle(cornerRadius: Theme.radiusCard))
     }
 }
 
 extension View {
-    func richBox(fill: Color = Theme.ink1, stroke: Color = Theme.line) -> some View { modifier(RichBox(fill: fill, stroke: stroke)) }
+    func richBox(fill: Color = Theme.page, stroke: Color = Theme.line) -> some View { modifier(RichBox(fill: fill, stroke: stroke)) }
 }
 
 /// A block title: 13 pt semibold, with an optional trailing accessory (copy menu, legend).

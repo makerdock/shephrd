@@ -42,6 +42,7 @@ struct SnoozeMenu: View {
     private var icon: some View {
         Image(systemName: "clock").font(.system(size: 11, weight: .semibold)).foregroundStyle(Theme.text)
             .frame(width: 22, height: 22).contentShape(Rectangle())
+            .accessibilityLabel("Snooze")
     }
 }
 
@@ -64,8 +65,9 @@ struct SnoozeCustomPicker: View {
                 Button("Snooze") { snooze(max(when, Date().addingTimeInterval(5))) }.keyboardShortcut(.defaultAction)
             }
         }
-        .padding(14)
+        .padding(16)
         .frame(width: 260)
+        .background(Theme.sheet)
     }
 }
 
@@ -73,57 +75,69 @@ struct SnoozeCustomPicker: View {
 /// Unsnooze. Absent when nothing is snoozed.
 struct SnoozedRow: View {
     @Environment(AppStore.self) private var store
+    @Environment(\.onNeedsField) private var onField
     var workspaceId: String
     @State var open = false
 
     var body: some View {
         let items = store.snoozedItems(workspaceId)
         if !items.isEmpty {
+            // Aqua: no filled box; a hairline-separated disclosure row in the inks of what it sits on (`NeedsInk`).
+            let ink = NeedsInk(onField: onField)
             VStack(alignment: .leading, spacing: 0) {
-                Button { withAnimation(.easeOut(duration: 0.15)) { open.toggle() } } label: {
+                Button { withAnimation(Motion.standard) { open.toggle() } } label: {
                     HStack(spacing: 6) {
                         Image(systemName: "clock").font(.system(size: 10.5, weight: .semibold))
-                        Text("Snoozed (\(items.count))").font(Theme.font(12.5, .medium))
+                        Text("Snoozed").font(Theme.font(12.5, .medium))
+                        Text("\(items.count)").font(Theme.mono(11.5)).contentTransition(.numericText())
                         Spacer()
-                        Image(systemName: open ? "chevron.down" : "chevron.right").font(.system(size: 9.5, weight: .semibold))
+                        Image(systemName: "chevron.right").font(.system(size: 9.5, weight: .semibold))
+                            .rotationEffect(.degrees(open ? 90 : 0))
                     }
-                    .foregroundStyle(Theme.text)
-                    .padding(.horizontal, 12).padding(.vertical, 8)
+                    .foregroundStyle(ink.muted)
+                    .padding(.vertical, 11)
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
+                .accessibilityLabel("Snoozed, \(items.count)")
+                .accessibilityValue(open ? "expanded" : "collapsed")
                 if open {
                     ForEach(items) { item in
-                        Rectangle().fill(Theme.lineFaint).frame(height: 1)
+                        Rectangle().fill(ink.line).frame(height: 1)
                         SnoozedItemRow(item: item)
+                            .motionTransition(Motion.item)
                     }
                 }
             }
-            .background(RoundedRectangle(cornerRadius: Theme.radiusWindow).fill(Theme.ink1))
+            .overlay(alignment: .top) { Rectangle().fill(ink.line).frame(height: 1) }
+            .motion(Motion.standard, value: items.map(\.id))
+            .motionTransition(Motion.item)
         }
     }
 }
 
 struct SnoozedItemRow: View {
     @Environment(AppStore.self) private var store
+    @Environment(\.onNeedsField) private var onField
     var item: AttentionItem
 
     var body: some View {
+        let ink = NeedsInk(onField: onField)
         HStack(alignment: .center, spacing: 8) {
             VStack(alignment: .leading, spacing: 2) {
-                Text(title).font(Theme.font(12.5)).foregroundStyle(Theme.textStrong).lineLimit(2)
+                Text(title).font(Theme.font(12.5)).foregroundStyle(ink.strong).lineLimit(2)
                 if let s = item.snooze {
-                    Text("Back \(SnoozePreset.label(s.until)) or when it changes").font(Theme.font(11)).foregroundStyle(Theme.textFaint).lineLimit(1)
+                    Text("Back \(SnoozePreset.label(s.until)) or when it changes").font(Theme.font(11)).foregroundStyle(ink.muted).lineLimit(1)
                 }
             }
             Spacer(minLength: 4)
-            Button("Unsnooze") { store.unsnooze(item) }
+            Button("Unsnooze") { withAnimation(Motion.standard) { store.unsnooze(item) } }
                 .buttonStyle(.plain)
-                .font(Theme.font(11.5, .medium))
-                .foregroundStyle(Theme.accent)
+                .font(Theme.font(11.5, .semibold))
+                .foregroundStyle(onField ? Theme.onField : Theme.accent)
                 .fixedSize()
         }
-        .padding(.horizontal, 12).padding(.vertical, 8)
+        .padding(.vertical, 9)
     }
 
     /// A blocked card's question without "<tab>: ", like the card's own title.
