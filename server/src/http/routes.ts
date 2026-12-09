@@ -70,6 +70,7 @@ import { loadGuard, localSlots, userLimit } from '../system/live.ts';
 import { systemRouter } from '../system/routes.ts';
 import { machinesRouter } from '../machines/routes.ts';
 import { terminalRouter } from '../terminal/routes.ts';
+import { takeoverRouter } from '../takeover/routes.ts';
 
 /** Keys the UI may send to a blocked agent (approval menus, interrupts). */
 /** Harnesses a tab opened from the app can start. */
@@ -530,6 +531,8 @@ export function apiRouter(fleet: Fleet, skills: Pick<SkillsRouterOptions, 'servi
   r.use(artifactRouter(fleet));
   // Shells on this machine: a Workspace's Terminal tab in the Mac app (terminal/routes.ts). Full-scope devices only over the LAN.
   r.use(terminalRouter(fleet));
+  // Take over a Session's real terminal (takeover/routes.ts): the app only (agents refused), full scope over the LAN.
+  r.use(takeoverRouter({ acted: actedOn }));
   r.use('/mcp', mcpRouter(fleet, interviews, scheduler));
 
   r.post('/pa/cancel', async (_req, res) => {
