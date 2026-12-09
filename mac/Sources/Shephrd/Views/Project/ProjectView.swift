@@ -45,6 +45,12 @@ struct ProjectView: View {
                             if inVoice {
                                 ProjectVoiceColumn()
                                     .motionTransition(Motion.pageSwap)
+                            } else if let takeover = store.takeovers[chatPane] {
+                                TakeoverView(session: takeover) { store.endTakeover(paneId: chatPane) }
+                                    .padding(.top, 12)
+                                    .padding(.bottom, 20)
+                                    .padding(.trailing, ProjectHeader.margin)
+                                    .motionTransition(Motion.pageSwap)
                             } else {
                                 ChatView(
                                     paneId: chatPane,
