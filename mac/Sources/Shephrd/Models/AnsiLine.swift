@@ -50,6 +50,11 @@ enum AnsiLine {
                     } else {
                         i = chars.count
                     }
+                } else if i + 1 < chars.count, ["]", "P", "X", "^", "_"].contains(chars[i + 1]) {
+                    // OSC, DCS, SOS, PM, APC: a string up to BEL or ST (ESC \), dropped whole (an unterminated one runs to the end).
+                    var j = i + 2
+                    while j < chars.count, chars[j] != "\u{7}", !(chars[j] == "\u{1B}" && j + 1 < chars.count && chars[j + 1] == "\\") { j += 1 }
+                    i = j >= chars.count ? chars.count : (chars[j] == "\u{7}" ? j + 1 : j + 2)
                 } else {
                     // A lone or non-CSI escape: it and the next character are dropped.
                     i = min(i + 2, chars.count)

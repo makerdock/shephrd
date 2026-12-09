@@ -30,7 +30,7 @@ enum TakeoverSnapshot {
             sgr("38;5;244", "│ Do you want to proceed?                                                           │"),
             sgr("38;5;244", "│ ") + sgr("1;36", "❯ 1. Yes") + sgr("38;5;244", "                                                                         │"),
             sgr("38;5;244", "│   2. Yes, and don't ask again for npm test commands in /data/work/shephrd         │"),
-            sgr("38;5;244", "│   3. No, and tell Claude what to do differently " + sgr("2", "(esc)") + sgr("38;5;244", "                              │"),
+            sgr("38;5;244", "│   ") + "3. No, and tell Claude what to do differently " + sgr("2", "(esc)") + sgr("38;5;244", "                              │"),
             sgr("38;5;244", "╰───────────────────────────────────────────────────────────────────────────────────╯"),
             sgr("2", "  ⏵⏵ bypass permissions on (shift+tab to cycle)"),
         ]
