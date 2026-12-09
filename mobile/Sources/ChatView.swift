@@ -712,7 +712,7 @@ struct UserBubble: View {
     let text: String
     let pending: Bool
     /// How the Workspace agent handled it (server-decided, `MessageAck`): a reaction on the bubble once it settles (👍 / !; while it runs, "Seen" in the footer), and for
-    /// a turn that answered with tool calls only, one line saying what it did ("👍 Sent to Feedback tool").
+    /// a turn that answered with tool calls only, one line saying what it did ("Sent to Feedback tool").
     var ack: MessageAck? = nil
     /// The message this one replies to: its quote shows above the bubble.
     var replyTo: ReplyRef? = nil
@@ -767,7 +767,7 @@ struct UserBubble: View {
             if !sent.items.isEmpty {
                 SentAttachmentRow(items: sent.items).frame(maxWidth: .infinity, alignment: .trailing).padding(.leading, 56)
             }
-            // "👍 Sent to …", for a turn that answered with tool calls only (the Mac's `AckLine`).
+            // "Sent to …", for a turn that answered with tool calls only (the Mac's `AckLine`).
             if let ack, let line = Self.line(ack) {
                 Text(line).font(.caption).foregroundStyle(Theme.text2).multilineTextAlignment(.trailing)
             }
@@ -817,11 +817,11 @@ struct UserBubble: View {
         }
     }
 
-    /// The tools-only line ("👍 Sent to Feedback tool") for a turn that wrote no text. Nil otherwise.
+    /// The tools-only line ("Sent to Feedback tool") for a turn that wrote no text. Nil otherwise.
     static func line(_ ack: MessageAck) -> String? {
         guard let verb = ack.lineVerb else { return nil }
         let names = ack.targets.map(\.label)
-        return names.isEmpty ? "👍 \(verb)" : "👍 \(verb) \(names.joined(separator: ", "))"
+        return names.isEmpty ? "\(verb)" : "\(verb) \(names.joined(separator: ", "))"
     }
 }
 
