@@ -72,6 +72,58 @@ final class ReplyCommandsTests: XCTestCase {
         XCTAssertEqual(commands("```bash\n\ngit pull\n\n```"), ["git pull"])
     }
 
+    func testIndentedFenceInAListItemLosesItsIndentAndPrompt() {
+        XCTAssertEqual(commands("1. Run:\n   ```bash\n   $ git pull\n   ```"), ["git pull"])
+        XCTAssertEqual(commands("- Then:\n  ```sh\n  for f in *; do\n    echo $f\n  done\n  ```"), ["for f in *; do\n  echo $f\ndone"])
+        XCTAssertEqual(commands("\t```bash\n\tnpm ci\n\t```"), ["npm ci"])
+        // Only the fence's own indentation goes; a body less indented than the fence is kept as written.
+        XCTAssertEqual(commands("   ```bash\n git pull\n   ```"), ["git pull"])
+        // An unindented fence keeps its body's indentation.
+        XCTAssertEqual(commands("```bash\nif x; then\n  y\nfi\n```"), ["if x; then\n  y\nfi"])
+        // A fence that is not a command stays text exactly as written.
+        let other = "1. See:\n   ```swift\n   let x = 1\n   ```"
+        XCTAssertEqual(ReplyCommands.split(other), [.text(other)])
+    }
+
+    func testFenceAttributesAreNotPartOfTheCommand() {
+        XCTAssertEqual(commands("```bash title=\"install\"\nnpm ci\n```"), ["npm ci"])
+        XCTAssertEqual(commands("```sh {1,3}\nnpm ci\nnpm test\n```"), ["npm ci\nnpm test"])
+        // A command on the fence line is still the command, an env assignment included.
+        XCTAssertEqual(commands("```sh cd x && y\n```"), ["cd x && y"])
+        XCTAssertEqual(commands("```sh ./build.sh\nnpm ci\n```"), ["./build.sh\nnpm ci"])
+        XCTAssertEqual(commands("```sh FOO=1 npm test```"), ["FOO=1 npm test"])
+        XCTAssertEqual(commands("```sh FOO=1 npm test\n```"), ["FOO=1 npm test"])
+    }
+
+    // MARK: Collapsing
+
+    func collapses(_ c: String) -> Bool { ReplyCommands.collapses(c, parsed: ShellCommand.parse(c)) }
+
+    func testShortCommandsAreNeverCollapsed() {
+        // A block that does not collapse is drawn whole, so these have no toggle and no clipping.
+        XCTAssertFalse(collapses("git pull"))
+        XCTAssertFalse(collapses("a && b && c && d && e && f && g && h"))  // 8 rows
+        // The review's cases: one long row (wraps past 3 lines on a phone) and a short unparseable script.
+        let curl = "curl -sS -X POST https://example.com/api/v1/things -H 'Authorization: Bearer abc' -H 'Content-Type: application/json' -d '{\"name\": \"a long enough body\"}'"
+        XCTAssertGreaterThan(curl.count, 140)
+        XCTAssertFalse(collapses(curl))
+        let broken = "echo \"one\ntwo\nthree\nfour\nfive\nsix"
+        XCTAssertTrue(ShellCommand.parse(broken).isPlain)
+        XCTAssertFalse(collapses(broken))
+        XCTAssertFalse(collapses(String(repeating: "x", count: ReplyCommands.collapsedBytes)))
+    }
+
+    func testLongCommandsCollapseAndSoGetTheToggle() {
+        XCTAssertTrue(collapses("a && b && c && d && e && f && g && h && i"))  // 9 rows
+        XCTAssertTrue(collapses("echo " + String(repeating: "x", count: ReplyCommands.collapsedBytes)))
+        // The plain fallback counts its lines.
+        let broken = "echo \"" + Array(repeating: "line", count: 9).joined(separator: "\n")
+        XCTAssertTrue(ShellCommand.parse(broken).isPlain)
+        XCTAssertTrue(collapses(broken))
+        // Forced plain (the Mac's `shellHighlighting` off) with few lines and few bytes: drawn whole.
+        XCTAssertFalse(ReplyCommands.collapses("a\nb", parsed: .plain("a\nb")))
+    }
+
     // MARK: Inline
 
     func testInlineSpanOnItsOwnLine() {

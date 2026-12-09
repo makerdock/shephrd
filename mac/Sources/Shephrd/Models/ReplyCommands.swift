@@ -28,6 +28,23 @@ enum ReplyCommands {
         "tmux", "launchctl", "defaults", "codesign", "xattr", "pbcopy", "sh", "bash", "zsh",
     ]
 
+    // MARK: Collapsing
+
+    /// Rows a collapsed command block shows before "… n more".
+    static let collapsedRows = 8
+    /// A command longer than this collapses whatever its row count.
+    static let collapsedBytes = 600
+
+    /// Whether a reply's command block opens collapsed, with its "Show all" / "Show less" toggle.
+    ///
+    /// This is the only thing that may clip a command: a block that answers false must be drawn whole (no row limit, no
+    /// line limit on a wrapped row or on the plain fallback), because the reader has to be able to read all of what the
+    /// copy button gives them. So the views clip only when this is true, and then the toggle is there.
+    static func collapses(_ command: String, parsed: ShellCommand) -> Bool {
+        let rows = parsed.isPlain ? command.components(separatedBy: "\n").count : parsed.rows.count
+        return rows > collapsedRows || command.utf8.count > collapsedBytes
+    }
+
     /// Cheap pre-check: most replies have no backtick.
     static func mightContainCommand(_ text: String) -> Bool { text.contains("`") || text.contains("~~~") }
 
@@ -52,7 +69,7 @@ enum ReplyCommands {
                 var j = i + 1
                 var closed = open.closedOnSameLine
                 while !closed && j < all.count {
-                    if isClosing(all[j], marker: open.marker) { closed = true } else { body.append(all[j]) }
+                    if isClosing(all[j], marker: open.marker) { closed = true } else { body.append(dropIndent(all[j], open.indent)) }
                     j += 1
                 }
                 if shellLanguages.contains(open.language), let command = fencedCommand(body, language: open.language) {
@@ -83,6 +100,27 @@ enum ReplyCommands {
         var language: String
         var rest: String
         var closedOnSameLine: Bool
+        /// Whitespace before the opening fence: a fence inside a list item is indented, and so is its body.
+        var indent: Int
+    }
+
+    /// `line` without up to `indent` leading spaces or tabs (the opening fence's own indentation).
+    private static func dropIndent(_ line: String, _ indent: Int) -> String {
+        guard indent > 0 else { return line }
+        var rest = Substring(line)
+        var left = indent
+        while left > 0, let c = rest.first, c == " " || c == "\t" { rest = rest.dropFirst(); left -= 1 }
+        return String(rest)
+    }
+
+    /// Fence attributes after the language word (`title="install"`, `{1,3}`), which are not a command. An environment
+    /// assignment (`FOO=1 npm test`) is one: its name has no lowercase letter.
+    private static func looksLikeAttributes(_ rest: String) -> Bool {
+        guard let word = rest.split(whereSeparator: \.isWhitespace).first else { return false }
+        if word.hasPrefix("{") { return true }
+        guard let eq = word.firstIndex(of: "="), eq != word.startIndex else { return false }
+        let key = word[..<eq]
+        return key.allSatisfy { $0.isLetter || $0 == "-" || $0 == "_" } && key.contains(where: \.isLowercase)
     }
 
     private static func fenceOpening(_ line: String) -> Fence? {
@@ -100,8 +138,11 @@ enum ReplyCommands {
         // A backtick fence's info string has no backticks; a line like ```a``` `b` is prose.
         if first == "`", info.contains("`") { return nil }
         let language = info.prefix { !$0.isWhitespace }
-        let rest = info.dropFirst(language.count).trimmingCharacters(in: .whitespaces)
-        return Fence(marker: String(run), language: language.lowercased(), rest: rest, closedOnSameLine: closed)
+        var rest = info.dropFirst(language.count).trimmingCharacters(in: .whitespaces)
+        // ```bash title="install": attributes on a fence that goes on below, not the command's first line.
+        if !closed, looksLikeAttributes(rest) { rest = "" }
+        let indent = line.prefix { $0 == " " || $0 == "\t" }.count
+        return Fence(marker: String(run), language: language.lowercased(), rest: rest, closedOnSameLine: closed, indent: indent)
     }
 
     private static func isClosing(_ line: String, marker: String) -> Bool {

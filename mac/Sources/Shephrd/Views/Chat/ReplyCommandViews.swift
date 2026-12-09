@@ -41,15 +41,14 @@ struct ReplyCommandBlock: View {
     var command: String
     @State private var expanded = false
 
-    private static let collapsedRows = 8
-
     var body: some View {
         let parsed = ShellCommandCache.parse(command)
-        let total = parsed.isPlain ? command.split(separator: "\n", omittingEmptySubsequences: false).count : parsed.rows.count
+        // Only a block with the toggle may be clipped (`ReplyCommands.collapses`); any other is drawn whole.
+        let collapses = ReplyCommands.collapses(command, parsed: parsed)
         VStack(alignment: .leading, spacing: 6) {
-            ShellCommandView(command: command, expanded: expanded)
+            ShellCommandView(command: command, expanded: expanded || !collapses)
                 .equatable()
-            if total > Self.collapsedRows || command.utf8.count > 600 {
+            if collapses {
                 Button(expanded ? "Show less" : "Show all") { expanded.toggle() }
                     .buttonStyle(.plain).font(Theme.font(11)).foregroundStyle(Theme.textFaint)
             }

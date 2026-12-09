@@ -42,14 +42,17 @@ struct ReplyCommandBlock: View {
     @State private var expanded = false
     @State private var copied = false
 
-    private static let collapsedRows = 8
+    private static let collapsedRows = ReplyCommands.collapsedRows
     private static let nbsp = "\u{00A0}"
 
     var body: some View {
         let parsed = ShellCommandCache.parse(command)
+        // Only a block with the toggle may be clipped (`ReplyCommands.collapses`); any other is drawn whole.
+        let collapses = ReplyCommands.collapses(command, parsed: parsed)
+        let open = expanded || !collapses
         VStack(alignment: .leading, spacing: 6) {
             HStack(alignment: .top, spacing: 8) {
-                content(parsed)
+                content(parsed, open: open)
                 Button {
                     UIPasteboard.general.string = command
                     copied = true
@@ -62,8 +65,7 @@ struct ReplyCommandBlock: View {
                 .buttonStyle(.plain)
                 .accessibilityLabel(copied ? "Copied" : "Copy command")
             }
-            let total = parsed.isPlain ? command.split(separator: "\n", omittingEmptySubsequences: false).count : parsed.rows.count
-            if total > Self.collapsedRows || command.utf8.count > 600 {
+            if collapses {
                 Button(expanded ? "Show less" : "Show all") { expanded.toggle() }
                     .buttonStyle(.plain).font(.caption).foregroundStyle(Theme.text3)
             }
@@ -74,23 +76,23 @@ struct ReplyCommandBlock: View {
         .contextMenu { Button("Copy command", systemImage: "doc.on.doc") { UIPasteboard.general.string = command } }
     }
 
-    @ViewBuilder private func content(_ parsed: ShellCommand) -> some View {
+    @ViewBuilder private func content(_ parsed: ShellCommand, open: Bool) -> some View {
         let dark = scheme == .dark
         if parsed.isPlain {
             Text("$" + Self.nbsp + command)
                 .font(.caption.monospaced()).foregroundStyle(Theme.text)
-                .lineLimit(expanded ? nil : 4)
+                .lineLimit(open ? nil : 4)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(.vertical, 4)
         } else {
-            let shown = expanded ? parsed.rows : Array(parsed.rows.prefix(Self.collapsedRows))
+            let shown = open ? parsed.rows : Array(parsed.rows.prefix(Self.collapsedRows))
             VStack(alignment: .leading, spacing: 2) {
                 ForEach(Array(shown.enumerated()), id: \.offset) { index, row in
                     HStack(alignment: .firstTextBaseline, spacing: 0) {
                         Text(Self.gutter(row, first: index == 0 && !row.continuation, dark: dark)).font(.caption.monospaced()).fixedSize()
                         Text(Self.text(row, dark: dark))
                             .font(.caption.monospaced())
-                            .lineLimit(expanded ? nil : 3)
+                            .lineLimit(open ? nil : 3)
                             .fixedSize(horizontal: false, vertical: true)
                             .frame(maxWidth: .infinity, alignment: .leading)
                     }
