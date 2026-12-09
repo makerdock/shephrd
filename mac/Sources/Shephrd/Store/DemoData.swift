@@ -270,7 +270,8 @@ enum DemoData {
     }
 
     static func agentState() -> WorkspaceAgentState {
-        WorkspaceAgentState(workspaceId: "wA", sessionId: "demo", status: .working, approval: nil, queued: 1, error: nil, lastActivityAt: now)
+        WorkspaceAgentState(workspaceId: "wA", sessionId: "demo", status: .working, approval: nil, queued: 1, error: nil, lastActivityAt: now,
+                            queue: [QueuedInput(id: "q1", kind: .report, text: "Session \"Share links staging\" finished its turn.", at: now)])
     }
 
     static func attentionItems() -> [AttentionItem] {
