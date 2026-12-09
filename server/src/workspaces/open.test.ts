@@ -178,7 +178,7 @@ describe('cloning a Workspace', () => {
   it('gives gh to github.com HTTPS URLs only, and explains a missing login', async () => {
     const seen: Record<string, unknown> = {};
     const run = (url: string) => openWorkspaceRequest({ repoUrl: url, parentDir: home }, async (r) => ({ workspaceId: 'w', root: r as string }),
-      async (u, _p, _h, _r, opts) => { seen[u] = opts; return path.join(home, 'x'); }, () => '/usr/bin/gh');
+      async (u, _p, _h, _r, opts) => { seen[u as string] = opts; return path.join(home, 'x'); }, () => '/usr/bin/gh');
     await run('https://github.com/makerdock/waykit');
     await run('https://example.com/org/repo.git');
     await run('git@github.com:makerdock/waykit.git');
