@@ -276,8 +276,6 @@ export const RUNNER_NOTE_TOKEN = 'shephrd_runner_note';
 /** Why a Session/Worker runs where it does (one line) and who decided (`RunnerChosenBy`); `cloud/default-runner.ts`. */
 export const RUNNER_REASON_TOKEN = 'shephrd_runner_reason';
 export const RUNNER_BY_TOKEN = 'shephrd_runner_by';
-/** A mirror pane's bare shell prompt, read when an attach line is typed (`cloud/reattach.ts`): tells typed text from the prompt after a drop. */
-export const PROMPT_TOKEN = 'shephrd_prompt';
 
 /**
  * Ideas (server/src/ideas/): the hidden `Ideas` herdr workspace is marked by `shephrd_role=ideas` on its panes, and each
@@ -468,7 +466,7 @@ export function buildWorkspaces(
         workspaceAgent: { workspaceId: ws.workspace_id, harness: 'claude', sessionId: null, status: 'off', approval: null, queued: 0, queue: [], error: null, lastActivityAt: 0 },
         closedSessions: [],
         // Filled by Fleet's `scheduled` hook (reminders and routines).
-        scheduled: { reminders: [], routines: [] },
+        scheduled: { reminders: [], routines: [], finishedReminders: [], finishedRoutines: [] },
       };
     });
 

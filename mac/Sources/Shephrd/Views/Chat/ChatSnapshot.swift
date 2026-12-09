@@ -132,7 +132,7 @@ private struct ChatSnapshotView: View {
                 Text("\(paneId) · \(agent?.kind ?? "?") · \(agent?.status.rawValue ?? "?")").font(Theme.font(12)).foregroundStyle(Theme.textFaint)
             }
             Rectangle().fill(Theme.line).frame(height: 1)
-            if messages.isEmpty { NoTranscriptView(paneId: paneId, agent: agent) }
+            if messages.isEmpty { NoTranscriptView(paneId: paneId, agent: agent, cloudLink: orchestrator?.session?.cloud?.link) }
             TranscriptView(messages: messages, orchestrator: orchestrator, working: agent?.status == .working)
             if let pending = orchestrator?.pendingPrompt, pending.paneId == paneId {
                 PendingPromptBlock(prompt: pending, agentName: orchestrator.map { $0.isWorkspaceAgent ? "The Workspace agent" : $0.displayName } ?? "The agent")

@@ -44,7 +44,7 @@ struct WorkspaceView: View {
                         }
                     }
                     // Reminders and routines watching this project (read-only; snooze/cancel stay on the Mac).
-                    if let scheduled = ws.scheduled, !scheduled.reminders.isEmpty || !scheduled.routines.isEmpty {
+                    if let scheduled = ws.scheduled, !scheduled.reminders.isEmpty || !scheduled.routines.isEmpty || !scheduled.finishedReminders.isEmpty || !scheduled.finishedRoutines.isEmpty {
                         ScheduledSection(workspace: ws)
                     }
                     // Prod watch sources (ProdWatchSection.swift): status only, from SSE; connecting is the Mac's.

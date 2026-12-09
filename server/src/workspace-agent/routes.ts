@@ -7,6 +7,7 @@ import type { Fleet } from '../fleet.ts';
 import type { PromptParser } from '../prompts/parse.ts';
 import { pendingPrompts } from '../prompts/pending.ts';
 import { getTracker, type TranscriptTracker } from '../transcripts/claude.ts';
+import { livePulse } from './live-pulse.ts';
 import { getEveTracker, pruneEveTrackers, type EveTracker } from '../transcripts/eve.ts';
 import { eveRuntime, readEveSession } from '../eve/runtime.ts';
 import { pageOf, pageQuery } from '../transcripts/page.ts';
@@ -49,7 +50,8 @@ import { listClosed, reopenSession } from './archive.ts';
 import { archiveItem, unarchiveItem } from '../store/list-items.ts';
 import { closeFromApp, closePreview, readAgentText, sendToSession } from './sessions.ts';
 import { Activity, isTestCommand } from './activity.ts';
-import { Routines, addRoutine, cancelRoutine, listRoutines } from './routines.ts';
+import { Routines, addRoutine, cancelRoutine, getRoutine, listRoutines } from './routines.ts';
+import { schedulerRunsRouter } from './scheduler-runs-routes.ts';
 import { addReminderFromTool, cancelForTool, compactReminder, listForTool, snoozeForTool } from './reminder-tools.ts';
 import { addReminder, cancelReminder, getReminder, isBadRequest, listReminders, scheduledItems, setBuiltinHandler, snoozeReminder, updateReminder } from './reminders.ts';
 import { classifyWithHaiku, gatherFacts, runHealthCheck } from './health.ts';
@@ -265,31 +267,36 @@ export function workspaceAgentRouter(fleet: Fleet, prompts: PromptParser) {
    * `GET …/agent`, not news. Keyed by tracker, as in `fleet.ts`: a tracker made again reads from the start again.
    */
   const primed = new WeakSet<ChatTracker>();
+  /** Reads one agent's chat source and sends what changed (the 1.5 s poll, and eve's live pulses). */
+  const pump = async (a: ReturnType<typeof agents.get>) => {
+    const sessionId = a.state.sessionId;
+    if (!sessionId) return;
+    const tracker = trackerOf(a);
+    if (!tracker) return;
+    const changed = new Set((await tracker.refresh().catch(() => [])).map((m) => m.id));
+    const messages = acked(a.workspaceId, tracker);
+    const last = sentAcks.get(sessionId);
+    const next = new Map<string, string>();
+    for (const m of messages) {
+      if (!m.ack && !m.decision) continue;
+      const key = JSON.stringify([m.ack ?? null, m.decision ?? null]);
+      if (last?.get(m.id) !== key) changed.add(m.id);
+      next.set(m.id, key);
+    }
+    sentAcks.set(sessionId, next);
+    if (!primed.has(tracker)) {
+      primed.add(tracker);
+      return;
+    }
+    if (changed.size) emit({ type: 'messages', paneIds: [agentPane(a.workspaceId)], sessionId, messages: messages.filter((m) => changed.has(m.id)) });
+  };
   setInterval(async () => {
     pruneEveTrackers();
-    for (const a of agents.all()) {
-      const sessionId = a.state.sessionId;
-      if (!sessionId) continue;
-      const tracker = trackerOf(a);
-      if (!tracker) continue;
-      const changed = new Set((await tracker.refresh().catch(() => [])).map((m) => m.id));
-      const messages = acked(a.workspaceId, tracker);
-      const last = sentAcks.get(sessionId);
-      const next = new Map<string, string>();
-      for (const m of messages) {
-        if (!m.ack && !m.decision) continue;
-        const key = JSON.stringify([m.ack ?? null, m.decision ?? null]);
-        if (last?.get(m.id) !== key) changed.add(m.id);
-        next.set(m.id, key);
-      }
-      sentAcks.set(sessionId, next);
-      if (!primed.has(tracker)) {
-        primed.add(tracker);
-        continue;
-      }
-      if (changed.size) emit({ type: 'messages', paneIds: [agentPane(a.workspaceId)], sessionId, messages: messages.filter((m) => changed.has(m.id)) });
-    }
+    for (const a of agents.all()) await pump(a);
   }, 1500);
+  // eve's event stream pushes as it goes: read it at once (at most every LIVE_CHAT_MS, one read at a time per agent),
+  // so its text grows and its tool steps show as they happen, like the Claude driver's live text.
+  agents.onChatChanged = livePulse((workspaceId) => pump(agents.get(workspaceId)));
 
   /** The agent's chat, whole or one page (`pageOf`). Acks are worked out on the whole thread, then paged. */
   const content = async (workspaceId: string, page: { limit: number; before: string | null } | null = null): Promise<ChannelContent> => {
@@ -764,6 +771,13 @@ export function workspaceAgentRouter(fleet: Fleet, prompts: PromptParser) {
       fail(res, err);
     }
   });
+
+  r.use(
+    schedulerRunsRouter({
+      hasWorkspace: (id) => fleet.state.workspaces.some((x) => x.id === id),
+      itemWorkspace: (kind, id) => (kind === 'reminder' ? getReminder(id) : getRoutine(id))?.workspaceId ?? null,
+    }),
+  );
 
   r.post('/routines/:id/cancel', (req, res) => {
     changed(res, cancelRoutine(String(req.params.id)), 'Routine');
