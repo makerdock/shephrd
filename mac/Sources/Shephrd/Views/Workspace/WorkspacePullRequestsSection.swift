@@ -220,7 +220,7 @@ enum WorkspacePullRequestsSnapshot {
             pr(388, "chore: bump version to 0.2.1", "merged", session: "Release", ago: 60 * 30),
             pr(380, "feat: old experiment", "closed", session: "Spike", ago: 60 * 24 * 6),
         ]
-        let ten = (1...10).map { i in
+        let ten = (1...10).map { (i: Int) in
             pr(500 + i, "PR number \(i) — \(["add", "fix", "cut", "move"][i % 4]) the thing", i % 3 == 0 ? "merged" : "open", ready: i % 3 == 1, blocker: i % 3 == 2 ? "conflicts" : nil, ago: Double(i) * 40)
         }
         let long = [
