@@ -116,9 +116,9 @@ struct SettingsRoot: View {
         if registry.needsOnboarding {
             // No server to show settings for (client mode with none paired, or no mode yet): only the mode, and no store,
             // so nothing reaches localhost.
-            Form { MacModeSettings() }
-                .padding(20)
-                .frame(width: 420)
+            SettingsPage { MacModeSettings() }
+                .frame(width: SettingsMetrics.paneWidth, height: 360, alignment: .top)
+                .background(Theme.canvas)
                 .preferredColorScheme(.dark)
         } else {
             serverSettings

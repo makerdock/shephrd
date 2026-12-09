@@ -92,9 +92,14 @@ struct RootView: View {
             // `-keysFixture`: the read-only Keys & secrets page on made-up keys, no server (PhoneKeysView.swift).
             NavigationStack { PhoneKeysView(fixture: PhoneKeysFixtures.status) }
         } else if let i = ProcessInfo.processInfo.arguments.firstIndex(of: "-settingsFixture") {
-            // `-settingsFixture [claude|eve|signed-out]`: the Settings page on made-up settings, no server (PhoneSettingsView.swift).
+            // `-settingsFixture [claude|eve|signed-out|long|loading]`: the Settings page on made-up settings, no server (PhoneSettingsView.swift).
             let args = ProcessInfo.processInfo.arguments
-            NavigationStack { PhoneSettingsView(fixture: PhoneSettingsFixtures.settings(i + 1 < args.count ? args[i + 1] : "claude")) }
+            let name = i + 1 < args.count ? args[i + 1] : "claude"
+            if let p = args.firstIndex(of: "-settingsPage"), p + 1 < args.count {
+                NavigationStack { PhoneSettingsPageFixture(page: args[p + 1], fixture: name) }
+            } else {
+            NavigationStack { PhoneSettingsView(fixture: name == "loading" ? nil : PhoneSettingsFixtures.settings(name), stayLoading: name == "loading") }
+            }
         } else {
             home
         }
