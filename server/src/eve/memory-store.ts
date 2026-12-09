@@ -37,7 +37,8 @@ const insert = db.prepare(`INSERT INTO eve_scope_memory (scope_key, content, ver
 const update = db.prepare(`UPDATE eve_scope_memory SET content = ?, version = ?, updated_at = ? WHERE scope_key = ? AND version = ?`);
 
 export function readMemory(key: string): MemoryDoc | null {
-  return (select.get(key) as MemoryDoc | undefined) ?? null;
+  const row = select.get(key) as MemoryDoc | undefined;
+  return row ? { content: row.content, version: row.version } : null;
 }
 
 /**
