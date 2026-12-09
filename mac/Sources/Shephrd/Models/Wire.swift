@@ -764,9 +764,8 @@ struct ToolCall: Decodable, Hashable, Sendable {
 extension ChatMessage {
     /// The images its tool calls returned, as chat media (see `ToolCall.media`).
     var toolMedia: [ChatMedia] { (tools ?? []).flatMap(\.media) }
-    /// What the iPhone chat keeps of a transcript: your and the agent's turns, and a tool turn only for its images
-    /// (the phone shows no tool-call names).
-    var showsOnPhone: Bool { role == .user || role == .assistant || (role == .tool && !toolMedia.isEmpty) }
+    /// What the iPhone chat keeps of a transcript: your and the agent's turns, and a tool turn for its steps and images
+    var showsOnPhone: Bool { role == .user || role == .assistant || (role == .tool && (!toolMedia.isEmpty || !(tools ?? []).isEmpty)) }
 }
 
 /// One image in a tool result (`ToolImage` in packages/shared): a same-origin `/api/media?path=` URL.
@@ -785,6 +784,10 @@ struct ChatMessage: Decodable, Hashable, Identifiable, Sendable {
     var prUrl: String?
     /// `text` split into markdown and validated rich UI blocks (RichUI.swift); nil when the text has none.
     var rich: [RichSegment]?
+    /// True while this reply is still arriving (its `text` grows); both apps draw a caret after it (`StreamingCaret`).
+    var streaming: Bool?
+    /// The model's reasoning (eve), on a message whose `text` is empty; both apps fold it (`ReasoningFold`).
+    var reasoning: String?
     /// The Workspace agent's acknowledgment of a message you sent (its chat only). See `MessageAck`.
     var ack: MessageAck?
     /// The decision this message asked the user for: its choices render as buttons under the bubble. See `MessageDecision`.
@@ -795,13 +798,13 @@ struct ChatMessage: Decodable, Hashable, Identifiable, Sendable {
     /// (`ChatNotice`): both apps draw it as a chip (SystemChips.swift).
     var notice: ChatNotice?
 
-    private enum Keys: String, CodingKey { case id, role, text, ts, tools, prUrl, rich, ack, decision, replyTo, notice }
+    private enum Keys: String, CodingKey { case id, role, text, ts, tools, prUrl, rich, streaming, reasoning, ack, decision, replyTo, notice }
 
     init(id: String, role: ChatRole, text: String, ts: Double, tools: [ToolCall]? = nil, prUrl: String? = nil,
-         rich: [RichSegment]? = nil, ack: MessageAck? = nil, decision: MessageDecision? = nil, replyTo: ReplyRef? = nil,
-         notice: ChatNotice? = nil) {
+         rich: [RichSegment]? = nil, streaming: Bool? = nil, reasoning: String? = nil, ack: MessageAck? = nil, decision: MessageDecision? = nil,
+         replyTo: ReplyRef? = nil, notice: ChatNotice? = nil) {
         self.id = id; self.role = role; self.text = text; self.ts = ts
-        self.tools = tools; self.prUrl = prUrl; self.rich = rich; self.ack = ack; self.decision = decision; self.replyTo = replyTo
+        self.tools = tools; self.prUrl = prUrl; self.rich = rich; self.streaming = streaming; self.reasoning = reasoning; self.ack = ack; self.decision = decision; self.replyTo = replyTo
         self.notice = notice
     }
 
@@ -814,6 +817,8 @@ struct ChatMessage: Decodable, Hashable, Identifiable, Sendable {
         tools = try c.decodeIfPresent([ToolCall].self, forKey: .tools)
         prUrl = try c.decodeIfPresent(String.self, forKey: .prUrl)
         rich = try c.decodeIfPresent([RichSegment].self, forKey: .rich)
+        streaming = (try? c.decodeIfPresent(Bool.self, forKey: .streaming)) ?? nil
+        reasoning = (try? c.decodeIfPresent(String.self, forKey: .reasoning)) ?? nil
         // An ack this build can't read must never cost the message itself.
         ack = (try? c.decodeIfPresent(MessageAck.self, forKey: .ack)) ?? nil
         // Same for a decision: the message still shows, just without its buttons.
