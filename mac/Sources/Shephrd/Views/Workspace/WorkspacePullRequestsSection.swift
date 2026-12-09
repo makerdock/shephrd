@@ -256,10 +256,12 @@ enum WorkspacePullRequestsSnapshot {
         // The whole right column: before (no list read yet) and after.
         drawColumn("6-column-before", ws, nil, store, out)
         drawColumn("7-column-after", ws, mixed, store, out)
-        // The accordion column at a fixed height: all three open (equal shares), then PRs only, then all closed.
-        drawAccordion("8-accordion-all", ws, mixed, [.needsYou, .prs, .artifacts], store, out)
-        drawAccordion("8-accordion-prs", ws, mixed, [.prs], store, out)
-        drawAccordion("8-accordion-closed", ws, mixed, [], store, out)
+        // The exclusive accordion at a fixed height: Needs you open, PRs open (Needs you a compact strip), Artifacts
+        // open, then all closed.
+        drawAccordion("8-accordion-needs", ws, mixed, .needsYou, store, out)
+        drawAccordion("8-accordion-prs", ws, mixed, .prs, store, out)
+        drawAccordion("8-accordion-artifacts", ws, mixed, .artifacts, store, out)
+        drawAccordion("8-accordion-closed", ws, mixed, nil, store, out)
         exit(0)
     }
 
@@ -278,9 +280,9 @@ enum WorkspacePullRequestsSnapshot {
         shoot(name, WorkspaceColumnSnapshot(workspace: ws).padding(12), out, store)
     }
 
-    private static func drawAccordion(_ name: String, _ ws: Workspace, _ list: [SessionPr], _ open: Set<WorkspaceAccordionSection>, _ store: AppStore, _ out: URL) {
+    private static func drawAccordion(_ name: String, _ ws: Workspace, _ list: [SessionPr], _ open: WorkspaceAccordionSection?, _ store: AppStore, _ out: URL) {
         store.workspacePrs[ws.id] = list
-        shoot(name, WorkspaceAccordionColumn(workspace: ws, open: open).frame(height: 820).background(Theme.chrome).padding(12), out, store)
+        shoot(name, WorkspaceAccordionColumn(workspace: ws, open: .some(open)).frame(height: 820).background(Theme.chrome).padding(12), out, store)
     }
 
     private static func shoot<V: View>(_ name: String, _ content: V, _ out: URL, _ store: AppStore) {

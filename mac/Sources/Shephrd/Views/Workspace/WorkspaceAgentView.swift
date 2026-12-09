@@ -150,7 +150,8 @@ struct WorkspaceRightColumn: View {
 
     var body: some View {
         let _ = RenderProbe.hit("needsYouBar")
-        WorkspaceAccordionColumn(workspace: workspace)
+        // One accordion per Workspace, so its open section (stored per Workspace) is read again on a switch.
+        WorkspaceAccordionColumn(workspace: workspace).id(workspace.id)
         .background(Theme.chrome)
         .task(id: workspace.id) { await store.loadAttention(workspaceId: workspace.id) }
     }
