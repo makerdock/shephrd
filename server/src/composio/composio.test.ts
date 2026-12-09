@@ -146,6 +146,25 @@ describe('settings and service', () => {
     await assert.rejects(new Composio(f.fetchImpl, { COMPOSIO_API_KEY: KEY }).setKey(KEY), /COMPOSIO_API_KEY/);
   });
 
+  it('a 401 that names a key-kind mismatch surfaces Composio\'s message, never the key', async () => {
+    const mismatch = 'ak_' + 'orgkeyorgkeyorgkeyorg';
+    const calls: string[] = [];
+    const fetchImpl = (async (_u: string | URL | Request, init?: RequestInit) => {
+      calls.push(String((init?.headers as Record<string, string>)['x-api-key']));
+      return new Response(JSON.stringify({ error: { message: `This is an organization key; use x-org-api-key (got ${mismatch})`, slug: 'wrong_key_type' } }), { status: 401 });
+    }) as typeof fetch;
+    await assert.rejects(new Composio(fetchImpl, {}).setKey(mismatch), (e: Error) => /organization key/.test(e.message) && !e.message.includes(mismatch));
+    assert.equal(readSettings().apiKey, null);
+  });
+
+  it('a uak_ user key fails fast, without calling Composio', async () => {
+    let hits = 0;
+    const fetchImpl = (async () => (hits++, new Response('{}'))) as typeof fetch;
+    await assert.rejects(new Composio(fetchImpl, {}).setKey('uak_' + 'userkeyuserkeyuserkey'), /user key \(uak_….*project API key/);
+    assert.equal(hits, 0);
+    assert.equal(readSettings().apiKey, null);
+  });
+
   it('status: featured apps with connected flags, never the key', async () => {
     const f = fakeComposio();
     const svc = new Composio(f.fetchImpl, {});

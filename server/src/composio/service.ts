@@ -65,6 +65,12 @@ export class Composio {
     const key = raw.trim();
     if (apiKey(this.settings(), this.env).source === 'env') throw new ComposioError(409, 'The key comes from COMPOSIO_API_KEY in the server environment; change it there.');
     if (!key || key.length > 512 || /\s/.test(key)) throw new ComposioError(400, 'That does not look like a Composio API key.');
+    // Composio has four key kinds; Shephrd sends `x-api-key`, so only a project key works. A user key is spotted by prefix.
+    // Org keys (`x-org-api-key`) are refused rather than routed: verify, sessions and connect links are project-scoped.
+    // Scoped project keys have no prefix; Composio's own 401/403 message reaches the user for those.
+    if (key.startsWith('uak_')) {
+      throw new ComposioError(400, "That's a Composio user key (uak_…). Shephrd needs a project API key: dashboard.composio.dev → your project → Project Settings → API Keys.");
+    }
     await new ComposioClient(key, this.fetchImpl).verify();
     writeSettings({ ...this.settings(), apiKey: key, session: null });
     this.onKeyChange();
