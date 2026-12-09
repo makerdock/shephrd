@@ -23,10 +23,22 @@ struct CloudLinkScreen: View {
     var link: CloudLink
     var screen: String
     var now = Date()
+    /// Off-screen renders (`ImageRenderer`) draw no `ScrollView`, so they show the text bare.
+    @Environment(\.renderingSnapshot) private var rendering
 
     var body: some View {
-        // Selectable, scrolls sideways: a screen is as wide as the box's terminal was.
-        TerminalBlock(text: CloudLinkNotice.tail(screen, lines: 60))
+        let text = CloudLinkNotice.tail(screen, lines: 60)
+        Group {
+            if rendering {
+                Text(text).font(Theme.mono(11)).foregroundStyle(Theme.text).padding(12)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(RoundedRectangle(cornerRadius: Theme.radiusMd).fill(Theme.page))
+                    .overlay(RoundedRectangle(cornerRadius: Theme.radiusMd).strokeBorder(Theme.line))
+            } else {
+                // Selectable, scrolls sideways: a screen is as wide as the box's terminal was.
+                TerminalBlock(text: text)
+            }
+        }
             .frame(maxWidth: 620)
             .opacity(0.9)
             .overlay(alignment: .topTrailing) { CloudLinkIcon(link: link, hasCache: true, now: now) }
