@@ -19,6 +19,14 @@ struct ProjectHeaderActions: View {
                 .labelStyle(ActionLabelStyle(compact: compact))
                 .buttonStyle(PageCapsuleStyle(horizontal: compact ? 8 : 13))
                 .help("Subagents")
+            if !store.demo {
+                let pane = store.chatPane(for: orchestrator)
+                let open = store.takeovers[pane] != nil
+                Button("Take over", systemImage: "terminal") { open ? store.endTakeover(paneId: pane) : store.beginTakeover(paneId: pane) }
+                    .labelStyle(ActionLabelStyle(compact: compact))
+                    .buttonStyle(QuietButtonStyle(fill: open ? Theme.ok.opacity(0.18) : Theme.ink2, foreground: open ? Theme.ok : Theme.textStrong, horizontal: compact ? 9 : 12))
+                    .help(open ? "Back to chat" : "Take over this Session's terminal: see everything it prints and type into it as you would in tmux")
+            }
             Button("Open in herdr", systemImage: "arrow.up.forward.square", action: openInHerdr)
                 .labelStyle(ActionLabelStyle(compact: compact))
                 .buttonStyle(PageCapsuleStyle(horizontal: compact ? 8 : 13))
