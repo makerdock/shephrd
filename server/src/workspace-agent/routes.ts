@@ -16,7 +16,7 @@ import { stripSupervisorTag } from '../transcripts/notice.ts';
 import { ScopeError, resolveCaller } from '../hierarchy/scope.ts';
 import { WorkspaceAgents } from './agent.ts';
 import { OrchestratorModelError, orchestratorModelStatus, parseOrchestratorModel, updateOrchestratorModel } from './model.ts';
-import { applyOrchestratorHarness, orchestratorHarnessStatus, parseOrchestratorHarness, updateOrchestratorHarness } from './orchestrator-harness.ts';
+import { applyOrchestratorHarness, followPrimaryHarness, orchestratorHarnessStatus, parseOrchestratorHarness } from './orchestrator-harness.ts';
 import { phoneSettingsRouter } from '../phone-settings.ts';
 import { instabox } from '../cloud/service.ts';
 import { onHarnessSettingsChange } from '../settings.ts';
@@ -105,7 +105,8 @@ export function workspaceAgentRouter(fleet: Fleet, prompts: PromptParser) {
   const migrations = new MigrationQueue(fleet);
   onHarnessSettingsChange((next, previous, source) => {
     if (next.orchestrator === previous.orchestrator) return;
-    if (source === 'primary' && next.orchestrator !== 'opencode') updateOrchestratorHarness({ driver: next.orchestrator === 'claude' ? 'sdk' : 'acpx', harness: next.orchestrator, model: null });
+    // The Workspace agents follow the primary, except on eve, which stays until the user leaves it (`followPrimaryHarness`).
+    if (source === 'primary') followPrimaryHarness(next.orchestrator);
     for (const a of agents.all()) a.reconfigure();
     if (migrationHarness(next.orchestrator)) migrations.applyPrimary(next.orchestrator);
   });

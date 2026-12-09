@@ -1,8 +1,9 @@
 # STRUCTURE: eve-agent
 
 The Workspace agent (orchestrator) on [Vercel eve](https://vercel.com/docs/frameworks/agents/eve), as a fourth driver
-next to the Claude Agent SDK and acpx (Codex, Devin). Pick it in Settings → Orchestrator → "eve (OpenAI-compatible)"
-(`PUT /api/orchestrator/harness {"driver":"eve","harness":"eve"}`). eve owns the agent loop, durable sessions, compaction,
+next to the Claude Agent SDK and acpx (Codex, Devin). Pick it in Settings → General → "Workspace chats run on" → eve, or
+Settings → Orchestrator → "eve (OpenAI-compatible)" (`PUT /api/orchestrator/harness {"driver":"eve","harness":"eve"}`).
+It stays when the primary agent changes: only picking another harness for Workspace chats replaces it. eve owns the agent loop, durable sessions, compaction,
 retries and file memory; shephrd keeps the state machine, the ~31 tools, the per-turn context, cards and the ledger.
 
 ```

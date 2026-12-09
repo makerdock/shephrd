@@ -198,7 +198,8 @@ export async function applyPhoneSettings(u: PhoneSettingsUpdate, deps: PhoneSett
   const o = u.orchestrator;
   // The harness after this body: its own pick, else the primary it sets (OpenCode can't run a Workspace agent), else today's.
   const current = orchestratorHarnessStatus().harness;
-  const fromPrimary = u.agents?.orchestrator && u.agents.orchestrator !== 'opencode' && u.agents.orchestrator !== readHarnessSettings().orchestrator ? u.agents.orchestrator : undefined;
+  // eve stays when the primary changes (`followPrimaryHarness`), so a new primary names the next harness only off eve.
+  const fromPrimary = current !== 'eve' && u.agents?.orchestrator && u.agents.orchestrator !== 'opencode' && u.agents.orchestrator !== readHarnessSettings().orchestrator ? u.agents.orchestrator : undefined;
   const nextHarness: OrchestratorHarness = o?.harness ?? fromPrimary ?? current;
   if (o?.model && nextHarness === 'claude') {
     throw new PhoneSettingsError(400, "orchestrator.model is for Codex, Devin or eve; Claude's model is orchestrator.endpointModel");
@@ -221,7 +222,8 @@ export async function applyPhoneSettings(u: PhoneSettingsUpdate, deps: PhoneSett
   }
 
   // The primary harness first: a change also moves the orchestrator harness to it (and reconfigures the agents), so an
-  // explicit `orchestrator.harness` (eve) in the same body is applied after it and stays.
+  // explicit `orchestrator.harness` (eve) in the same body is applied after it and stays. An orchestrator already on
+  // eve is not moved by the primary at all.
   if (u.agents && (u.agents.orchestrator !== undefined || u.agents.worker !== undefined)) {
     writeHarnessSettings({ ...readHarnessSettings(), ...u.agents });
   }
