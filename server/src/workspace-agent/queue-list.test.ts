@@ -1,12 +1,19 @@
 import assert from 'node:assert/strict';
-import { test } from 'node:test';
+import { afterEach, test } from 'node:test';
 import { QUEUE_LIST_MAX, QUEUED_TEXT_MAX } from '@shephrd/shared';
 import { WorkspaceAgent } from './agent.ts';
 import type { AgentBackend, BackendEvents } from './backend.ts';
 import type { Fleet } from '../fleet.ts';
 
+const made: WorkspaceAgent[] = [];
+// A turn end arms the agent's ten-minute idle timer: clear it, or the test process stays up until it fires.
+afterEach(() => {
+  for (const agent of made.splice(0)) clearTimeout((agent as unknown as { idleTimer: NodeJS.Timeout | null }).idleTimer ?? undefined);
+});
+
 function setup(id: string, kind: AgentBackend['kind'] = 'acpx') {
   const agent = new WorkspaceAgent(id, {} as Fleet, () => {});
+  made.push(agent);
   const internal = agent as unknown as { backend: AgentBackend | null; scopedBackendEvents(): BackendEvents; start(): void; pushes: Promise<unknown> };
   internal.backend = { kind, supportsImages: false, pushUser: () => {}, pushSystem: () => {}, close: () => {} } as unknown as AgentBackend;
   return { agent, internal, events: internal.scopedBackendEvents() };
