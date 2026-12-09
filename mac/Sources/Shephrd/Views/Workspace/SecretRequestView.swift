@@ -282,11 +282,11 @@ struct SecretFileForm: View {
 }
 
 /// `SecretRequest.howTo` on a Mac card: numbered steps in a quiet inset box, links open in the browser.
-/// It folds: "How to get it" with a chevron is the box's head, and a click closes the steps to that one line (open to
-/// start with, so the steps are read once; the user asked for it to be collapsable).
+/// It folds: "How to get it" with a chevron is the box's head, and a click opens the steps (closed to start with, on
+/// every Needs-you card, so the card stays short; the steps are one click away).
 struct SecretHowToBox: View {
     var markdown: String
-    @State private var open = true
+    @State private var open = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {

@@ -606,4 +606,4 @@ Snapshots in light: the off-screen renders draw dark by default. Light is `--lig
 Move, Setup and Dev, and `SHEPHRD_SNAPSHOT_SCHEME=light` for Project, Ideas and Call. (Three switches for one thing:
 worth folding into one.)
 
-Follow-ups (0.3.2): the Needs-you column is 400 pt wide (`NeedsYouDockLayout.width`, `Theme.rightPanelWidth`; `minPage` 380); `SecretHowToBox` folds under a "How to get it" head; the secret forms put their note on one line and Cancel / Save on the next; `MarkdownText.readingSize` is 15 (13.5 compact).
+Follow-ups (0.3.2): the Needs-you column is 400 pt wide (`NeedsYouDockLayout.width`, `Theme.rightPanelWidth`; `minPage` 380); `SecretHowToBox` folds under a "How to get it" head, closed to start with on every card (the phone's too); the secret forms put their note on one line and Cancel / Save on the next; `MarkdownText.readingSize` is 15 (13.5 compact).
