@@ -64,6 +64,7 @@ Sessions. The server decides the caller's level and scope from the herdr snapsho
 | `spawn_worker` | POST `/mcp/workers` `{title, brief, branch?, base?, runner?}`: a Worker stamped under the caller (a sibling Instabox box by default, from a box or a local Project; `runner: local` forces this machine, and Instabox off / over the caps fall back to it with a `note`; locally a herdr worktree) | Project agent |
 | `submit_feedback` | POST `/mcp/feedback` | Project agent or Worker: flag a problem to the Workspace agent (stuck, repeated failures, something weird) — triaged by it, an informational card for the user |
 | `report_plan` | POST `/mcp/plan` | Project agent (own), Workspace agent (any, with `orchestrator`) |
+| `todo_list` / `todo_add` / `todo_update` / `todo_decline` / `todo_split` | POST `/mcp/todos/{list,add,update,decline,split}` | Project agent (own list); Workspace agent (any Session's, with `session`; the Session is told). A Worker has no list. `fromUser: true` marks an item the user asked for |
 | `ask_alignment_question` / `finish_alignment` | POST `/mcp/alignment/*` | the interviewed agent only |
 | `book_meeting` | POST `/mcp/meetings` | anyone; Workspace agent may book for a Project |
 | `add_routine` | POST `/mcp/routines` | anyone; a Project agent's routine watches its own Project |

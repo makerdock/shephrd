@@ -141,6 +141,8 @@ const CHOICES = {
 
 const PROJECT = { type: 'string', description: 'A Project: its tab id (e.g. `wH:t85`), its Lead pane id, or its name, from `hierarchy`.' };
 
+const SESSION = { type: 'string', description: 'Workspace agent only: the Session whose list this is (tab id, Lead pane id or name, from `hierarchy`). Leave it out for your own list.' };
+
 const TODO = {
   type: 'object',
   properties: {
@@ -338,6 +340,70 @@ const TOOLS = [
       required: ['title'],
     },
     call: (a) => api('POST', '/plan', a),
+  },
+  {
+    name: 'todo_list',
+    description:
+      "Your Session's living todo list: every item with its status (pending / in_progress / done / declined), the reason when declined, its subtasks, who added it and its log. The Workspace agent passes `session` to read any Session's list; everyone else reads their own.",
+    inputSchema: { type: 'object', properties: { session: SESSION } },
+    call: (a) => api('POST', '/todos/list', a),
+  },
+  {
+    name: 'todo_add',
+    description:
+      "Add an item to the todo list: `title`, or `titles` to write the first list in one call (do that as your first interim step whenever you start something: a request, a plan). Add what you discover on the way (a detour) the same way. `parent` makes it a subtask. Set `fromUser: true` when the user asked for it. The Workspace agent passes `session` to add to any Session's list; that Session is told.",
+    inputSchema: {
+      type: 'object',
+      properties: {
+        session: SESSION,
+        title: { type: 'string', description: 'One item, a line.' },
+        titles: { type: 'array', items: { type: 'string' }, description: 'Several items at once, in order.' },
+        parent: { type: 'string', description: 'Id of the item this is a subtask of (one level deep).' },
+        fromUser: { type: 'boolean', description: 'The user asked for this item: it shows as added by the user.' },
+      },
+    },
+    call: (a) => api('POST', '/todos/add', a),
+  },
+  {
+    name: 'todo_update',
+    description:
+      "Move an item along: `status` pending / in_progress / done (decline with `todo_decline`), and/or a `note` that goes in its log. When a subtask did the work, name it in `subtask` with a note saying what it did. A parent can't be done while a subtask is open. Mark an item in_progress when you start it and done as soon as it is, not at the end. You may not report delivered or done while an item is pending or in progress. The Workspace agent passes `session` to edit any Session's list.",
+    inputSchema: {
+      type: 'object',
+      properties: {
+        session: SESSION,
+        id: { type: 'string', description: 'The item id from todo_list, e.g. `s3`.' },
+        status: { type: 'string', enum: ['pending', 'in_progress', 'done'] },
+        note: { type: 'string', description: 'What happened, for the log.' },
+        subtask: { type: 'string', description: 'Id of the subtask of `id` that did the work (needs `note`).' },
+        title: { type: 'string', description: 'Reword the item.' },
+        fromUser: { type: 'boolean', description: 'The user asked for this change.' },
+      },
+      required: ['id'],
+    },
+    call: (a) => api('POST', '/todos/update', a),
+  },
+  {
+    name: 'todo_decline',
+    description:
+      "Decline an item you won't do, with a written `reason` (required): an item is never dropped silently. Its open subtasks are declined with it. The Workspace agent passes `session` to decline in any Session's list.",
+    inputSchema: {
+      type: 'object',
+      properties: { session: SESSION, id: { type: 'string' }, reason: { type: 'string', description: 'Why it is not being done.' }, fromUser: { type: 'boolean' } },
+      required: ['id', 'reason'],
+    },
+    call: (a) => api('POST', '/todos/decline', a),
+  },
+  {
+    name: 'todo_split',
+    description:
+      "Split an item into subtasks (`titles`); the item goes in progress and is done once they are. Use it when an item turns out to be several steps, or when you hand part of it to a Worker. The Workspace agent passes `session` to split in any Session's list.",
+    inputSchema: {
+      type: 'object',
+      properties: { session: SESSION, id: { type: 'string' }, titles: { type: 'array', items: { type: 'string' } }, fromUser: { type: 'boolean' } },
+      required: ['id', 'titles'],
+    },
+    call: (a) => api('POST', '/todos/split', a),
   },
   {
     name: 'report_to_workspace',
@@ -715,7 +781,7 @@ async function handle(req) {
         capabilities: { tools: {} },
         serverInfo: { name: 'shephrd', version: '0.1.0' },
         instructions:
-          'Shephrd is the user’s dashboard over herdr. Call `hierarchy` to learn your level. Project agents: call `report_plan` whenever your plan, todos or PRs change. Workspace agents: supervise Projects with `read_agent` and `message_project`.',
+          'Shephrd is the user’s dashboard over herdr. Call `hierarchy` to learn your level. Project agents: call `report_plan` whenever your plan, todos or PRs change, and keep your Session’s todo list current with the `todo_*` tools (write it first, mark items in_progress and done as you go, decline with a reason, never report delivered with items open). Workspace agents: supervise Projects with `read_agent` and `message_project`.',
       };
     case 'ping':
       return {};

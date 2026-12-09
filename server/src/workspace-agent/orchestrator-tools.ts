@@ -27,6 +27,8 @@ import { addRoutine, cancelRoutine, describeCheck, listRoutines } from './routin
 import { listReminders } from './reminders.ts';
 import { WHEN_HELP, addReminderFromTool, cancelForTool, compactReminder, listForTool, snoozeForTool } from './reminder-tools.ts';
 import { agentReadPlaybook, agentUpdatePlaybook } from '../playbook/agent-tools.ts';
+import { writeTodos } from '../hierarchy/todos.ts';
+import { TodoError, getTodos, openTodos } from '../store/session-todos.ts';
 import { SKILL_TOOL_HELP, skillGet, skillList, skillPublish, skillSave } from '../taught-skills/tools.ts';
 import { redact } from '../redact.ts';
 import { runShellCommand } from './shell-rules.ts';
@@ -252,6 +254,43 @@ export function orchestratorTools(ctx: OrchestratorToolContext): OrchestratorToo
             return text(await readAgentText(ctx.fleet, pane, a.messages ?? 40));
           },
         ),
+        // The Sessions' living todo lists (store/session-todos.ts): the user says "add X to that Session's list", this does it.
+        def(
+          'todo_list',
+          "A Session's todo list: every item with status (pending / in_progress / done / declined), the reason when declined, subtasks, who added it and its log. Every Session keeps one (it is told to write it first); read it before saying how far along a Session is.",
+          { session: ref },
+          async (a) => {
+            const o = ctx.findSession(a.session);
+            if (!o) return text(`No Session "${a.session}". Call list_sessions.`);
+            const todos = getTodos(o.id);
+            return text(JSON.stringify({ session: o.id, name: o.name, open: openTodos(todos).length, todos }));
+          },
+        ),
+        ...(['add', 'update', 'decline', 'split'] as const).map((op) => {
+          const fromUser = z.boolean().optional().describe('The user asked for this: it shows as added by the user. Set it when the user told you to.');
+          const shapes = {
+            add: { title: z.string().optional(), titles: z.array(z.string()).optional(), parent: z.string().optional().describe('Item id this is a subtask of.'), fromUser },
+            update: { id: z.string(), status: z.enum(['pending', 'in_progress', 'done']).optional(), note: z.string().optional(), subtask: z.string().optional(), title: z.string().optional(), fromUser },
+            decline: { id: z.string(), reason: z.string().describe("Required: why it is not being done (the user's words)."), fromUser },
+            split: { id: z.string(), titles: z.array(z.string()), fromUser },
+          };
+          const what = {
+            add: "Add an item (`title`, or `titles` for several, `parent` for a subtask) to a Session's todo list: \"add X to that Session's list\". The Session is told in its chat.",
+            update: "Move an item of a Session's todo list along: `status` pending / in_progress / done and/or a `note`. The Session is told.",
+            decline: "Decline an item of a Session's todo list with a written `reason` (never silently drop one). The Session is told.",
+            split: "Split an item of a Session's todo list into subtasks (`titles`). The Session is told.",
+          };
+          return def(`todo_${op}`, what[op], { session: ref, ...shapes[op] }, async (a) => {
+            const o = ctx.findSession(a.session);
+            if (!o) return text(`No Session "${a.session}". Call list_sessions.`);
+            try {
+              return text(JSON.stringify(writeTodos(ctx.fleet, o, op, a as Record<string, unknown>, a.fromUser ? 'user' : 'orchestrator', undefined, true)));
+            } catch (err) {
+              if (err instanceof TodoError) return text(err.message);
+              throw err;
+            }
+          });
+        }),
         def(
           'close_session',
           "Close a Project or Session. Work is never parked: if its worktree has uncommitted or unpushed changes this refuses and says what — either get the Session to commit, push and open a PR first, or pass `discard: true` to drop that work (for abandoned or superseded work). The conversation is recorded so `reopen_session` can bring it back. Refuses while the agent is mid-turn. Sessions whose PR merged to main are closed automatically.",

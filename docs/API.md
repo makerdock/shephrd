@@ -1019,6 +1019,41 @@ Connect API key) in `<dataDir>/apns.json` `{"keyPath": "/abs/AuthKey_XXXXXXXXXX.
 `_TOPIC`. Never in the repo. Without it nothing is pushed and `LanPush.configured` is false. The provider JWT (ES256) is
 cached 45 minutes; the key itself is never logged, and failures log the device id and APNs' reason only.
 
+## Session todo lists
+
+Every Session carries a living todo list the agent maintains (the Session brief says: write it first, keep it true,
+decline with a reason, never report delivered with items open). It is first-class state in `shephrd.db`
+(`store/session-todos.ts`, by tab id, kept after the tab closes and copied to the new tab when the Session is reopened), carried on `Orchestrator.todos` in `/state` and the SSE
+`state` event, and shown on the Mac (the Session's right column) and the iPhone (the Session page's **Todos** sheet).
+
+`SessionTodo`: `{id: "s1"…, title, status: pending | in_progress | done | declined, declinedReason, parentId (one level of
+subtasks), addedBy: agent | orchestrator | user, log: [{at, by, text, subtaskId}], createdAt, updatedAt, completedAt}`.
+
+MCP routes (`/api/mcp`, caller's pane in `X-Shephrd-Pane`; cloud boxes call the same tools through `calls.ts`):
+
+- `POST /todos/list {session?}` → `{session, name, open, todos}`.
+- `POST /todos/add {title | titles, parent?, session?, fromUser?}` → `{added: [ids], open, todos}`.
+- `POST /todos/update {id, status?, note?, subtask?, title?, session?, fromUser?}`: `note` goes in the log; `subtask` (with a
+  note) records which subtask did the work; a parent can't be `done` while a subtask is open; reopening clears `completedAt`
+  and the decline reason.
+- `POST /todos/decline {id, reason, session?}`: the reason is required (400 without); open subtasks are declined with it.
+- `POST /todos/split {id, titles, session?}`: adds the subtasks and moves a `pending` item to `in_progress`.
+
+Scope: a Project agent reads and writes its own list (`session` naming another is 403); the Workspace agent passes
+`session` (tab id, Lead pane or name) for any Session in its Workspace (404 otherwise), and has the same five tools in
+its own tool set (`todo_*`, `session` required). A change to another Session's list is typed into that Session's pane and
+posted to the Group chat. `addedBy` comes from the caller (`agent` for its own list, `orchestrator` for another's) and is
+`user` when `fromUser: true`. A Worker gets 403. At most 200 items.
+
+`POST /mcp/report` with status `delivered` or `done` is refused (409, naming the items) while any item is `pending` or
+`in_progress`; a Session with no list is not blocked. Only those two statuses are checked: **`pr-opened` is not gated**
+(a `pr` Session can open its PR and report it with items still open; so can `progress`, `blocked` and every other
+status). A Worker's report is never gated: it is checked against no list (its Project's is not its own, and the todo
+tools are 403 for it).
+
+Reopening a closed Session (a new tab, so a new id) copies the closed tab's list to the new tab, so its open items still
+show and still gate its report. Each item's `log` keeps its latest 50 lines. `/state` reads the lists of live tabs only.
+
 ## Closed Projects and Sessions (closing is reversible)
 
 Closing never asks and never loses work. Before anything is closed, `closeSession` records it: name, folder, branch, the agent's own session id, request and PRs. A worktree is removed only when everything in it is on the remote; otherwise it stays on disk. Whether a tab is in its own worktree is git's answer, not the pane's stamp, and one another tab is in stays. A Project or Session closes automatically once it has been idle for 60 s, nothing is running, it has at least one PR, none is open, and every merged one went into the default branch. A reopened tab is never auto-closed again. Each Workspace in `/state` carries `closedSessions` (newest first, max 25).
