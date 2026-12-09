@@ -40,7 +40,7 @@ extension AppStore {
     /// The top tab strip of the current Workspace: the Workspace agent tab, then one per Project.
     var navigableTabs: [TabSelection] {
         guard let ws = selectedWorkspace else { return [] }
-        return [.workspaceAgent] + projects(in: ws).map { .project($0.id) }
+        return [.workspaceAgent] + projects(in: ws).map { .project($0.id) } + (terminalOrder[ws.id] ?? []).map { .terminal($0) }
     }
 
     func adjacentWorkspace(_ delta: Int) -> String? {

@@ -233,12 +233,22 @@ const TAGGED = /\((?:approval|answer) ask:(req_[\w-]+)\)\s*[—-]\s*([\s\S]*)$/;
  *   newest decision that Session asked, as `reply`: you answered it in your own words, so its card goes. The
  *   Workspace agent's chat never does this: you talk to it about everything.
  * Anything else answers nothing: the agent reads it and can `update_request` the decision itself.
+ *
+ * `replyOnly`: decisions an untagged message answers only with a choice's full `reply`, never its bare label (a taught
+ * skill's approval: a plain "Approve" typed in chat may be about something else the agent asked, so it must not publish
+ * a skill). A tagged message, which names the card, still answers them by label.
  */
-export function matchReply(text: string, pending: readonly RequestRecord[], paneId?: string, ownWords = false): { requestId: string; chosen: string } | null {
+export function matchReply(
+  text: string,
+  pending: readonly RequestRecord[],
+  paneId?: string,
+  ownWords = false,
+  replyOnly?: (r: RequestRecord) => boolean,
+): { requestId: string; chosen: string } | null {
   const decisions = pending.filter((r) => r.chat?.kind === 'decision' && pendingChat(r));
-  const pick = (r: RequestRecord, said: string): string | null => {
+  const pick = (r: RequestRecord, said: string, byLabel = true): string | null => {
     const n = norm(said);
-    return r.chat!.choices?.find((c) => norm(c.label) === n || (c.reply && norm(c.reply) === n))?.key ?? null;
+    return r.chat!.choices?.find((c) => (byLabel && norm(c.label) === n) || (c.reply && norm(c.reply) === n))?.key ?? null;
   };
   const tagged = TAGGED.exec(text);
   if (tagged) {
@@ -249,7 +259,7 @@ export function matchReply(text: string, pending: readonly RequestRecord[], pane
   }
   const newestFirst = decisions.filter((r) => !paneId || r.chat!.anchor.paneId === paneId).sort((a, b) => at(b) - at(a));
   for (const r of newestFirst) {
-    const key = pick(r, text);
+    const key = pick(r, text, !replyOnly?.(r));
     if (key) return { requestId: r.id, chosen: key };
   }
   if (ownWords && paneId && !paneId.startsWith('agent:') && newestFirst[0] && text.trim()) return { requestId: newestFirst[0].id, chosen: 'reply' };

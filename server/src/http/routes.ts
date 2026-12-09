@@ -24,10 +24,13 @@ import { releaseRouter, updateRouter } from '../update/routes.ts';
 import { capabilitiesRouter, forwardCapabilities } from '../capabilities/routes.ts';
 import { skillsRouter, type SkillsRouterOptions } from '../skills/routes.ts';
 import { workspaceSkillsRouter } from '../skills/workspace-routes.ts';
+import { taughtSkillsRouter } from '../taught-skills/routes.ts';
 import { slackSummaryRouter } from '../slack/routes.ts';
 import { checkImages, saveImages } from '../tabs/new-tab.ts';
-import { RootError, openWorkspaceRequest } from '../workspaces/open.ts';
+import { RootError, ghForCaller, openWorkspaceRequest } from '../workspaces/open.ts';
+import { which } from '../pa/acpx.ts';
 import { startProject } from '../hierarchy/projects.ts';
+import { startCloudTab } from '../tabs/cloud-tab.ts';
 import { onHarnessSettingsChange, readHarnessSettings } from '../settings.ts';
 import { Interviews } from '../alignment/interview.ts';
 import { Scheduler } from '../calendar/scheduler.ts';
@@ -141,11 +144,14 @@ export function apiRouter(fleet: Fleet, skills: Pick<SkillsRouterOptions, 'servi
   /**
    * `OpenWorkspaceRequest` → `OpenWorkspaceResult`: opens a herdr workspace on an existing git repo inside home
    * (workspaces/open.ts `checkRoot`; 400/403/404/409/422 with `{error}`, 409 adds the open `workspaceId`). Also served
-   * to paired phones, which is why the path is checked so strictly.
+   * to paired phones, which is why the path is checked so strictly. A pasted github.com HTTPS URL clones with the `gh`
+   * login, except for a phone-scope device (`ghForCaller`).
    */
   r.post('/workspaces', async (req, res) => {
     try {
-      res.json(await openWorkspaceRequest(req.body, (root) => fleet.openWorkspace(root)));
+      // The gh login is for the Mac and full-scope devices only: a phone-scope device's URL clone stays anonymous.
+      const gh = ghForCaller(res.locals.device as { scope?: string } | undefined, () => which('gh'));
+      res.json(await openWorkspaceRequest(req.body, (root) => fleet.openWorkspace(root), undefined, gh));
     } catch (err) {
       if (err instanceof RootError) return void res.status(err.status).json({ error: err.message, workspaceId: err.workspaceId });
       fail(res, err);
@@ -364,7 +370,10 @@ export function apiRouter(fleet: Fleet, skills: Pick<SkillsRouterOptions, 'servi
   r.post('/workspaces/:id/tabs', async (req, res) => {
     const ws = fleet.state.workspaces.find((w) => w.id === req.params.id);
     if (!ws) return void res.status(404).json({ error: 'Workspace not found' });
-    const kind = (req.body?.kind ?? readHarnessSettings().orchestrator) as TabAgentKind;
+    const cloudRunner = req.body?.runner === 'cloud';
+    if (req.body?.runner !== undefined && req.body.runner !== 'cloud' && req.body.runner !== 'local') return void res.status(400).json({ error: "runner must be 'cloud' or 'local'" });
+    const kind = (req.body?.kind ?? (cloudRunner ? 'claude' : readHarnessSettings().orchestrator)) as TabAgentKind;
+    if (cloudRunner && kind !== 'claude') return void res.status(400).json({ error: 'An Instabox Session runs Claude Code only.' });
     if (!TAB_KINDS.includes(kind)) return void res.status(400).json({ error: `kind must be one of ${TAB_KINDS.join(', ')}` });
     const prompt = typeof req.body?.prompt === 'string' ? req.body.prompt.trim() : '';
     if (!prompt) return void res.status(400).json({ error: 'prompt is required' });
@@ -373,6 +382,10 @@ export function apiRouter(fleet: Fleet, skills: Pick<SkillsRouterOptions, 'servi
       images = checkImages(req.body?.images);
     } catch (err) {
       return void res.status(400).json({ error: (err as Error).message });
+    }
+    if (cloudRunner) {
+      const out = await startCloudTab(ws, prompt);
+      return void res.status(out.status).json(out.body);
     }
     try {
       const imagePaths = await saveImages(images);
@@ -479,6 +492,7 @@ export function apiRouter(fleet: Fleet, skills: Pick<SkillsRouterOptions, 'servi
   r.use(capabilitiesRouter(fleet));
   // Skills (skills/): a Workspace's project skills and the registry skills it sees. `/api` only, never `/mcp`.
   r.use(workspaceSkillsRouter(fleet));
+  r.use(taughtSkillsRouter(fleet));
   // An agent's capabilities changed (status.ts): out over SSE as a `capabilities` event, like every ServerEvent.
   forwardCapabilities(emit);
   // Skills: the registry (import → review → enable), the content store, the harness folders (skills/). Never under `/mcp`.
@@ -514,8 +528,8 @@ export function apiRouter(fleet: Fleet, skills: Pick<SkillsRouterOptions, 'servi
   r.use(playbookRouter(fleet));
   r.use(shephrdRouter(fleet, interviews, scheduler));
   r.use(artifactRouter(fleet));
-  // Shells on this machine: the Mac app's Terminal (terminal/routes.ts). Full-scope devices only over the LAN.
-  r.use(terminalRouter());
+  // Shells on this machine: a Workspace's Terminal tab in the Mac app (terminal/routes.ts). Full-scope devices only over the LAN.
+  r.use(terminalRouter(fleet));
   r.use('/mcp', mcpRouter(fleet, interviews, scheduler));
 
   r.post('/pa/cancel', async (_req, res) => {

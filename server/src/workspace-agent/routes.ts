@@ -48,6 +48,7 @@ import { UploadError, attachmentPaths, withAttachments } from '../uploads/upload
 import { withReply } from '../transcripts/reply.ts';
 import { listClosed, reopenSession } from './archive.ts';
 import { archiveItem, unarchiveItem } from '../store/list-items.ts';
+import { getTodos, unfinishedMessage } from '../store/session-todos.ts';
 import { closeFromApp, closePreview, readAgentText, sendToSession } from './sessions.ts';
 import { Activity, isTestCommand } from './activity.ts';
 import { Routines, addRoutine, cancelRoutine, getRoutine, listRoutines } from './routines.ts';
@@ -454,6 +455,18 @@ export function workspaceAgentRouter(fleet: Fleet, prompts: PromptParser) {
   r.get('/workspaces/:id/attention', (req, res) => {
     const id = feedOf(req, res);
     if (id) res.json(attention.list(id));
+  });
+
+  // The Pull requests list (attention.ts `workspacePrs`): what the Workspace's Sessions and Workers raised, open or merged,
+  // with state and merge-readiness; GitHub is read through the server's cache. Read-only; also on the LAN.
+  r.get('/workspaces/:id/pull-requests', async (req, res) => {
+    const id = feedOf(req, res);
+    if (!id) return;
+    try {
+      res.json(await attention.workspacePrs(id));
+    } catch (err) {
+      res.status(500).json({ error: (err as Error).message });
+    }
   });
 
   // Snoozed cards (snooze.ts): the "Snoozed (n)" row. Live through SSE `attention` `snoozed`. Also on the LAN.
@@ -945,6 +958,13 @@ export function workspaceAgentRouter(fleet: Fleet, prompts: PromptParser) {
       const body = (req.body ?? {}) as Record<string, unknown>;
       const { status, summary, needs } = body;
       if (typeof summary !== 'string' || !summary.trim()) throw new ScopeError(400, 'summary is required');
+      // A Session may not report delivered or done with items on its todo list still pending or in progress.
+      // Not a Worker: `o` is its Project's tab, whose list it can't touch (the todo tools are 403 for it), and its own
+      // "done" is one subtask finished, not the Session's.
+      if (caller.level !== 'worker' && (status === 'delivered' || status === 'done')) {
+        const unfinished = unfinishedMessage(getTodos(o.id));
+        if (unfinished) throw new ScopeError(409, unfinished);
+      }
       // Choices for the user (`choices`, with `question`): a decision card, and buttons under this message in the
       // Session's chat. A pick is typed into the Session's own pane, so it goes to the Session, not through the agent.
       // First, so bad `choices` are refused before anything else is saved.

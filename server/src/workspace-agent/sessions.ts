@@ -1,3 +1,4 @@
+import { TODO_WORKFLOW } from './todo-brief.ts';
 import { execFile } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { promisify } from 'node:util';
@@ -79,9 +80,10 @@ export const KIND_BRIEF: Record<WorkKind, string> = {
 /**
  * The brief a Session starts with: a `pr` Session gets its feature/bug `KIND_BRIEF` (build, verify, open a PR) and the
  * visual-proof rule (visual-proof.ts: media the user can see on its report and PR); a plan/ops/answer Session gets its
- * outcome's own (`OUTCOME_BRIEF`: what to deliver, and that no PR is expected), with no media required.
+ * outcome's own (`OUTCOME_BRIEF`: what to deliver, and that no PR is expected), with no media required. Every brief ends
+ * with the todo workflow (todo-brief.ts).
  */
-export const briefFor = (kind: WorkKind, outcome: SessionOutcome = 'pr') => (outcome === 'pr' ? `${KIND_BRIEF[kind]}\n${visualProofBrief(kind)}` : OUTCOME_BRIEF[outcome]);
+export const briefFor = (kind: WorkKind, outcome: SessionOutcome = 'pr') => `${outcome === 'pr' ? `${KIND_BRIEF[kind]}\n${visualProofBrief(kind)}` : OUTCOME_BRIEF[outcome]}\n${TODO_WORKFLOW}`;
 
 const slugify = (s: string) =>
   s

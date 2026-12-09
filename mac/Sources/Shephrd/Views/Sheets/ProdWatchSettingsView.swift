@@ -23,106 +23,76 @@ struct ProdWatchSettingsView: View {
     private var workspaces: [(id: String, name: String)] { workspaceOverride ?? store.workspaces.map { ($0.id, $0.displayName) } }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 20) {
-            Text("Prod watch looks at where your Workspaces run in production (Sentry, Vercel, Shephrd's own journal, …) and flags what is new or getting worse. The scanner is plain server code with no model on its hot path. Nothing is ever merged or deployed for you.")
-                .font(Theme.font(12)).foregroundStyle(Theme.text).fixedSize(horizontal: false, vertical: true)
-
-            section("Switch") {
-                Picker("Prod watch", selection: modeBinding) {
-                    Text("Off").tag(ProdWatchMode.off)
-                    Text("Detect-only").tag(ProdWatchMode.detectOnly)
-                    Text("On").tag(ProdWatchMode.on)
+        SettingsPage(lead: "Prod watch looks at where your Workspaces run in production (Sentry, Vercel, Shephrd's own journal, …) and flags what is new or getting worse. The scanner is plain server code with no model on its hot path. Nothing is ever merged or deployed for you.") {
+            SettingsSection(title: "Switch", footer: settings.mode.note) {
+                SettingsRow(icon: "waveform.path.ecg", title: "Prod watch") {
+                    Picker("Prod watch", selection: modeBinding) {
+                        Text("Off").tag(ProdWatchMode.off)
+                        Text("Detect-only").tag(ProdWatchMode.detectOnly)
+                        Text("On").tag(ProdWatchMode.on)
+                    }
+                    .pickerStyle(.segmented).labelsHidden().frame(width: 270)
+                    .disabled(busy || model.response == nil)
                 }
-                .pickerStyle(.segmented).labelsHidden().frame(width: 320)
-                .disabled(busy || model.response == nil)
-                Text(settings.mode.note).font(Theme.font(12)).foregroundStyle(Theme.textFaint).fixedSize(horizontal: false, vertical: true)
             }
 
-            section("Limits") {
+            SettingsSection(title: "Limits", footer: [model.response.map { "Today: \($0.state.budget.researchSessions) of \(settings.caps.researchPerDay) research Sessions, \($0.state.budget.cards) cards." }, "Extra anomalies go into one digest card."].compactMap { $0 }.joined(separator: " ")) {
                 capRow("Research Sessions per day", value: capBinding(\.researchPerDay), range: 0...20)
                 capRow("Anomaly cards per Workspace per day", value: capBinding(\.cardsPerWorkspacePerDay), range: 0...20)
-                if let b = model.response?.state.budget {
-                    Text("Today: \(b.researchSessions) of \(settings.caps.researchPerDay) research Sessions, \(b.cards) cards.")
-                        .font(Theme.font(12)).foregroundStyle(Theme.textFaint)
-                }
-                Text("Extra anomalies go into one digest card.").font(Theme.font(12)).foregroundStyle(Theme.textFaint)
             }
 
-            section("Data sources") {
-                if model.response == nil, model.error == nil {
-                    ProgressView().controlSize(.small)
-                } else if workspaces.isEmpty {
-                    Text("No Workspaces open.").font(Theme.font(12.5)).foregroundStyle(Theme.textFaint)
-                } else {
-                    ForEach(workspaces, id: \.id) { w in workspaceBlock(w) }
-                }
+            if model.response == nil, model.error == nil {
+                SettingsSection(title: "Data sources") { SettingsSkeleton(rows: 2) }
+            } else if workspaces.isEmpty {
+                SettingsSection(title: "Data sources") { SettingsRow(icon: "tray", title: "No Workspaces open", tone: Theme.textFaint) }
+            } else {
+                ForEach(workspaces, id: \.id) { w in workspaceBlock(w) }
             }
 
             if let message = error ?? model.actionError ?? model.error {
-                Text(message).font(Theme.font(12)).foregroundStyle(Theme.warning).textSelection(.enabled)
+                SettingsNotice(text: message)
             }
         }
-        .padding(20)
-        .frame(width: 600, alignment: .leading)
-        .frame(minHeight: 420, alignment: .top)
         .task(id: store.serverId) { if !snapshot { await model.load(store) } }
         .sheet(item: $model.connecting) { s in ProdWatchConnectSheet(model: model, source: s).environment(store) }
     }
 
     private func workspaceBlock(_ w: (id: String, name: String)) -> some View {
         let sources = model.sources(in: w.id)
-        return VStack(alignment: .leading, spacing: 6) {
-            HStack {
-                Text(w.name).font(Theme.font(13, .medium)).foregroundStyle(Theme.textStrong)
-                Spacer()
-                Button { Task { await model.rescan(w.id, store) } } label: { Label("Rescan", systemImage: "arrow.clockwise") }
-                    .controlSize(.small)
-                    .disabled(snapshot || model.busy.contains(w.id))
-                    .help("Look for data sources in this repo again")
-            }
+        return SettingsSection(title: "Data sources · \(w.name)") {
             if sources.isEmpty {
-                Text("No data sources detected in this Workspace.").font(Theme.font(12)).foregroundStyle(Theme.textFaint)
+                SettingsRow(icon: "tray", title: "No data sources detected", subtitle: "Rescan after adding Sentry, Vercel or a journal to this repo.") { rescan(w.id) }
             } else {
                 ForEach(sources) { s in sourceRow(s) }
+                SettingsRow(title: "Look for data sources again", tone: Theme.text) { rescan(w.id) }
             }
         }
-        .padding(10)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Theme.ink1, in: RoundedRectangle(cornerRadius: Theme.radiusMd))
+    }
+
+    private func rescan(_ id: String) -> some View {
+        Button { Task { await model.rescan(id, store) } } label: { Label("Rescan", systemImage: "arrow.clockwise") }
+            .controlSize(.small)
+            .disabled(snapshot || model.busy.contains(id))
     }
 
     private func sourceRow(_ s: DataSource) -> some View {
-        VStack(alignment: .leading, spacing: 3) {
+        let sub: String? = s.error ?? s.evidence.first.map { $0 + (s.evidence.count > 1 ? " (+\(s.evidence.count - 1))" : "") }
+        return SettingsRow(icon: "externaldrive.connected.to.line.below", title: s.kind.title,
+                           subtitle: [sub, s.lastScanAt.flatMap { s.status == .declined ? nil : "scanned \(ProdWatchTime.ago($0))" }].compactMap { $0 }.joined(separator: " · ").nilIfEmpty,
+                           tone: s.status == .declined ? Theme.textFaint : Theme.textStrong) {
             HStack(spacing: 8) {
-                Text(s.kind.title).font(Theme.font(13)).foregroundStyle(s.status == .declined ? Theme.textFaint : Theme.textStrong)
                 ProdWatchChip(text: s.status.title, color: s.status.color)
-                Spacer()
-                if let at = s.lastScanAt, s.status != .declined {
-                    Text("scanned \(ProdWatchTime.ago(at))").font(Theme.font(11.5)).foregroundStyle(Theme.textFaint)
-                }
                 DataSourceActions(model: model, source: s, disabled: snapshot)
             }
-            if let e = s.error {
-                Text(e).font(Theme.font(12)).foregroundStyle(Theme.destructive).fixedSize(horizontal: false, vertical: true)
-            } else if let first = s.evidence.first {
-                Text(first + (s.evidence.count > 1 ? " (+\(s.evidence.count - 1))" : "")).font(Theme.mono(11)).foregroundStyle(Theme.textFaint).lineLimit(1)
-            }
-        }
-    }
-
-    private func section<Content: View>(_ title: String, @ViewBuilder content: () -> Content) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Text(title).font(Theme.font(13, .semibold)).foregroundStyle(Theme.textStrong)
-            content()
         }
     }
 
     private func capRow(_ title: String, value: Binding<Int>, range: ClosedRange<Int>) -> some View {
-        Stepper(value: value, in: range) {
-            HStack {
-                Text(title).font(Theme.font(13)).foregroundStyle(Theme.textStrong)
-                Spacer()
+        SettingsRow(title: title) {
+            HStack(spacing: 8) {
                 Text("\(value.wrappedValue)").font(Theme.font(13, .medium)).foregroundStyle(Theme.text).monospacedDigit()
+                    .frame(minWidth: 36, alignment: .trailing)
+                Stepper("", value: value, in: range).labelsHidden()
             }
         }
         .disabled(busy || model.response == nil)

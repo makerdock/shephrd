@@ -44,13 +44,13 @@ struct MediaText: View {
     var body: some View {
         let segments = Self.segments(text)
         if segments.count == 1, case .text(let t) = segments[0] {
-            MarkdownText(text: t)
+            ReplyText(text: t)
         } else {
             let images = segments.flatMap { s -> [ChatMedia] in if case .media(let m) = s { return m.filter { $0.kind == .image } } else { return [] } }
             VStack(alignment: .leading, spacing: 10) {
                 ForEach(Array(segments.enumerated()), id: \.offset) { _, s in
                     switch s {
-                    case .text(let t): MarkdownText(text: t)
+                    case .text(let t): ReplyText(text: t)
                     case .media(let items): MediaGroup(items: items, siblings: images)
                     }
                 }

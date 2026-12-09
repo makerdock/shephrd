@@ -46,6 +46,11 @@ export interface CardFacts {
   at: number;
   /** A decision the user already picked on: never updated or superseded. */
   chosen?: string | null;
+  /**
+   * A card only the server may change (a taught skill's approval, taught-skills/approval.ts): no agent's card updates,
+   * supersedes or covers it, by name or by rule, so what the user approves is what the server wrote.
+   */
+  locked?: boolean;
 }
 
 export interface Explicit {
@@ -123,8 +128,8 @@ const AUTO_SUPERSEDE: ReadonlySet<CardFacts['kind']> = new Set(['decision', 'don
 const EXPLICIT_SUPERSEDE: ReadonlySet<CardFacts['kind']> = new Set(['decision', 'done', 'plan', 'ops']);
 
 /** Whether an agent may pass this card as `updates` / `supersedes`. */
-export function replaceable(card: Pick<CardFacts, 'kind' | 'card'>): boolean {
-  return EXPLICIT_SUPERSEDE.has(card.kind) && !card.card.startsWith('approval:');
+export function replaceable(card: Pick<CardFacts, 'kind' | 'card' | 'locked'>): boolean {
+  return !card.locked && EXPLICIT_SUPERSEDE.has(card.kind) && !card.card.startsWith('approval:');
 }
 
 const overlap = (a: readonly string[], b: readonly string[]) => a.some((x) => b.includes(x));
@@ -178,7 +183,10 @@ export function planCard(n: CardFacts, open: readonly CardFacts[], explicit: Exp
   if (explicit.updates) {
     const c = byId.get(explicit.updates);
     if (!c) plan.notes.push(`${explicit.updates} is not an open card; created a new one instead.`);
-    else if (c.chosen) {
+    else if (c.locked) {
+      plan.notes.push(`${c.card} is a skill approval only the user can answer; it can't be updated, so this is a new card beside it.`);
+      taken.add(c.card);
+    } else if (c.chosen) {
       plan.notes.push(`${c.card} was already answered (${c.chosen}); its pick stands, so this is a new card.`);
       plan.answered.push(c);
       taken.add(c.card);
@@ -198,6 +206,7 @@ export function planCard(n: CardFacts, open: readonly CardFacts[], explicit: Exp
   for (const id of explicit.supersedes ?? []) {
     const c = byId.get(id);
     if (!c) plan.notes.push(`${id} is not an open card; nothing to supersede.`);
+    else if (c.locked) plan.notes.push(`${c.card} is a skill approval only the user can answer; it can't be superseded.`);
     else if (c.chosen) {
       plan.notes.push(`${c.card} was already answered (${c.chosen}); left as it is.`);
       if (!plan.answered.includes(c)) plan.answered.push(c);
@@ -207,7 +216,8 @@ export function planCard(n: CardFacts, open: readonly CardFacts[], explicit: Exp
   }
 
   // Then the rules, newest open card first, so the update goes to the latest ask.
-  const rest = open.filter((c) => !taken.has(c.card) && c.card !== n.card).sort((a, b) => b.at - a.at);
+  // A locked card is never compared: no rule updates, supersedes or lists it.
+  const rest = open.filter((c) => !taken.has(c.card) && c.card !== n.card && !c.locked).sort((a, b) => b.at - a.at);
   for (const c of rest) {
     const { why, same, covered } = compare(n, c);
     if (!why.length) continue;

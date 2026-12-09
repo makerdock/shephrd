@@ -18,42 +18,34 @@ struct SupervisorSettingsView: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 20) {
-            Text("The Supervisor chats in Overview, opens Workspaces and instructs Workspace agents. These limits are enforced by the server, whoever is asking.")
-                .font(Theme.font(12)).foregroundStyle(Theme.text).fixedSize(horizontal: false, vertical: true)
-
-            section("Switch") {
-                Picker("Supervisor", selection: modeBinding) {
-                    Text("On").tag(SupervisorMode.on)
-                    Text("Read-only").tag(SupervisorMode.readOnly)
-                    Text("Off").tag(SupervisorMode.off)
+        SettingsPage(lead: "The Supervisor chats in Overview, opens Workspaces and instructs Workspace agents. These limits are enforced by the server, whoever is asking.") {
+            SettingsSection(title: "Switch", footer: modeNote) {
+                SettingsRow(icon: "eye", title: "Supervisor") {
+                    Picker("Supervisor", selection: modeBinding) {
+                        Text("On").tag(SupervisorMode.on)
+                        Text("Read-only").tag(SupervisorMode.readOnly)
+                        Text("Off").tag(SupervisorMode.off)
+                    }
+                    .pickerStyle(.segmented).labelsHidden().frame(width: 240)
+                    .disabled(busy)
                 }
-                .pickerStyle(.segmented).labelsHidden().frame(width: 280)
-                .disabled(busy)
-                Text(modeNote).font(Theme.font(12)).foregroundStyle(Theme.textFaint).fixedSize(horizontal: false, vertical: true)
             }
 
-            section("Limits") {
+            SettingsSection(title: "Limits", footer: "At a limit the Supervisor's tool refuses and says why; it tells you in the chat.") {
                 capRow("Instructions per turn", value: capBinding(\.perTurn), range: 0...50)
                 capRow("Instructions to one Workspace per hour", value: capBinding(\.perWorkspacePerHour), range: 0...100)
                 capRow("Unanswered at a time, per Workspace", value: capBinding(\.unansweredPerWorkspace), range: 0...20)
                 capRow("Turns per day", value: capBinding(\.turnsPerDay), range: 0...1000)
-                Text("At a limit the Supervisor's tool refuses and says why; it tells you in the chat.")
-                    .font(Theme.font(12)).foregroundStyle(Theme.textFaint)
             }
 
-            section("Phone") {
-                Toggle("Phone can't use the Supervisor's write tools", isOn: phoneBlockedBinding)
-                    .toggleStyle(.switch).disabled(busy)
-                Text("A Supervisor turn that starts from a message on the phone then only reads and answers: it can't open Workspaces or instruct agents.")
-                    .font(Theme.font(12)).foregroundStyle(Theme.textFaint).fixedSize(horizontal: false, vertical: true)
+            SettingsSection(title: "Phone", footer: "A Supervisor turn that starts from a message on the phone then only reads and answers: it can't open Workspaces or instruct agents.") {
+                SettingsRow(icon: "iphone", title: "Phone can't use the Supervisor's write tools") {
+                    Toggle("", isOn: phoneBlockedBinding).labelsHidden().toggleStyle(.switch).disabled(busy)
+                }
             }
 
-            if let error { Text(error).font(Theme.font(12)).foregroundStyle(Theme.warning) }
+            if let error { SettingsNotice(text: error) }
         }
-        .padding(20)
-        .frame(width: 600, alignment: .leading)
-        .frame(minHeight: 420, alignment: .top)
         .task(id: store.serverId) {
             guard !snapshot else { return }
             do { settings = try await store.api.supervisorSettings(); error = nil } catch { self.error = error.localizedDescription }
@@ -69,19 +61,12 @@ struct SupervisorSettingsView: View {
         }
     }
 
-    private func section<Content: View>(_ title: String, @ViewBuilder content: () -> Content) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Text(title).font(Theme.font(13, .semibold)).foregroundStyle(Theme.textStrong)
-            content()
-        }
-    }
-
     private func capRow(_ title: String, value: Binding<Int>, range: ClosedRange<Int>) -> some View {
-        Stepper(value: value, in: range) {
-            HStack {
-                Text(title).font(Theme.font(13)).foregroundStyle(Theme.textStrong)
-                Spacer()
+        SettingsRow(title: title) {
+            HStack(spacing: 8) {
                 Text("\(value.wrappedValue)").font(Theme.font(13, .medium)).foregroundStyle(Theme.text).monospacedDigit()
+                    .frame(minWidth: 36, alignment: .trailing)
+                Stepper("", value: value, in: range).labelsHidden()
             }
         }
         .disabled(busy)

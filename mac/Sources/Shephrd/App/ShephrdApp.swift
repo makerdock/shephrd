@@ -9,6 +9,7 @@ import SwiftUI
 /// `--render-chat <paneId> <dir>` loads that pane's live content and renders its chat off screen to PNGs, then exits.
 /// `--render-tab-close <dir>` renders the tab close button and its confirmation sheet off screen (demo fixtures).
 /// `--render-todo-open <dir>` renders what clicking a closed todo and a sub-todo opens (demo fixtures).
+/// `--render-session-todos <dir>` renders a Session's todo list column (empty, typical, all done, 50-item worst case) off screen.
 /// `--render-attachments <dir>` renders the composer's attachment strip (mixed images and files, worst-case names and counts) off screen, then exits.
 /// `--render-sent-attachments <dir>` renders sent bubbles with thumbnails and file chips, before and after, plus a worst case, off screen, then exits.
 /// `--render-project-header <dir>` renders the Session/Project tab header at a normal and a narrow width, plus the execution indicator in each state (own fixture), then exits.
@@ -32,11 +33,13 @@ import SwiftUI
 /// `--render-machines <dir>` renders the Machines page from fixtures to machines.png, then exits.
 /// `--render-mac-mode <dir>` renders onboarding's "How should this Mac run Shephrd?" and Settings' mode row (fixtures), then exits.
 /// `--render-updates <dir>` renders Settings → Updates in each state (fixtures), then exits.
-/// `--render-terminal <dir>` renders the Terminal window (a session, a running command, stopped, worst-case output, no token, shell ended) from fixtures, then exits.
+/// `--render-terminal <dir>` renders a Workspace tab strip with a Terminal tab (a session, a running command, stopped, worst-case output, no token, shell ended) from fixtures, then exits.
 /// `--render-dev <dir>` renders the Developer Tools tabs (App logs, Requests, Server logs, a worst-case burst) and a failed-then-retried send (fixtures), then exits.
+/// `--render-settings <dir>` renders the whole Settings window (sidebar, title bar, page) for General, Supervisor, Prod watch (worst case: many Workspaces with long names), Artifact host, Orchestrator loading and Updates (fixtures), then exits.
 /// `--render-supervisor-settings <dir>` renders Settings → Supervisor (mode, caps, the phone's write switch) in two states (fixtures), then exits.
 /// `--render-prodwatch-settings <dir>` renders Settings → Prod watch (detect-only, empty, on) from fixtures, then exits.
 /// `--render-workspace-drawer <dir>` renders the Workspace right column before and after, the drawer chip and the side drawer (all sections, worst case, empty) from fixtures, then exits.
+/// `--render-workspace-prs <dir>` renders the right column's Pull requests section (mixed states, empty, ten, worst-case text, one Session) from fixtures, then exits.
 /// `--render-scheduler-logs <dir>` renders the Scheduled run-log sidebar (runs, expanded, empty, loading, failed, worst case) from fixtures, then exits.
 /// `--render-workspace-prodwatch <dir>` renders a Workspace page's Prod watch section (anomalies, detect-only, empty, off) from fixtures, then exits.
 /// `--render-add-workspace <dir>` renders the "Reopen or add a Workspace" sheet from the live `/api/workspaces/known`, then exits.
@@ -92,6 +95,7 @@ struct ShephrdApp: App {
         if let i = args.firstIndex(of: "--render-needs-you-floating"), i + 1 < args.count { FloatingShellSnapshot.renderNeedsYouAndExit(to: args[i + 1]) }
         if let i = args.firstIndex(of: "--render-orbs"), i + 1 < args.count { OrbSnapshot.renderAndExit(to: args[i + 1]) }
         if let i = args.firstIndex(of: "--render-shell-steps"), i + 1 < args.count { ShellStepsSnapshot.renderAndExit(to: args[i + 1]) }
+        if let i = args.firstIndex(of: "--render-reply-commands"), i + 1 < args.count { ReplyCommandSnapshot.renderAndExit(to: args[i + 1]) }
         if let i = args.firstIndex(of: "--render-streaming"), i + 1 < args.count { StreamingSnapshot.renderAndExit(to: args[i + 1]) }
         if let i = args.firstIndex(of: "--render-rich"), i + 1 < args.count { RichSnapshot.renderAndExit(to: args[i + 1]) }
         if let i = args.firstIndex(of: "--render-call"), i + 1 < args.count { CallSnapshot.renderAndExit(to: args[i + 1]) }
@@ -108,6 +112,7 @@ struct ShephrdApp: App {
         }
         if let i = args.firstIndex(of: "--render-tab-close"), i + 1 < args.count { TabCloseSnapshot.renderAndExit(to: args[i + 1]) }
         if let i = args.firstIndex(of: "--render-todo-open"), i + 1 < args.count { TodoOpenSnapshot.renderAndExit(to: args[i + 1]) }
+        if let i = args.firstIndex(of: "--render-session-todos"), i + 1 < args.count { SessionTodosSnapshot.renderAndExit(to: args[i + 1]) }
         if let i = args.firstIndex(of: "--render-attachments"), i + 1 < args.count { AttachmentsSnapshot.renderAndExit(to: args[i + 1]) }
         if let i = args.firstIndex(of: "--render-sent-attachments"), i + 1 < args.count { SentAttachmentsSnapshot.renderAndExit(to: args[i + 1]) }
         if let i = args.firstIndex(of: "--render-project-header"), i + 1 < args.count { ProjectHeaderSnapshot.renderAndExit(to: args[i + 1]) }
@@ -146,11 +151,13 @@ struct ShephrdApp: App {
         if let i = args.firstIndex(of: "--render-mac-mode"), i + 1 < args.count { MacModeSnapshot.renderAndExit(to: args[i + 1]) }
         if let i = args.firstIndex(of: "--render-setup"), i + 1 < args.count { SetupSnapshot.renderAndExit(to: args[i + 1], live: args.contains("--live")) }
         if let i = args.firstIndex(of: "--render-machine-move"), i + 1 < args.count { MachineMoveSnapshot.renderAndExit(to: args[i + 1]) }
+        if let i = args.firstIndex(of: "--render-settings"), i + 1 < args.count { SettingsShellSnapshot.renderAndExit(to: args[i + 1]) }
         if let i = args.firstIndex(of: "--render-supervisor-settings"), i + 1 < args.count { SupervisorSettingsSnapshot.renderAndExit(to: args[i + 1]) }
         if let i = args.firstIndex(of: "--render-prodwatch-settings"), i + 1 < args.count { ProdWatchSettingsSnapshot.renderAndExit(to: args[i + 1]) }
         if let i = args.firstIndex(of: "--render-prodwatch-connect"), i + 1 < args.count { ProdWatchConnectSnapshot.renderAndExit(to: args[i + 1]) }
         if let i = args.firstIndex(of: "--render-workspace-prodwatch"), i + 1 < args.count { WorkspaceProdWatchSnapshot.renderAndExit(to: args[i + 1]) }
         if let i = args.firstIndex(of: "--render-workspace-drawer"), i + 1 < args.count { WorkspaceDrawerSnapshot.renderAndExit(to: args[i + 1]) }
+        if let i = args.firstIndex(of: "--render-workspace-prs"), i + 1 < args.count { WorkspacePullRequestsSnapshot.renderAndExit(to: args[i + 1]) }
         if let i = args.firstIndex(of: "--render-scheduler-logs"), i + 1 < args.count { SchedulerLogsSnapshot.renderAndExit(to: args[i + 1]) }
         if let i = args.firstIndex(of: "--render-workspace-artifacts"), i + 1 < args.count { WorkspaceArtifactsSnapshot.renderAndExit(to: args[i + 1]) }
         if let i = args.firstIndex(of: "--render-updates"), i + 1 < args.count { UpdatesSnapshot.renderAndExit(to: args[i + 1]) }
@@ -225,9 +232,6 @@ struct ShephrdApp: App {
         // Dev mode (Settings → General): this app's log, its requests and the server's log. Opened from the View menu.
         Window("Developer Tools", id: "dev") { DevRoot().environment(registry) }
             .defaultSize(width: 980, height: 620)
-        // A shell on the machine running the server (View → Terminal): its own window, so it sits beside any page.
-        Window("Terminal", id: "terminal") { TerminalRoot().environment(registry) }
-            .defaultSize(width: 860, height: 520)
     }
 }
 
@@ -262,17 +266,22 @@ struct ShephrdCommands: Commands {
         }
         // ⌘W closes the selected Session or Project tab (the × path), not the window.
         CommandGroup(replacing: .saveItem) {
-            Button("Close Tab") { if let store, let id = store.closableSelectedTab { store.requestClose(id) } }
-                .shortcut(.closeTab)
-                .disabled(store?.closableSelectedTab == nil || store?.tabClose != nil)
+            Button("Close Tab") {
+                if case .terminal(let id)? = store?.selectedTab { store?.closeTerminal(id) }
+                else if let store, let id = store.closableSelectedTab { store.requestClose(id) }
+            }
+            .shortcut(.closeTab)
+            .disabled(!(store?.selectedTab.isTerminal ?? false) && (store?.closableSelectedTab == nil || store?.tabClose != nil))
         }
         CommandGroup(after: .toolbar) {
             // Only while Developer mode is on (Settings → General).
             Button("Developer Tools") { openWindow(id: "dev") }
                 .shortcut(.devTools)
                 .disabled(!devMode)
-            Button("Terminal") { openWindow(id: "terminal") }
+            // A shell on the server's machine as a tab of this Workspace (also in the tab strip's +).
+            Button("New Terminal") { if let ws = store?.selectedWorkspace { store?.openTerminal(in: ws) } }
                 .shortcut(.terminal)
+                .disabled(store?.selectedWorkspace == nil)
             // The floating shell (`LayoutPrefs`): ⌃⌘S is macOS's sidebar shortcut (⌘S stays Save's).
             Button("Toggle Sidebar") { layout?.toggleSidebar() }
                 .shortcut(.toggleSidebar)
@@ -350,6 +359,32 @@ struct ShephrdCommands: Commands {
 /// notifications, phone access over the same Wi-Fi, outside apps through Composio (Apps), Sessions in cloud boxes (Instabox), the MCP servers and
 /// skills orchestrators get (Agent tools), and the endpoint and model the Workspace agents run on (Orchestrator).
 struct SettingsView: View {
+    var body: some View {
+        @Bindable var updater = AppUpdate.shared
+        SettingsShell(selection: $updater.settingsTab) { tab in
+            switch tab {
+            case .general: GeneralSettingsView()
+            case .setup: SetupSettingsView()
+            case .updates: UpdatesSettingsView()
+            case .phone: PhoneAccessView()
+            case .apps: ComposioSettingsView()
+            case .instabox: InstaboxSettingsView()
+            case .keys: KeysSettingsView()
+            case .artifactHost: PublicHostSettingsView()
+            case .orchestrator: OrchestratorSettingsView()
+            case .agentTools: AgentToolsSettingsView()
+            case .skills: SkillsSettingsView()
+            case .supervisor: SupervisorSettingsView()
+            case .prodwatch: ProdWatchSettingsView()
+            case .move: MachineMoveView()
+            }
+        }
+        .preferredColorScheme(.dark)
+    }
+}
+
+/// Settings → General: this Mac's mode, the harnesses new agents run on, file links, notifications and Developer mode.
+struct GeneralSettingsView: View {
     @Environment(AppStore.self) private var store
     @AppStorage("editor") private var editor = Links.Editor.auto.rawValue
     @AppStorage(MacNotifications.mutedKey) private var notificationsMuted = false
@@ -361,151 +396,77 @@ struct SettingsView: View {
     @State private var harnessError: String?
     @State private var migrationJobs: [SessionMigrationJob] = []
 
+    /// `previewHarness`: off-screen renders (`--render-settings`) draw the pickers with no server.
+    init(previewHarness: HarnessSettings? = nil) { _harness = State(initialValue: previewHarness) }
+
     var body: some View {
-        @Bindable var updater = AppUpdate.shared
-        // On macOS 26 every `.tabItem` in a Settings toolbar takes the first tab's item; `Tab` gives each its own.
-        if #available(macOS 15, *) {
-            TabView(selection: $updater.settingsTab) {
-                Tab("General", systemImage: "gearshape", value: SettingsTab.general) { general }
-                Tab("Setup", systemImage: "checklist", value: SettingsTab.setup) { SetupSettingsView() }
-                Tab("Updates", systemImage: "arrow.down.circle", value: SettingsTab.updates) { UpdatesSettingsView() }
-                Tab("Phone", systemImage: "iphone", value: SettingsTab.phone) { PhoneAccessView() }
-                Tab("Apps", systemImage: "square.grid.2x2", value: SettingsTab.apps) { ComposioSettingsView() }
-                Tab("Instabox", systemImage: "shippingbox", value: SettingsTab.instabox) { InstaboxSettingsView() }
-                Tab("Keys", systemImage: "key", value: SettingsTab.keys) { KeysSettingsView() }
-                // A builder takes 10 children at most: the last tabs go in a `Group` (it adds no tab of its own).
-                Group {
-                    Tab("Agent tools", systemImage: "puzzlepiece.extension", value: SettingsTab.agentTools) { AgentToolsSettingsView() }
-                    Tab("Skills", systemImage: "sparkles", value: SettingsTab.skills) { SkillsSettingsView() }
-                    Tab("Supervisor", systemImage: "eye", value: SettingsTab.supervisor) { SupervisorSettingsView() }
-                    Tab("Prod watch", systemImage: "waveform.path.ecg", value: SettingsTab.prodwatch) { ProdWatchSettingsView() }
-                    Tab("Orchestrator", systemImage: "cpu", value: SettingsTab.orchestrator) { OrchestratorSettingsView() }
-                    Tab("Artifact host", systemImage: "globe", value: SettingsTab.artifactHost) { PublicHostSettingsView() }
-                }
-            }
-        } else {
-            legacyTabs(selection: $updater.settingsTab)
-        }
-    }
-
-    private func legacyTabs(selection: Binding<SettingsTab>) -> some View {
-        TabView(selection: selection) {
-            general
-                .tabItem { Label("General", systemImage: "gearshape") }
-                .tag(SettingsTab.general)
-
-            SetupSettingsView()
-                .tabItem { Label("Setup", systemImage: "checklist") }
-                .tag(SettingsTab.setup)
-
-            UpdatesSettingsView()
-                .tabItem { Label("Updates", systemImage: "arrow.down.circle") }
-                .tag(SettingsTab.updates)
-
-            PhoneAccessView()
-                .tabItem { Label("Phone", systemImage: "iphone") }
-                .tag(SettingsTab.phone)
-
-            ComposioSettingsView()
-                .tabItem { Label("Apps", systemImage: "square.grid.2x2") }
-                .tag(SettingsTab.apps)
-
-            InstaboxSettingsView()
-                .tabItem { Label("Instabox", systemImage: "shippingbox") }
-                .tag(SettingsTab.instabox)
-
-            KeysSettingsView()
-                .tabItem { Label("Keys", systemImage: "key") }
-                .tag(SettingsTab.keys)
-
-            // A builder takes 10 children at most: the last tabs go in a `Group`.
-            Group {
-                AgentToolsSettingsView()
-                    .tabItem { Label("Agent tools", systemImage: "puzzlepiece.extension") }
-                    .tag(SettingsTab.agentTools)
-
-                SkillsSettingsView()
-                    .tabItem { Label("Skills", systemImage: "sparkles") }
-                    .tag(SettingsTab.skills)
-
-                SupervisorSettingsView()
-                    .tabItem { Label("Supervisor", systemImage: "eye") }
-                    .tag(SettingsTab.supervisor)
-
-                ProdWatchSettingsView()
-                    .tabItem { Label("Prod watch", systemImage: "waveform.path.ecg") }
-                    .tag(SettingsTab.prodwatch)
-
-                OrchestratorSettingsView()
-                    .tabItem { Label("Orchestrator", systemImage: "cpu") }
-                    .tag(SettingsTab.orchestrator)
-
-                PublicHostSettingsView()
-                    .tabItem { Label("Artifact host", systemImage: "globe") }
-                    .tag(SettingsTab.artifactHost)
-
-                MachineMoveView()
-                    .tabItem { Label("Move", systemImage: "arrow.left.arrow.right") }
-                    .tag(SettingsTab.move)
-            }
-        }
-    }
-
-    private var general: some View {
-        Form {
+        SettingsPage {
             MacModeSettings()
-            Picker("Open file links in", selection: $editor) {
-                ForEach(Links.Editor.allCases) { e in Text(e.label).tag(e.rawValue) }
+
+            SettingsSection(title: "Agents", footer: harness == nil ? nil : "The primary agent runs new sessions and Workspace chats. Changing it migrates open local Claude, Codex and Devin sessions when idle, preserving context and worktrees. Workers keep their own setting. Cloud sessions currently use Claude.") {
+                if let harness {
+                    SettingsRow(icon: "person.crop.circle", title: "Primary agent", subtitle: "Runs new sessions and Workspace chats") {
+                        Picker("Primary agent", selection: Binding(
+                            get: { harness.orchestrator },
+                            set: { kind in saveHarness { $0.orchestrator = kind } }
+                        )) { ForEach(TabAgentKind.allCases, id: \.self) { k in Text(k.displayName).tag(k) } }
+                        .labelsHidden().frame(width: 150)
+                    }
+                    SettingsRow(icon: "hammer", title: "New Workers run on", subtitle: "The harness a Worker starts on") {
+                        Picker("New Workers run on", selection: Binding(
+                            get: { harness.worker },
+                            set: { kind in saveHarness { $0.worker = kind } }
+                        )) { ForEach(TabAgentKind.allCases, id: \.self) { k in Text(k.displayName).tag(k) } }
+                        .labelsHidden().frame(width: 150)
+                    }
+                } else if store.demo {
+                    SettingsRow(icon: "person.crop.circle", title: "Primary agent", subtitle: "Not available in demo mode")
+                } else {
+                    SettingsSkeleton(rows: 2)
+                }
             }
-            if store.isRemote {
-                Text("File links open only for This Mac. \(store.serverName)'s files are on that box.")
-                    .font(.caption).foregroundStyle(.secondary)
+            .disabled(savingHarness)
+
+            if let harnessError { SettingsNotice(text: harnessError) }
+            let pending = migrationJobs.filter { $0.state == "queued" || $0.state == "migrating" }.count
+            if pending > 0 {
+                SettingsNotice(text: "\(pending) session migration(s) pending. Active turns, approvals and high Mac load finish first.", isError: false)
             }
-            // This Mac only: the phone has its own switch (and the server stops pushing to it while it is off).
-            Toggle("Notify me when something needs me", isOn: Binding(get: { !notificationsMuted }, set: { notificationsMuted = !$0 }))
-                .help("A notification for each new Needs-you card: a decision, an answer, a PR or plan ready, a blocked Session.")
-            Toggle("Developer mode", isOn: $devMode)
-                .help("Adds Developer Tools to the View menu (⌥⌘L): this app's log, its requests to the server, and the server's own log.")
-            if devMode {
-                Button("Open Developer Tools") { openWindow(id: "dev") }
-                Text("Shows this app's log, every call it makes to the server (method, path, status, time, request id; never a body) and the server's log, read-only and redacted. Click a request id to see the server's lines for that call.")
-                    .font(.caption).foregroundStyle(.secondary)
+            ForEach(migrationJobs.filter { $0.state == "failed" }, id: \.orchestratorId) { job in
+                SettingsNotice(text: "\(store.orchestrator(job.orchestratorId)?.displayName ?? job.orchestratorId): \(job.error ?? "Migration failed") — retry from the session's Migrate menu.")
             }
 
-            if let harness {
-                Picker("Primary agent", selection: Binding(
-                    get: { harness.orchestrator },
-                    set: { kind in saveHarness { $0.orchestrator = kind } }
-                )) {
-                    ForEach(TabAgentKind.allCases, id: \.self) { k in Text(k.displayName).tag(k) }
+            SettingsSection(title: "Files", footer: store.isRemote ? "File links open only for This Mac. \(store.serverName)'s files are on that box." : nil) {
+                SettingsRow(icon: "doc.text", title: "Open file links in") {
+                    Picker("Open file links in", selection: $editor) {
+                        ForEach(Links.Editor.allCases) { e in Text(e.label).tag(e.rawValue) }
+                    }
+                    .labelsHidden().frame(width: 230)
                 }
-                Picker("New Workers run on", selection: Binding(
-                    get: { harness.worker },
-                    set: { kind in saveHarness { $0.worker = kind } }
-                )) {
-                    ForEach(TabAgentKind.allCases, id: \.self) { k in Text(k.displayName).tag(k) }
+            }
+
+            SettingsSection(title: "Notifications", footer: "A notification for each new Needs-you card: a decision, an answer, a PR or plan ready, a blocked Session. This Mac only; the phone has its own switch.") {
+                // This Mac only: the phone has its own switch (and the server stops pushing to it while it is off).
+                SettingsRow(icon: "bell", title: "Notify me when something needs me") {
+                    Toggle("", isOn: Binding(get: { !notificationsMuted }, set: { notificationsMuted = !$0 })).labelsHidden().toggleStyle(.switch)
                 }
-                Text("The primary agent runs new sessions and Workspace chats. Changing it migrates open local Claude, Codex and Devin sessions when idle, preserving context and worktrees. Workers keep their own setting. Cloud sessions currently use Claude.")
-                    .font(.caption).foregroundStyle(.secondary)
-                if let harnessError { Text(harnessError).font(.caption).foregroundStyle(.red) }
-                let pending = migrationJobs.filter { $0.state == "queued" || $0.state == "migrating" }.count
-                if pending > 0 {
-                    Text("\(pending) session migration(s) pending. Active turns, approvals and high Mac load finish first.")
-                        .font(.caption).foregroundStyle(.secondary)
+            }
+
+            SettingsSection(title: "Developer", footer: devMode ? "Shows this app's log, every call it makes to the server (method, path, status, time, request id; never a body) and the server's log, read-only and redacted. Click a request id to see the server's lines for that call." : "Adds Developer Tools to the View menu (⌥⌘L): this app's log, its requests to the server, and the server's own log.") {
+                SettingsRow(icon: "wrench.and.screwdriver", title: "Developer mode") {
+                    Toggle("", isOn: $devMode).labelsHidden().toggleStyle(.switch)
                 }
-                ForEach(migrationJobs.filter { $0.state == "failed" }, id: \.orchestratorId) { job in
-                    Text("\(store.orchestrator(job.orchestratorId)?.displayName ?? job.orchestratorId): \(job.error ?? "Migration failed") — retry from the session's Migrate menu.")
-                        .font(.caption).foregroundStyle(.red)
+                if devMode {
+                    SettingsRow(icon: "terminal", title: "Developer Tools") {
+                        Button("Open") { openWindow(id: "dev") }
+                    }
                 }
             }
         }
-        .disabled(savingHarness)
-        .padding(20)
-        .frame(width: 420)
         // In --demo `api` is still the live localhost client: leave the pickers out rather than touch a real server.
         .task(id: store.serverId) {
-            harness = store.demo ? nil : try? await store.api.harnessSettings()
             guard !store.demo else { return }
+            harness = try? await store.api.harnessSettings()
             while !Task.isCancelled {
                 migrationJobs = (try? await store.api.send([SessionMigrationJob].self, "GET", "session-migrations")) ?? []
                 do { try await Task.sleep(for: .seconds(2)) } catch { return }

@@ -79,6 +79,22 @@ function setup(root: string, opts: { cloud?: boolean; maxBoxes?: number; repo?: 
 }
 
 describe('reopening a closed cloud Session', () => {
+  it('carries the closed tab’s todo list to the new tab', async () => {
+    const { addTodos, getTodos, saveTodos, unfinishedMessage } = await import('../store/session-todos.ts');
+    const root = makeRepo();
+    const s = setup(root);
+    // The closed tab's id is not the one the reopened tab gets (`wR:t1`, the recorder's first).
+    const closed = recordClosed({
+      workspaceId: 'wR', name: '☁︎ Todos', orchestratorId: 'wR:t77', agentKind: 'claude', agentSessionId: null,
+      cwd: root, branch: BRANCH, isWorktree: false, worktreeKept: false, kept: [], requestId: null, kind: 'feature', prs: [], reason: 'closed', auto: false,
+    });
+    saveTodos('wR:t77', addTodos([], { titles: ['Write the store', 'Open the PR'] }, 'agent').list);
+    const out = await reopenSession(fleet(root), closed, s.deps);
+    assert.notEqual(out.tabId, 'wR:t77');
+    assert.deepEqual(getTodos(out.tabId).map((t) => t.title), ['Write the store', 'Open the PR']);
+    assert.match(unfinishedMessage(getTodos(out.tabId))!, /2 unfinished items/, 'its open items still hold back a delivered report');
+  });
+
   it('starts a new box on its branch and never opens an agent locally', async () => {
     const root = makeRepo();
     const s = setup(root);

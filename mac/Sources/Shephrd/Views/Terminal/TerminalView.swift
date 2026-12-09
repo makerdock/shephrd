@@ -1,31 +1,7 @@
 import AppKit
 import SwiftUI
 
-/// The Terminal window's content: the server of the window used last, like Developer Tools and Settings.
-struct TerminalRoot: View {
-    @Environment(StoreRegistry.self) private var registry
-
-    var body: some View {
-        if registry.needsOnboarding {
-            Text("Connect to a server first.").foregroundStyle(Theme.textFaint).frame(maxWidth: .infinity, maxHeight: .infinity)
-        } else {
-            let id = registry.lastServer
-            TerminalHost(store: registry.store(for: id))
-                .id(id)
-                .preferredColorScheme(.dark)
-        }
-    }
-}
-
-private struct TerminalHost: View {
-    @State private var session: TerminalSession
-
-    init(store: AppStore) { _session = State(initialValue: TerminalSession(transport: APITerminalTransport(api: store.api))) }
-
-    var body: some View { TerminalScreen(session: session) }
-}
-
-/// A shell on the machine running the Shephrd server: scrollback, the folder in the prompt, history on ↑/↓, Return runs,
+/// A Terminal tab's page: a shell on the machine running the Shephrd server: scrollback, the folder in the prompt, history on ↑/↓, Return runs,
 /// ⌃C (or ⌘.) stops. Quiet on purpose: the app's own surfaces and type, no fake retro chrome.
 struct TerminalScreen: View {
     let session: TerminalSession
@@ -47,6 +23,7 @@ struct TerminalScreen: View {
         .frame(minWidth: 560, minHeight: 320)
         .task {
             guard !rendering else { return }
+            // The page is on screen again: listen to this tab's own shell again. Opening it is the store's job.
             await session.open()
         }
         .onAppear { focused = true }
@@ -117,7 +94,7 @@ struct TerminalScreen: View {
                 Image(systemName: "lock.slash").font(.system(size: 20)).foregroundStyle(Theme.iconFaint)
                 Text("Can't open a terminal").font(Theme.font(13, .medium)).foregroundStyle(Theme.textStrong)
                 Text(message).font(Theme.font(12)).foregroundStyle(Theme.text).multilineTextAlignment(.center).frame(maxWidth: 360)
-                Button("Try again") { Task { await session.open() } }.buttonStyle(.bordered).controlSize(.small)
+                Button("Try again") { Task { await session.retry() } }.buttonStyle(.bordered).controlSize(.small)
             }
             .padding(24).frame(maxWidth: .infinity, maxHeight: .infinity).background(Theme.canvas)
         case .ready, .closed:

@@ -39,6 +39,12 @@ _Avoid_: subagent (in code), child
 What a Project agent reports through `report_plan`: waves of **Todos** (one per ticket/Worker), pull requests, the root branch
 and the PRD. Shephrd stores it (SQLite), since nothing in herdr holds it. The tab label's progress tag stays herdr's.
 
+**Session todo list**:
+The living list of items a Session's agent keeps through the `todo_*` MCP tools: written first when it starts something,
+kept current, items declined with a written reason, never reported delivered with one open. The Workspace agent may edit any
+Session's. Not the **Plan** (waves of Todos a Project reports through `report_plan`, one per Worker).
+_Avoid_: checklist, task list
+
 **Meeting**:
 A slot on the "Today with agents" calendar with one agent: an `alignment` call, a `review` read-out, or a scheduled `run`
 whose prompt Shephrd sends at its time. The user books it, or an agent does (`book_meeting`).

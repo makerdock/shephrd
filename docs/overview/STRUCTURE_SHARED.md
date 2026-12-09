@@ -137,6 +137,14 @@ requests `SkillImportRequest` / `SkillEnableRequest` / `SkillUpdateRequest` / `S
 (SSE `skills`, in the `ServerEvent` union). Swift mirror: `mac/…/Models/Skills.swift` (compiled into both apps); change both together.
 Later tickets add optional fields only.
 
+Taught skills (docs/API.md "Taught skills"; the skills the user teaches the Workspace agent in chat, kept in `shephrd.db`):
+`TaughtSkillVersion` (one version, never overwritten: `version`, `description`, `body`, `status: 'published' | 'draft' | 'rejected'`,
+`createdAt`, `updatedAt`, `createdBy`, `approvedBy` — `auto` for a first version —, `approvedAt`, `approvalRequest`: the open
+`req_…` while a draft waits), `TaughtSkillSummary` (`GET /api/workspaces/:id/taught-skills`: `id`, `scope: 'owner' | 'workspace'`,
+`name`, `description`, `live` and `draft` version numbers, `versions` count, `updatedAt`) and `TaughtSkillDetail`
+(`GET …/taught-skills/:name`: `id`, `scope`, `name`, `live`, `draft`, `versions: TaughtSkillVersion[]` newest first). No Swift mirror
+yet: no client calls these routes; add the mirrors in `Models/Skills.swift` with the first screen that reads them.
+
 ## keys.ts
 
 Settings → Keys & secrets (docs/API.md "Keys & secrets"), re-exported from `index.ts`: `KeysStatus` (`keys`,
@@ -204,6 +212,8 @@ the server. Mirrored in `Wire.swift` (`ItemProgress`, the same optional fields).
 Since the feature/bug Sessions change: `WorkKind` (`feature` | `bug`) on `SessionInfo.kind` and `RequestRecord.kind`; `SessionInfo.inTab` for Sessions that are a tab in their Workspace; `Routine` (routines.ts). Mirrored in `mac/…/Models/Wire.swift` (`WorkKind`, `SessionInfo`, `RequestRecord`); `Routine` has no Swift mirror yet since the app doesn't read it.
 
 `AttentionPr` is also the PR status the app's chat PR cards and chips read (`GET /prs`). Optional fields added for them:
+`SessionPr` / `WorkspacePrs` (`GET /workspaces/:id/pull-requests`): the Pull requests list on the Mac's right column and the iPhone's Todo page — an `AttentionPr`-shaped PR (`state`, `checks`) with `ready` / `blocker`, the raising `session` and `worker`, `mergedAt`. Swift mirrors: `SessionPr`, `WorkspacePrs` in `Wire.swift`.
+
 `head` (the branch it merges from), `checkCounts` (`{passing, failing, pending}`, null without checks; `checks` summarises
 it), and `updatedAt` (ms epoch). Mirrored in `mac/Sources/Shephrd/Models/Wire.swift`.
 
@@ -227,6 +237,8 @@ the server took off by itself (`merged` / `closed` PRs, an ended request, a feed
 `superseded` by a newer card, whose id is `supersededBy`, or `resolved` by the Workspace agent's `resolve_card`, its reason in `note`), sent as the `attention` event's optional `cleared`
 (newest first) and by `GET /workspaces/:id/attention/cleared`.
 Mirrored in `Wire.swift` and the iPhone's models.
+
+Session todos (docs/API.md "Session todo lists"), in `shephrd.ts`: `SessionTodo` (`id`, `title`, `status` `SessionTodoStatus` = `pending` | `in_progress` | `done` | `declined`, `declinedReason`, `parentId`, `addedBy` `SessionTodoAuthor`, `log` of `SessionTodoLog`, timestamps) and `Orchestrator.todos?`. Mirrored in `Wire.swift` (`SessionTodo`).
 
 Reminders + Session health check: `ReminderSchedule` (`once` `{at}` | `every` `{everyMs}` | `cron` `{expr}`, discriminated by
 `kind`), `Reminder` (a time-triggered check-in; `builtin: 'health'` is the per-Workspace Session health check), and
