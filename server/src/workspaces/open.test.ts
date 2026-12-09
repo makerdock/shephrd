@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
-import { RootError, checkRoot, knownRoots, checkRepoUrl, checkCloneParent, cloneRepo, openWorkspaceRequest } from './open.ts';
+import { RootError, checkRoot, knownRoots, checkRepoUrl, checkCloneParent, cloneRepo, openWorkspaceRequest, isGithubHttps, githubCloneError, ghForCaller } from './open.ts';
 
 /** A fake home with: repo/ (git), plain/ (no .git), wt/ (a worktree: .git is a file), link → repo, and a repo outside. */
 describe('opening a Workspace: checkRoot / knownRoots', () => {
@@ -173,6 +173,65 @@ describe('cloning a Workspace', () => {
       return { workspaceId: 'w-cloned', root: root as string };
     }, clone);
     assert.equal(result.workspaceId, 'w-cloned');
+  });
+
+  it('gives gh to github.com HTTPS URLs only, and explains a missing login', async () => {
+    const seen: Record<string, unknown> = {};
+    const run = (url: string) => openWorkspaceRequest({ repoUrl: url, parentDir: home }, async (r) => ({ workspaceId: 'w', root: r as string }),
+      async (u, _p, _h, _r, opts) => { seen[u as string] = opts; return path.join(home, 'x'); }, () => '/usr/bin/gh');
+    await run('https://github.com/makerdock/waykit');
+    await run('https://example.com/org/repo.git');
+    await run('git@github.com:makerdock/waykit.git');
+    assert.equal((seen['https://github.com/makerdock/waykit'] as { gh?: string }).gh, '/usr/bin/gh');
+    assert.equal((seen['https://example.com/org/repo.git'] as { gh?: string }).gh, undefined);
+    assert.equal((seen['git@github.com:makerdock/waykit.git'] as { gh?: string }).gh, undefined);
+    assert.equal(isGithubHttps('https://github.com/a/b'), true);
+    assert.equal(isGithubHttps('https://github.com.evil.io/a/b'), false);
+    const msg = githubCloneError("fatal: could not read Username for 'https://github.com': terminal prompts disabled");
+    assert.match(msg, /wouldn’t let this login clone/);
+    assert.doesNotMatch(msg, /https:/);
+    assert.match(githubCloneError('fatal: unable to access: Could not resolve host'), /Could not clone the repository/);
+  });
+
+  it('keeps a phone-scope device\'s URL clone anonymous: the gh login is for the Mac and full-scope devices', async () => {
+    const which = () => '/usr/bin/gh';
+    assert.equal(ghForCaller(undefined, which), which);
+    assert.equal(ghForCaller({ scope: 'full' }, which), which);
+    assert.equal(ghForCaller({ scope: 'phone' }, which), null);
+    // An unknown or missing scope is treated as the narrow one.
+    assert.equal(ghForCaller({}, which), null);
+    assert.equal(ghForCaller({ scope: 'other' }, which), null);
+
+    const cloneAs = async (device: { scope?: string } | undefined) => {
+      let seen: unknown;
+      await openWorkspaceRequest({ repoUrl: 'https://github.com/someone/private-repo', parentDir: home },
+        async (r) => ({ workspaceId: 'w', root: r as string }),
+        async (_u, _p, _h, _r, opts) => { seen = opts; return path.join(home, 'x'); }, ghForCaller(device, which));
+      return seen;
+    };
+    // Phone scope: the same options as before the gh login existed, so no credential helper and the generic 502 text.
+    assert.deepEqual(await cloneAs({ scope: 'phone' }), {});
+    assert.equal((await cloneAs({ scope: 'full' }) as { gh?: string }).gh, '/usr/bin/gh');
+    assert.equal((await cloneAs(undefined) as { gh?: string }).gh, '/usr/bin/gh');
+    // No resolver at all (the Supervisor's use) is anonymous too.
+    let bare: unknown;
+    await openWorkspaceRequest({ repoUrl: 'https://github.com/someone/private-repo', parentDir: home },
+      async (r) => ({ workspaceId: 'w', root: r as string }),
+      async (_u, _p, _h, _r, opts) => { bare = opts; return path.join(home, 'x'); });
+    assert.deepEqual(bare, {});
+  });
+
+  it('a signed-in Mac without gh still gets the plain-English GitHub failure, and "not found" points at the URL too', async () => {
+    let seen: { gh?: string; explain?: (s: string) => string } = {};
+    await openWorkspaceRequest({ repoUrl: 'https://github.com/owner/typo-name', parentDir: home },
+      async (r) => ({ workspaceId: 'w', root: r as string }),
+      async (_u, _p, _h, _r, opts) => { seen = opts ?? {}; return path.join(home, 'x'); }, () => null);
+    assert.equal(seen.gh, undefined);
+    assert.equal(seen.explain, githubCloneError);
+    const msg = githubCloneError("remote: Repository not found.\nfatal: repository 'https://github.com/owner/typo-name/' not found");
+    assert.match(msg, /Check the URL/);
+    assert.match(msg, /gh auth login/);
+    assert.doesNotMatch(msg, /https:/);
   });
 
   it('refuses existing folders and dangling symlinks without invoking git or deleting anything', async () => {
