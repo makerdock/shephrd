@@ -13,7 +13,7 @@ struct MachineMoveView: View {
     var body: some View {
         // A ScrollView draws nothing off screen.
         Group { if rendering { content } else { ScrollView { content } } }
-            .frame(width: 680)
+            .frame(width: SettingsMetrics.paneWidth)
             .frame(minHeight: 500, alignment: .top)
             .task {
                 guard !rendering else { return }

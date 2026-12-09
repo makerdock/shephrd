@@ -357,6 +357,8 @@ struct Orchestrator: Codable, Hashable, Identifiable, Sendable {
     /// Absent on servers older than Shephrd; treated as `project`.
     var level: AgentLevel?
     var plan: ProjectPlan?
+    /// The Session's living todo list (`todo_*` tools), oldest first. Absent until its first item.
+    @DefaultEmpty var todos: [SessionTodo] = []
     /// Where it and its Workers run (Instabox box, local, NoMac). Absent on older servers.
     var execution: ExecutionInfo?
     /// Set when this Project is a Session the Workspace agent spawned in its own worktree workspace.
@@ -1059,6 +1061,8 @@ enum ChannelContent: Decodable, Hashable, Sendable {
 struct NewTabRequest: Encodable, Sendable {
     var kind: String?
     var prompt: String
+    /// `cloud`: an Instabox Session (Claude Code in its own box) instead of a local tab.
+    var runner: String?
 }
 
 // MARK: - Workspace agent (headless, one per Workspace), Sessions, ledger, Needs you
@@ -1451,6 +1455,71 @@ struct AttentionPr: Codable, Hashable, Sendable {
         var failing: Int
         var pending: Int
     }
+}
+
+/// One PR a Workspace's Sessions raised, open or merged (`SessionPr` in packages/shared; `GET /workspaces/:id/pull-requests`).
+struct SessionPr: Codable, Hashable, Identifiable, Sendable {
+    struct Source: Codable, Hashable, Sendable {
+        var orchestratorId: String?
+        var name: String
+        var requestId: String?
+    }
+    var url: String
+    var number: Int?
+    var repo: String?
+    var title: String
+    /// `open`, `draft`, `merged`, `closed`.
+    var state: String
+    /// `passing`, `failing`, `pending`, or nil when there are no checks.
+    var checks: String?
+    /// Merge would go through: open, clean, checks green, reviewed, up to date.
+    var ready: Bool
+    /// Why an open PR isn't ready ("checks failing", "conflicts", "needs review"); nil when ready or settled.
+    var blocker: String?
+    var additions: Int?
+    var deletions: Int?
+    var session: Source
+    /// The Worker's topic when a Worker raised it.
+    var worker: String?
+    var mergedAt: Double?
+    var updatedAt: Double?
+    var id: String { url }
+
+    var isSettled: Bool { state == "merged" || state == "closed" }
+    /// The title, or the link without its scheme when GitHub gave none.
+    var displayTitle: String { title.isEmpty ? url.replacingOccurrences(of: "https://", with: "") : title }
+
+    /// What the row's colour says: `ready` (green), `fix` (amber: it needs work from the Session), `wait` (blue: time or a reviewer
+    /// will clear it), `draft`, `merged`, `closed`. One mapping for the Mac and the iPhone.
+    enum Tone { case ready, fix, wait, draft, merged, closed }
+    var tone: Tone {
+        switch state {
+        case "merged": return .merged
+        case "closed": return .closed
+        case "draft": return .draft
+        default:
+            if ready { return .ready }
+            switch blocker {
+            case "checks running", "needs review", "blocked by branch rules": return .wait
+            case nil: return .wait
+            default: return .fix
+            }
+        }
+    }
+    /// "Ready to merge", "Merged", "Draft", "Checks failing" …: the one status word the row shows.
+    var statusText: String {
+        switch state {
+        case "merged": return "Merged"
+        case "closed": return "Closed"
+        case "draft": return "Draft"
+        default: return ready ? "Ready to merge" : (blocker.map { $0.prefix(1).uppercased() + $0.dropFirst() } ?? "Open")
+        }
+    }
+}
+
+struct WorkspacePrs: Codable, Hashable, Sendable {
+    var workspaceId: String
+    var prs: [SessionPr]
 }
 
 /// A closed Project or Session (`ClosedSession` in packages/shared). Closing is reversible.
@@ -2406,6 +2475,52 @@ struct FeedPost: Codable, Hashable, Sendable {
 }
 
 // MARK: - Shephrd (shephrd.ts)
+
+/// A Session's own todo list (shephrd.ts `SessionTodo`), kept by the agent through the `todo_*` MCP tools.
+enum SessionTodoStatus: String, LenientEnum {
+    case pending, inProgress = "in_progress", done, declined, unknown
+    static let unknownCase = SessionTodoStatus.unknown
+}
+
+enum SessionTodoAuthor: String, LenientEnum {
+    case agent, orchestrator, user, unknown
+    static let unknownCase = SessionTodoAuthor.unknown
+}
+
+struct SessionTodoLog: Codable, Hashable, Sendable {
+    var at: Double
+    var by: SessionTodoAuthor
+    var text: String
+    /// The subtask that did the work this line records.
+    var subtaskId: String?
+}
+
+struct SessionTodo: Codable, Hashable, Identifiable, Sendable {
+    var id: String
+    var title: String
+    var status: SessionTodoStatus
+    /// Why it was declined; set exactly when `status` is `.declined`.
+    var declinedReason: String?
+    /// The item this is a subtask of; nil for a top-level item.
+    var parentId: String?
+    var addedBy: SessionTodoAuthor
+    @DefaultEmpty var log: [SessionTodoLog] = []
+    var createdAt: Double
+    var updatedAt: Double
+    var completedAt: Double?
+
+    var isOpen: Bool { status == .pending || status == .inProgress }
+}
+
+extension Array where Element == SessionTodo {
+    /// Top-level items in list order, each with its subtasks.
+    var grouped: [(item: SessionTodo, subtasks: [SessionTodo])] {
+        filter { $0.parentId == nil }.map { top in (top, filter { $0.parentId == top.id }) }
+    }
+    var openCount: Int { filter(\.isOpen).count }
+    /// Done or declined: settled, not open.
+    var settledCount: Int { count - openCount }
+}
 
 enum TodoStatus: String, LenientEnum {
     case queued, running, review, merged, blocked, failed, unknown

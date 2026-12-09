@@ -177,3 +177,44 @@ export interface SkillsEvent {
   type: 'skills';
   skills: SkillsOverview;
 }
+
+/** One version of a skill the user taught the Workspace agent in chat (docs/API.md "Taught skills"). Never overwritten. */
+export interface TaughtSkillVersion {
+  version: number;
+  description: string;
+  body: string;
+  /** `draft`: waiting for the user's approval on a "Needs you" card; `rejected`: stays in the history. */
+  status: 'published' | 'draft' | 'rejected';
+  createdAt: number;
+  updatedAt: number;
+  createdBy: string;
+  /** `auto` for a first version. */
+  approvedBy: string | null;
+  approvedAt: number | null;
+  /** The open approval request (`req_…`), while a draft waits. */
+  approvalRequest: string | null;
+}
+
+/** A taught skill as listed: the version in force and any draft waiting. */
+export interface TaughtSkillSummary {
+  id: string;
+  /** `owner` (every Workspace) or `workspace`. */
+  scope: 'owner' | 'workspace';
+  name: string;
+  description: string;
+  /** The published version in force; null when none. */
+  live: number | null;
+  draft: number | null;
+  versions: number;
+  updatedAt: number;
+}
+
+/** `GET /workspaces/:id/taught-skills/:name`: the whole history, newest first. */
+export interface TaughtSkillDetail {
+  id: string;
+  scope: 'owner' | 'workspace';
+  name: string;
+  live: number | null;
+  draft: number | null;
+  versions: TaughtSkillVersion[];
+}

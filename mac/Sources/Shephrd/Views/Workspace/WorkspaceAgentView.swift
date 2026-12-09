@@ -152,8 +152,11 @@ struct WorkspaceRightColumn: View {
                         // Projects, Sessions and closed ones as one nested todo list, Archived below (TodoListView.swift).
                         // #177: no longer here; the tab strip and ⌘K reach the Sessions.
                         // Scheduled, Prod watch, Standup, Requests and the Playbook: the side drawer (WorkspaceDrawer.swift).
+                        WorkspacePullRequestsSection(workspaceId: workspace.id)
                         WorkspaceArtifactsSection(workspace: workspace)
                     }
+                    // On the column, not the section: the section draws nothing (so runs no task) until the first read is in.
+                    .loadsWorkspacePullRequests(workspace.id)
                     .padding(.horizontal, 12)
                     .padding(.top, 2)
                     .padding(.bottom, 20)

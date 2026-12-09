@@ -35,6 +35,9 @@ struct RootView: View {
         // `-cardFixtures`: the Needs-you deck on `CardFixtures` (no server), for before/after screenshots of the cards.
         if ProcessInfo.processInfo.arguments.contains("-cardFixtures") {
             CardFixturesScreen()
+        } else if ProcessInfo.processInfo.arguments.contains("-sessionTodosFixture") {
+            // `-sessionTodosFixture [none|typical|worst]`: a Session's Todos sheet on made-up lists (SessionTodoList.swift).
+            SessionTodosFixtureScreen()
         } else if ProcessInfo.processInfo.arguments.contains("-attachmentsFixture") {
             // `-attachmentsFixture [mixed|worst]`: the composer's attachment strip on made-up images and files (AttachmentsFixture.swift).
             AttachmentsFixtureScreen()
@@ -52,6 +55,9 @@ struct RootView: View {
             SchedulerLogsFixtureScreen()
         } else if ProcessInfo.processInfo.arguments.contains("-slackFixture") {
             SlackFixtureScreen()
+        } else if ProcessInfo.processInfo.arguments.contains("-prFixture") {
+            // `-prFixture [mixed|ten|worst|empty]`: the Todo page's Pull requests section on made-up PRs (PullRequestsSection.swift).
+            PullRequestsFixtureScreen()
         } else if ProcessInfo.processInfo.arguments.contains("-prodWatchFixture") {
             // `-prodWatchFixture [open|folded]`: the Workspace's Prod watch group on made-up sources and anomalies (ProdWatchSection.swift).
             ProdWatchFixtureScreen()
@@ -92,9 +98,14 @@ struct RootView: View {
             // `-keysFixture`: the read-only Keys & secrets page on made-up keys, no server (PhoneKeysView.swift).
             NavigationStack { PhoneKeysView(fixture: PhoneKeysFixtures.status) }
         } else if let i = ProcessInfo.processInfo.arguments.firstIndex(of: "-settingsFixture") {
-            // `-settingsFixture [claude|eve|signed-out]`: the Settings page on made-up settings, no server (PhoneSettingsView.swift).
+            // `-settingsFixture [claude|eve|signed-out|long|loading]`: the Settings page on made-up settings, no server (PhoneSettingsView.swift).
             let args = ProcessInfo.processInfo.arguments
-            NavigationStack { PhoneSettingsView(fixture: PhoneSettingsFixtures.settings(i + 1 < args.count ? args[i + 1] : "claude")) }
+            let name = i + 1 < args.count ? args[i + 1] : "claude"
+            if let p = args.firstIndex(of: "-settingsPage"), p + 1 < args.count {
+                NavigationStack { PhoneSettingsPageFixture(page: args[p + 1], fixture: name) }
+            } else {
+            NavigationStack { PhoneSettingsView(fixture: name == "loading" ? nil : PhoneSettingsFixtures.settings(name), stayLoading: name == "loading") }
+            }
         } else {
             home
         }

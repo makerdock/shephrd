@@ -63,6 +63,8 @@ final class MobileStore {
     var replyDrafts: [String: ReplyDraft] = [:]
     /// HTML artifacts by Workspace id, newest first (`GET /api/artifacts`, then `artifact` events).
     private(set) var artifacts: [String: [Artifact]] = [:]
+    /// The PRs each Workspace's Sessions raised, open first (`GET /api/workspaces/:id/pull-requests`); absent until the first read.
+    var workspacePrs: [String: [SessionPr]] = [:]
     /// Agent tools (AgentTools.swift): each agent's MCP servers and skills by pane id (a Session's lead pane, or
     /// `workspace-agent:<ws>`), from `GET /api/agents/:paneId/capabilities` and replaced whole by SSE `capabilities`.
     var capabilities: [String: AgentCapabilities] = [:]
@@ -446,6 +448,7 @@ final class MobileStore {
         replySeed = [:]
         replyDrafts = [:]
         artifacts = [:]
+        workspacePrs = [:]
         viewingArtifact = nil
         push = nil
         live = false
@@ -1360,6 +1363,14 @@ final class MobileStore {
     /// Reopening a closed Session isn't a phone route (it starts an agent): the Workspace agent is asked, as you would.
     func askToReopen(_ closed: ClosedSession) async {
         await send(closed.workspaceId, text: "Reopen the closed Session \"\(closed.name)\" (\(closed.id)) so I can keep working in it.")
+    }
+
+    // MARK: Pull requests
+
+    /// A failed read keeps the list as it was.
+    func loadWorkspacePrs(_ workspaceId: String) async {
+        guard let client else { return }
+        if let list = try? await client.workspacePrs(workspaceId), isCurrent(client) { workspacePrs[workspaceId] = list }
     }
 
     // MARK: Artifacts

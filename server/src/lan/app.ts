@@ -110,6 +110,8 @@ export const LAN_ALLOWLIST: readonly AllowedRoute[] = [
   // Skills, read-only: the registry overview and a Workspace's project skills. Every write stays on localhost.
   route('GET', '/api/skills'),
   route('GET', '/api/workspaces/:id/skills'),
+  route('GET', '/api/workspaces/:id/taught-skills'),
+  route('GET', '/api/workspaces/:id/taught-skills/:name'),
   route('GET', '/api/lan/me'),
   route('GET', '/api/workspaces/known'),
   route('POST', '/api/workspaces'),
@@ -121,6 +123,8 @@ export const LAN_ALLOWLIST: readonly AllowedRoute[] = [
   route('POST', '/api/github/clone'),
   route('GET', '/api/github/clone/:id'),
   route('GET', '/api/workspaces/:id/attention'),
+  // The Pull requests list of one Workspace (what its Sessions raised, open or merged), read-only.
+  route('GET', '/api/workspaces/:id/pull-requests'),
   // A delivered plan/ops/answer card's decision (approve / request changes, done / retry, got it): recorded on its
   // request and passed to its Session, as a message would be. Nothing merges, discards or force-closes.
   route('POST', '/api/attention/outcome'),

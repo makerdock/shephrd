@@ -28,6 +28,8 @@ struct WorkspaceView: View {
                     }
                     // "Needs you" is a card of its own, first: whose turn it is matters more than anything below it.
                     if let needs { NeedsYouCard(items: needs.items, highlight: highlight) }
+                    // What the Sessions raised, open or merged (PullRequestsSection.swift): right under what needs you.
+                    PullRequestsSection(workspaceId: workspaceId)
                     ForEach(groups.filter { $0.title != "Needs you" }, id: \.title) { g in
                         VStack(alignment: .leading, spacing: 8) {
                             SectionHeader(title: g.title, count: g.items.count)
@@ -69,7 +71,14 @@ struct WorkspaceView: View {
                 .padding(.bottom, 20)
             }
             .background(Theme.bg)
-            .refreshable { await store.refresh() }
+            .refreshable { await store.refresh(); await store.loadWorkspacePrs(workspaceId) }
+            // Once a minute while the page is up; the server answers from its cache.
+            .task(id: workspaceId) {
+                while !Task.isCancelled {
+                    await store.loadWorkspacePrs(workspaceId)
+                    try? await Task.sleep(for: .seconds(60))
+                }
+            }
             // The inbox's Open: take the Session to scroll to and hand `focus` back...
             .onChange(of: store.focus?.token, initial: true) { _, _ in
                 guard let f = store.focus, f.workspaceId == workspaceId, f.mode == .todo else { return }
@@ -400,13 +409,13 @@ struct SessionView: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
-                    Button("Plan") { showPlan = true }.disabled(o.plan == nil)
+                    Button("Todos") { showPlan = true }.disabled(o.plan == nil && o.todos.isEmpty)
                 }
             }
             .sheet(isPresented: $showPlan) {
                 NavigationStack {
-                    SessionPlanList(plan: o.plan, status: o.phase?.rawValue ?? o.status.rawValue, branch: o.session?.branch, progress: o.progress)
-                        .navigationTitle("Plan").navigationBarTitleDisplayMode(.inline)
+                    SessionPlanList(plan: o.plan, todos: o.todos, status: o.phase?.rawValue ?? o.status.rawValue, branch: o.session?.branch, progress: o.progress)
+                        .navigationTitle("Todos").navigationBarTitleDisplayMode(.inline)
                         .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { showPlan = false } } }
                 }
                 .presentationDetents([.medium, .large])
@@ -420,12 +429,14 @@ struct SessionContextBar: View {
 
     var body: some View {
         let o = orchestrator
+        let currentItem = o.todos.first { $0.status == .inProgress && $0.parentId == nil }
         let current = o.plan?.waves.flatMap(\.todos).first { $0.status == .blocked } ?? o.plan?.waves.flatMap(\.todos).first { $0.status == .running }
+        let currentTitle = current?.title ?? currentItem?.title
         HStack(spacing: 10) {
             StatusDot(orchestrator: o)
             HarnessMark(harness: o.harnessId, size: 14)
             VStack(alignment: .leading, spacing: 2) {
-                Text(current?.title ?? (o.phase?.rawValue ?? o.status.rawValue).replacingOccurrences(of: "-", with: " ").capitalized)
+                Text(currentTitle ?? (o.phase?.rawValue ?? o.status.rawValue).replacingOccurrences(of: "-", with: " ").capitalized)
                     .font(.footnote.weight(.medium)).foregroundStyle(Theme.text).lineLimit(1)
                 if let pr = o.plan?.pullRequests.last {
                     PRPill(number: pr.number, state: pr.state)
@@ -495,9 +506,11 @@ struct ClosedSessionView: View {
     }
 }
 
-/// A Session's plan as reported through `report_plan`: waves of todos and its PRs (the Session page's **Plan** sheet).
+/// A Session's todo list and its plan as reported through `report_plan`: waves of todos and its PRs (the Session page's **Todos** sheet).
 struct SessionPlanList: View {
     let plan: ProjectPlan?
+    /// The Session's own todo list (`todo_*` tools), above its reported plan.
+    var todos: [SessionTodo] = []
     let status: String
     var branch: String?
     var progress: ItemProgress?
@@ -509,6 +522,7 @@ struct SessionPlanList: View {
                 if let b = branch { LabeledContent("Branch") { Text(b).font(.caption.monospaced()) } }
                 if let p = progress, p.total > 0 { LabeledContent("Progress", value: "\(p.done) of \(p.total)") }
             }
+            if !todos.isEmpty { SessionTodoSections(todos: todos) }
             if let plan {
                 ForEach(plan.waves) { wave in
                     Section("Wave \(wave.n) · \(wave.status.rawValue)") {
@@ -535,8 +549,8 @@ struct SessionPlanList: View {
                         }
                     }
                 }
-            } else {
-                Section { Text("No plan reported yet.").foregroundStyle(.secondary) }
+            } else if todos.isEmpty {
+                Section { Text("No todos or plan reported yet.").foregroundStyle(.secondary) }
             }
         }
         .scrollContentBackground(.hidden)

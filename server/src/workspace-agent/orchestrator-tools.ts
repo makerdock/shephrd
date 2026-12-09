@@ -27,6 +27,9 @@ import { addRoutine, cancelRoutine, describeCheck, listRoutines } from './routin
 import { listReminders } from './reminders.ts';
 import { WHEN_HELP, addReminderFromTool, cancelForTool, compactReminder, listForTool, snoozeForTool } from './reminder-tools.ts';
 import { agentReadPlaybook, agentUpdatePlaybook } from '../playbook/agent-tools.ts';
+import { writeTodos } from '../hierarchy/todos.ts';
+import { TodoError, getTodos, openTodos } from '../store/session-todos.ts';
+import { SKILL_TOOL_HELP, skillGet, skillList, skillPublish, skillSave } from '../taught-skills/tools.ts';
 import { redact } from '../redact.ts';
 import { runShellCommand } from './shell-rules.ts';
 import type { Activity } from './activity.ts';
@@ -251,6 +254,43 @@ export function orchestratorTools(ctx: OrchestratorToolContext): OrchestratorToo
             return text(await readAgentText(ctx.fleet, pane, a.messages ?? 40));
           },
         ),
+        // The Sessions' living todo lists (store/session-todos.ts): the user says "add X to that Session's list", this does it.
+        def(
+          'todo_list',
+          "A Session's todo list: every item with status (pending / in_progress / done / declined), the reason when declined, subtasks, who added it and its log. Every Session keeps one (it is told to write it first); read it before saying how far along a Session is.",
+          { session: ref },
+          async (a) => {
+            const o = ctx.findSession(a.session);
+            if (!o) return text(`No Session "${a.session}". Call list_sessions.`);
+            const todos = getTodos(o.id);
+            return text(JSON.stringify({ session: o.id, name: o.name, open: openTodos(todos).length, todos }));
+          },
+        ),
+        ...(['add', 'update', 'decline', 'split'] as const).map((op) => {
+          const fromUser = z.boolean().optional().describe('The user asked for this: it shows as added by the user. Set it when the user told you to.');
+          const shapes = {
+            add: { title: z.string().optional(), titles: z.array(z.string()).optional(), parent: z.string().optional().describe('Item id this is a subtask of.'), fromUser },
+            update: { id: z.string(), status: z.enum(['pending', 'in_progress', 'done']).optional(), note: z.string().optional(), subtask: z.string().optional(), title: z.string().optional(), fromUser },
+            decline: { id: z.string(), reason: z.string().describe("Required: why it is not being done (the user's words)."), fromUser },
+            split: { id: z.string(), titles: z.array(z.string()), fromUser },
+          };
+          const what = {
+            add: "Add an item (`title`, or `titles` for several, `parent` for a subtask) to a Session's todo list: \"add X to that Session's list\". The Session is told in its chat.",
+            update: "Move an item of a Session's todo list along: `status` pending / in_progress / done and/or a `note`. The Session is told.",
+            decline: "Decline an item of a Session's todo list with a written `reason` (never silently drop one). The Session is told.",
+            split: "Split an item of a Session's todo list into subtasks (`titles`). The Session is told.",
+          };
+          return def(`todo_${op}`, what[op], { session: ref, ...shapes[op] }, async (a) => {
+            const o = ctx.findSession(a.session);
+            if (!o) return text(`No Session "${a.session}". Call list_sessions.`);
+            try {
+              return text(JSON.stringify(writeTodos(ctx.fleet, o, op, a as Record<string, unknown>, a.fromUser ? 'user' : 'orchestrator', undefined, true)));
+            } catch (err) {
+              if (err instanceof TodoError) return text(err.message);
+              throw err;
+            }
+          });
+        }),
         def(
           'close_session',
           "Close a Project or Session. Work is never parked: if its worktree has uncommitted or unpushed changes this refuses and says what — either get the Session to commit, push and open a PR first, or pass `discard: true` to drop that work (for abandoned or superseded work). The conversation is recorded so `reopen_session` can bring it back. Refuses while the agent is mid-turn. Sessions whose PR merged to main are closed automatically.",
@@ -565,6 +605,49 @@ export function orchestratorTools(ctx: OrchestratorToolContext): OrchestratorToo
           'List the HTML artifacts published in this Workspace (reports, plans, mockups, dashboards…), newest first. Mention one by its id (art-…) and the app shows a chip that opens it.',
           {},
           async () => text(JSON.stringify(listArtifacts(ctx.workspaceId, { limit: 50 }).map(compactArtifact))),
+        ),
+        def(
+          'skill_save',
+          `Save a skill the user taught you ("from now on, when I ask for X, do Y"; "save a skill for this Workspace: …"). ${SKILL_TOOL_HELP} Draft name, description and body with the user first; saving an existing name adds a new version (nothing is overwritten). The skill belongs to this Workspace.`,
+          {
+            name: z.string().describe('Lowercase letters, digits and dashes: "weekly-release-notes".'),
+            description: z.string().describe('One line (≤ 160 chars) saying when to use it: "When the user asks for the weekly release notes". It sits in your context every turn.'),
+            body: z.string().describe('The instructions, in markdown: what to do, step by step, in the user\'s terms.'),
+          },
+          async (a) => {
+            try {
+              return text(JSON.stringify(await skillSave(ctx.fleet, ctx.workspaceId, a)));
+            } catch (err) {
+              return text((err as Error).message);
+            }
+          },
+        ),
+        def('skill_list', 'List the skills you can use here (this Workspace\'s and the owner\'s): name, description, the live version and any draft waiting for approval.', {}, async () =>
+          text(JSON.stringify(skillList(ctx.workspaceId))),
+        ),
+        def(
+          'skill_get',
+          'Load a skill\'s full instructions by name (the live version). Pass `version` to read another one, a draft included, e.g. before saving a change.',
+          { name: z.string(), version: z.number().int().optional() },
+          async (a) => {
+            try {
+              return text(JSON.stringify(skillGet(ctx.workspaceId, a.name, a.version)));
+            } catch (err) {
+              return text((err as Error).message);
+            }
+          },
+        ),
+        def(
+          'skill_publish',
+          'Ask for a skill\'s draft to go live: raises (or refreshes) the "Needs you" card where the user approves or rejects it. You cannot approve it yourself; do not ask in chat. skill_save already raises the card, so use this to re-raise one that was dismissed.',
+          { name: z.string(), version: z.number().int().optional().describe('Default: the draft waiting.') },
+          async (a) => {
+            try {
+              return text(JSON.stringify(await skillPublish(ctx.fleet, ctx.workspaceId, a.name, a.version)));
+            } catch (err) {
+              return text((err as Error).message);
+            }
+          },
         ),
         def(
           'read_playbook',

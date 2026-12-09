@@ -43,7 +43,7 @@ struct InstaboxSettingsView: View {
         Group {
             if snapshot { content } else { ScrollView { content } }
         }
-        .frame(width: 560)
+        .frame(width: SettingsMetrics.paneWidth)
         .frame(minHeight: 320, alignment: .top)
         .task(id: store.serverId) {
             guard !snapshot, !store.demo else { return }

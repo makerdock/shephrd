@@ -19,6 +19,23 @@ export function mergeBlocker(pr: AttentionPr): string | null {
   return null;
 }
 
+/**
+ * Why an open PR isn't ready to merge, in a few words, or null when Merge would go through (the Pull requests list's
+ * "ready" mark). Stricter than `mergeBlocker`, which only names what `gh` can't be asked to try: here a running check, a
+ * missing review or a stale branch also count. Settled PRs have no blocker (they are not "not ready").
+ */
+export function readyBlocker(pr: AttentionPr): string | null {
+  if (settled(pr)) return null;
+  const hard = mergeBlocker(pr);
+  if (hard) return hard;
+  if (pr.checks === 'pending') return 'checks running';
+  if (pr.reviewDecision === 'CHANGES_REQUESTED') return 'changes requested';
+  if (pr.reviewDecision === 'REVIEW_REQUIRED') return 'needs review';
+  if (pr.mergeState === 'BEHIND') return 'behind ' + (pr.base || 'main');
+  if (pr.mergeState === 'BLOCKED') return 'blocked by branch rules';
+  return null;
+}
+
 /** `mergeBlocker` of a card whose PR is in another repo and no open Workspace owns that repo. */
 export const OTHER_REPO = 'other repo';
 

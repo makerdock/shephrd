@@ -183,12 +183,12 @@ Who can read it: the localhost listener (the guard), and over the LAN only a **f
 
 ## Terminal (a shell on the server's machine)
 
-`/api/terminals` gives the Mac app's Terminal window (View → Terminal, ⌥⌘T) a persistent shell on the machine running the server. It is a command runner, not a terminal emulator: `bash` on pipes (no PTY), so `cd` and exports persist between commands but vim, top and password prompts do not work. Wire types: `TerminalInfo`, `TerminalEvent` (`packages/shared/src/terminal.ts`).
+`/api/terminals` gives a Workspace's **Terminal tab** in the Mac app (the tab strip's +, or View → New Terminal, ⌥⌘T) a persistent shell on the machine running the server. It is a command runner, not a terminal emulator: `bash` on pipes (no PTY), so `cd` and exports persist between commands but vim, top and password prompts do not work. Wire types: `TerminalInfo`, `TerminalEvent` (`packages/shared/src/terminal.ts`).
 
 | Route | |
 |---|---|
-| `GET /terminals` | `TerminalInfo[]`: the open shells (`id`, `cwd`, `home`, `running`, `exit`, `seq`). |
-| `POST /terminals` `{cwd?}` | 201 `TerminalInfo`. `cwd` must be an existing folder (400 otherwise); default the home folder. At most 4 shells: a new one replaces the least recently used idle one (429 when all 4 are running something). |
+| `GET /terminals?workspaceId=` | `TerminalInfo[]`: the open shells (`id`, `cwd`, `home`, `running`, `exit`, `seq`, `workspaceId`), only that Workspace's with the query. The app asks when a Workspace opens, to bring its Terminal tabs back. |
+| `POST /terminals` `{workspaceId?, cwd?}` | 201 `TerminalInfo`. `workspaceId` makes it that Workspace's tab: it starts in the Workspace's root (404 for an unknown Workspace). `cwd` must be an existing folder (400 otherwise); default the Workspace's root, else the home folder. At most 8 shells (429 `close one first`): one is never closed behind the user's back. |
 | `GET /terminals/:id/stream?since=<seq>` | Server-Sent Events of `TerminalEvent`: `hello` (the shell, and `truncated` when `since` is older than the kept scrollback), then the output after `since`, then live `output {seq, text}` (stdout and stderr merged in order, escape sequences and control bytes removed, a lone `\r` becomes a line break, batched about every 40 ms), `state {running, cwd, exit, command?}` when a command starts or ends, `closed {reason}`. The server keeps the last ~1 MB per shell, so a reconnect (`since` = last `seq`) or a reopened window replays what it missed. 404 once the shell is gone. |
 | `POST /terminals/:id/run` `{command}` | 202. One command at a time (409 while one runs), ≤ 32,000 characters (413), not blank (400), 404/410 for a closed shell. The command is `eval`ed in the shell with its stdin on `/dev/null`, so a command that reads input ends instead of hanging. A command that prints over 16 MB is stopped. |
 | `POST /terminals/:id/interrupt` | Ctrl-C: SIGINT to every process under the shell. A shell that ignores it for 3 s (a builtin loop) is killed and replaced in the same folder (`[did not stop; the shell was restarted]`, exit 130). |
@@ -282,7 +282,7 @@ model on a pinned endpoint, Instabox not ready) also run before the first write,
 | POST | `/workspaces/:id/workspace-agent` `{kind?}` | Starts the Workspace agent: a tab labelled `Workspace agent` stamped `shephrd_level=workspace`, on `kind` (any `TabAgentKind`) or the configured `orchestrator` primary harness. Returns `NewTabResult`. 409 when one exists. |
 | POST | `/hooks/workspace-created` `{workspaceId, kind?}` | Called by the herdr plugin on `workspace.created`: starts the new Workspace's Workspace agent unless it's a linked worktree, has no folder, is home or `/`, already has one, or `SHEPHRD_AUTO_WORKSPACE_AGENT=0`. Returns `{started: true, tabId, paneId}` or `{started: false, reason}`. |
 | POST | `/hooks/herdr` | Called by the herdr plugin on an agent status change or a rename: re-reads herdr now instead of on the 5 s poll. `{ok}`. |
-| POST | `/workspaces/:id/tabs` `{kind?, prompt, images?}` | Starts a Project: a new tab with an agent (`kind`: `TabAgentKind`, `claude` \| `codex` \| `opencode` \| `devin`; omitted: the configured `orchestrator` primary harness), `prompt` as its first Message. Returns `NewTabResult`. 400 for another kind. |
+| POST | `/workspaces/:id/tabs` `{kind?, prompt, images?, runner?}` | Starts a Project: a new tab with an agent (`kind`: `TabAgentKind`, `claude` \| `codex` \| `opencode` \| `devin`; omitted: the configured `orchestrator` primary harness), `prompt` as its first Message. Returns `NewTabResult`. 400 for another kind. `runner: 'cloud'` (the + menu's "Instabox Session…") starts an Instabox Session instead: Claude Code only (400 otherwise), through the same `spawnSession(runner: 'cloud')` as `start_project` (`tabs/cloud-tab.ts`, `runnerBy: 'user'`; images are not sent), `{tabId, paneId}` of the mirror tab; 409 while Settings → Instabox is off, the cloud caps' own status when refused, 422 when the repo has no GitHub origin or commits. |
 | GET | `/workspaces/:id/feed?before=` | The Workspace's Group chat (`FeedPost[]`). |
 | GET | `/workspaces/:id/logo` | The Workspace's logo (`Workspace.logo.url`): a 256 px PNG, or `?original=1` the file as found in the repo. Sandboxing CSP, `nosniff`, immutable (the URL carries `?v=<foundAt>`). 404 without one. Also on the LAN allowlist. |
 | POST | `/workspaces/:id/logo/refetch` | "Refetch logo": run the Workspace's logo run again now (a headless read-only Claude Code run over its repo, plus a scan of the usual places). 202 `{ok}`; the result arrives in `Workspace.logo` with the next `state`. 404 for an unknown Workspace, 400 when it has no repo folder. |
@@ -396,6 +396,7 @@ All four `/github/*` routes are also on the phone's LAN allowlist (the iPhone's 
 | GET | `/workspaces/:id/attention/recovering` | That Workspace's cards an agent is fixing, or that wait on checks (`AttentionItem[]`, each with `recovery`): the "Agents fixing (n)" row under Needs you. See "Agent recovery". Live through SSE `attention` `recovering`. Read-only. Also on the LAN. |
 | GET | `/workspaces/:id/attention/snoozed` | That Workspace's snoozed cards, soonest to wake first (`AttentionItem[]`, each with `snooze`): the "Snoozed (n)" row at the bottom of Needs you. Live through SSE `attention` `snoozed`. Also on the LAN. |
 | GET | `/attention/pr-status?id=` | A card with a PR came into view (or the app came to the front): → `AttentionPrStatus` `{item}`, the card with its PR read again when the last read is older than 15 s (`gh pr view`: state, draft, `mergeable`, `mergeStateStatus`, checks). One `gh` call per PR at a time, however many apps ask. Every card with that PR is updated and each list that changed is pushed as SSE `attention`, so other open apps refresh too. A PR that merged or closed elsewhere clears its card by itself (see "Cleared cards"): the answer is the card read as merged or closed, and the pushed list no longer has it. Only a live prompt's card is kept as "✓ Merged" / "Closed" (`mergeBlocker`, `actions` with `dismiss`) until dismissed (24 h at most). `id` is the card id (a query parameter: card ids hold `:` and `/`). 404 for no such card, 400 for a card without a PR, 403 for a PR outside the Workspace's repo. Also on the LAN. |
+| GET | `/workspaces/:id/pull-requests` | The Pull requests list: → `WorkspacePrs` `{workspaceId, prs: SessionPr[]}`, every PR the Workspace's Sessions and their Workers raised, open or merged, at most 40. Sources are ownership only: the request ledger (closed Sessions too), each live Session's plan, and the harness's "Opened PR" records in its lead transcript and its Workers'; a PR link a Session only prints (one it reviews or merges) is not a source, and where two sources claim a PR the one with the "Opened PR" record wins. Only PRs in the Workspace's repo. Each carries `state` (`open` / `draft` / `merged` / `closed`), `ready` (Merge would go through: clean, checks green, reviewed, up to date) with `blocker` when not, the raising `session` (and `worker`), `mergedAt`. Order: ready, then blocked open, then settled, newest first. GitHub is read through `prInfo`'s cache (open ≤ 90 s; merged or closed ≤ 10 min for this list only, cards and auto-close still read a settled PR after 90 s), six `gh pr view` at a time. Also on the LAN. |
 | POST | `/attention/fix` `{id, problem}` | "Fix conflicts" (`problem: conflicts`) / "Fix checks" (`checks`) on a card with a PR: its Session is sent a fixed message naming the PR (conflicts: bring `origin/<base>` in, resolve, re-run lint and tests, push, report when MERGEABLE; checks: fix them, push, report when green). A closed Session is reopened first (same conversation and worktree) and gets it once its agent is ready. The Workspace agent is told. → `AttentionFixResult` `{ok, sentTo, reopened}`; Starts a recovery ("Agent recovery"): pressing it again while a Session is on that PR sends nothing. 409 when the PR is already merged/closed or there is no Session to ask, 403 outside the Workspace's repo. Also on the LAN. |
 | POST | `/attention/pr-dismiss` `{id}` | Dismiss a card whose PR is merged or closed, an agent's feedback card (`report`, `feedback:<id>`), or a `system:` card (e.g. `system:nomac-low`), and only those (400 for any other). The phone's Dismiss for "✓ Merged" / "Closed" and feedback cards; the Mac uses `/attention/dismiss`. Recorded like any dismissal: it stays gone until something new happens on it. Also on the LAN. |
 | POST | `/attention/outcome` `{id, decision, note?}` | Decide on a delivered plan/ops/answer card (`OutcomeDecisionRequest`; `id` is `outcome:<requestId>`). `decision`: `approve` / `request-changes` (plan; `note` required), `done` / `retry` (ops), `acknowledge` (answer). An ops delivery that carries a `command` (a step the Session wasn't allowed to do) offers `approve-step` (primary) / `not-now` / `done` instead: `approve-step` is an explicit, logged approval (`RequestRecord.decision` `{kind, at, by: 'user'}`, an `approved` entry in Cleared history with the command) sent to the asking Session as `[shephrd approval] …` with the exact command, or, when that Session is closed, as a turn to the Workspace agent; the request stays in progress. `not-now` runs nothing, closes the request and is logged (`declined`). Nothing runs on the server. Records `RequestRecord.decision`, sends `request-changes` / `retry` with the note to the Session (or tells the Workspace agent to reopen it when its tab is gone), and reports the decision to the Workspace agent. → `{ok, decision, sentTo}`; 400 for a decision the outcome doesn't take, 404 for no delivered outcome. Also on the LAN. |
@@ -1018,6 +1019,41 @@ Connect API key) in `<dataDir>/apns.json` `{"keyPath": "/abs/AuthKey_XXXXXXXXXX.
 "Y3W79DFARC"}` (optional `"topic"`, default `app.shephrd.mobile`), or `SHEPHRD_APNS_KEY_PATH` / `_KEY_ID` / `_TEAM_ID` /
 `_TOPIC`. Never in the repo. Without it nothing is pushed and `LanPush.configured` is false. The provider JWT (ES256) is
 cached 45 minutes; the key itself is never logged, and failures log the device id and APNs' reason only.
+
+## Session todo lists
+
+Every Session carries a living todo list the agent maintains (the Session brief says: write it first, keep it true,
+decline with a reason, never report delivered with items open). It is first-class state in `shephrd.db`
+(`store/session-todos.ts`, by tab id, kept after the tab closes and copied to the new tab when the Session is reopened), carried on `Orchestrator.todos` in `/state` and the SSE
+`state` event, and shown on the Mac (the Session's right column) and the iPhone (the Session page's **Todos** sheet).
+
+`SessionTodo`: `{id: "s1"…, title, status: pending | in_progress | done | declined, declinedReason, parentId (one level of
+subtasks), addedBy: agent | orchestrator | user, log: [{at, by, text, subtaskId}], createdAt, updatedAt, completedAt}`.
+
+MCP routes (`/api/mcp`, caller's pane in `X-Shephrd-Pane`; cloud boxes call the same tools through `calls.ts`):
+
+- `POST /todos/list {session?}` → `{session, name, open, todos}`.
+- `POST /todos/add {title | titles, parent?, session?, fromUser?}` → `{added: [ids], open, todos}`.
+- `POST /todos/update {id, status?, note?, subtask?, title?, session?, fromUser?}`: `note` goes in the log; `subtask` (with a
+  note) records which subtask did the work; a parent can't be `done` while a subtask is open; reopening clears `completedAt`
+  and the decline reason.
+- `POST /todos/decline {id, reason, session?}`: the reason is required (400 without); open subtasks are declined with it.
+- `POST /todos/split {id, titles, session?}`: adds the subtasks and moves a `pending` item to `in_progress`.
+
+Scope: a Project agent reads and writes its own list (`session` naming another is 403); the Workspace agent passes
+`session` (tab id, Lead pane or name) for any Session in its Workspace (404 otherwise), and has the same five tools in
+its own tool set (`todo_*`, `session` required). A change to another Session's list is typed into that Session's pane and
+posted to the Group chat. `addedBy` comes from the caller (`agent` for its own list, `orchestrator` for another's) and is
+`user` when `fromUser: true`. A Worker gets 403. At most 200 items.
+
+`POST /mcp/report` with status `delivered` or `done` is refused (409, naming the items) while any item is `pending` or
+`in_progress`; a Session with no list is not blocked. Only those two statuses are checked: **`pr-opened` is not gated**
+(a `pr` Session can open its PR and report it with items still open; so can `progress`, `blocked` and every other
+status). A Worker's report is never gated: it is checked against no list (its Project's is not its own, and the todo
+tools are 403 for it).
+
+Reopening a closed Session (a new tab, so a new id) copies the closed tab's list to the new tab, so its open items still
+show and still gate its report. Each item's `log` keeps its latest 50 lines. `/state` reads the lists of live tabs only.
 
 ## Closed Projects and Sessions (closing is reversible)
 
@@ -2082,6 +2118,7 @@ and reports `tls: false`.
 | POST | `/api/secrets/:id/answer` `SecretAnswer` | Saves (or cancels) an agent's `request_secret`, by id, only while it is open (409 otherwise), into the file the request already names: the body has no path. The reply never carries the value. | |
 | POST | `/api/attention/merge` `{id, url}` | A card's Merge, after the phone's explicit confirm tap: the same route and checks as the Mac's (above). The phone always sends `url`, so only the PR its confirm named can merge, and only when it is open, not a draft, without conflicts and not failing checks. |
 | GET | `/api/attention/pr-status?id=` | A card with a PR came into view: the same route as the Mac's (above). Read-only; at most one `gh pr view` per PR every 15 s; only a PR in the Workspace's repo. |
+| GET | `/api/workspaces/:id/pull-requests` | The Pull requests list (above): read-only, from the same cache. |
 | POST | `/api/attention/fix` `{id, problem}` | "Fix conflicts" / "Fix checks": the same route as the Mac's. Only the card's own Session, only a fixed message naming its PR; a closed one is reopened to receive it. Nothing merges or discards. |
 | POST | `/api/attention/pr-dismiss` `{id}` | Dismiss a "Closed" card (or a "✓ Merged" one from an older server). A `system:` card (NoMac low credit) also works. Any other card is refused: the general Dismiss stays on the Mac. |
 | POST | `/api/attention/snooze` `{id, until}` | Snooze a card, as on the Mac (the phone's Snooze menu and swipe action). Reversible: it comes back on its own. |
@@ -2261,6 +2298,17 @@ The apps show "☁︎ Instabox · Workers ☁︎ ×2 · NoMac" (header) or "☁�
 **NoMac.** A local Worker or Session uses the CLI and key on this machine (`~/.nomac/credentials.json` from Settings / `nomac login`, or `NOMAC_API_KEY`; `docs/nomac.md`). **Every box gets it automatically**, Session or Worker: at box start the server saves the key as the Instabox Secret `NOMAC_API_KEY` (`SHEPHRD_CLOUD_NOMAC_SECRET` renames it; allowed only on `nomac.app`; piped to `instabox secrets set` on stdin, re-saved only when the key changes, only a fingerprint remembered), attaches it to the box by name like `GH_TOKEN` (the box sees a placeholder that Instabox's egress proxy swaps on requests to that host, so `nomac` works with no login and the key is in no script, env, repo or log), and prework installs `@nomac/cli`. No key on this server → no Secret, and Swift/Xcode Workers stay local, where they use NoMac per `docs/nomac.md`.
 
 **Skills in boxes.** At start every box (Session or Worker) gets the built-ins plus each registry skill that is enabled, `cloud: true`, reviewed at its current hash and not in `DENIED_SKILLS` (`skills/cloud-spec.ts`; quarantined or unreviewed skills never sync). Installed into `~/.claude/skills/<name>` and `~/.agents/skills/<name>` with a `.shephrd-pin` marker. Boxes start with a fresh home, so this happens at every start. NoMac installs nothing: it is an exec target and `nomac sync` carries the committed worktree.
+
+## Taught skills
+
+Skills the user taught the Workspace agent in chat (`skill_save`, `skill_list`, `skill_get`, `skill_publish`), versioned in `shephrd.db`. A skill's first version is live at once; later versions are drafts until approved on a "Needs you" card (Approve / Reject) or here. The approval card is the server's: the agent's `ask_decision` cannot update or supersede it, a newer draft or a re-raise supersedes the older card, and only a pick on the card itself (or its full reply, "Approve skill <name> v<n>") publishes.
+
+| Method | Path | Body | Returns |
+|---|---|---|---|
+| GET | `/api/workspaces/:id/taught-skills` | | `TaughtSkillSummary[]`: this Workspace's skills and the owner's · localhost and phone |
+| GET | `/api/workspaces/:id/taught-skills/:name` | | `TaughtSkillDetail`: every version, newest first · localhost and phone · 404 for another Workspace's skill |
+| POST | `/api/workspaces/:id/taught-skills/:name/versions/:version/approve` | | `TaughtSkillVersion`, now published; closes the card · localhost · 409 unless a draft · 404 for the owner's or another Workspace's skill |
+| POST | `/api/workspaces/:id/taught-skills/:name/versions/:version/reject` | | `TaughtSkillVersion`, now rejected; the live version is untouched · localhost |
 
 ## Skills
 
