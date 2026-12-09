@@ -30,7 +30,7 @@ enum SettingsShellSnapshot {
             print(name)
         }
 
-        draw("1-general", .general, GeneralSettingsView(previewHarness: HarnessSettings(orchestrator: .claude, worker: .codex)))
+        draw("1-general", .general, GeneralSettingsView(previewHarness: HarnessSettings(orchestrator: .devin, worker: .codex), previewWorkspaceChat: OrchestratorHarnessStatus(driver: .eve, harness: .eve, model: nil)))
         draw("2-supervisor", .supervisor, SupervisorSettingsView(initial: SupervisorSettings(mode: .readOnly, caps: SupervisorCaps(perTurn: 3, perWorkspacePerHour: 4, unansweredPerWorkspace: 1, turnsPerDay: 40), phoneWrites: false)))
         draw("3-prodwatch", .prodwatch, ProdWatchSettingsView(initial: ProdWatchFixtures.withAnomalies(), workspaces: ProdWatchSettingsSnapshot.workspaces))
         // Worst case: many Workspaces, one with a name that cannot fit on a line.

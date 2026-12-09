@@ -4,8 +4,8 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { config } from '../config.ts';
-import { writeHarnessSettings } from '../settings.ts';
-import { backendSessionKey, driverKey, orchestratorHarnessStatus, parseOrchestratorHarness, updateOrchestratorHarness } from './orchestrator-harness.ts';
+import { readHarnessSettings, writeHarnessSettings } from '../settings.ts';
+import { applyOrchestratorHarness, backendSessionKey, driverKey, followPrimaryHarness, orchestratorHarnessStatus, parseOrchestratorHarness, updateOrchestratorHarness } from './orchestrator-harness.ts';
 
 /**
  * The harness setting (orchestrator-harness.ts): validation of the PATCH bodies, the file round-trip, and the
@@ -56,6 +56,31 @@ describe('orchestrator harness settings', () => {
     assert.deepEqual(parseOrchestratorHarness({ harness: 'devin' }), { harness: 'devin' });
     writeHarnessSettings({ orchestrator: 'opencode', worker: 'codex' });
     assert.deepEqual(orchestratorHarnessStatus(), { driver: 'sdk', harness: 'claude', model: null }, 'OpenCode has no headless driver');
+    writeHarnessSettings({ orchestrator: 'claude', worker: 'claude' });
+  });
+
+  it('eve stays when the primary harness changes, and leaving it inherits the primary without rewriting it', () => {
+    writeHarnessSettings({ orchestrator: 'claude', worker: 'claude' });
+    updateOrchestratorHarness({ driver: null, harness: null, model: null });
+    assert.equal(followPrimaryHarness('devin'), true);
+    assert.deepEqual(orchestratorHarnessStatus(), { driver: 'acpx', harness: 'devin', model: null }, 'off eve, the Workspace agents follow the primary');
+
+    applyOrchestratorHarness({ driver: 'eve', harness: 'eve', model: null });
+    assert.equal(readHarnessSettings().orchestrator, 'claude', 'eve never becomes the primary harness');
+    writeHarnessSettings({ orchestrator: 'devin', worker: 'claude' });
+    assert.equal(followPrimaryHarness('devin'), false);
+    assert.deepEqual(orchestratorHarnessStatus(), { driver: 'eve', harness: 'eve', model: null }, 'a new primary does not replace eve');
+    assert.equal(followPrimaryHarness('opencode'), false, 'OpenCode has no headless driver');
+
+    // "Run on the primary agent": both cleared. The Workspace agents inherit it and the primary is not written.
+    writeHarnessSettings({ orchestrator: 'opencode', worker: 'claude' });
+    assert.deepEqual(applyOrchestratorHarness({ driver: null, harness: null, model: null }), { driver: 'sdk', harness: 'claude', model: null });
+    assert.equal(readHarnessSettings().orchestrator, 'opencode', 'leaving eve keeps an OpenCode primary');
+    writeHarnessSettings({ orchestrator: 'devin', worker: 'claude' });
+    assert.deepEqual(orchestratorHarnessStatus(), { driver: 'acpx', harness: 'devin', model: null });
+    assert.equal(applyOrchestratorHarness({ driver: 'acpx', harness: 'codex' }).harness, 'codex');
+    assert.equal(readHarnessSettings().orchestrator, 'codex', 'a picked harness still becomes the primary');
+    updateOrchestratorHarness({ driver: null, harness: null, model: null });
     writeHarnessSettings({ orchestrator: 'claude', worker: 'claude' });
   });
 

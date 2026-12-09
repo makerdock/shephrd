@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
-import type { OrchestratorHarness, OrchestratorHarnessStatus, OrchestratorHarnessUpdate } from '@shephrd/shared';
+import type { OrchestratorHarness, OrchestratorHarnessStatus, OrchestratorHarnessUpdate, TabAgentKind } from '@shephrd/shared';
 import { config } from '../config.ts';
 import { readHarnessSettings, writeHarnessSettings } from '../settings.ts';
 
@@ -107,10 +107,24 @@ export function updateOrchestratorHarness(patch: OrchestratorHarnessUpdate): Orc
  */
 export function applyOrchestratorHarness(patch: OrchestratorHarnessUpdate): OrchestratorHarnessStatus {
   const status = updateOrchestratorHarness(patch);
-  if ((patch.driver !== undefined || patch.harness !== undefined) && status.harness !== 'eve') {
+  // Only a harness that was picked moves the primary. Clearing both (`null`: "run on the primary agent", how the Mac's
+  // General page leaves eve) inherits the primary and must not rewrite it: an OpenCode primary would become Claude.
+  if ((patch.driver != null || patch.harness != null) && status.harness !== 'eve') {
     writeHarnessSettings({ ...readHarnessSettings(), orchestrator: status.harness }, 'orchestrator');
   }
   return status;
+}
+
+/**
+ * The primary harness changed (Settings → General "Primary agent", the phone's `agents.orchestrator`): the Workspace
+ * agents follow it, unless they run on eve. eve is a separate choice ("Workspace chats run on"): it stays until the
+ * user leaves it, so changing what new Sessions start on never replaces it. OpenCode has no headless driver, so it
+ * moves nothing. Answers whether the orchestrator harness setting was written.
+ */
+export function followPrimaryHarness(primary: TabAgentKind): boolean {
+  if (primary === 'opencode' || orchestratorHarnessStatus().harness === 'eve') return false;
+  updateOrchestratorHarness({ driver: primary === 'claude' ? 'sdk' : 'acpx', harness: primary, model: null });
+  return true;
 }
 
 /** The ledger driver key of a running backend: sessions never port across these. */
