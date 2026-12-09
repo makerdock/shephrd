@@ -453,19 +453,20 @@ A **Reminder** is a time-triggered check-in: when due, the Workspace agent gets 
 ` (about "<Session name>" [<orchestratorId>])` when it targets a Session). A **Routine** is its condition-triggered
 sibling (a yes/no check, see above). Both share one 30 s scheduler. Each Workspace has one built-in reminder, the
 **Session health check** (`builtin: 'health'`, default `every 2h`): it classifies every active Session and wakes the
-Workspace agent only with what changed. Types: `Reminder`, `ReminderSchedule`, `ScheduledItems`, `Routine` in
+Workspace agent only with what changed. Types: `Reminder`, `ReminderSchedule`, `ScheduledItems`, `Routine`, `SchedulerRun` in
 `shephrd.ts`. `when` is the schedule as written ("3d", "tomorrow 9am", "every weekday at 10am", "0 10 * * 1-5"), read in
 `timezone` (IANA). A reminder that came due while the server was down fires once, then reschedules from now.
 
 | Method | Path | Does |
 |---|---|---|
-| GET | `/workspaces/:id/scheduled` | `ScheduledItems`: active reminders (the paused built-in included), soonest first, paused last; active routines, soonest first. |
+| GET | `/workspaces/:id/scheduled` | `ScheduledItems`: active reminders (the paused built-in included), soonest first, paused last; active routines, soonest first. Each item carries `lastRun` (its newest `SchedulerRun`, null before the first). Also `finishedReminders` (fired one-offs, `status: 'done'`) and `finishedRoutines` (settled or expired), newest first, at most 10 each, so their run logs stay reachable. |
 | GET | `/workspaces/:id/reminders` | `Reminder[]`: all, newest first (active, done, cancelled). |
 | POST | `/workspaces/:id/reminders` `{title, task, when, timezone?, session?}` | Adds a reminder (`createdBy: 'user'`). `{reminder, deduped}`; `deduped: true` returns the identical active one (same Workspace, target, normalized task and `when`) instead of a copy. 400 with `{error}` on an unreadable `when`, the recurring cap (10 active recurring per Workspace, built-in excluded), or an interval under the floor (15 min). `task` and `when` are required; `title` defaults to the task; `timezone` defaults to the server's; `session` is a tab id, name or branch in the Workspace (400 if none matches). |
 | POST | `/reminders/:id/cancel` | Cancels it (`status: 'cancelled'`); the built-in is paused instead (`enabled: false`). Returns `Reminder`; 404 when unknown. |
 | POST | `/reminders/:id/snooze` `{for}` | Pushes the next run: `for` is a duration ("1h", "3d") or a moment ("tomorrow 9am"). A recurring one resumes its schedule after that run. Returns `Reminder`; 400 on a paused or finished reminder or a recurring `for`; 404 when unknown. |
 | PATCH | `/reminders/:id` `{enabled?, when?}` | Pause/resume, or reschedule ("every 4h"). Used for the health check's interval and on/off. Returns `Reminder`; 400 on `enabled` for a non-built-in (cancel it instead), a bad `when`, the cap or the floor; 404 when unknown. |
 | POST | `/routines/:id/cancel` | Cancels a routine. Returns `Routine`; 404 when unknown. |
+| GET | `/workspaces/:id/scheduler/:kind/:itemId/runs?limit=&before=` | The item's run log (`kind` is `reminder` or `routine`): `SchedulerRunPage` `{runs, nextBefore}`, newest first. Each `SchedulerRun` has `status` (`fired` while running, then `ok`, `failed`, `cancelled`, `skipped`), `trigger` (`schedule`, `manual`), `startedAt`, `finishedAt`, `durationMs`, and `text` (the result, or the error when `failed`; 4096 characters at most, `truncated` says it was cut). `limit` 1-50 (default 20); pass `nextBefore` as `before` for the next page. Only the newest 50 runs per item are kept. A cancelled or finished item keeps its log. 400 on a bad kind or query, 404 for an unknown Workspace or an item outside it. On the phone's LAN allowlist. |
 
 ## Calendar ("Today with agents")
 

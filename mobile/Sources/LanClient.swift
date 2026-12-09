@@ -318,6 +318,13 @@ final class LanClient: @unchecked Sendable {
         try await send([AttentionItem].self, "GET", "api/workspaces/\(workspaceId)/attention/recovering")
     }
 
+    /// `GET /api/workspaces/:id/scheduler/:kind/:itemId/runs`: a reminder's or routine's run log, newest first (on the phone's allowlist).
+    func schedulerRuns(workspaceId: String, kind: SchedulerKind, itemId: String, before: Int? = nil, limit: Int = 20) async throws -> SchedulerRunPage {
+        var query = [URLQueryItem(name: "limit", value: String(limit))]
+        if let before { query.append(URLQueryItem(name: "before", value: String(before))) }
+        return try await send(SchedulerRunPage.self, "GET", "api/workspaces/\(workspaceId)/scheduler/\(kind.rawValue)/\(itemId)/runs", query: query)
+    }
+
     /// `GET /api/workspaces/:id/attention/snoozed`: that Workspace's snoozed cards ("Snoozed (n)"). Live via SSE `attention` `snoozed`.
     func snoozedAttention(_ workspaceId: String) async throws -> [AttentionItem] {
         try await send([AttentionItem].self, "GET", "api/workspaces/\(workspaceId)/attention/snoozed")
