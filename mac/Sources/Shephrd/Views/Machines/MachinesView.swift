@@ -373,12 +373,25 @@ struct MachinesView: View {
     /// Names the box and its Session, and says what would be lost; the server checks and says exactly what it found.
     static func confirmMessage(_ c: Confirm) -> String {
         if c.machine.kind == .nomac { return "Billing stops. Anything running on the Mac, such as a build or a simulator, ends." }
-        let who = c.machine.owner.map { "It runs \($0.headline)\($0.role == .worker ? " (a Worker)" : "")." }
-            ?? c.machine.box?.ownerSessionId.map { "It runs Session \($0)." }
-            ?? (c.machine.box?.worker == true ? "It is a Session's Worker." : "No Session owns it.")
-        let loss = c.action == .delete
-            ? "Deleting it loses its disk, including anything not pushed to GitHub."
-            : "Stopping it ends the agent running in it (its disk stays)."
+        // Written as plain statements with named types: as one `??` chain of interpolated strings, the release
+        // runner's compiler gave up ("unable to type-check this expression in reasonable time", v0.3.0's first build).
+        let who: String
+        if let owner = c.machine.owner {
+            let worker: String = owner.role == .worker ? " (a Worker)" : ""
+            who = "It runs " + owner.headline + worker + "."
+        } else if let session = c.machine.box?.ownerSessionId {
+            who = "It runs Session " + session + "."
+        } else if c.machine.box?.worker == true {
+            who = "It is a Session's Worker."
+        } else {
+            who = "No Session owns it."
+        }
+        let loss: String
+        if c.action == .delete {
+            loss = "Deleting it loses its disk, including anything not pushed to GitHub."
+        } else {
+            loss = "Stopping it ends the agent running in it (its disk stays)."
+        }
         return "\(who) \(loss) Shephrd checks for unpushed work first and tells you what it finds."
     }
 
