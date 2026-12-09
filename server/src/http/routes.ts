@@ -266,7 +266,7 @@ export function apiRouter(fleet: Fleet, skills: Pick<SkillsRouterOptions, 'servi
   r.post('/agents/:paneId/prompt/answer', async (req, res) => {
     const { optionIndex, text, expect } = req.body ?? {};
     // A mirror tab that dropped shows this Mac's shell, not the agent: an answer typed there would run as a command.
-    // Its card's one option is Reconnect (cloud/link-card.ts `cloudLinkCard`); anything else is refused.
+    // Only Reconnect (option 0) is taken, from clients that still send it; anything else is refused.
     const link = cloudLinkOf(req.params.paneId);
     if (link) {
       if (link.canReconnect && optionIndex === 0 && text == null) return void reconnect(req.params.paneId, res);

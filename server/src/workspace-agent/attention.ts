@@ -2,7 +2,7 @@ import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import type { Agent, AgentStatus, AttentionCleared, AttentionFailureCode, AttentionFixProblem, AttentionFixResult, AttentionItem, AttentionMedia, AttentionPr, ChatMessage, OutcomeDecisionKind, Orchestrator, RequestRecord, ServerEvent, SessionPr, WorkspacePrs } from '@shephrd/shared';
 import { SUPERVISOR_ID } from '@shephrd/shared';
-import { cloudLinkCard, screenIsStale } from '../cloud/link-card.ts';
+import { screenIsStale } from '../cloud/link-card.ts';
 import type { Fleet } from '../fleet.ts';
 import { db } from '../store/db.ts';
 import type { PromptParser } from '../prompts/parse.ts';
@@ -89,6 +89,17 @@ db.exec(`
   CREATE TABLE IF NOT EXISTS attention_dismissed (id TEXT PRIMARY KEY, fingerprint TEXT NOT NULL, at INTEGER NOT NULL);
   CREATE TABLE IF NOT EXISTS attention_settled (id TEXT PRIMARY KEY, workspace_id TEXT NOT NULL, json TEXT NOT NULL, at INTEGER NOT NULL);
 `);
+
+/**
+ * Connection cards (`cloud-link:<pane>:<state>`) are gone: Shephrd reattaches a cloud tab itself and tells the Workspace
+ * agent when it can't (cloud/link-card.ts). One an older build stored (done, dismissed or settled rows) goes on upgrade.
+ */
+export function clearCloudLinkCards(): number {
+  let n = 0;
+  for (const t of ['attention_done', 'attention_dismissed', 'attention_settled']) n += Number(db.prepare(`DELETE FROM ${t} WHERE id LIKE 'cloud-link:%'`).run().changes);
+  return n;
+}
+clearCloudLinkCards();
 
 /** PRs whose head is in a fork: its branch name says nothing about the Sessions here. */
 const forkPrs = new Set<string>();
@@ -1570,9 +1581,9 @@ export class Attention {
       for (const o of ws.orchestrators) {
         const lead = o.agents[0];
         // A cloud Session whose tab dropped its connection: the tab shows this Mac's shell, so no card is read off its
-        // screen. A prompt its hooks captured still gets its card; else the card says what happened to the box.
+        // screen. A prompt its hooks captured still gets its card; the connection itself never does (cloud/link-card.ts).
         if (screenIsStale(o)) {
-          const card = (o.needsYou ? promptCard(ws.id, o) : null) ?? cloudLinkCard(ws.id, o);
+          const card = o.needsYou ? promptCard(ws.id, o) : null;
           if (card) items.push(card);
           continue;
         }
