@@ -1,6 +1,6 @@
 import Foundation
 
-/// What a cloud Session's chat says while its tab is not attached to its box (`CloudSessionInfo.link`). Foundation-only:
+/// What a cloud Session's disconnected icon says (on hover and to VoiceOver) while its tab is not attached to its box (`CloudSessionInfo.link`). Foundation-only:
 /// compiled into the iPhone app as well, so both say the same words. The chat then shows the last screen the server
 /// kept from while it was attached (`GET /agents/:paneId/content` → `terminal`), read-only and never newer than `since`.
 enum CloudLinkNotice {
@@ -11,6 +11,17 @@ enum CloudLinkNotice {
         case "deleted": return "Its cloud box was deleted"
         default: return "Disconnected from its cloud box"
         }
+    }
+
+    /// The icon's hover and VoiceOver text: the title and what is shown. The chat itself carries no such text.
+    static func label(_ link: CloudLink, hasCache: Bool, now: Date = Date()) -> String {
+        title(link) + ". " + subtitle(link, hasCache: hasCache, now: now)
+    }
+
+    /// The cached screen when it holds anything but blanks, else nil.
+    static func kept(_ screen: String?) -> String? {
+        guard let screen, !screen.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
+        return screen
     }
 
     /// "Showing the last update from 12 min ago." when a screen was kept, else what is missing. `link.since` is when the

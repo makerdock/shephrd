@@ -32,6 +32,13 @@ final class CloudLinkNoticeTests: XCTestCase {
         XCTAssertTrue(CloudLinkNotice.subtitle(link("detached"), hasCache: false, now: now).hasPrefix("Nothing was kept"))
     }
 
+    func testKeptIsNilForNothingOrBlanks() {
+        XCTAssertNil(CloudLinkNotice.kept(nil))
+        XCTAssertNil(CloudLinkNotice.kept(" \n\t\n"))
+        XCTAssertEqual(CloudLinkNotice.kept("● done"), "● done")
+        XCTAssertTrue(CloudLinkNotice.label(link("paused"), hasCache: true, now: now).hasPrefix("Its cloud box is paused. Showing"))
+    }
+
     func testTailDropsBlankTrailingRowsAndKeepsTheEnd() {
         XCTAssertEqual(CloudLinkNotice.tail("a\nb\nc\n\n  \n", lines: 2), "b\nc")
         XCTAssertEqual(CloudLinkNotice.tail("", lines: 5), "")

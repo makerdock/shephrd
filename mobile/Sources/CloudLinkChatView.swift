@@ -1,50 +1,44 @@
 import SwiftUI
 
-/// A cloud Session's chat while its tab is not attached to its box (`CloudSessionInfo.link`): a quiet banner saying so
-/// (what happened, that this is the last update, read-only), then the last screen the Mac's server kept from while it
-/// was attached, or an honest "nothing kept". Words come from `CloudLinkNotice`, shared with the Mac.
+/// A cloud Session's chat while its tab is not attached to its box (`CloudSessionInfo.link`): the last screen the Mac's
+/// server kept from while it was attached, with a small icon in its corner and no text (hover-less on a phone: VoiceOver
+/// reads `CloudLinkNotice.label`, shared with the Mac). With nothing kept, `CloudLinkChatView` is the icon alone.
 struct CloudLinkChatView: View {
     var link: CloudLink
     /// The server's cached screen (`MobileStore.terminals`), nil or blank when none was kept.
     var screen: String?
+    /// What the chat says when nothing was kept: its usual empty text.
+    var emptyText = "No messages yet."
     var now = Date()
 
     var body: some View {
-        let kept = (screen ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : screen
-        VStack(alignment: .leading, spacing: 10) {
-            HStack(alignment: .top, spacing: 10) {
-                Image(systemName: link.state == "reconnecting" ? "arrow.triangle.2.circlepath" : "icloud.slash")
-                    .font(.subheadline.weight(.medium))
-                    .foregroundStyle(link.state == "detached" ? Theme.needs : Theme.text2)
-                VStack(alignment: .leading, spacing: 3) {
-                    Text(CloudLinkNotice.title(link)).font(.footnote.weight(.semibold)).foregroundStyle(Theme.text)
-                    Text(CloudLinkNotice.subtitle(link, hasCache: kept != nil, now: now)).font(.footnote).foregroundStyle(Theme.text2)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-                Spacer(minLength: 0)
+        let kept = CloudLinkNotice.kept(screen)
+        let icon = Image(systemName: link.state == "reconnecting" ? "arrow.triangle.2.circlepath" : "icloud.slash")
+            .font(.footnote.weight(.medium))
+            .foregroundStyle(link.state == "detached" ? Theme.needs : Theme.text3)
+            .padding(8)
+            .accessibilityLabel(CloudLinkNotice.label(link, hasCache: kept != nil, now: now))
+        if let kept {
+            // The newest lines, scrolling sideways: a screen is as wide as the box's terminal was.
+            ScrollView(.horizontal) {
+                Text(CloudLinkNotice.tail(kept, lines: 40)).font(.caption.monospaced()).foregroundStyle(Theme.text2)
+                    .textSelection(.enabled).fixedSize(horizontal: true, vertical: true).padding(12)
             }
-            .padding(12).frame(maxWidth: .infinity, alignment: .leading)
-            .card(radius: Theme.Radius.group)
-            .overlay(RoundedRectangle(cornerRadius: Theme.Radius.group, style: .continuous)
-                .stroke(link.state == "detached" ? Theme.needs.opacity(0.5) : .clear, lineWidth: 1))
-            .accessibilityElement(children: .combine)
-
-            if let kept {
-                // The newest lines, scrolling sideways: a screen is as wide as the box's terminal was.
-                ScrollView(.horizontal) {
-                    Text(CloudLinkNotice.tail(kept, lines: 40)).font(.caption.monospaced()).foregroundStyle(Theme.text2)
-                        .textSelection(.enabled).fixedSize(horizontal: true, vertical: true).padding(12)
-                }
-                .scrollIndicators(.hidden)
-                .frame(maxWidth: .infinity, alignment: .leading).card()
-                .accessibilityLabel("Last update before it disconnected")
+            .scrollIndicators(.hidden)
+            .frame(maxWidth: .infinity, alignment: .leading).card()
+            .opacity(0.9)
+            .overlay(alignment: .topTrailing) { icon }
+        } else {
+            VStack(alignment: .leading, spacing: 0) {
+                HStack { Spacer(); icon }
+                Text(emptyText).font(.callout).foregroundStyle(Theme.text2)
             }
         }
     }
 }
 
 #if DEBUG
-/// `-cloudLinkFixture [before|cached|reconnecting|paused|none|old|huge]`: a dropped cloud Session's chat on made-up data,
+/// `-cloudLinkFixture [before|cached|reconnecting|paused|none|old|huge]`: a dropped cloud Session's chat on made-up data (the icon alone marks it),
 /// no server, for screenshots. `before` is today's blank chat; `none`, `old` and `huge` are the worst cases.
 struct CloudLinkFixtureScreen: View {
     var body: some View {

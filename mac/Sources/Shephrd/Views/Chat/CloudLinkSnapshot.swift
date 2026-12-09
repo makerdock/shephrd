@@ -4,7 +4,7 @@ import SwiftUI
 /// `--render-cloud-link <dir>`: a cloud Session's chat off screen with `ImageRenderer`, on its own fixtures, then exits.
 /// No window, no server. Renders:
 /// - `cloud-before.png`: today's chat for a dropped tab: "Waiting for its first message", nothing else.
-/// - `cloud-after.png`: the same tab with the last update kept and the banner (detached).
+/// - `cloud-after.png`: the same tab with the last screen kept and the small icon (detached).
 /// - `cloud-reconnecting.png`, `cloud-paused.png`: the other link states over the same cache.
 /// - `cloud-worst-none.png`, `cloud-worst-old.png`, `cloud-worst-huge.png`: break-ui data: nothing cached, a cache from
 ///   3 days ago, and a screen of 5,000 very long lines.
@@ -57,7 +57,6 @@ enum CloudLinkSnapshot {
                 HStack(spacing: 10) {
                     BotIcon(size: 14, color: Theme.textStrong)
                     Text("Fix flaky checkout test").font(Theme.font(15, .semibold)).foregroundStyle(Theme.textStrong)
-                    Text("☁︎ \(link?.word ?? "")").font(Theme.font(12)).foregroundStyle(Theme.textFaint)
                 }
                 Rectangle().fill(Theme.line).frame(height: 1)
                 NoTranscriptView(paneId: pane, agent: agent, cloudLink: link)

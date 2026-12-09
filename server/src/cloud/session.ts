@@ -381,6 +381,26 @@ export function mirrorWatch(fleet: MirrorFleet, provider: BoxProvider = instance
 /** A mirror pane's link when it is not attached to its box (`SessionInfo.cloud.link`); null when attached or unknown. */
 export const cloudLinkOf = (paneId: string): CloudLink | null => watch?.link(paneId) ?? null;
 
+/**
+ * Before input meant for a cloud Session's agent: if its tab is not attached, put it back first (the same Reconnect as
+ * the card's, so only the fixed attach line is ever typed, into a shell proven to be on an empty prompt line). Input
+ * itself never goes through the tab's shell. With `waitMs` it also waits for the link to come back. True when the tab
+ * is attached (or was never a mirror), false when it could not be (paused or deleted box, Shephrd refused, too slow).
+ */
+export async function reconnectBeforeInput(paneId: string, waitMs = 0, w: Pick<MirrorReattach, 'link' | 'reconnect'> | null = watch): Promise<boolean> {
+  const link = w?.link(paneId);
+  if (!w || !link) return true;
+  if (link.state === 'detached') {
+    try {
+      await w.reconnect(paneId);
+    } catch {
+      return false;
+    }
+  } else if (link.state !== 'reconnecting') return false;
+  for (const end = Date.now() + waitMs; w.link(paneId) && Date.now() < end; ) await new Promise((r) => setTimeout(r, 250));
+  return !w.link(paneId);
+}
+
 /** The Reconnect action (`POST /agents/:paneId/reconnect`): reattach a dropped mirror pane now. Throws `ReattachError`. */
 export async function reconnectMirror(paneId: string): Promise<{ ok: true; already: boolean }> {
   if (!watch) throw new ReattachError(404, 'That is not a cloud Session tab.');

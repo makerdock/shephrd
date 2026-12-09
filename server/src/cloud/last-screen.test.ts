@@ -88,3 +88,48 @@ test('the reattach watcher hands an attached pane screen to onScreen, never a dr
   await w.tick();
   assert.equal(seen.length, 2);
 });
+
+test('input for a detached cloud tab reconnects it first, waits for the link, and never goes on when it cannot', async () => {
+  const { reconnectBeforeInput } = await import('./session.ts');
+  type L = ReturnType<MirrorReattach['link']>;
+  const mk = (initial: L, onReconnect: () => void | Promise<void>) => {
+    let link = initial;
+    const calls: string[] = [];
+    return {
+      calls,
+      set: (l: L) => (link = l),
+      w: {
+        link: () => link,
+        reconnect: async () => {
+          calls.push('reconnect');
+          await onReconnect();
+          return { ok: true as const, already: false };
+        },
+      },
+    };
+  };
+  const detached = { state: 'detached', detail: 'x', canReconnect: true, since: 1 } as const;
+  // Attached (no link): nothing to do.
+  assert.equal(await reconnectBeforeInput('p', 0, mk(null, () => {}).w), true);
+  // Detached: reconnect once; the link clears while it waits.
+  const a = mk(detached, () => {});
+  setTimeout(() => a.set(null), 50);
+  assert.equal(await reconnectBeforeInput('p', 2000, a.w), true);
+  assert.deepEqual(a.calls, ['reconnect']);
+  // Without a wait it kicks the reconnect off and says the tab isn't back yet.
+  const b = mk(detached, () => {});
+  assert.equal(await reconnectBeforeInput('p', 0, b.w), false);
+  assert.deepEqual(b.calls, ['reconnect']);
+  // Refused (paused box, busy tab): false, input must not follow.
+  const c = mk(detached, () => Promise.reject(new Error('paused')));
+  assert.equal(await reconnectBeforeInput('p', 0, c.w), false);
+  // Paused or deleted: no reconnect attempt at all.
+  const d = mk({ state: 'paused', detail: 'x', canReconnect: false, since: 1 }, () => {});
+  assert.equal(await reconnectBeforeInput('p', 0, d.w), false);
+  assert.deepEqual(d.calls, []);
+  // Already reconnecting: just waits.
+  const e = mk({ state: 'reconnecting', detail: 'x', canReconnect: false, since: 1 }, () => {});
+  setTimeout(() => e.set(null), 50);
+  assert.equal(await reconnectBeforeInput('p', 2000, e.w), true);
+  assert.deepEqual(e.calls, []);
+});

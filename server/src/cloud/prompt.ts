@@ -21,7 +21,7 @@ import { BOX_TOKEN, RUNNER_TOKEN } from '../herdr/model.ts';
 import { TMUX_SESSION } from './prework.ts';
 import type { BoxProvider } from './provider.ts';
 import { redact } from './secrets.ts';
-import { cloud, cloudActed } from './session.ts';
+import { cloud, cloudActed, reconnectBeforeInput } from './session.ts';
 
 /** How long the script waits in the box for the transcript to show the Message. */
 export const CONFIRM_MS = 8_000;
@@ -244,6 +244,8 @@ export async function promptPane(paneId: string, text: string, opts: PromptOptio
   if (!mirror) return promptLocal(paneId, text, opts.launchWaitMs ?? APP_LAUNCH_WAIT_MS);
   // As herdr refuses a blocked local agent: typing would answer its prompt.
   if (mirror.blocked) throw new HerdrError('agent_blocked', `agent ${paneId} is blocked and requires interactive input`);
+  // A detached tab is put back first, so the user's next look at it is the live session; the Message itself goes over exec.
+  await reconnectBeforeInput(paneId).catch(() => false);
   await promptBox(opts.provider?.() ?? cloud().boxes.provider, mirror.box, text);
   cloudActed(paneId);
 }
