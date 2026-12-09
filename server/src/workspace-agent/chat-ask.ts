@@ -2,6 +2,7 @@ import type { AttentionCleared, AttentionItem, CardDedupeResult, OpenCardSummary
 import { SUPERVISOR_ID } from '@shephrd/shared';
 import type { Fleet } from '../fleet.ts';
 import { getRequest, listChatRequests, newRequest, remember, saveRequest } from './ledger.ts';
+import { isSkillApproval, settleSkillDecision } from '../taught-skills/settle.ts';
 import { answerRecord, cardId, collectRefs, decisionItem, decisionRecord, matchReply, pendingChat, readAnswer, readDecision, resolveDecision } from './chat-cards.ts';
 import { ANSWERED_WINDOW_MS, type CardFacts, type CardPlan, type Explicit, decisionFacts, dedupeResult, itemFacts, planCard, prKeys, prLabel, replaceable } from './card-dedupe.ts';
 import { workspaceRepos } from './scope.ts';
@@ -82,6 +83,8 @@ export function openCardFacts(fleet: Fleet, workspaceId: string): { facts: CardF
     const f = decisionFacts(r, look.branchOf);
     // A herdr Workspace agent's own tab is not a Session: its decisions are not "the same Session" as each other.
     f.sessions = f.sessions.filter(look.isSession);
+    // A taught skill's approval card is the server's: no agent card may update or supersede it (card-dedupe.ts `locked`).
+    if (isSkillApproval(r.id)) f.locked = true;
     facts.push(f);
   }
   const items = new Map<string, AttentionItem>();
@@ -121,6 +124,22 @@ export function applySupersedes(fleet: Fleet, workspaceId: string, plan: CardPla
     }
     if (item) cardSink.supersede?.(item, by);
   }
+}
+
+/**
+ * Take decisions off "Needs you" as superseded by the card `by`, by request id, whatever the dedupe rules would say:
+ * for server code that replaces its own card (a skill's approval when its draft is replaced or re-raised,
+ * taught-skills/approval.ts). Same effect as a planned supersede (`applySupersedes`); an answered one is left alone.
+ */
+export function supersedeRequests(fleet: Fleet, workspaceId: string, requestIds: readonly string[], by: { card: string; title: string }) {
+  const ids = [...new Set(requestIds)].filter((id) => `ask:${id}` !== by.card);
+  if (!ids.length) return;
+  const { items } = openCardFacts(fleet, workspaceId);
+  const supersede = ids.map((id) => ({
+    card: { card: `ask:${id}`, kind: 'decision', title: '', requestId: id, text: '', prs: [], sessions: [], branches: [], asker: null, at: 0 } satisfies CardFacts,
+    why: 'replaced',
+  }));
+  applySupersedes(fleet, workspaceId, { update: null, supersede, related: [], answered: [], notes: [] }, items, by);
 }
 
 /** What an agent sees of the open cards (`list_open_cards`): enough to pass `updates` / `supersedes` on purpose. */
@@ -185,8 +204,18 @@ export async function recordAnswer(fleet: Fleet, workspaceId: string, body: Reco
  * its card. The open cards are checked first (card-dedupe.ts): the same question about the same work updates the open
  * decision in place; cards this one covers are superseded; `updates` / `supersedes` in the body say it outright.
  * `requestId`: the Session's own request, when a Session asks (related by "same request").
+ * `bind`: called with the card's request id just before it is saved, in the same tick, so server code can tie its own
+ * record to the card with no gap in which the card exists untied (a skill's approval, taught-skills/approval.ts).
+ * `fresh`: always a new request, never an open decision updated in place: what the user sees under a card id then
+ * never changes into this card.
  */
-export async function recordDecision(fleet: Fleet, workspaceId: string, body: Record<string, unknown>, paneId: string, opts: { requestId?: string | null } = {}): Promise<ChatCardResult> {
+export async function recordDecision(
+  fleet: Fleet,
+  workspaceId: string,
+  body: Record<string, unknown>,
+  paneId: string,
+  opts: { requestId?: string | null; bind?: (requestId: string) => void; fresh?: boolean } = {},
+): Promise<ChatCardResult> {
   const input = readDecision(body);
   const explicit = readExplicit(body);
   const { repo, sessions } = await context(fleet, workspaceId);
@@ -209,9 +238,10 @@ export async function recordDecision(fleet: Fleet, workspaceId: string, body: Re
   };
   const open = openCardFacts(fleet, workspaceId);
   const plan = planCard(facts, open.facts, explicit);
-  const existing = plan.update?.requestId ? getRequest(plan.update.requestId) : null;
+  const existing = !opts.fresh && plan.update?.requestId ? getRequest(plan.update.requestId) : null;
   const r = decisionRecord(existing ?? newRequest(workspaceId, input.question, null), input, refs, { paneId, at: Date.now(), messageId: null, orchestratorId: asker });
   if (existing) r.text = input.question;
+  opts.bind?.(r.id);
   saveRequest(r);
   emitRequest(fleet, r);
   if (!existing) plan.update = null;
@@ -229,11 +259,14 @@ export async function recordDecision(fleet: Fleet, workspaceId: string, body: Re
  * `ownWords`: the message was typed into a Session's own chat (`matchReply`): any reply there answers its open decision.
  */
 export function replyToDecision(fleet: Fleet, workspaceId: string, text: string, paneId: string, ownWords = false): string | null {
-  const hit = matchReply(text, listChatRequests(workspaceId, 50), paneId, ownWords);
+  // A skill's approval is answered by its card (a tagged message) or its full reply, never a bare "Approve" (`matchReply`).
+  const hit = matchReply(text, listChatRequests(workspaceId, 50), paneId, ownWords, (x) => isSkillApproval(x.id));
   if (!hit) return null;
   const r = getRequest(hit.requestId);
   if (!r) return null;
   saveRequest(resolveDecision(r, hit.chosen));
+  // A skill's approval card: the pick publishes or rejects the draft (taught-skills/approval.ts).
+  settleSkillDecision(r.id);
   // The user's pick is a durable decision (memory/learn.ts).
   learnDecision(r);
   emitRequest(fleet, r);
