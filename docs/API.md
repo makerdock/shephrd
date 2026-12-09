@@ -459,7 +459,7 @@ Workspace agent only with what changed. Types: `Reminder`, `ReminderSchedule`, `
 
 | Method | Path | Does |
 |---|---|---|
-| GET | `/workspaces/:id/scheduled` | `ScheduledItems`: active reminders (the paused built-in included), soonest first, paused last; active routines, soonest first. Each item carries `lastRun` (its newest `SchedulerRun`, null before the first). |
+| GET | `/workspaces/:id/scheduled` | `ScheduledItems`: active reminders (the paused built-in included), soonest first, paused last; active routines, soonest first. Each item carries `lastRun` (its newest `SchedulerRun`, null before the first). Also `finishedReminders` (fired one-offs, `status: 'done'`) and `finishedRoutines` (settled or expired), newest first, at most 10 each, so their run logs stay reachable. |
 | GET | `/workspaces/:id/reminders` | `Reminder[]`: all, newest first (active, done, cancelled). |
 | POST | `/workspaces/:id/reminders` `{title, task, when, timezone?, session?}` | Adds a reminder (`createdBy: 'user'`). `{reminder, deduped}`; `deduped: true` returns the identical active one (same Workspace, target, normalized task and `when`) instead of a copy. 400 with `{error}` on an unreadable `when`, the recurring cap (10 active recurring per Workspace, built-in excluded), or an interval under the floor (15 min). `task` and `when` are required; `title` defaults to the task; `timezone` defaults to the server's; `session` is a tab id, name or branch in the Workspace (400 if none matches). |
 | POST | `/reminders/:id/cancel` | Cancels it (`status: 'cancelled'`); the built-in is paused instead (`enabled: false`). Returns `Reminder`; 404 when unknown. |

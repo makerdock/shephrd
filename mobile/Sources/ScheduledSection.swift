@@ -40,7 +40,7 @@ struct ScheduledSection: View {
                     Divider().overlay(Theme.line).padding(.leading, 44)
                     ScheduledRoutineRow(routine: r, session: sessionName(r.orchestratorId))
                 }
-                if !finished.isEmpty { firedGroup(items) }
+                if finished > 0 { firedGroup(items) }
             }
         }
         .card(radius: Theme.Radius.group)
