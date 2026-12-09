@@ -32,10 +32,13 @@ struct WorkspaceArtifactsSection: View {
     @Environment(\.renderingSnapshot) private var rendering
     @State private var model: WorkspaceArtifactsModel
     var workspace: Workspace
+    /// False inside the accordion, whose sticky header is the section's head.
+    var showsHead = true
     static let collapsedCount = 6
 
-    init(workspace: Workspace, extras: WorkspaceArtifacts? = nil) {
+    init(workspace: Workspace, extras: WorkspaceArtifacts? = nil, showsHead: Bool = true) {
         self.workspace = workspace
+        self.showsHead = showsHead
         _model = State(initialValue: WorkspaceArtifactsModel(extras: extras))
     }
 
@@ -43,7 +46,7 @@ struct WorkspaceArtifactsSection: View {
         let list = store.artifacts[workspace.id] ?? []
         let shown = model.expanded ? list : Array(list.prefix(Self.collapsedCount))
         VStack(alignment: .leading, spacing: 0) {
-            HStack(alignment: .firstTextBaseline, spacing: 8) {
+            if showsHead { HStack(alignment: .firstTextBaseline, spacing: 8) {
                 Text("Artifacts").font(Theme.font(20, .bold)).tracking(-0.6).foregroundStyle(Theme.textStrong)
                 if !list.isEmpty {
                     Text("\(list.count)").font(Theme.font(13, .medium)).foregroundStyle(Theme.text).monospacedDigit()
@@ -51,7 +54,7 @@ struct WorkspaceArtifactsSection: View {
                 }
                 Spacer()
             }
-            .padding(.bottom, 12)
+            .padding(.bottom, 12) }
             Rectangle().fill(Theme.line).frame(height: 1)
             if list.isEmpty {
                 Text("No artifacts yet. Pages the Workspace agent or a Session publishes land here.")
