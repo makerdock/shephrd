@@ -2,7 +2,8 @@ import type { SessionTodo, SessionTodoAuthor, SessionTodoStatus } from '@shephrd
 import { db, parseJson } from './db.ts';
 
 /**
- * A Session's living todo list, one row per Orchestrator (herdr tab id), kept after the tab closes. The `todo_*` MCP
+ * A Session's living todo list, one row per Orchestrator (herdr tab id), kept after the tab closes (a reopened Session's
+ * new tab gets a copy: `carryTodos`). The `todo_*` MCP
  * tools (http/mcp-routes.ts) call the pure functions below: each takes the current list and returns the next one, so
  * the rules (a decline needs a reason, a parent is done only when its subtasks are settled) are testable without a db.
  */
@@ -20,7 +21,6 @@ const upsert = db.prepare(
    ON CONFLICT (orchestrator_id) DO UPDATE SET json = excluded.json, updated_at = excluded.updated_at`,
 );
 const byId = db.prepare(`SELECT json FROM session_todos WHERE orchestrator_id = ?`);
-const all = db.prepare(`SELECT orchestrator_id, json FROM session_todos`);
 
 export function getTodos(orchestratorId: string): SessionTodo[] {
   const row = byId.get(orchestratorId) as { json: string } | undefined;
@@ -32,9 +32,27 @@ export function saveTodos(orchestratorId: string, todos: SessionTodo[]): Session
   return todos;
 }
 
-export function allTodos(): Map<string, SessionTodo[]> {
-  const rows = all.all() as unknown as { orchestrator_id: string; json: string }[];
-  return new Map(rows.map((r) => [r.orchestrator_id, parseJson<SessionTodo[]>(r.json)]));
+/** The lists of these tabs (the live ones, for `/state`): a closed tab's row stays in the table and is not read. */
+export function todosFor(orchestratorIds: Iterable<string>): Map<string, SessionTodo[]> {
+  const out = new Map<string, SessionTodo[]>();
+  for (const id of orchestratorIds) {
+    const row = byId.get(id) as { json: string } | undefined;
+    if (row) out.set(id, parseJson<SessionTodo[]>(row.json));
+  }
+  return out;
+}
+
+/**
+ * A reopened Session is a new tab with a new id (workspace-agent/archive.ts `reopenSession`): its list is copied from
+ * the closed tab's row, so open items still show and still hold back a delivered / done report. Nothing is copied
+ * when the closed tab had no list, or the new tab already has one. The closed tab's row is kept.
+ */
+export function carryTodos(fromOrchestratorId: string, toOrchestratorId: string): boolean {
+  if (fromOrchestratorId === toOrchestratorId) return false;
+  const row = byId.get(fromOrchestratorId) as { json: string } | undefined;
+  if (!row || byId.get(toOrchestratorId)) return false;
+  upsert.run(toOrchestratorId, row.json, Date.now());
+  return true;
 }
 
 // ---- Rules -------------------------------------------------------------------------
@@ -50,6 +68,9 @@ export class TodoError extends Error {
 export const MAX_TODOS = 200;
 const TITLE_MAX = 200;
 const TEXT_MAX = 1000;
+/** An item's log keeps its latest lines only: a chatty agent can't grow one row (and `/state`) without bound. */
+export const LOG_MAX = 50;
+const capLog = (log: SessionTodo['log']): SessionTodo['log'] => (log.length > LOG_MAX ? log.slice(-LOG_MAX) : log);
 const STATUSES = new Set<SessionTodoStatus>(['pending', 'in_progress', 'done', 'declined']);
 const OPEN = new Set<SessionTodoStatus>(['pending', 'in_progress']);
 
@@ -88,8 +109,8 @@ const newTodo = (list: SessionTodo[], title: string, by: SessionTodoAuthor, pare
 
 /** Add one item, or several at once (`titles`, the first write of a list); `parent` makes them subtasks. */
 export function addTodos(list: SessionTodo[], input: { title?: unknown; titles?: unknown; parent?: unknown }, by: SessionTodoAuthor, now = Date.now()): { list: SessionTodo[]; added: SessionTodo[] } {
-  const titles = Array.isArray(input.titles) ? input.titles.map((t) => text(t, 'title', TITLE_MAX)) : [text(input.title, 'title', TITLE_MAX)];
-  if (!titles.length) throw new TodoError('title is required');
+  // `titles` only when it holds something: `{title, titles: []}` is one item, not "title is required".
+  const titles = Array.isArray(input.titles) && input.titles.length ? input.titles.map((t) => text(t, 'title', TITLE_MAX)) : [text(input.title, 'title', TITLE_MAX)];
   let parentId: string | null = null;
   if (input.parent !== undefined && input.parent !== null) {
     const p = find(list, input.parent);
@@ -137,7 +158,7 @@ export function updateTodo(list: SessionTodo[], input: { id?: unknown; status?: 
     title,
     status,
     declinedReason: status === 'declined' ? cur.declinedReason : null,
-    log: note ? [...cur.log, { at: now, by, text: note, subtaskId }] : cur.log,
+    log: note ? capLog([...cur.log, { at: now, by, text: note, subtaskId }]) : cur.log,
     updatedAt: now,
     completedAt: settled ? (cur.completedAt ?? now) : null,
   };
@@ -153,7 +174,7 @@ export function declineTodo(list: SessionTodo[], input: { id?: unknown; reason?:
     ...t,
     status: 'declined',
     declinedReason: reason,
-    log: [...t.log, { at: now, by, text: `Declined: ${reason}`, subtaskId: null }],
+    log: capLog([...t.log, { at: now, by, text: `Declined: ${reason}`, subtaskId: null }]),
     updatedAt: now,
     completedAt: now,
   });
