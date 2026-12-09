@@ -1,7 +1,8 @@
 import SwiftUI
 
-/// Settings on the phone (⋯ → Settings): the parts of the Mac's Settings that choose what agents run on and where.
-/// One route pair, `GET`/`PUT /api/settings/phone` (docs/API.md "Phone settings"), both allowlisted:
+/// Settings on the phone (⋯ → Settings), laid out like the Mac's Settings window and after T3 Code's: a hub of rows, each
+/// with an icon tile, a title and a one-line summary of its current value, and a page behind each (Agents, Workspace
+/// agent, Sandbox, Keys & secrets). The route pair is `GET`/`PUT /api/settings/phone` (docs/API.md "Phone settings"):
 ///
 /// - **Agents**: the primary harness for new agents and new Workers (the Mac's Settings → General).
 /// - **Workspace agent**: its harness (Claude Code, Codex, Devin, eve) and model (Settings → Orchestrator). On Claude the
@@ -9,234 +10,103 @@ import SwiftUI
 /// - **Sandbox**: Instabox's "Run every Session in Instabox", boxes at once and the daily spend cap (Settings → Instabox).
 ///   Signing in and the GitHub / Claude tokens stay on the Mac; the phone sees only "Connected / Not connected".
 ///
-/// Every change is sent at once, optimistic, and the server's answer replaces the page; a refusal (an unknown model id,
-/// a cap out of range, Instabox not ready) puts the stored settings back and shows the server's words.
+/// Stable while loading: the hub and every page draw all their rows from the first frame (placeholders until the settings
+/// arrive), so nothing appears, vanishes or moves when the data lands. Every change is sent at once, optimistic, and the
+/// server's answer replaces the page; a refusal (an unknown model id, a cap out of range, Instabox not ready) puts the
+/// stored settings back and shows the server's words in a banner under the title.
 struct PhoneSettingsView: View {
     @Environment(MobileStore.self) private var store
     @Environment(\.dismiss) private var dismiss
-    @State private var settings: PhoneSettings?
-    @State private var loadError: String?
-    @State private var error: String?
-    @State private var busy = false
-    /// The model fields' drafts, saved on Return or Save.
-    @State private var modelDraft = ""
-    @State private var endpointModelDraft = ""
-    /// A fixture (`-settingsFixture`) draws the page with no server; changes apply locally.
-    private let fixture: PhoneSettings?
+    @State private var model: PhoneSettingsModel
     /// False when pushed (from "All projects"): the back button closes it, so no Done.
     private let closable: Bool
 
-    init(fixture: PhoneSettings? = nil, closable: Bool = true) {
-        self.fixture = fixture
+    init(fixture: PhoneSettings? = nil, closable: Bool = true, stayLoading: Bool = false) {
         self.closable = closable
-        _settings = State(initialValue: fixture)
-        _modelDraft = State(initialValue: fixture?.orchestrator.model ?? "")
-        _endpointModelDraft = State(initialValue: fixture?.orchestrator.endpoint.model ?? "")
+        _model = State(initialValue: PhoneSettingsModel(fixture: fixture, stayLoading: stayLoading))
     }
 
     var body: some View {
-        List {
-            if let s = settings {
-                if let error {
-                    Section { Label(error, systemImage: "exclamationmark.triangle").foregroundStyle(Palette.warning).font(.footnote) }
-                        .listRowBackground(Theme.surface1)
+        let s = model.settings
+        SettingsScroll {
+            if let message = model.loadError ?? model.error {
+                SettingsBanner(text: message, retry: model.loadError == nil ? nil : { Task { await model.load() } })
+            }
+            SettingsGroup {
+                SettingsNavRow(icon: "person.2", title: "Agents", subtitle: s.map(agentsSummary), loaded: s != nil) {
+                    AgentsPage(model: model)
                 }
-                agentsSection(s)
-                orchestratorSection(s)
-                sandboxSection(s)
-                Section {
-                    NavigationLink { PhoneKeysView() } label: { Label("Keys & secrets", systemImage: "key") }
-                } footer: {
-                    Text("Which keys the server has and where they live. Read-only on the phone.")
+                SettingsNavRow(icon: "cpu", title: "Workspace agent", subtitle: s.map(orchestratorSummary), loaded: s != nil) {
+                    WorkspaceAgentPage(model: model)
                 }
-                .listRowBackground(Theme.surface1)
-                Section {} footer: {
-                    Text("Endpoint URLs, tokens, API keys and the Instabox sign-in stay on the Mac: Settings → Orchestrator and Settings → Instabox.")
+            }
+            if s == nil || s?.sandbox != nil {
+                SettingsGroup {
+                    SettingsNavRow(icon: "shippingbox", title: "Sandbox", subtitle: s?.sandbox.map(sandboxSummary), loaded: s != nil) {
+                        SandboxPage(model: model)
+                    }
                 }
-            } else if let loadError {
-                Section {
-                    Label(loadError, systemImage: "wifi.exclamationmark").foregroundStyle(Palette.warning).font(.footnote)
-                    Button("Try again") { Task { await load() } }
-                }
-                .listRowBackground(Theme.surface1)
-            } else {
-                HStack { Spacer(); ProgressView(); Spacer() }.listRowBackground(Color.clear)
+            }
+            SettingsGroup(footer: "Endpoint URLs, tokens, API keys and the Instabox sign-in stay on the Mac: Settings → Orchestrator and Settings → Instabox.") {
+                SettingsNavRow(icon: "key", title: "Keys & secrets", subtitle: "Read-only on the phone", loaded: true) { PhoneKeysView() }
             }
         }
-        .scrollContentBackground(.hidden)
-        .scrollDismissesKeyboard(.interactively)
-        .background(Theme.sheet)
-        .disabled(busy && settings == nil)
         .navigationTitle("Settings")
-        .navigationBarTitleDisplayMode(.inline)
+        .navigationBarTitleDisplayMode(.large)
         .toolbar {
-            ToolbarItem(placement: .principal) { if busy { ProgressView() } else { Text("Settings").font(.headline) } }
             if closable { ToolbarItem(placement: .topBarTrailing) { Button("Done") { dismiss() } } }
         }
-        .refreshable { await load() }
-        .task { if fixture == nil { await load() } }
+        .refreshable { await model.load() }
+        .task { model.store = store; await model.loadIfNeeded() }
     }
 
-    // MARK: Sections
-
-    private func agentsSection(_ s: PhoneSettings) -> some View {
-        Section {
-            kindPicker("New agents", s, s.agents.orchestrator) { var u = PhoneSettingsUpdate(); u.orchestratorKind = $0; return u }
-            kindPicker("New Workers", s, s.agents.worker) { var u = PhoneSettingsUpdate(); u.workerKind = $0; return u }
-        } header: {
-            Text("Agents")
-        } footer: {
-            Text("The harness a new Session, Project or Worker starts on when nobody picks one. Changing it moves open local sessions over when they're idle. Cloud Sessions run Claude Code.")
-        }
-        .listRowBackground(Theme.surface1)
+    private func agentsSummary(_ s: PhoneSettings) -> String {
+        "\(s.agents.orchestrator.displayName) · Workers on \(s.agents.worker.displayName)"
     }
 
-    private func kindPicker(_ title: String, _ s: PhoneSettings, _ current: TabAgentKind, _ update: @escaping (TabAgentKind) -> PhoneSettingsUpdate) -> some View {
-        Picker(title, selection: Binding(get: { current }, set: { kind in save(update(kind)) })) {
-            ForEach(s.agentKinds.compactMap(TabAgentKind.init(rawValue:)), id: \.self) { Text($0.displayName).tag($0) }
-        }
-        .foregroundStyle(Theme.text)
-    }
-
-    @ViewBuilder private func orchestratorSection(_ s: PhoneSettings) -> some View {
+    private func orchestratorSummary(_ s: PhoneSettings) -> String {
         let o = s.orchestrator
-        Section {
-            Picker("Harness", selection: Binding(get: { o.harness }, set: { h in
-                var u = PhoneSettingsUpdate()
-                u.harness = h
-                save(u)
-            })) {
-                ForEach(o.harnesses, id: \.self) { Text(PhoneSettings.harnessName($0)).tag($0) }
-            }
-            .foregroundStyle(Theme.text)
-
-            if o.harness == "claude" {
-                LabeledContent("Provider", value: o.endpoint.provider)
-                if o.endpoint.provider != "Anthropic" {
-                    LabeledContent("Token", value: o.endpoint.tokenSet ? "Saved on the Mac" : "Not set")
-                }
-                modelField(
-                    placeholder: "Claude default",
-                    text: $endpointModelDraft,
-                    saved: o.endpoint.model ?? "",
-                    locked: o.endpoint.modelPinned
-                ) { var u = PhoneSettingsUpdate(); u.endpointModel = $0; return u }
-            } else {
-                if o.harness == "eve" {
-                    LabeledContent("Provider", value: o.eve.provider)
-                    LabeledContent("API key", value: o.eve.keySet ? "Set on the Mac" : "Not set")
-                }
-                modelField(
-                    placeholder: o.harness == "eve" ? o.eve.defaultModel : "\(PhoneSettings.harnessName(o.harness)) default",
-                    text: $modelDraft,
-                    saved: o.model ?? "",
-                    locked: false
-                ) { var u = PhoneSettingsUpdate(); u.model = $0; return u }
-            }
-        } header: {
-            Text("Workspace agent")
-        } footer: {
-            Text(orchestratorNote(s))
-        }
-        .listRowBackground(Theme.surface1)
+        let model = o.harness == "claude" ? o.endpoint.model : o.model
+        return [PhoneSettings.harnessName(o.harness), model].compactMap { $0 }.joined(separator: " · ")
     }
 
-    private func orchestratorNote(_ s: PhoneSettings) -> String {
-        let o = s.orchestrator
-        var parts: [String] = []
-        switch o.harness {
-        case "claude": parts.append("Claude Code on the Agent SDK: your skills, hooks and Needs-you cards.")
-        case "codex": parts.append("Codex through acpx, on your ChatGPT login.")
-        case "devin": parts.append("Devin through acpx, on your Devin login.")
-        case "eve": parts.append("Vercel eve on an OpenAI-compatible model. Leave the model empty for \(o.eve.defaultModel).")
-        default: break
-        }
-        if o.harness == "eve" && !o.eve.keySet { parts.append("No API key is set on the Mac yet, so eve can't answer.") }
-        if o.endpoint.modelPinned && o.harness == "claude" { parts.append("The model is set by the server's environment.") }
-        parts.append("Applies at the end of the current turn; a harness switch carries the conversation over.")
-        return parts.joined(separator: " ")
+    private func sandboxSummary(_ b: PhoneSettings.Sandbox) -> String {
+        if !b.installed { return "Not installed on the Mac" }
+        if !b.signedIn { return "Signed out on the Mac" }
+        return b.enabled ? "On · up to \(b.maxBoxes) boxes · \(b.dailyUsd.formatted(.currency(code: "USD")))/day" : "Off"
+    }
+}
+
+// MARK: Model
+
+/// The page's state, shared by the hub and the pages pushed from it.
+@MainActor @Observable
+final class PhoneSettingsModel {
+    var settings: PhoneSettings?
+    var loadError: String?
+    var error: String?
+    var busy = false
+    /// The model fields' drafts, saved on Return or Save.
+    var modelDraft = ""
+    var endpointModelDraft = ""
+    weak var store: MobileStore?
+    /// A fixture (`-settingsFixture`) draws the page with no server; changes apply locally.
+    private let fixture: PhoneSettings?
+    private let stayLoading: Bool
+
+    init(fixture: PhoneSettings?, stayLoading: Bool) {
+        self.fixture = fixture
+        self.stayLoading = stayLoading
+        if let fixture { apply(fixture) }
     }
 
-    /// A model id: Return or Save sends it (empty = the default); the server checks it is a plain id.
-    private func modelField(placeholder: String, text: Binding<String>, saved: String, locked: Bool,
-                            update: @escaping (PhoneSettingsUpdate.ModelField) -> PhoneSettingsUpdate) -> some View {
-        let draft = text.wrappedValue.trimmingCharacters(in: .whitespaces)
-        let commit = {
-            guard draft != saved else { return }
-            save(update(draft.isEmpty ? .clear : .set(draft)))
-        }
-        return HStack {
-            Text("Model").foregroundStyle(Theme.text)
-            TextField(placeholder, text: text)
-                .multilineTextAlignment(.trailing)
-                .textInputAutocapitalization(.never)
-                .autocorrectionDisabled()
-                .font(.callout.monospaced())
-                .submitLabel(.done)
-                .onSubmit(commit)
-                .disabled(locked)
-            if draft != saved && !locked {
-                Button("Save", action: commit).buttonStyle(.borderless).font(.callout.weight(.semibold))
-            }
-        }
+    func loadIfNeeded() async {
+        guard fixture == nil, !stayLoading else { return }
+        await load()
     }
 
-    @ViewBuilder private func sandboxSection(_ s: PhoneSettings) -> some View {
-        if let b = s.sandbox {
-            Section {
-                LabeledContent("Instabox", value: !b.installed ? "Not installed" : b.signedIn ? "Signed in" : "Signed out")
-                LabeledContent("GitHub", value: b.githubSet ? "Connected" : "Not connected")
-                LabeledContent("Claude", value: b.claudeSet ? "Connected" : "Not connected")
-                Toggle("Run every Session in Instabox", isOn: Binding(get: { b.enabled }, set: { on in
-                    var u = PhoneSettingsUpdate()
-                    u.sandboxEnabled = on
-                    save(u)
-                }))
-                // It can always be turned off.
-                .disabled(!b.ready && !b.enabled)
-                Stepper(value: Binding(get: { b.maxBoxes }, set: { n in
-                    var u = PhoneSettingsUpdate()
-                    u.maxBoxes = n
-                    save(u)
-                }), in: 1 ... b.maxBoxesLimit) {
-                    LabeledContent("Boxes at once", value: "\(b.maxBoxes)")
-                }
-                Stepper(value: Binding(get: { b.dailyUsd }, set: { v in
-                    var u = PhoneSettingsUpdate()
-                    u.dailyUsd = v
-                    save(u)
-                }), in: 1 ... b.dailyUsdLimit, step: 1) {
-                    LabeledContent("Daily spend limit", value: b.dailyUsd.formatted(.currency(code: "USD")))
-                }
-                if let err = b.error {
-                    Label(err, systemImage: "exclamationmark.triangle").foregroundStyle(Palette.warning).font(.footnote)
-                }
-            } header: {
-                Text("Sandbox")
-            } footer: {
-                Text(sandboxNote(b))
-            }
-            .listRowBackground(Theme.surface1)
-            .foregroundStyle(Theme.text)
-        }
-    }
-
-    private func sandboxNote(_ b: PhoneSettings.Sandbox) -> String {
-        var parts: [String] = []
-        if !b.ready && !b.enabled {
-            parts.append("Sign in and add the GitHub and Claude tokens on the Mac (Settings → Instabox) to turn this on.")
-        } else {
-            parts.append("New Sessions run Claude Code in their own cloud box and deliver a PR. Work that needs the Mac (Xcode, simulators) stays local.")
-        }
-        if let n = b.boxes { parts.append("\(n) running or paused now.") }
-        parts.append("Past either limit no new box starts; running ones carry on.")
-        return parts.joined(separator: " ")
-    }
-
-    // MARK: Network
-
-    private func load() async {
-        guard let client = store.client else { return }
+    func load() async {
+        guard fixture == nil, !stayLoading, let client = store?.client else { return }
         do {
             apply(try await client.phoneSettings())
             loadError = nil
@@ -246,19 +116,19 @@ struct PhoneSettingsView: View {
         }
     }
 
-    private func apply(_ s: PhoneSettings) {
+    func apply(_ s: PhoneSettings) {
         settings = s
         modelDraft = s.orchestrator.model ?? ""
         endpointModelDraft = s.orchestrator.endpoint.model ?? ""
     }
 
     /// Optimistic: the page shows the pick at once; the server's answer (or, on a refusal, a fresh read) replaces it.
-    private func save(_ update: PhoneSettingsUpdate) {
+    func save(_ update: PhoneSettingsUpdate) {
         guard let current = settings else { return }
-        settings = PhoneSettingsView.preview(current, update)
+        settings = Self.preview(current, update)
         error = nil
         if fixture != nil { apply(settings!); return }
-        guard let client = store.client else { return }
+        guard let client = store?.client else { return }
         busy = true
         Task {
             defer { busy = false }
@@ -289,8 +159,209 @@ struct PhoneSettingsView: View {
     }
 }
 
+// MARK: Pages
+
+struct AgentsPage: View {
+    let model: PhoneSettingsModel
+
+    var body: some View {
+        let s = model.settings
+        SettingsScroll {
+            if let e = model.error { SettingsBanner(text: e, retry: nil) }
+            SettingsGroup(footer: "The harness a new Session, Project or Worker starts on when nobody picks one. Changing it moves open local sessions over when they're idle. Cloud Sessions run Claude Code.") {
+                SettingsRow(icon: "person", title: "New agents", subtitle: "Sessions and Projects") {
+                    picker(s, s?.agents.orchestrator) { var u = PhoneSettingsUpdate(); u.orchestratorKind = $0; return u }
+                }
+                SettingsRow(icon: "hammer", title: "New Workers", subtitle: "Started by an agent") {
+                    picker(s, s?.agents.worker) { var u = PhoneSettingsUpdate(); u.workerKind = $0; return u }
+                }
+            }
+        }
+        .navigationTitle("Agents").navigationBarTitleDisplayMode(.inline)
+    }
+
+    private func picker(_ s: PhoneSettings?, _ current: TabAgentKind?, _ update: @escaping (TabAgentKind) -> PhoneSettingsUpdate) -> some View {
+        SettingsMenu(
+            options: (s?.agentKinds.compactMap(TabAgentKind.init(rawValue:)) ?? []).map { ($0.displayName, $0) },
+            selection: current, placeholder: "Claude Code"
+        ) { model.save(update($0)) }
+    }
+}
+
+struct WorkspaceAgentPage: View {
+    @Bindable var model: PhoneSettingsModel
+
+    var body: some View {
+        let o = model.settings?.orchestrator
+        SettingsScroll {
+            if let e = model.error { SettingsBanner(text: e, retry: nil) }
+            SettingsGroup(footer: model.settings.map(note)) {
+                SettingsRow(icon: "cpu", title: "Harness") {
+                    SettingsMenu(options: (o?.harnesses ?? []).map { (PhoneSettings.harnessName($0), $0) }, selection: o?.harness, placeholder: "Claude Code") { h in
+                        var u = PhoneSettingsUpdate()
+                        u.harness = h
+                        model.save(u)
+                    }
+                }
+                if o?.harness == "claude" || o == nil {
+                    SettingsRow(icon: "network", title: "Provider") { SettingsValue(o?.endpoint.provider ?? "api.example.com", loaded: o != nil) }
+                    if let o, o.endpoint.provider != "Anthropic" {
+                        SettingsRow(icon: "key", title: "Token") { SettingsValue(o.endpoint.tokenSet ? "Saved on the Mac" : "Not set", tone: o.endpoint.tokenSet ? nil : Palette.warning) }
+                    }
+                    SettingsRow(icon: "textformat", title: "Model") {
+                        ModelField(placeholder: "Claude default", text: $model.endpointModelDraft, saved: o?.endpoint.model ?? "",
+                                   locked: o?.endpoint.modelPinned ?? false, loaded: o != nil) { var u = PhoneSettingsUpdate(); u.endpointModel = $0; return u } save: { model.save($0) }
+                    }
+                } else if let o {
+                    if o.harness == "eve" {
+                        SettingsRow(icon: "network", title: "Provider") { SettingsValue(o.eve.provider) }
+                        SettingsRow(icon: "key", title: "API key") { SettingsValue(o.eve.keySet ? "Set on the Mac" : "Not set", tone: o.eve.keySet ? nil : Palette.warning) }
+                    }
+                    SettingsRow(icon: "textformat", title: "Model") {
+                        ModelField(placeholder: o.harness == "eve" ? o.eve.defaultModel : "\(PhoneSettings.harnessName(o.harness)) default",
+                                   text: $model.modelDraft, saved: o.model ?? "", locked: false, loaded: true) { var u = PhoneSettingsUpdate(); u.model = $0; return u } save: { model.save($0) }
+                    }
+                }
+            }
+        }
+        .navigationTitle("Workspace agent").navigationBarTitleDisplayMode(.inline)
+    }
+
+    private func note(_ s: PhoneSettings) -> String {
+        let o = s.orchestrator
+        var parts: [String] = []
+        switch o.harness {
+        case "claude": parts.append("Claude Code on the Agent SDK: your skills, hooks and Needs-you cards.")
+        case "codex": parts.append("Codex through acpx, on your ChatGPT login.")
+        case "devin": parts.append("Devin through acpx, on your Devin login.")
+        case "eve": parts.append("Vercel eve on an OpenAI-compatible model. Leave the model empty for \(o.eve.defaultModel).")
+        default: break
+        }
+        if o.harness == "eve" && !o.eve.keySet { parts.append("No API key is set on the Mac yet, so eve can't answer.") }
+        if o.endpoint.modelPinned && o.harness == "claude" { parts.append("The model is set by the server's environment.") }
+        parts.append("Applies at the end of the current turn; a harness switch carries the conversation over.")
+        return parts.joined(separator: " ")
+    }
+}
+
+/// A model id: Return or Save sends it (empty = the default); the server checks it is a plain id. The Save slot is always
+/// there (invisible until the draft differs), so the field doesn't resize while typing.
+private struct ModelField: View {
+    let placeholder: String
+    @Binding var text: String
+    let saved: String
+    let locked: Bool
+    let loaded: Bool
+    let update: (PhoneSettingsUpdate.ModelField) -> PhoneSettingsUpdate
+    let save: (PhoneSettingsUpdate) -> Void
+
+    var body: some View {
+        let draft = text.trimmingCharacters(in: .whitespaces)
+        let dirty = draft != saved && !locked
+        let commit = {
+            guard draft != saved else { return }
+            save(update(draft.isEmpty ? .clear : .set(draft)))
+        }
+        HStack(spacing: 10) {
+            TextField(placeholder, text: $text)
+                .multilineTextAlignment(.trailing)
+                .textInputAutocapitalization(.never)
+                .autocorrectionDisabled()
+                .font(.callout.monospaced())
+                .lineLimit(1)
+                .submitLabel(.done)
+                .onSubmit(commit)
+                .disabled(locked || !loaded)
+                .foregroundStyle(locked ? Theme.text3 : Theme.text)
+                .frame(maxWidth: 200)
+            Button("Save", action: commit).font(.callout.weight(.semibold)).opacity(dirty ? 1 : 0).disabled(!dirty)
+        }
+        .redacted(reason: loaded ? [] : .placeholder)
+    }
+}
+
+struct SandboxPage: View {
+    let model: PhoneSettingsModel
+
+    var body: some View {
+        let b = model.settings?.sandbox
+        SettingsScroll {
+            if let e = model.error { SettingsBanner(text: e, retry: nil) }
+            SettingsGroup(title: "Account") {
+                SettingsRow(icon: "shippingbox", title: "Instabox") {
+                    SettingsStatus(b.map { !$0.installed ? "Not installed" : $0.signedIn ? "Signed in" : "Signed out" } ?? "Signed in", ok: b.map { $0.installed && $0.signedIn })
+                }
+                SettingsRow(icon: "chevron.left.forwardslash.chevron.right", title: "GitHub") { SettingsStatus(b.map { $0.githubSet ? "Connected" : "Not connected" } ?? "Connected", ok: b?.githubSet) }
+                SettingsRow(icon: "sparkles", title: "Claude") { SettingsStatus(b.map { $0.claudeSet ? "Connected" : "Not connected" } ?? "Connected", ok: b?.claudeSet) }
+            }
+            SettingsGroup(title: "Limits", footer: b.map(note)) {
+                SettingsRow(icon: "power", title: "Run every Session in Instabox") {
+                    Toggle("", isOn: Binding(get: { b?.enabled ?? false }, set: { on in
+                        var u = PhoneSettingsUpdate()
+                        u.sandboxEnabled = on
+                        model.save(u)
+                    }))
+                    .labelsHidden()
+                    // It can always be turned off.
+                    .disabled(b == nil || (!b!.ready && !b!.enabled))
+                }
+                SettingsRow(icon: "square.stack.3d.up", title: "Boxes at once") {
+                    SettingsStepper(value: b?.maxBoxes ?? 1, range: 1 ... (b?.maxBoxesLimit ?? 50), step: 1, format: { "\($0)" }) { n in
+                        var u = PhoneSettingsUpdate()
+                        u.maxBoxes = n
+                        model.save(u)
+                    }
+                    .disabled(b == nil)
+                }
+                SettingsRow(icon: "dollarsign.circle", title: "Daily spend limit") {
+                    SettingsStepper(value: b?.dailyUsd ?? 1, range: 1 ... (b?.dailyUsdLimit ?? 500), step: 1, format: { $0.formatted(.currency(code: "USD").precision(.fractionLength(0 ... 2))) }) { v in
+                        var u = PhoneSettingsUpdate()
+                        u.dailyUsd = v
+                        model.save(u)
+                    }
+                    .disabled(b == nil)
+                }
+            }
+            if let err = b?.error { SettingsBanner(text: err, retry: nil) }
+        }
+        .redacted(reason: b == nil ? .placeholder : [])
+        .navigationTitle("Sandbox").navigationBarTitleDisplayMode(.inline)
+    }
+
+    private func note(_ b: PhoneSettings.Sandbox) -> String {
+        var parts: [String] = []
+        if !b.ready && !b.enabled {
+            parts.append("Sign in and add the GitHub and Claude tokens on the Mac (Settings → Instabox) to turn this on.")
+        } else {
+            parts.append("New Sessions run Claude Code in their own cloud box and deliver a PR. Work that needs the Mac (Xcode, simulators) stays local.")
+        }
+        if let n = b.boxes { parts.append("\(n) running or paused now.") }
+        parts.append("Past either limit no new box starts; running ones carry on.")
+        return parts.joined(separator: " ")
+    }
+}
+
 #if DEBUG
-/// `-settingsFixture [claude|eve|signed-out]`: the Settings page on made-up settings, no server, for screenshots.
+/// `-settingsFixture <name> -settingsPage agents|agent|sandbox`: one page behind the hub, opened directly (no taps), for screenshots.
+struct PhoneSettingsPageFixture: View {
+    let page: String
+    @State private var model: PhoneSettingsModel
+
+    init(page: String, fixture: String) {
+        self.page = page
+        _model = State(initialValue: PhoneSettingsModel(fixture: PhoneSettingsFixtures.settings(fixture), stayLoading: false))
+    }
+
+    var body: some View {
+        switch page {
+        case "agents": AgentsPage(model: model)
+        case "agent": WorkspaceAgentPage(model: model)
+        default: SandboxPage(model: model)
+        }
+    }
+}
+
+/// `-settingsFixture [claude|eve|signed-out|long]` (`loading`: the page while its data loads): the Settings page on made-up settings, no server, for screenshots.
 enum PhoneSettingsFixtures {
     static func settings(_ name: String) -> PhoneSettings {
         var s = PhoneSettings(
@@ -305,6 +376,14 @@ enum PhoneSettingsFixtures {
                            maxBoxes: 4, dailyUsd: 5, maxBoxesLimit: 50, dailyUsdLimit: 500, boxes: 2, error: nil)
         )
         switch name {
+        case "long":
+            // Worst case for the screenshots: very long provider and model, a big spend limit, many boxes.
+            s.orchestrator.endpoint = .init(provider: "inference.internal.example-corp-with-a-very-long-hostname.ap-southeast-2.example.com",
+                                            model: "zai-org/GLM-5.3-Instruct-Preview-2026-12-01-extended-context-128k", tokenSet: false, modelPinned: false)
+            s.sandbox?.dailyUsd = 500
+            s.sandbox?.maxBoxes = 50
+            s.sandbox?.boxes = 48
+            s.sandbox?.error = "Instabox answered with an error: the account's box quota is used up until the first of next month."
         case "eve":
             s.orchestrator.harness = "eve"
             s.orchestrator.driver = "eve"

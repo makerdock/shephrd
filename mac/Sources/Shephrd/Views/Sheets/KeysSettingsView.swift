@@ -37,7 +37,7 @@ struct KeysSettingsView: View {
         Group {
             if snapshot { content } else { ScrollView { content } }
         }
-        .frame(width: 640)
+        .frame(width: SettingsMetrics.paneWidth)
         .frame(minHeight: 420, alignment: .top)
         .task(id: store.serverId) {
             guard !snapshot else { return }

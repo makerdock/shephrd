@@ -24,11 +24,8 @@ struct PublicHostSettingsView: View {
     private let tick = Timer.publish(every: 10, on: .main, in: .common).autoconnect()
 
     var body: some View {
-        Group {
-            if snapshot { content } else { ScrollView { content } }
-        }
-        .frame(width: 520)
-        .frame(minHeight: 260)
+        SettingsPage { content }
+        .environment(\.renderingSnapshot, snapshot)
         .task(id: store.serverId) {
             guard !snapshot else { return }
             status = nil
@@ -43,63 +40,41 @@ struct PublicHostSettingsView: View {
         }
     }
 
-    private var content: some View {
-        VStack(alignment: .leading, spacing: 18) {
-            if store.isRemote {
-                Text("The artifact host is managed on \(store.serverName) itself: its settings aren't reachable from this Mac.")
-                    .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-            } else {
-                section(nil) {
-                    Toggle("Host my artifacts on a web page", isOn: Binding(
+    @ViewBuilder private var content: some View {
+        if store.isRemote {
+            SettingsNotice(text: "The artifact host is managed on \(store.serverName) itself: its settings aren't reachable from this Mac.", isError: false)
+        } else {
+            SettingsSection(footer: "Off by default. Serves every published artifact, read-only, on its own port (\(status?.port ?? 4850)) behind one password. Anyone with the password can read all of them and leave comments, which reach each Workspace's agent. It works on your tailnet; exposing it to the internet is a separate step.") {
+                SettingsRow(icon: "globe", title: "Host my artifacts on a web page") {
+                    Toggle("", isOn: Binding(
                         get: { status?.enabled ?? false },
                         set: { on in run(PublicHostUpdate(enabled: on)) }
                     ))
-                    .toggleStyle(.switch)
+                    .labelsHidden().toggleStyle(.switch)
                     .disabled(status == nil || busy)
-                    Text("Off by default. Serves every published artifact, read-only, on its own port (\(status?.port ?? 4850)) behind one password. Anyone with the password can read all of them and leave comments, which reach each Workspace's agent. It works on your tailnet; exposing it to the internet is a separate step.")
-                        .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-                    if let s = status, s.enabled, !s.running, let err = s.error {
-                        Label(err, systemImage: "exclamationmark.triangle").foregroundStyle(.orange)
+                }
+                if let s = status, s.enabled, !s.running, let err = s.error {
+                    SettingsRow(icon: "exclamationmark.triangle", title: "Not running", subtitle: err, tone: Theme.warning)
+                }
+            }
+
+            if let s = status, s.enabled, s.running {
+                SettingsSection(title: "Open it at") {
+                    ForEach(s.urls, id: \.self) { url in
+                        SettingsRow(icon: "link", title: url) { Button("Copy") { copy(url) } }
                     }
                 }
-
-                if let s = status, s.enabled, s.running {
-                    section("Open it at") {
-                        ForEach(s.urls, id: \.self) { url in
-                            HStack {
-                                Text(url).font(.system(.body, design: .monospaced)).textSelection(.enabled)
-                                Spacer()
-                                Button("Copy") { copy(url) }
-                            }
-                        }
-                    }
-                    section("Password") {
+                SettingsSection(title: "Password", footer: "Every viewer types it once; their browser remembers it. It is also listed in Settings → Keys. \(s.commentsToday) comment\(s.commentsToday == 1 ? "" : "s") in the last 24 hours.") {
+                    SettingsRow(icon: "lock", title: s.password ?? "…") {
                         HStack {
-                            Text(s.password ?? "…").font(.system(size: 17, weight: .semibold, design: .monospaced)).textSelection(.enabled)
-                            Spacer()
                             if let pw = s.password { Button("Copy") { copy(pw) } }
                             Button("New password…") { confirmNewPassword = true }.disabled(busy)
                         }
-                        Text("Every viewer types it once; their browser remembers it. It is also listed in Settings → Keys.")
-                            .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                     }
-                    Text("\(s.commentsToday) comment\(s.commentsToday == 1 ? "" : "s") in the last 24 hours.")
-                        .font(.caption).foregroundStyle(.secondary)
                 }
             }
-            if let error { Text(error).foregroundStyle(.red).font(.caption) }
         }
-        .padding(20)
-    }
-
-    private func section<C: View>(_ title: String?, @ViewBuilder _ content: () -> C) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
-            if let title { Text(title).font(.headline) }
-            VStack(alignment: .leading, spacing: 10) { content() }
-                .padding(12)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .background(Color.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: 8))
-        }
+        if let error { SettingsNotice(text: error) }
     }
 
     private func copy(_ text: String) {
