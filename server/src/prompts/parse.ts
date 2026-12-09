@@ -7,6 +7,7 @@ import { readPane } from '../herdr/client.ts';
 import { newSession, runPrompt, type AcpxTarget } from '../pa/acpx.ts';
 import { backgroundHarness } from '../pa/settings.ts';
 import { parseScreen } from './screen.ts';
+import { AGENT_EXITED } from '../herdr/exited.ts';
 
 /**
  * Turns the choice a blocked agent's terminal is waiting on (Claude Code's AskUserQuestion, a permission menu,
@@ -86,7 +87,11 @@ export class PromptParser {
   /** The harness the current session runs on, or null before the first parse. */
   private sessionAgent: PaAgent | null = null;
 
-  constructor() {
+  /** True for a pane whose agent process is gone: its screen is a shell, never a prompt to parse or answer. */
+  private readonly exited: (paneId: string) => Promise<boolean>;
+
+  constructor(exited: (paneId: string) => Promise<boolean> = async () => false) {
+    this.exited = exited;
     fs.mkdirSync(this.home, { recursive: true });
   }
 
@@ -95,6 +100,8 @@ export class PromptParser {
    * starts the parse in the background; ask again to get the result.
    */
   async prompt(paneId: string): Promise<PanePrompt> {
+    // A dead agent's shell is no prompt: parsing it would ask a model, and an answer would run as a command.
+    if (await this.exited(paneId)) return { status: 'failed', error: AGENT_EXITED };
     const screen = (await readPane(paneId, SCREEN_LINES)).trimEnd();
     const key = createHash('sha1')
       .update(screen.split('\n').slice(-KEY_LINES).map((l) => l.trimEnd()).join('\n'))
