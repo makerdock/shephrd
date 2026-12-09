@@ -26,7 +26,8 @@ import { skillsRouter, type SkillsRouterOptions } from '../skills/routes.ts';
 import { workspaceSkillsRouter } from '../skills/workspace-routes.ts';
 import { slackSummaryRouter } from '../slack/routes.ts';
 import { checkImages, saveImages } from '../tabs/new-tab.ts';
-import { RootError, openWorkspaceRequest } from '../workspaces/open.ts';
+import { RootError, ghForCaller, openWorkspaceRequest } from '../workspaces/open.ts';
+import { which } from '../pa/acpx.ts';
 import { startProject } from '../hierarchy/projects.ts';
 import { onHarnessSettingsChange, readHarnessSettings } from '../settings.ts';
 import { Interviews } from '../alignment/interview.ts';
@@ -140,11 +141,14 @@ export function apiRouter(fleet: Fleet, skills: Pick<SkillsRouterOptions, 'servi
   /**
    * `OpenWorkspaceRequest` → `OpenWorkspaceResult`: opens a herdr workspace on an existing git repo inside home
    * (workspaces/open.ts `checkRoot`; 400/403/404/409/422 with `{error}`, 409 adds the open `workspaceId`). Also served
-   * to paired phones, which is why the path is checked so strictly.
+   * to paired phones, which is why the path is checked so strictly. A pasted github.com HTTPS URL clones with the `gh`
+   * login, except for a phone-scope device (`ghForCaller`).
    */
   r.post('/workspaces', async (req, res) => {
     try {
-      res.json(await openWorkspaceRequest(req.body, (root) => fleet.openWorkspace(root)));
+      // The gh login is for the Mac and full-scope devices only: a phone-scope device's URL clone stays anonymous.
+      const gh = ghForCaller(res.locals.device as { scope?: string } | undefined, () => which('gh'));
+      res.json(await openWorkspaceRequest(req.body, (root) => fleet.openWorkspace(root), undefined, gh));
     } catch (err) {
       if (err instanceof RootError) return void res.status(err.status).json({ error: err.message, workspaceId: err.workspaceId });
       fail(res, err);
