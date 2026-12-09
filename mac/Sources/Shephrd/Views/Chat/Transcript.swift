@@ -380,7 +380,8 @@ struct MarkdownText: View {
     var onInk = false
 
     /// The thread's reading size for a chat style.
-    static func readingSize(_ style: ChatStyle) -> CGFloat { style == .compact ? 14 : 16 }
+    /// (15 and 13.5, a step down from the redesign's 16 and 14, which the user found too large.)
+    static func readingSize(_ style: ChatStyle) -> CGFloat { style == .compact ? 13.5 : 15 }
 
     var body: some View {
         let size = self.size ?? Self.readingSize(chatStyle)

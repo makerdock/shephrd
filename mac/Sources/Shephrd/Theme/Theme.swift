@@ -87,7 +87,7 @@ enum Theme {
 
     // MARK: Layout
     static let sidebarWidth: CGFloat = 232
-    static let rightPanelWidth: CGFloat = 340
+    static let rightPanelWidth: CGFloat = 400 // was 340; the same as `NeedsYouDockLayout.width`
     static let tabStripHeight: CGFloat = 42
     /// The floating shell (`RootView`, `Views/Shell/ShellChrome.swift`): the gap around each inset panel.
     static let panelInset: CGFloat = 8
