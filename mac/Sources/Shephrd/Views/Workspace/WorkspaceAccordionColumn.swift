@@ -68,7 +68,8 @@ struct WorkspaceAccordionColumn: View {
             section(.needsYou, onField: waiting, count: count) {
                 ScrollViewReader { proxy in
                     ScrollView {
-                        WorkspaceNeedsField(workspace: workspace, count: count, showsCollapse: false)
+                        WorkspaceNeedsField(workspace: workspace, count: count, showsCollapse: false, revealed: open == .needsYou,
+                                            reveal: { withAnimation(curve) { open = .needsYou } })
                     }
                     .scrollIndicators(.never)
                     .onAppear { if store.needsYouFocus?.workspaceId == workspace.id { proxy.scrollTo("needs-you", anchor: .top) } }

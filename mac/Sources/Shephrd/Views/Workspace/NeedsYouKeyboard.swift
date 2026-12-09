@@ -1,0 +1,198 @@
+import AppKit
+import SwiftUI
+
+/// Keyboard control of a Needs-you field (`.needsYouKeyboard`): ⌥← / ⌥→ page its cards in the key window, the current
+/// card then shows a focus ring, and Return runs that card's primary choice (`CardPrimary`). Esc or a click drops the
+/// ring. Nothing happens while a text field or the terminal takeover has focus, so ⌥← / ⌥→ stay word jumps there.
+enum NeedsKeyboard {
+    enum Action: Equatable { case previous, next, primary, disengage }
+
+    static let leftArrow: UInt16 = 123
+    static let rightArrow: UInt16 = 124
+    static let returnKey: UInt16 = 36
+    static let enterKey: UInt16 = 76
+    static let escape: UInt16 = 53
+
+    /// What a key press does, or nil to leave it alone. `textFocused`: the first responder takes typed text (a text
+    /// field, the composer, the terminal takeover). `engaged`: the ring is showing (Return and Esc act only then).
+    static func action(keyCode: UInt16, modifiers: NSEvent.ModifierFlags, textFocused: Bool, engaged: Bool, isKeyWindow: Bool) -> Action? {
+        guard isKeyWindow, !textFocused else { return nil }
+        // Arrow keys carry .function / .numericPad; only the keys the user holds count.
+        let held = modifiers.intersection(.deviceIndependentFlagsMask).subtracting([.function, .numericPad, .capsLock])
+        switch keyCode {
+        case leftArrow where held == .option: return .previous
+        case rightArrow where held == .option: return .next
+        case returnKey where held.isEmpty && engaged, enterKey where held.isEmpty && engaged: return .primary
+        case escape where held.isEmpty && engaged: return .disengage
+        default: return nil
+        }
+    }
+
+    /// The index `delta` cards on from `current`, wrapping at both ends; `current` past the end (a card just went) is
+    /// clamped to the last first. Nil when there are no cards.
+    static func step(from current: Int, by delta: Int, count: Int) -> Int? {
+        guard count > 0 else { return nil }
+        let start = min(max(current, 0), count - 1)
+        return ((start + delta) % count + count) % count
+    }
+
+    /// The first responder takes typed text: AppKit text views (every SwiftUI text field's field editor, the composer)
+    /// and the terminal takeover's key view.
+    @MainActor static func isTextFocused(_ window: NSWindow?) -> Bool {
+        guard let r = window?.firstResponder else { return false }
+        return r is NSTextView || r is TerminalKeyCatcher.KeyView
+    }
+}
+
+/// The one choice Return makes on a card: the recommended option, the primary outcome decision, or Open. Nil when the
+/// card has no single safe answer (no recommendation, a permission prompt, a note needed first, Merge: always two taps).
+enum CardPrimary: Equatable {
+    case option(Int)
+    case decision(OutcomeDecisionKind)
+    case promptOption(Int)
+    case open
+
+    static func of(_ item: AttentionItem, canOpen: Bool) -> CardPrimary? {
+        if let prompt = item.prompt {
+            // A question with one single-pick part and a "(Recommended)" option; permissions are never answered blind.
+            guard prompt.kind == .question, prompt.questions.count == 1, !prompt.questions[0].multiSelect,
+                  let opt = prompt.questions[0].options.first(where: { isRecommended($0.label) }) else { return nil }
+            return .promptOption(opt.n)
+        }
+        if item.secret != nil || item.screenPrompt != nil || item.isIdeaCard { return nil }
+        if item.delivery != nil {
+            guard let first = item.decisions.first, first != .requestChanges, first != .retry else { return nil }
+            return .decision(first)
+        }
+        if !item.options.isEmpty, item.kind == .approval || item.kind == .blocked {
+            let byChoice = item.chat?.choices.firstIndex(where: \.isRecommended)
+            let i = byChoice ?? item.options.firstIndex(where: { isRecommended($0.label) })
+            return i.flatMap { item.options.indices.contains($0) ? .option($0) : nil }
+        }
+        if canOpen, !item.prSettled, item.kind == .done || (item.kind == .pr && item.actions.contains("open")) { return .open }
+        return nil
+    }
+
+    private static func isRecommended(_ label: String) -> Bool { label.localizedCaseInsensitiveContains("(recommended)") }
+}
+
+extension AppStore {
+    /// Runs a card's `CardPrimary` the way its button does. False when the card has none.
+    @discardableResult
+    func runPrimary(_ item: AttentionItem) -> Bool {
+        guard let primary = CardPrimary.of(item, canOpen: canOpenSession(item)) else { return false }
+        switch primary {
+        case .option(let i): answer(item, optionIndex: i)
+        case .decision(let d): Task { _ = await decide(item, d) }
+        case .promptOption(let n): if let p = item.prompt { answerPendingPrompt(p, .init(answers: [.init(choices: [n])])) }
+        case .open: openAttention(item)
+        }
+        return true
+    }
+}
+
+private struct NeedsKeyFocusKey: EnvironmentKey { static let defaultValue = false }
+
+extension EnvironmentValues {
+    /// The Needs-you field is under keyboard control: its current card draws the focus ring.
+    var needsKeyFocus: Bool {
+        get { self[NeedsKeyFocusKey.self] }
+        set { self[NeedsKeyFocusKey.self] = newValue }
+    }
+}
+
+extension View {
+    /// Keyboard control of a Needs-you field for `workspaceId` (see `NeedsKeyboard`). `revealed` false (its section is
+    /// folded): the first ⌥← / ⌥→ calls `reveal` and only shows the ring.
+    func needsYouKeyboard(workspaceId: String, revealed: Bool = true, reveal: @escaping () -> Void = {}) -> some View {
+        modifier(NeedsYouKeyboardModifier(workspaceId: workspaceId, revealed: revealed, reveal: reveal))
+    }
+}
+
+private struct NeedsYouKeyboardModifier: ViewModifier {
+    @Environment(AppStore.self) private var store
+    @Environment(\.renderingSnapshot) private var snapshot
+    var workspaceId: String
+    var revealed: Bool
+    var reveal: () -> Void
+    @State private var engaged = false
+
+    func body(content: Content) -> some View {
+        content
+            .environment(\.needsKeyFocus, engaged && revealed)
+            .background { if !snapshot { NeedsKeyCatcher(engaged: engaged, onAction: handle, onClick: { engaged = false }) } }
+            .onChange(of: revealed) { _, now in if !now { engaged = false } }
+    }
+
+    private func handle(_ action: NeedsKeyboard.Action) -> Bool {
+        let items = store.attentionItems(workspaceId)
+        switch action {
+        case .previous, .next:
+            guard revealed else { reveal(); engaged = true; return true }
+            engaged = true
+            withAnimation(Motion.standard) { store.pageAttention(workspaceId, by: action == .next ? 1 : -1) }
+            return true
+        case .primary:
+            guard !items.isEmpty else { return false }
+            return store.runPrimary(items[min(store.currentAttentionIndex(workspaceId), items.count - 1)])
+        case .disengage:
+            engaged = false
+            return true
+        }
+    }
+}
+
+/// A zero-size view that watches its window's key presses while it is in one.
+private struct NeedsKeyCatcher: NSViewRepresentable {
+    var engaged: Bool
+    var onAction: (NeedsKeyboard.Action) -> Bool
+    var onClick: () -> Void
+
+    func makeNSView(context: Context) -> CatchView { CatchView() }
+
+    func updateNSView(_ view: CatchView, context: Context) {
+        view.engaged = engaged
+        view.onAction = onAction
+        view.onClick = onClick
+    }
+
+    static func dismantleNSView(_ view: CatchView, coordinator: ()) { view.stopWatching() }
+
+    final class CatchView: NSView {
+        var engaged = false
+        var onAction: ((NeedsKeyboard.Action) -> Bool)?
+        var onClick: (() -> Void)?
+        private var monitor: Any?
+
+        override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            guard window != nil else { return stopWatching() }
+            guard monitor == nil else { return }
+            monitor = NSEvent.addLocalMonitorForEvents(matching: [.keyDown, .leftMouseDown]) { [weak self] event in
+                self?.handle(event) ?? event
+            }
+        }
+
+        func stopWatching() {
+            if let monitor { NSEvent.removeMonitor(monitor) }
+            monitor = nil
+        }
+
+        deinit { if let monitor { NSEvent.removeMonitor(monitor) } }
+
+        private func handle(_ event: NSEvent) -> NSEvent? {
+            guard let window, event.window === window else { return event }
+            if event.type == .leftMouseDown {
+                if engaged { onClick?() }
+                return event
+            }
+            guard let action = NeedsKeyboard.action(keyCode: event.keyCode, modifiers: event.modifierFlags,
+                                                    textFocused: NeedsKeyboard.isTextFocused(window), engaged: engaged,
+                                                    isKeyWindow: window.isKeyWindow),
+                  onAction?(action) == true else { return event }
+            return nil
+        }
+    }
+}

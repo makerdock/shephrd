@@ -157,6 +157,7 @@ struct NeedsYouCard: View {
     var detailsOpen = false
     /// The card sits on the aqua field (the right column): no hairline edge, the focus ring is ink.
     @Environment(\.onNeedsField) private var onField
+    @Environment(\.needsKeyFocus) private var keyFocus
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -231,7 +232,8 @@ struct NeedsYouCard: View {
         }
     }
 
-    private var focused: Bool { store.needsYouFocus?.cardId == item.id }
+    /// A notification landed on it, or its field is under keyboard control (⌥← / ⌥→, `NeedsYouKeyboard.swift`).
+    private var focused: Bool { keyFocus || store.needsYouFocus?.cardId == item.id }
 
     /// A `blocked` item's title is "<tab name>: <question>": show the question, the tab goes in the header.
     /// An outcome card's title is "<Review plan|Needs you to act|…>: <Session>": the badge says the first half.

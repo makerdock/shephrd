@@ -266,6 +266,10 @@ enum WorkspacePullRequestsSnapshot {
         store.workspacePrs[ws.id] = mixed
         shoot("8-accordion-folding", WorkspaceAccordionColumn(workspace: ws, open: .some(.needsYou), foldPreview: 0.5)
             .frame(height: 820).background(Theme.chrome).padding(12), out, store)
+        // ⌥← / ⌥→ took the field: the current card's focus ring.
+        shoot("8-accordion-keyfocus", NeedsYouView(workspace: ws, titled: false, queue: true)
+            .environment(\.needsKeyFocus, true).environment(\.onNeedsField, true)
+            .padding(20).background(Theme.field).padding(12), out, store)
         exit(0)
     }
 
