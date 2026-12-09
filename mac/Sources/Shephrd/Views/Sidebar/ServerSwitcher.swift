@@ -141,8 +141,9 @@ struct ServerSwitcherLabel: View {
     }
 }
 
-/// "Pair a Server…": paste a `shephrd://pair?url&code&fp&name` link (from `shephrd pair --scope full` on the box, from
-/// Settings → Phone → Pair a Mac on a Mac already connected to it, or the QR code's text). Redeeming it adds the
+/// "Pair a Server…": paste a `shephrd://pair?url&code&fp&name` link (from `shephrd pair --scope full` on the box — shown as
+/// `PairCommandSteps`, each command one click to copy — from Settings → Phone → Pair a Mac on a Mac already connected
+/// to it, or the QR code's text). Redeeming it adds the
 /// connection and switches to it. Opening the link from outside does the same.
 ///
 /// With `replacing` it re-pairs that server instead (the offline banner's and the switcher's "Re-pair…"): it names the
@@ -168,20 +169,21 @@ struct PairServerSheet: View {
 
     private var link: ServerPairLink? { ServerPairLink(text: text) }
 
-    /// Where to get a code: the CLI on the box, or the app on a Mac already connected to it.
-    static let howToGetACode = "On the server, run `shephrd pair --scope full` (or `npm run pair -- --scope full` in its checkout), or open Settings → Phone → Pair a Mac on a Mac already connected to it."
+    /// The other way to get a code, after the CLI steps (`PairCommandSteps`): the app on a Mac already connected to it.
+    static let fromAnotherMac = "A Mac already connected to the server can make the link too: Settings → Phone → Pair a Mac."
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             if let replacing {
                 Text("Re-pair \(replacing.name)").font(Theme.font(17, .semibold)).foregroundStyle(Theme.textStrong)
-                Text("This replaces \(replacing.name)'s address (now \(replacing.hostLabel)), certificate and token. Its Workspaces and windows stay. \(Self.howToGetACode) Paste the shephrd://pair link here.")
+                Text("This replaces \(replacing.name)'s address (now \(replacing.hostLabel)), certificate and token. Its Workspaces and windows stay.")
                     .font(Theme.font(12)).foregroundStyle(Theme.text).fixedSize(horizontal: false, vertical: true)
             } else {
                 Text("Pair a server").font(Theme.font(17, .semibold)).foregroundStyle(Theme.textStrong)
-                Text("\(Self.howToGetACode) Paste the shephrd://pair link it gives. The link carries the server's certificate fingerprint; a server that doesn't match it is refused.")
+                Text("The link carries the server's certificate fingerprint; a server that doesn't match it is refused.")
                     .font(Theme.font(12)).foregroundStyle(Theme.text).fixedSize(horizontal: false, vertical: true)
             }
+            PairCommandSteps(mac: true, then: "Paste the shephrd://pair link it prints here:")
             TextField("shephrd://pair?url=…&code=…&fp=…", text: $text)
                 .textFieldStyle(.roundedBorder)
                 .font(Theme.mono(12))
@@ -205,6 +207,7 @@ struct PairServerSheet: View {
             if let error {
                 Text(error).font(Theme.font(12)).foregroundStyle(Theme.destructive).fixedSize(horizontal: false, vertical: true)
             }
+            Text(Self.fromAnotherMac).font(Theme.font(11.5)).foregroundStyle(Theme.textFaint).fixedSize(horizontal: false, vertical: true)
             HStack {
                 Button("Paste") { text = NSPasteboard.general.string(forType: .string) ?? text }
                 Spacer()

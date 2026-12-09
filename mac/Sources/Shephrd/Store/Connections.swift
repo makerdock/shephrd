@@ -181,7 +181,7 @@ enum ServerPairing {
             case .badLink: return "That isn't a Shephrd server pairing link (shephrd://pair?url=…&code=…)."
             case .certificateMismatch:
                 return "The server's certificate doesn't match the pairing link. Nothing was sent; check the link and the address."
-            case .phoneLink: return "That code pairs an iPhone. Make a full-access (Mac) pairing code on the server: npm run pair."
+            case .phoneLink: return "That code pairs an iPhone. For a Mac, run this on the server: shephrd pair --scope full (or, in its Shephrd folder: npm run pair -- --scope full)."
             case .refused(let status, let message): return "The server refused the pairing (HTTP \(status)): \(message)"
             case .unreadable: return "Couldn't read the server's answer to the pairing."
             }
