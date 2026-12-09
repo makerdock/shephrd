@@ -9,6 +9,7 @@ import { remember } from './ledger.ts';
 import { askHaiku } from './cheap-model.ts';
 import { sessionContext } from './sessions.ts';
 import { ReminderScheduler } from './reminders.ts';
+import { cancelOpenRuns, failInterruptedRuns, finishRun, startRun } from './scheduler-runs.ts';
 import { SessionLiveness } from './liveness.ts';
 import { readPane } from '../herdr/client.ts';
 
@@ -93,6 +94,7 @@ export function cancelRoutine(id: string): Routine | null {
   if (!r || r.status !== 'active') return r;
   r.status = 'cancelled';
   save(r);
+  cancelOpenRuns('routine', id);
   return r;
 }
 
@@ -119,6 +121,10 @@ interface CheckResult {
   fingerprint?: string | null;
 }
 
+/** A check that did not produce an answer: `skip` came due and had nothing to do, `error` could not run. */
+type CheckSkipped = { skip: string };
+type CheckFailed = { error: string };
+
 export class Routines {
   private fleet: Fleet;
   private agents: WorkspaceAgents;
@@ -137,6 +143,8 @@ export class Routines {
       sessionName: (id) => this.fleet.orchestrators().find((o) => o.id === id)?.name ?? null,
       changed: () => this.fleet.publishStateSoon(),
     });
+    // Runs a previous process left in flight can never finish.
+    failInterruptedRuns();
     this.liveness = new SessionLiveness({
       // Only spawned Sessions (`o.session`) are watched: their rows are armed by spawnSession, and a plain Project
       // tab or a Workspace agent is someone else's liveness story.
@@ -175,24 +183,37 @@ export class Routines {
     if (now >= r.expiresAt) {
       r.status = 'expired';
       save(r);
+      const runId = startRun({ kind: 'routine', itemId: r.id, workspaceId: r.workspaceId }, now);
+      finishRun(runId, 'skipped', `Expired after ${r.checks} checks without becoming true`, now);
       this.ping(r, `Routine "${r.title}" [${r.id}] expired after ${r.checks} checks without becoming true (${describeCheck(r)}). Look at it again if it still matters.`);
       return;
     }
     r.nextAt = now + r.everyMs;
-    const o = r.orchestratorId ? this.fleet.orchestrators().find((x) => x.id === r.orchestratorId) : undefined;
-    const result = r.check.kind === 'pr-merged' ? await this.checkPr(r.check.prUrl) : await this.checkQuestion(r, r.check.question, o);
-    r.checks++;
-    if (result) r.last = { at: now, answer: result.answer, why: result.why, fingerprint: result.fingerprint ?? r.last?.fingerprint ?? null };
-    if (result?.final) {
-      r.status = 'fired';
+    const runId = startRun({ kind: 'routine', itemId: r.id, workspaceId: r.workspaceId }, now);
+    try {
+      const o = r.orchestratorId ? this.fleet.orchestrators().find((x) => x.id === r.orchestratorId) : undefined;
+      const outcome = r.check.kind === 'pr-merged' ? await this.checkPr(r.check.prUrl) : await this.checkQuestion(r, r.check.question, o);
+      const result = outcome && 'answer' in outcome ? outcome : null;
+      r.checks++;
+      if (result) r.last = { at: now, answer: result.answer, why: result.why, fingerprint: result.fingerprint ?? r.last?.fingerprint ?? null };
+      if (outcome && 'skip' in outcome) finishRun(runId, 'skipped', outcome.skip);
+      else if (outcome && 'error' in outcome) finishRun(runId, 'failed', outcome.error);
+      else if (result) finishRun(runId, 'ok', `${result.answer ? 'True' : 'False'}${result.final && !result.answer ? ' (settled)' : ''}: ${result.why}`);
+      else finishRun(runId, 'skipped', 'No answer this time');
+      if (result?.final) {
+        r.status = 'fired';
+        save(r);
+        this.ping(
+          r,
+          `Routine "${r.title}" [${r.id}] is ${result.answer ? 'TRUE' : 'settled (false)'}: ${result.why}${o ? ` — ${o.session ? 'Session' : 'Project'} "${o.name}" [${o.id}]` : ''}. Look at it again and act: close the Session, tell the user, or start the next step.`,
+        );
+        return;
+      }
       save(r);
-      this.ping(
-        r,
-        `Routine "${r.title}" [${r.id}] is ${result.answer ? 'TRUE' : 'settled (false)'}: ${result.why}${o ? ` — ${o.session ? 'Session' : 'Project'} "${o.name}" [${o.id}]` : ''}. Look at it again and act: close the Session, tell the user, or start the next step.`,
-      );
-      return;
+    } catch (err) {
+      finishRun(runId, 'failed', (err as Error).message);
+      throw err;
     }
-    save(r);
   }
 
   private ping(r: Routine, text: string) {
@@ -200,19 +221,19 @@ export class Routines {
     this.agents.get(r.workspaceId).report(text);
   }
 
-  private async checkPr(url: string): Promise<CheckResult | null> {
+  private async checkPr(url: string): Promise<CheckResult | CheckFailed> {
     const pr = await prInfo(url);
-    if (!pr) return null;
+    if (!pr) return { error: `could not read ${url} (gh failed or the PR is not visible)` };
     if (pr.state === 'merged') return { answer: true, final: true, why: `${pr.repo}#${pr.number} "${pr.title}" merged` };
     if (pr.state === 'closed') return { answer: false, final: true, why: `${pr.repo}#${pr.number} was closed without merging` };
     return { answer: false, final: false, why: `${pr.repo}#${pr.number} is ${pr.state}, checks ${pr.checks ?? 'none'}` };
   }
 
-  private async checkQuestion(r: Routine, question: string, o: Orchestrator | undefined): Promise<CheckResult | null> {
+  private async checkQuestion(r: Routine, question: string, o: Orchestrator | undefined): Promise<CheckResult | CheckSkipped | CheckFailed> {
     if (r.orchestratorId && !o) return { answer: false, final: true, why: 'the tab it watched is gone' };
     const ctx = o ? await sessionContext(this.fleet, this.activity, o) : { text: 'No session context.', fingerprint: `${Math.floor(Date.now() / 3600_000)}` };
     // Nothing moved since the last check: the answer can't have changed, so don't spend a model call.
-    if (r.last && r.last.fingerprint === ctx.fingerprint) return null;
+    if (r.last && r.last.fingerprint === ctx.fingerprint) return { skip: 'Nothing changed in the Session since the last check' };
     let out = '';
     try {
       out = await askHaiku(
@@ -222,7 +243,7 @@ export class Routines {
       );
     } catch (err) {
       console.error('[routines] model check failed:', (err as Error).message);
-      return null;
+      return { error: `the model check failed: ${(err as Error).message}` };
     }
     const v = readVerdict(out);
     if (!v) return { answer: false, final: false, why: 'unreadable answer', fingerprint: null };

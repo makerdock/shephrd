@@ -9,6 +9,7 @@ export { OUTBOX_PROTOCOL_VERSION } from './cloud.ts';
 export type { CloudCall, CloudReply, SpawnWorkerResult } from './cloud.ts';
 export type * from './shephrd.ts';
 export type * from './devlog.ts';
+export type * from './terminal.ts';
 export type * from './playbook.ts';
 export type * from './rich-ui.ts';
 export type * from './lan.ts';
@@ -429,6 +430,10 @@ export interface ChatMessage {
   prUrl?: string;
   /** `text` split into markdown and validated ```ui blocks (rich-ui.ts). Absent when the text has no rich UI. */
   rich?: RichSegment[];
+  /** The model's reasoning, on an assistant message that carries only that (eve: `text` is empty). Apps draw a "Thinking…" / "Reasoning" fold. */
+  reasoning?: string;
+  /** True while this reply is still arriving (the text grows): the apps show a caret. Absent once it is whole. */
+  streaming?: boolean;
   /**
    * The Workspace agent's acknowledgment of one of your messages (its chat only; absent everywhere else, and on
    * `[report]` / `[reminder]` turns). Derived on the server from the transcript and the agent's live status.

@@ -21,7 +21,7 @@ PA's `send_revive_request` tool both send it, so it lives here once. Keep its te
 | `WorkspaceLogo` / `WorkspaceLogoKind` | `Workspace.logo` (server `workspaces/logos.ts`): `status` (`pending`, `fetching`, `found`, `none`, `failed`), `url` (`/api/workspaces/:id/logo?v=<foundAt>`, a 256 px PNG; null until found), `kind` (`app-icon` › `logo` › `favicon` › `readme` › `manifest` › `agent` › `social` › `github`), `kind` also `manual` (a per-Workspace override), `source` (repo-relative path, `github:<owner>` or `override:<file>`), `ground` (`dark` / `light` / null: the tile a transparent logo needs), `foundAt`, `attemptedAt`, `error`. Absent for a Workspace with no profilable root. With no logo, clients draw a monogram (Swift `Monogram` in `Wire.swift`). |
 | `WorkspaceSync` | One sync of a Workspace's checkout with its remote at app start: `head` after it, `branch`, `upstream`, `ahead` / `behind`, `pulled` (commits fast-forwarded), and `note` (why it wasn't fetched or pulled). |
 | `FleetState` | Everything in the sidebar and rail, plus the herdr connection flag, `herdrStart` (Shephrd starting herdr itself, `HerdrStart`: `starting` / `failed` + message; null otherwise) and Laya's status. |
-| `ChatMessage` / `ToolCall` | Transcript entries. `role: 'tool'` groups consecutive tool calls. |
+| `ChatMessage` / `ToolCall` | Transcript entries. `role: 'tool'` groups consecutive tool calls. `streaming?: true` marks a reply still arriving (a Claude `stream:` draft or an eve part before it completes); apps draw a caret after it. |
 | `ReplyRef` | `ChatMessage.replyTo`: the message one of yours replies to (`id`: a message id or a Needs-you item id; `quote`: one line, ≤ 140 chars). Derived by the server from the reply header in your text; see docs/API.md "Replies". Swift mirror `ReplyRef` in `Wire.swift`. |
 | `ChatNotice` | `ChatMessage.notice`: a user turn Shephrd wrote, parsed on the server (`server/src/transcripts/notice.ts`): `kind` (`report` / `reminder` / `compaction` / `shephrd`), the one-line `summary`, `body` (the text without its tag), `name` / `tabId` (the Session it is about), `title` (a reminder's or a `[shephrd]` prompt's). Both apps draw the turn as a chip from it (`SystemChips.swift`), never as your bubble. |
 | `MessageAck` / `AckTarget` | `ChatMessage.ack`: how the Workspace agent handled a message you sent (`state` working/done/error, `kind` replied/sent/started/noted, `targets`, `error`). Workspace agent chat only; see docs/API.md "Message acks". |
@@ -57,6 +57,10 @@ The rich agent UI catalog, re-exported from `index.ts` (`export type *`) and car
 `PRRef`, `SessionRef`, each with its props interface (`TableProps`, `BeforeAfterProps`, `Side`, …). The shared unions are
 `Tone`, `Cell`, `ColumnKind`, `RowMark` and `Status`. The validator lives in `server/src/rich-ui/`, since this package has no
 runtime code. The Swift mirror is `mac/…/Models/RichUI.swift`, with `Ui`-prefixed names. The wire format is in `docs/API.md`.
+
+## terminal.ts
+
+`TerminalInfo`, `TerminalEvent` (`hello` / `output` / `state` / `closed`), `TerminalRunRequest`, `TerminalCreateRequest`: the server's shells (`/api/terminals`). Swift mirror: `mac/Sources/Shephrd/Models/Terminal.swift`.
 
 ## devlog.ts
 

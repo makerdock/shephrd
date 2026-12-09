@@ -66,6 +66,12 @@ struct ChatView: View {
         return true
     }
 
+    /// A cloud Session's link while its tab is not attached to its box (`SessionInfo.cloud.link`); nil otherwise.
+    private var cloudLink: CloudLink? {
+        guard case .session(let tabId) = chat else { return nil }
+        return store.workspace(workspaceId)?.orchestrators.first { $0.id == tabId }?.session?.cloud?.link
+    }
+
     /// The agent is mid-turn: the Workspace agent's status, or the Session's Lead.
     private var working: Bool {
         switch chat {
@@ -125,6 +131,9 @@ struct ChatView: View {
                     }
                     if store.chats[key] == nil {
                         ProgressView().frame(maxWidth: .infinity).padding(.top, 40)
+                    } else if let link = cloudLink, all.isEmpty {
+                        // A cloud Session whose tab lost its box: the last screen the server kept, marked by a small icon.
+                        CloudLinkChatView(link: link, screen: store.terminals[key], emptyText: emptyText)
                     } else if let screen = store.terminals[key], all.isEmpty {
                         // A harness with no transcript Shephrd can read: its screen, as the Mac shows it.
                         Text(screen.split(separator: "\n", omittingEmptySubsequences: false).suffix(30).joined(separator: "\n"))
@@ -593,7 +602,11 @@ struct MessageView: View {
         } else if message.role == .tool {
             // A tool result's images (a Read of a .png, a screenshot tool), under the same viewer as a reply's.
             let media = message.toolMedia
-            MediaGroup(items: media, siblings: media)
+            VStack(alignment: .leading, spacing: 8) {
+                // What the agent is doing, live: a row of its steps (the Mac's work block), then any images they returned.
+                if let tools = message.tools, !tools.isEmpty { ToolStepsRow(tools: tools) }
+                MediaGroup(items: media, siblings: media)
+            }
         } else if message.role == .user {
             UserBubble(text: message.text, pending: false, ack: message.ack, replyTo: message.replyTo, onQuote: onQuote,
                        time: showsTime ? message.ts : nil)
@@ -602,19 +615,21 @@ struct MessageView: View {
                 // Agent replies aren't bubbles: full-width text under a byline with the app mark.
                 // No byline any more: this chat has one speaker, the Workspace agent (Sessions' reports fold to
                 // `ReportRow`), so a name on every reply said nothing. The user's own bubbles still set the turns apart.
+                if let thinking = message.reasoning, !thinking.isEmpty { ReasoningFold(text: thinking, streaming: message.streaming == true) }
                 if let rich = message.rich, !rich.isEmpty {
                     ForEach(Array(rich.enumerated()), id: \.offset) { _, seg in SegmentView(segment: seg) }
                 } else if !message.text.isEmpty {
                     // Markdown, with any images and videos it names drawn inline (ChatMediaViews.swift).
                     MediaText(text: message.text)
                 }
+                if message.streaming == true { StreamingCaret() }
                 // Its choices, when it asked you to decide (ChatCards.swift).
                 if let d = message.decision, !d.choices.isEmpty, let workspaceId {
                     DecisionChoices(decision: d, workspaceId: workspaceId, showQuestion: message.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                 }
                 ArtifactChips(text: message.text)
-                // No list of its tool calls: the Mac folds them into a closed "Worked for … · N steps" block, and the
-                // phone already leaves out a Claude agent's `tool` turns. Only an OpenCode reply carried them here.
+                // Its tool calls are the `.tool` turns around it (`ToolStepsRow`), as the Mac folds them into a "Worked for … · N steps" block;
+                // only an OpenCode reply carried them in the reply itself.
             }
             .frame(maxWidth: .infinity, alignment: .leading)
         }

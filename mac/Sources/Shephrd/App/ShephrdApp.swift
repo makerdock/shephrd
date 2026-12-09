@@ -32,10 +32,12 @@ import SwiftUI
 /// `--render-machines <dir>` renders the Machines page from fixtures to machines.png, then exits.
 /// `--render-mac-mode <dir>` renders onboarding's "How should this Mac run Shephrd?" and Settings' mode row (fixtures), then exits.
 /// `--render-updates <dir>` renders Settings → Updates in each state (fixtures), then exits.
+/// `--render-terminal <dir>` renders the Terminal window (a session, a running command, stopped, worst-case output, no token, shell ended) from fixtures, then exits.
 /// `--render-dev <dir>` renders the Developer Tools tabs (App logs, Requests, Server logs, a worst-case burst) and a failed-then-retried send (fixtures), then exits.
 /// `--render-supervisor-settings <dir>` renders Settings → Supervisor (mode, caps, the phone's write switch) in two states (fixtures), then exits.
 /// `--render-prodwatch-settings <dir>` renders Settings → Prod watch (detect-only, empty, on) from fixtures, then exits.
 /// `--render-workspace-drawer <dir>` renders the Workspace right column before and after, the drawer chip and the side drawer (all sections, worst case, empty) from fixtures, then exits.
+/// `--render-scheduler-logs <dir>` renders the Scheduled run-log sidebar (runs, expanded, empty, loading, failed, worst case) from fixtures, then exits.
 /// `--render-workspace-prodwatch <dir>` renders a Workspace page's Prod watch section (anomalies, detect-only, empty, off) from fixtures, then exits.
 /// `--render-add-workspace <dir>` renders the "Reopen or add a Workspace" sheet from the live `/api/workspaces/known`, then exits.
 /// `--render-add-workspace-github <dir>` renders its GitHub tab from fixtures (no server), then exits.
@@ -91,11 +93,13 @@ struct ShephrdApp: App {
         if let i = args.firstIndex(of: "--render-orbs"), i + 1 < args.count { OrbSnapshot.renderAndExit(to: args[i + 1]) }
         if let i = args.firstIndex(of: "--render-shell-steps"), i + 1 < args.count { ShellStepsSnapshot.renderAndExit(to: args[i + 1]) }
         if let i = args.firstIndex(of: "--render-reply-commands"), i + 1 < args.count { ReplyCommandSnapshot.renderAndExit(to: args[i + 1]) }
+        if let i = args.firstIndex(of: "--render-streaming"), i + 1 < args.count { StreamingSnapshot.renderAndExit(to: args[i + 1]) }
         if let i = args.firstIndex(of: "--render-rich"), i + 1 < args.count { RichSnapshot.renderAndExit(to: args[i + 1]) }
         if let i = args.firstIndex(of: "--render-call"), i + 1 < args.count { CallSnapshot.renderAndExit(to: args[i + 1]) }
         if let i = args.firstIndex(of: "--render-media"), i + 1 < args.count { MediaSnapshot.renderAndExit(to: args[i + 1]) }
         if let i = args.firstIndex(of: "--render-decisions"), i + 1 < args.count { DecisionSnapshot.renderAndExit(to: args[i + 1]) }
         if let i = args.firstIndex(of: "--render-prompts"), i + 1 < args.count { PromptSnapshot.renderAndExit(to: args[i + 1]) }
+        if let i = args.firstIndex(of: "--render-cloud-link"), i + 1 < args.count { CloudLinkSnapshot.renderAndExit(to: args[i + 1]) }
         if let i = args.firstIndex(of: "--render-replies"), i + 1 < args.count { ReplySnapshot.renderAndExit(to: args[i + 1]) }
         if let i = args.firstIndex(of: "--render-system-chips"), i + 1 < args.count { SystemChipSnapshot.renderAndExit(to: args[i + 1]) }
         if let i = args.firstIndex(of: "--render-chat"), i + 2 < args.count { ChatSnapshot.renderAndExit(paneId: args[i + 1], to: args[i + 2]) }
@@ -148,8 +152,10 @@ struct ShephrdApp: App {
         if let i = args.firstIndex(of: "--render-prodwatch-connect"), i + 1 < args.count { ProdWatchConnectSnapshot.renderAndExit(to: args[i + 1]) }
         if let i = args.firstIndex(of: "--render-workspace-prodwatch"), i + 1 < args.count { WorkspaceProdWatchSnapshot.renderAndExit(to: args[i + 1]) }
         if let i = args.firstIndex(of: "--render-workspace-drawer"), i + 1 < args.count { WorkspaceDrawerSnapshot.renderAndExit(to: args[i + 1]) }
+        if let i = args.firstIndex(of: "--render-scheduler-logs"), i + 1 < args.count { SchedulerLogsSnapshot.renderAndExit(to: args[i + 1]) }
         if let i = args.firstIndex(of: "--render-workspace-artifacts"), i + 1 < args.count { WorkspaceArtifactsSnapshot.renderAndExit(to: args[i + 1]) }
         if let i = args.firstIndex(of: "--render-updates"), i + 1 < args.count { UpdatesSnapshot.renderAndExit(to: args[i + 1]) }
+        if let i = args.firstIndex(of: "--render-terminal"), i + 1 < args.count { TerminalSnapshot.renderAndExit(to: args[i + 1]) }
         if let i = args.firstIndex(of: "--render-dev"), i + 1 < args.count { DevSnapshot.renderAndExit(to: args[i + 1]) }
         if let i = args.firstIndex(of: "--render-mismatch"), i + 1 < args.count { VersionMismatchSnapshot.renderAndExit(to: args[i + 1]) }
         if let i = args.firstIndex(of: "--render-agent-tools"), i + 1 < args.count { AgentToolsSnapshot.renderAndExit(to: args[i + 1]) }
@@ -220,6 +226,9 @@ struct ShephrdApp: App {
         // Dev mode (Settings → General): this app's log, its requests and the server's log. Opened from the View menu.
         Window("Developer Tools", id: "dev") { DevRoot().environment(registry) }
             .defaultSize(width: 980, height: 620)
+        // A shell on the machine running the server (View → Terminal): its own window, so it sits beside any page.
+        Window("Terminal", id: "terminal") { TerminalRoot().environment(registry) }
+            .defaultSize(width: 860, height: 520)
     }
 }
 
@@ -263,6 +272,8 @@ struct ShephrdCommands: Commands {
             Button("Developer Tools") { openWindow(id: "dev") }
                 .shortcut(.devTools)
                 .disabled(!devMode)
+            Button("Terminal") { openWindow(id: "terminal") }
+                .shortcut(.terminal)
             // The floating shell (`LayoutPrefs`): ⌃⌘S is macOS's sidebar shortcut (⌘S stays Save's).
             Button("Toggle Sidebar") { layout?.toggleSidebar() }
                 .shortcut(.toggleSidebar)

@@ -162,12 +162,25 @@ struct NoTranscriptView: View {
     @Environment(AppStore.self) private var store
     var paneId: String
     var agent: Agent?
+    /// Set while a cloud Session's tab is not attached to its box: the chat shows the last cached screen, marked by an icon.
+    var cloudLink: CloudLink?
 
     static let transcriptKinds: Set<String> = Set(TabAgentKind.allCases.map(\.rawValue))
 
     var body: some View {
+        content
+            // No cached screen to mark: the usual empty state, with the icon alone saying the tab is disconnected.
+            .overlay(alignment: .topTrailing) {
+                if let cloudLink, CloudLinkNotice.kept(store.terminals[paneId]) == nil { CloudLinkIcon(link: cloudLink, hasCache: false) }
+            }
+    }
+
+    @ViewBuilder private var content: some View {
         let kind = agent?.kind ?? ""
-        if Self.transcriptKinds.contains(kind) {
+        let kept = cloudLink != nil ? CloudLinkNotice.kept(store.terminals[paneId]) : nil
+        if let cloudLink, let kept {
+            CloudLinkScreen(link: cloudLink, screen: kept)
+        } else if Self.transcriptKinds.contains(kind) {
             VStack(alignment: .leading, spacing: 10) {
                 HStack(spacing: 8) {
                     if agent?.status == .working { Spinner(size: 11, color: Theme.text) }

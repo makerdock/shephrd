@@ -23,7 +23,7 @@ import path from 'node:path';
 import type { AgentStatus, CloudLink, Orchestrator, RunnerChosenBy, SessionOutcome, WorkKind, Workspace } from '@shephrd/shared';
 import { config } from '../config.ts';
 import { closeTab, createTab, getSnapshot, paneProcessInfo, readPane, reportAgent, sendKeys, sendText, stampPane } from '../herdr/client.ts';
-import { BOX_TOKEN, BRANCH_TOKEN, KIND_TOKEN, OUTCOME_TOKEN, PARENT_TOKEN, PROMPT_TOKEN, REQUEST_TOKEN, RUNNER_BY_TOKEN, RUNNER_REASON_TOKEN, RUNNER_TOKEN } from '../herdr/model.ts';
+import { BOX_TOKEN, BRANCH_TOKEN, KIND_TOKEN, OUTCOME_TOKEN, PARENT_TOKEN, REQUEST_TOKEN, RUNNER_BY_TOKEN, RUNNER_REASON_TOKEN, RUNNER_TOKEN } from '../herdr/model.ts';
 import type { HerdrSnapshot } from '../herdr/types.ts';
 import { CloudBridge, type PaneAgentState } from './bridge.ts';
 import { type Loopback, httpLoopback } from './calls.ts';
@@ -32,7 +32,8 @@ import { instanceId } from './instance-id.ts';
 import { type CloseBoxOutcome, CloudBoxes, CloudError } from './lifecycle.ts';
 import { ATTACH_COMMAND } from './prework.ts';
 import type { BoxProvider } from './provider.ts';
-import { type MirrorPane, MirrorReattach, ReattachError, promptBefore } from './reattach.ts';
+import { LastScreens } from './last-screen.ts';
+import { type MirrorPane, MirrorReattach, ReattachError } from './reattach.ts';
 import { originRepo } from './repo.ts';
 import { redact } from './secrets.ts';
 import { WorkerBoxRegistry, WorkerBoxes, isWorkerBox } from './worker-boxes.ts';
@@ -208,11 +209,6 @@ async function openMirror(rt: CloudRuntime, herdr: MirrorHerdr, box: string, ws:
     await herdr.waitForShell(tab.paneId);
     const line = attachLine(rt.boxes.provider, box);
     await herdr.sendText(tab.paneId, line);
-    // The line now reads "<prompt> <attach line>": note the bare prompt on the pane, for telling typed text from it
-    // after a drop (`reattach.ts`). Best effort: a tab whose prompt wasn't drawn yet learns it at its first reattach.
-    const read = herdr.readScreen;
-    const bare = read ? await promptBefore(() => read(tab!.paneId), line) : null;
-    if (bare) await herdr.stampPane(tab.paneId, { [PROMPT_TOKEN]: bare.slice(0, 200) }).catch(() => {});
     await herdr.sendKeys(tab.paneId, ['enter']);
     await herdr.reportWorking(tab.paneId);
   } catch (err) {
@@ -331,7 +327,7 @@ export function mirrorPanes(snap: Pick<HerdrSnapshot, 'panes'> | null): MirrorPa
   const out: MirrorPane[] = [];
   for (const p of snap?.panes ?? []) {
     const t = p.tokens ?? {};
-    if (t[RUNNER_TOKEN] === 'cloud' && t[BOX_TOKEN]) out.push({ paneId: p.pane_id, boxId: t[BOX_TOKEN], prompt: t[PROMPT_TOKEN] || null });
+    if (t[RUNNER_TOKEN] === 'cloud' && t[BOX_TOKEN]) out.push({ paneId: p.pane_id, boxId: t[BOX_TOKEN] });
   }
   return out;
 }
@@ -348,12 +344,15 @@ export const RESET_TERMINAL_MODES = String.raw`printf '\033[?1000l\033[?1002l\03
 export const attachLine = (provider: Pick<BoxProvider, 'attachArgv'>, boxId: string) => `${RESET_TERMINAL_MODES}; ${shellLine(provider.attachArgv(boxId, ATTACH_COMMAND))}`;
 
 let watch: MirrorReattach | null = null;
+/** The last attached screen of every mirror pane, by box (`last-screen.ts`). */
+export const lastScreens = new LastScreens();
 
 /** What the watcher needs from the fleet: the last herdr snapshot, and a way to republish when a link changes. */
 export interface MirrorFleet {
   snapshot?: Pick<HerdrSnapshot, 'panes'> | null;
   refreshNow?(): void;
   cloudLink?: ((paneId: string) => CloudLink | null) | null;
+  cloudLastScreen?: ((paneId: string) => { text: string; at: number } | null) | null;
 }
 
 /**
@@ -369,7 +368,7 @@ export function mirrorWatch(fleet: MirrorFleet, provider: BoxProvider = instance
     panes: () => (fleet.snapshot ? mirrorPanes(fleet.snapshot) : null),
     attachLine: (boxId) => attachLine(provider, boxId),
     onChange: () => fleet.refreshNow?.(),
-    rememberPrompt: (paneId, prompt) => void stampPane(paneId, { [PROMPT_TOKEN]: prompt.slice(0, 200) }).catch(() => {}),
+    onScreen: (boxId, text) => lastScreens.note(boxId, text, Date.now()),
     // herdr can't see the agent inside the ssh session: say again what the bridge last knew, so the tab's status is current.
     onAttached: (paneId) => {
       const state = instance?.bridge.stateOf(paneId);
@@ -381,6 +380,26 @@ export function mirrorWatch(fleet: MirrorFleet, provider: BoxProvider = instance
 
 /** A mirror pane's link when it is not attached to its box (`SessionInfo.cloud.link`); null when attached or unknown. */
 export const cloudLinkOf = (paneId: string): CloudLink | null => watch?.link(paneId) ?? null;
+
+/**
+ * Before input meant for a cloud Session's agent: if its tab is not attached, put it back first (the same Reconnect as
+ * the card's, so only the fixed attach line is ever typed, into a shell proven to be on an empty prompt line). Input
+ * itself never goes through the tab's shell. With `waitMs` it also waits for the link to come back. True when the tab
+ * is attached (or was never a mirror), false when it could not be (paused or deleted box, Shephrd refused, too slow).
+ */
+export async function reconnectBeforeInput(paneId: string, waitMs = 0, w: Pick<MirrorReattach, 'link' | 'reconnect'> | null = watch): Promise<boolean> {
+  const link = w?.link(paneId);
+  if (!w || !link) return true;
+  if (link.state === 'detached') {
+    try {
+      await w.reconnect(paneId);
+    } catch {
+      return false;
+    }
+  } else if (link.state !== 'reconnecting') return false;
+  for (const end = Date.now() + waitMs; w.link(paneId) && Date.now() < end; ) await new Promise((r) => setTimeout(r, 250));
+  return !w.link(paneId);
+}
 
 /** The Reconnect action (`POST /agents/:paneId/reconnect`): reattach a dropped mirror pane now. Throws `ReattachError`. */
 export async function reconnectMirror(paneId: string): Promise<{ ok: true; already: boolean }> {
@@ -396,7 +415,10 @@ export async function closeCloud(o: Orchestrator, opts: { discard: boolean }): P
   const { boxes, bridge } = cloud();
   if (!repo && !opts.discard) return { closed: false, reason: "the cloud Session's repo couldn't be worked out, so its unpushed work can't be checked. Close with discard: true to delete the box anyway." };
   const out = await boxes.close(box, repo || 'unknown/unknown', opts);
-  if (out.closed) bridge.untrack(box);
+  if (out.closed) {
+    bridge.untrack(box);
+    if (out.deleted) lastScreens.forget(box);
+  }
   return out;
 }
 
@@ -423,6 +445,10 @@ export function startCloud(fleet: { orchestrators(): Orchestrator[]; on?(event: 
   // Dropped mirror tabs are put back from the first snapshot on, whether or not this server spawned them.
   const mirrors = mirrorWatch(fleet);
   fleet.cloudLink = (paneId) => mirrors.link(paneId);
+  fleet.cloudLastScreen = (paneId) => {
+    const box = mirrorPanes(fleet.snapshot ?? null).find((p) => p.paneId === paneId)?.boxId;
+    return box ? lastScreens.get(box) : null;
+  };
   mirrors.start();
   const run = async () => {
     const os = fleet.orchestrators().filter((o) => o.session?.cloud);

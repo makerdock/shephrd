@@ -1,6 +1,5 @@
 import SwiftUI
 
-#if DEBUG
 /// What a fixture run of the Add project sheet shows (`-addProjectFixture`): the sheet's mode, a seeded GitHub tab and
 /// the feed behind it, so nothing reaches a server.
 struct AddProjectFixture {
@@ -9,6 +8,8 @@ struct AddProjectFixture {
     var seed: (@MainActor (GitHubBrowser) -> Void)?
     var feed: GitHubFeed
 }
+
+#if DEBUG
 
 enum AddProjectFixtures {
     private static func decode<T: Decodable>(_ type: T.Type, _ json: String) -> T { try! JSONDecoder().decode(type, from: Data(json.utf8)) }
