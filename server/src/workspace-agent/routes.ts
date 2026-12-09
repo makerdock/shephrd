@@ -457,6 +457,18 @@ export function workspaceAgentRouter(fleet: Fleet, prompts: PromptParser) {
     if (id) res.json(attention.list(id));
   });
 
+  // The Pull requests list (attention.ts `workspacePrs`): what the Workspace's Sessions and Workers raised, open or merged,
+  // with state and merge-readiness; GitHub is read through the server's cache. Read-only; also on the LAN.
+  r.get('/workspaces/:id/pull-requests', async (req, res) => {
+    const id = feedOf(req, res);
+    if (!id) return;
+    try {
+      res.json(await attention.workspacePrs(id));
+    } catch (err) {
+      res.status(500).json({ error: (err as Error).message });
+    }
+  });
+
   // Snoozed cards (snooze.ts): the "Snoozed (n)" row. Live through SSE `attention` `snoozed`. Also on the LAN.
   r.get('/workspaces/:id/attention/snoozed', (req, res) => {
     const id = feedOf(req, res);

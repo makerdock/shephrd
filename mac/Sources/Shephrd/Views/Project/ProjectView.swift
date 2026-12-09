@@ -67,6 +67,10 @@ struct ProjectView: View {
                         } else if orchestrator.session == nil {
                             NoPlanYet()
                         }
+                        // The Session's PRs as GitHub has them now (open or merged, ready to merge or not); the plan's own list above is what its agent reported.
+                        if plan?.pullRequests.isEmpty != false {
+                            WorkspacePullRequestsSection(workspaceId: orchestrator.workspaceId, orchestratorId: orchestrator.id).padding(.top, 32)
+                        }
                         ArtifactsSection(orchestrator: orchestrator)
                         // Real tabs often have no plan, several agents, or Workers: always list who is in the tab.
                         if plan == nil || orchestrator.agents.count > 1 || !orchestrator.spawned.isEmpty {
@@ -76,6 +80,8 @@ struct ProjectView: View {
                     }
                     .padding(.horizontal, 24)
                     .padding(.bottom, 24)
+                    // The Session's PR section hides until it has a PR, so the read starts here, only while that section is the one shown.
+                    .loadsWorkspacePullRequests(orchestrator.workspaceId, active: plan?.pullRequests.isEmpty != false)
                 }
                 .scrollIndicators(.never)
             }

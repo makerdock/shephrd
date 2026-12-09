@@ -147,6 +147,8 @@ const FORBIDDEN: [string, string][] = [
   ['POST', '/api/workspaces/w1/attention'],
   ['GET', '/api/workspaces/w1/attention/x'],
   ['GET', '/api/workspaces/attention'],
+  ['POST', '/api/workspaces/w1/pull-requests'],
+  ['GET', '/api/workspaces/w1/pull-requests/x'],
   ['GET', '/api/Workspaces/w1/Attention'],
   // Push registration is one POST about the calling device; nothing else under it.
   ['GET', '/api/lan/push'],
@@ -248,6 +250,7 @@ const ALLOWED: [string, string][] = [
   ['POST', '/api/github/clone'],
   ['GET', '/api/github/clone/c1'],
   ['GET', '/api/workspaces/w1/attention'],
+  ['GET', '/api/workspaces/w1/pull-requests'],
   ['POST', '/api/attention/merge'],
   ['GET', '/api/attention/pr-status?id=pr%3Ahttps%3A%2F%2Fgithub.com%2Fo%2Fr%2Fpull%2F1'],
   ['POST', '/api/attention/fix'],
@@ -343,7 +346,7 @@ describe('LAN listener', () => {
       const r = await request(port, method, path, { ...auth(token), ...(method === 'POST' ? { body: { text: 'hi' } } : {}) });
       assert.equal(r.status, 200, `${method} ${path}`);
     }
-    assert.deepEqual(hits, ['GET /api/state', 'GET /api/workspaces/w1/agent', 'POST /api/workspaces/w1/agent/messages', 'POST /api/workspaces/w1/uploads', 'GET /api/supervisor', 'GET /api/media?path=%2Fdata%2Fmedia%2Fab12.png', 'POST /api/supervisor/messages', 'POST /api/supervisor/uploads', 'GET /api/orchestrators/t1/plan', 'GET /api/sessions/t1/chat', 'POST /api/sessions/t1/messages', 'GET /api/closed-sessions/c1/content', 'GET /api/workspaces/known', 'POST /api/workspaces', 'GET /api/github/owners', 'GET /api/github/owners/acme/repos?q=x&page=2', 'POST /api/github/clone', 'GET /api/github/clone/c1', 'GET /api/workspaces/w1/attention', 'POST /api/attention/merge', 'GET /api/attention/pr-status?id=pr%3Ahttps%3A%2F%2Fgithub.com%2Fo%2Fr%2Fpull%2F1', 'POST /api/attention/fix', 'POST /api/attention/pr-dismiss', 'GET /api/standups', 'GET /api/standups?workspaceId=w1', 'GET /api/server', 'POST /api/calls', 'GET /api/calls/call_1a2b3c4d', 'POST /api/calls/call_1a2b3c4d/tool', 'POST /api/calls/call_1a2b3c4d/end', 'POST /api/calls/call_1a2b3c4d/resume', 'GET /api/machines']);
+    assert.deepEqual(hits, ['GET /api/state', 'GET /api/workspaces/w1/agent', 'POST /api/workspaces/w1/agent/messages', 'POST /api/workspaces/w1/uploads', 'GET /api/supervisor', 'GET /api/media?path=%2Fdata%2Fmedia%2Fab12.png', 'POST /api/supervisor/messages', 'POST /api/supervisor/uploads', 'GET /api/orchestrators/t1/plan', 'GET /api/sessions/t1/chat', 'POST /api/sessions/t1/messages', 'GET /api/closed-sessions/c1/content', 'GET /api/workspaces/known', 'POST /api/workspaces', 'GET /api/github/owners', 'GET /api/github/owners/acme/repos?q=x&page=2', 'POST /api/github/clone', 'GET /api/github/clone/c1', 'GET /api/workspaces/w1/attention', 'GET /api/workspaces/w1/pull-requests', 'POST /api/attention/merge', 'GET /api/attention/pr-status?id=pr%3Ahttps%3A%2F%2Fgithub.com%2Fo%2Fr%2Fpull%2F1', 'POST /api/attention/fix', 'POST /api/attention/pr-dismiss', 'GET /api/standups', 'GET /api/standups?workspaceId=w1', 'GET /api/server', 'POST /api/calls', 'GET /api/calls/call_1a2b3c4d', 'POST /api/calls/call_1a2b3c4d/tool', 'POST /api/calls/call_1a2b3c4d/end', 'POST /api/calls/call_1a2b3c4d/resume', 'GET /api/machines']);
     const me = await request(port, 'GET', '/api/lan/me', auth(token));
     assert.deepEqual(me.body, {
       deviceId,
@@ -441,6 +444,7 @@ describe('LAN listener', () => {
     assert.ok(!isAllowed('POST', '/api/github/owners/acme/repos'));
     assert.ok(!isAllowed('GET', '/api/github/owners/acme/repos/x'));
     assert.ok(isAllowed('GET', '/api/workspaces/w1/attention'));
+    assert.ok(isAllowed('GET', '/api/workspaces/w1/pull-requests'));
     assert.ok(isAllowed('GET', '/api/workspaces/w1/attention/recovering'), 'what agents are fixing, read-only');
     assert.ok(!isAllowed('POST', '/api/workspaces/w1/attention/recovering'));
     assert.ok(isAllowed('POST', '/api/attention/merge'), "a card's Merge, after the phone's confirm");
