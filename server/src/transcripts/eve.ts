@@ -15,7 +15,8 @@ import { SESSION_TARGET_TOOLS, sessionTargetOf, toolHint } from './claude.ts';
  * - `delivery.consumed` → your message (role `user`), without the `<shephrd-context>` block the backend prepends.
  *   `[report]`/`[reminder]` batches fold into their notices exactly as on Claude (`withNotice`).
  * - `content.delta` / `content.completed` of a text part → assistant prose, **streaming**: the message grows with each
- *   poll and is replaced by the part's whole value when it completes. Reasoning parts are never shown.
+ *   event and is replaced by the part's whole value when it completes. A reasoning part is a message of its own with
+ *   `reasoning` set (the apps draw a "Thinking…" fold); `interaction.opened` → what eve asked, as an assistant message.
  * - `call.requested` / `call.settled` → tool calls grouped into `tool` messages, named the way the Claude path names
  *   them so chips and anchors match: shephrd's tools as `mcp__shephrd__<name>`, `run_command` as `Bash` (with its
  *   output), eve's `read_file` as `Read`.
@@ -122,17 +123,21 @@ export class EveFold {
         const partId = str(d.partId);
         if (!partId) return [];
         if (typeof d.kind === 'string') this.partKinds.set(partId, d.kind);
-        if (this.partKinds.get(partId) !== 'text') return [];
+        const kind = this.partKinds.get(partId);
+        if (kind === 'reasoning') return this.reasoning(partId, str(d.delta), false, ts);
+        if (kind !== 'text') return [];
         const id = `eve:${partId}`;
         const existing = this.messages.find((m) => m.id === id);
         if (existing) {
           existing.text = afterRestart(existing.text + str(d.delta));
+          existing.streaming = true;
           return [withRich(existing, { streaming: true })];
         }
-        return [this.push(withRich({ id, role: 'assistant', text: afterRestart(str(d.delta)), ts }, { streaming: true }))];
+        return [this.push(withRich({ id, role: 'assistant', text: afterRestart(str(d.delta)), ts, streaming: true }, { streaming: true }))];
       }
       case 'content.completed': {
         const partId = str(d.partId);
+        if (d.kind === 'reasoning' && partId) return this.reasoning(partId, typeof d.value === 'string' ? d.value : null, true, ts);
         if (d.kind !== 'text' || !partId) return [];
         const id = `eve:${partId}`;
         const value = typeof d.value === 'string' ? afterRestart(d.value) : null;
@@ -144,6 +149,7 @@ export class EveFold {
             return [];
           }
           if (value !== null) existing.text = value;
+          delete existing.streaming;
           return [withRich(existing)];
         }
         if (!value?.trim()) return [];
@@ -169,6 +175,25 @@ export class EveFold {
         }
         this.calls.set(callId, { msg, call });
         return [msg];
+      }
+      case 'call.progress': {
+        // A running call's own label ("Searching the web…"): the step's hint while it runs.
+        const hit = this.calls.get(str(d.callId));
+        const label = str(d.label);
+        if (!hit || !label || hit.call.state !== 'pending') return [];
+        hit.call.hint = label;
+        hit.msg.tools = [...(hit.msg.tools ?? [])];
+        return [hit.msg];
+      }
+      case 'interaction.opened': {
+        // eve's own approval or question (a tool that needs a yes, ask_question). shephrd answers through its own cards, so
+        // the turn is cancelled (eve-backend.ts); what it asked is shown here so the answer can be typed in the chat.
+        const req = (d.request ?? {}) as { kind?: unknown; title?: unknown; prompt?: unknown; options?: unknown };
+        if (req.kind === 'sign-in') return [];
+        const options = Array.isArray(req.options) ? (req.options as { label?: unknown }[]).map((o) => str(o?.label)).filter(Boolean) : [];
+        const head = str(req.title) || (req.kind === 'approval' ? 'Approval needed' : 'The agent asked');
+        const text = [`**${head}**`, str(req.prompt), options.length ? `Options: ${options.join(' · ')}` : ''].filter(Boolean).join('\n\n');
+        return [this.push(withRich({ id: `eve:interaction:${str(d.interactionId)}`, role: 'assistant', text, ts }))];
       }
       case 'call.settled': {
         const hit = this.calls.get(str(d.callId));
@@ -199,20 +224,42 @@ export class EveFold {
         return [];
       }
       case 'turn.settled': {
+        // A reply cut off mid-text (a failed turn) is no longer arriving.
+        const stale = this.messages.filter((m) => m.streaming);
+        for (const m of stale) delete m.streaming;
         const spent = this.usage.get(str(d.turnId)) ?? this.usage.get(ev.scope?.turnId ?? '');
         if (spent) this.onTurnUsage?.(str(d.turnId), spent);
-        if (d.outcome !== 'failed') return [];
+        if (d.outcome !== 'failed') return stale.map((m) => withRich(m));
         const err = (d.error ?? {}) as { message?: unknown; code?: unknown };
         const id = `eve:turn:${str(d.turnId)}`;
         const msg = this.push({ id, role: 'assistant', text: `The turn failed: ${str(err.message) || str(err.code) || 'unknown error'}`, ts });
         this.apiErrors.add(id);
-        return [msg];
+        return [...stale, msg];
       }
       case 'session.ended':
         return [this.push({ id: `eve:ended:${ev.meta?.position?.line ?? ts}`, role: 'system', text: 'This conversation ended.', ts })];
       default:
         return [];
     }
+  }
+
+  /** A reasoning part as a message of its own (`reasoning`, text empty): it grows while streaming and is dropped when blank. */
+  private reasoning(partId: string, text: string | null, done: boolean, ts: number): ChatMessage[] {
+    const id = `eve:${partId}`;
+    const existing = this.messages.find((m) => m.id === id);
+    if (existing) {
+      existing.reasoning = done && text !== null ? text : (existing.reasoning ?? '') + (done ? '' : (text ?? ''));
+      if (done) delete existing.streaming;
+      else existing.streaming = true;
+      if (done && !existing.reasoning.trim()) {
+        this.messages = this.messages.filter((m) => m !== existing);
+        return [];
+      }
+      return [existing];
+    }
+    const body = text ?? '';
+    if (done && !body.trim()) return [];
+    return [this.push({ id, role: 'assistant', text: '', reasoning: body, ts, ...(done ? {} : { streaming: true }) })];
   }
 
   private push(m: ChatMessage): ChatMessage {

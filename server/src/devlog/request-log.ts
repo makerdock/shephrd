@@ -42,6 +42,8 @@ function logFailure(id: string, method: string, path: string, status: number, ms
   if (status === 0 && path.endsWith('/events')) return;
   const line = `[http] ${method} ${path} → ${status || 'aborted'} in ${ms} ms (request ${id})${why ? ` — ${why}` : ''}`;
   if (status >= 500 || status === 0) console.error(line);
+  // MCP clients probe the endpoint with GET; the 405 is the expected answer, not a problem.
+  else if (status === 405 && method === 'GET' && path === '/api/composio/mcp') console.debug(line);
   else console.warn(line);
 }
 

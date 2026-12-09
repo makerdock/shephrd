@@ -79,6 +79,8 @@ export const LAN_ALLOWLIST: readonly AllowedRoute[] = [
   route('GET', '/api/state'),
   route('GET', '/api/events'),
   route('GET', '/api/workspaces/:id/agent'),
+  // A reminder's or routine's run log (read-only); snoozing and cancelling them stay on the Mac.
+  route('GET', '/api/workspaces/:id/scheduler/:kind/:itemId/runs'),
   route('POST', '/api/workspaces/:id/agent/messages'),
   // An image for the next message: raw bytes, png/jpeg/heic/webp only, 15 MB, rate-limited, stored under the data dir
   // with its metadata removed (uploads/uploads.ts); or UTF-8 text/plain under the same limits, stored as a .txt. It writes one new file there and nothing else.
@@ -102,6 +104,7 @@ export const LAN_ALLOWLIST: readonly AllowedRoute[] = [
   subtree('GET', '/api/artifacts/:id'),
   // An artifact's quick actions: read them, and run one by index. The body is `{index, version}`, never text: the
   // server sends the action's own prompt to the artifact's owner, so the phone can only replay what the artifact offers.
+  // (`/api/public-host/artifacts`, the Mac's Workspace list with comment counts and public links, is full scope only: not here.)
   route('GET', '/api/artifact-actions/:id'),
   route('POST', '/api/artifact-actions/:id'),
   // Skills, read-only: the registry overview and a Workspace's project skills. Every write stays on localhost.

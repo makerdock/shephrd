@@ -64,6 +64,11 @@ export interface BackendEvents {
    * chat through the transcript; this only shows it sooner. `sessionId` is the harness session it belongs to.
    */
   partialText?(sessionId: string, update: LiveTextUpdate): void;
+  /**
+   * The chat's source (eve's event stream) has news: a text delta, a tool call starting or settling. The agent reads it
+   * at once instead of at the next 1.5 s poll, so eve's replies and tool steps appear as they happen.
+   */
+  chatChanged?(): void;
   /** One turn ended; `errorDetail` null on success. The agent counts one queued message down. */
   turnEnded(errorDetail: string | null): void;
   /** The harness process exited cleanly (idle shutdown or close()); the session resumes on the next message. */

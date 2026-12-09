@@ -10,8 +10,12 @@ struct ScheduledList: View {
     /// Inside the side drawer (`DrawerSection`): the section header above says "Scheduled" and counts, so none here, and
     /// a long list shows its first `Self.shownCount` rows until "Show all".
     var embedded = false
+    /// Opens a row's run log (the drawer swaps its content for `SchedulerLogsPanel`); nil hides the Logs affordance.
+    var openLogs: ((SchedulerLogTarget) -> Void)? = nil
     static let shownCount = 6
     @State private var showAll = false
+    /// The "Fired" group at the bottom (finished one-offs and routines, for their logs) is folded until opened.
+    @State private var firedOpen = false
     @AppStorage("scheduledCollapsed") private var collapsed = false
     /// `--render-workspace` always draws it open.
     @Environment(\.renderingSnapshot) private var snapshot
@@ -42,11 +46,11 @@ struct ScheduledList: View {
             if snapshot || !collapsed {
                 Rectangle().fill(Theme.lineFaint).frame(height: 1)
                 ForEach(reminders) { r in
-                    ScheduledReminderRow(reminder: r, hide: { hidden.insert(r.id) }, unhide: { hidden.remove(r.id) })
+                    ScheduledReminderRow(reminder: r, openLogs: openLogs, hide: { hidden.insert(r.id) }, unhide: { hidden.remove(r.id) })
                     Rectangle().fill(Theme.lineFaint).frame(height: 1)
                 }
                 ForEach(routines) { r in
-                    ScheduledRoutineRow(routine: r, hide: { hidden.insert(r.id) }, unhide: { hidden.remove(r.id) })
+                    ScheduledRoutineRow(routine: r, openLogs: openLogs, hide: { hidden.insert(r.id) }, unhide: { hidden.remove(r.id) })
                     Rectangle().fill(Theme.lineFaint).frame(height: 1)
                 }
                 if reminders.isEmpty && routines.isEmpty {
@@ -65,14 +69,14 @@ struct ScheduledList: View {
         let shownRoutines = capped ? Array(routines.prefix(max(0, Self.shownCount - shownReminders.count))) : routines
         return VStack(alignment: .leading, spacing: 0) {
             ForEach(shownReminders) { r in
-                ScheduledReminderRow(reminder: r, hide: { hidden.insert(r.id) }, unhide: { hidden.remove(r.id) })
+                ScheduledReminderRow(reminder: r, openLogs: openLogs, hide: { hidden.insert(r.id) }, unhide: { hidden.remove(r.id) })
                 if r.id != shownReminders.last?.id || !shownRoutines.isEmpty { Rectangle().fill(Theme.lineFaint).frame(height: 1) }
             }
             ForEach(shownRoutines) { r in
-                ScheduledRoutineRow(routine: r, hide: { hidden.insert(r.id) }, unhide: { hidden.remove(r.id) })
+                ScheduledRoutineRow(routine: r, openLogs: openLogs, hide: { hidden.insert(r.id) }, unhide: { hidden.remove(r.id) })
                 if r.id != shownRoutines.last?.id { Rectangle().fill(Theme.lineFaint).frame(height: 1) }
             }
-            if total == 0 {
+            if total == 0 && finishedCount == 0 {
                 Text("Nothing scheduled. Ask the Workspace agent to remind you of something.")
                     .font(Theme.font(12.5)).foregroundStyle(Theme.textFaint)
                     .fixedSize(horizontal: false, vertical: true).padding(.vertical, 14)
@@ -84,7 +88,74 @@ struct ScheduledList: View {
                 }
                 .buttonStyle(.plain)
             }
+            firedGroup
         }
+    }
+
+    private var finishedCount: Int {
+        let items = store.scheduled(workspace)
+        return items.finishedReminders.count + items.finishedRoutines.count
+    }
+
+    /// "Fired (N)": folded; finished one-off reminders and settled or expired routines, each opening its run log.
+    @ViewBuilder private var firedGroup: some View {
+        let items = store.scheduled(workspace)
+        if finishedCount > 0, openLogs != nil {
+            Rectangle().fill(Theme.lineFaint).frame(height: 1)
+            Button { withAnimation(DrawerMotion.content) { firedOpen.toggle() } } label: {
+                HStack(spacing: 6) {
+                    Image(systemName: "chevron.right").font(.system(size: 9, weight: .semibold)).foregroundStyle(Theme.textFaint)
+                        .rotationEffect(.degrees(firedOpen || snapshot ? 90 : 0)).frame(width: 10)
+                    Text("Fired").font(Theme.font(12.5, .medium)).foregroundStyle(Theme.text)
+                    Text("\(finishedCount)").font(Theme.font(12.5)).foregroundStyle(Theme.textFaint).monospacedDigit()
+                    Spacer()
+                }
+                .padding(.vertical, 10).padding(.horizontal, ScheduledRowStyle.inset).contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityValue(firedOpen ? "expanded" : "collapsed")
+            if firedOpen || snapshot {
+                ForEach(items.finishedReminders) { r in
+                    FinishedRow(icon: r.isRecurring ? "repeat" : "bell", title: r.title, run: r.lastRun, at: r.lastAt) {
+                        openLogs?(SchedulerLogTarget(kind: .reminder, itemId: r.id, workspaceId: r.workspaceId, title: r.title, detail: "Fired once"))
+                    }
+                }
+                ForEach(items.finishedRoutines) { r in
+                    FinishedRow(icon: "checklist", title: r.title, run: r.lastRun, at: r.last?.at) {
+                        openLogs?(SchedulerLogTarget(kind: .routine, itemId: r.id, workspaceId: r.workspaceId, title: r.title,
+                                                     detail: r.status == .expired ? "Expired" : "Settled"))
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// A finished item in the "Fired" group: icon, title, "last OK 14:02"; a click opens its log.
+private struct FinishedRow: View {
+    var icon: String
+    var title: String
+    var run: SchedulerRun?
+    var at: Double?
+    var open: () -> Void
+
+    var body: some View {
+        Button(action: open) {
+            HoverWrap { hovering in
+                HStack(alignment: .top, spacing: 12) {
+                    Image(systemName: icon).font(.system(size: 11)).foregroundStyle(Theme.iconFaint).frame(width: 12).padding(.top, 2)
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text(title).font(Theme.font(13.5, .medium)).foregroundStyle(Theme.text).lineLimit(1)
+                        Text(SchedulerRunText.last(run) ?? "no run recorded").font(Theme.font(12.5)).foregroundStyle(Theme.textFaint).lineLimit(1)
+                    }
+                    Spacer(minLength: 6)
+                    Image(systemName: "list.bullet.rectangle").font(.system(size: 11)).foregroundStyle(hovering ? Theme.text : Theme.iconFaint)
+                }
+                .scheduledRowChrome(hovering: hovering)
+            }
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("Logs for \(title)")
     }
 }
 
@@ -93,6 +164,7 @@ struct ScheduledList: View {
 private struct ScheduledReminderRow: View {
     @Environment(AppStore.self) private var store
     var reminder: Reminder
+    var openLogs: ((SchedulerLogTarget) -> Void)?
     var hide: () -> Void
     var unhide: () -> Void
 
@@ -119,8 +191,14 @@ private struct ScheduledReminderRow: View {
                 }
             }
             .scheduledRowChrome(hovering: hovering)
+            .onTapGesture { openLogs?(logTarget) }
         }
         .help(r.task)
+    }
+
+    private var logTarget: SchedulerLogTarget {
+        SchedulerLogTarget(kind: .reminder, itemId: reminder.id, workspaceId: reminder.workspaceId, title: reminder.title,
+                           detail: ScheduleText.words(reminder) ?? "Once")
     }
 
     private var icon: String {
@@ -129,12 +207,18 @@ private struct ScheduledReminderRow: View {
     }
 
     private var subtitle: [String] {
-        ScheduleText.words(reminder).map { [$0] } ?? []
+        (ScheduleText.words(reminder).map { [$0] } ?? []) + (SchedulerRunText.last(reminder.lastRun).map { [$0] } ?? [])
     }
 
     @ViewBuilder private var actions: some View {
         let r = reminder
         HStack(spacing: 2) {
+            if let openLogs {
+                Button { openLogs(logTarget) } label: { ScheduledIcon(name: "list.bullet.rectangle") }
+                    .buttonStyle(.plain)
+                    .help("Logs")
+                    .accessibilityLabel("Logs for \(r.title)")
+            }
             if r.enabled {
                 Menu {
                     ForEach(ScheduleText.snoozes, id: \.value) { s in
@@ -172,6 +256,7 @@ private struct ScheduledReminderRow: View {
 /// One routine: a checklist icon, its title, "checks every 10m · <last answer> · <Session>", and Cancel on hover.
 private struct ScheduledRoutineRow: View {
     var routine: Routine
+    var openLogs: ((SchedulerLogTarget) -> Void)?
     var hide: () -> Void
     var unhide: () -> Void
     @Environment(AppStore.self) private var store
@@ -187,24 +272,39 @@ private struct ScheduledRoutineRow: View {
                 }
                 Spacer(minLength: 6)
                 if hovering {
-                    Button {
-                        hide()
-                        store.cancel(r, onError: unhide)
-                    } label: { ScheduledIcon(name: "xmark") }
-                        .buttonStyle(.plain)
-                        .help("Cancel")
+                    HStack(spacing: 2) {
+                        if let openLogs {
+                            Button { openLogs(logTarget) } label: { ScheduledIcon(name: "list.bullet.rectangle") }
+                                .buttonStyle(.plain)
+                                .help("Logs")
+                                .accessibilityLabel("Logs for \(r.title)")
+                        }
+                        Button {
+                            hide()
+                            store.cancel(r, onError: unhide)
+                        } label: { ScheduledIcon(name: "xmark") }
+                            .buttonStyle(.plain)
+                            .help("Cancel")
+                    }
                 } else {
                     Text(ScheduleText.next(r.nextAt)).font(Theme.font(12.5)).foregroundStyle(Theme.text).lineLimit(1)
                 }
             }
             .scheduledRowChrome(hovering: hovering)
+            .onTapGesture { openLogs?(logTarget) }
         }
         .help(helpText)
     }
 
+    private var logTarget: SchedulerLogTarget {
+        SchedulerLogTarget(kind: .routine, itemId: routine.id, workspaceId: routine.workspaceId, title: routine.title,
+                           detail: "Checks every \(ScheduleText.interval(routine.everyMs))")
+    }
+
     private var subtitle: [String] {
         var parts = ["checks every \(ScheduleText.interval(routine.everyMs))"]
-        if let why = routine.last?.why, !why.isEmpty { parts.append(why) }
+        if let last = SchedulerRunText.last(routine.lastRun) { parts.append(last) }
+        else if let why = routine.last?.why, !why.isEmpty { parts.append(why) }
         return parts
     }
 
