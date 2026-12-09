@@ -14,7 +14,7 @@ struct CloudLinkChatView: View {
     var body: some View {
         let kept = CloudLinkNotice.kept(screen)
         let icon = Image(systemName: link.state == "reconnecting" ? "arrow.triangle.2.circlepath" : "icloud.slash")
-            .font(.footnote.weight(.medium))
+            .font(Theme.text(.footnote, .medium))
             .foregroundStyle(link.state == "detached" ? Theme.needsText : Theme.text3)
             .padding(8)
             .accessibilityLabel(CloudLinkNotice.label(link, hasCache: kept != nil, now: now))
@@ -31,7 +31,7 @@ struct CloudLinkChatView: View {
         } else {
             VStack(alignment: .leading, spacing: 0) {
                 HStack { Spacer(); icon }
-                Text(emptyText).font(.callout).foregroundStyle(Theme.text2)
+                Text(emptyText).font(Theme.text(.callout)).foregroundStyle(Theme.text2)
             }
         }
     }
@@ -77,7 +77,7 @@ struct CloudLinkFixtureScreen: View {
 
     @ViewBuilder private var chat: some View {
         switch mode {
-        case "before": Text(Self.empty).font(.callout).foregroundStyle(Theme.text2).padding(.top, 40)
+        case "before": Text(Self.empty).font(Theme.text(.callout)).foregroundStyle(Theme.text2).padding(.top, 40)
         case "reconnecting": CloudLinkChatView(link: Self.link("reconnecting"), screen: Self.screen, emptyText: Self.empty, now: Self.now)
         case "paused": CloudLinkChatView(link: Self.link("paused", ago: 2 * 3600), screen: Self.screen, emptyText: Self.empty, now: Self.now)
         case "none": CloudLinkChatView(link: Self.link("detached"), screen: nil, emptyText: Self.empty, now: Self.now)

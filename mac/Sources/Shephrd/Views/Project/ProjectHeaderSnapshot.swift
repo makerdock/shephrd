@@ -47,7 +47,7 @@ enum ProjectHeaderSnapshot {
                         HarnessMark(harness: "claude", size: 12)
                         ExecutionMark(execution: e, size: 10)
                     }
-                    Text("\(name): \(e.detail)").font(.system(size: 10)).foregroundStyle(Theme.textFaint)
+                    Text("\(name): \(e.detail)").font(Theme.font(10)).foregroundStyle(Theme.textFaint)
                         .fixedSize(horizontal: false, vertical: true)
                 }
             }
@@ -141,14 +141,14 @@ enum ProjectHeaderSnapshot {
 private struct RunnerPickerPreview: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            Text("Run new Sessions").font(.system(size: 11)).foregroundStyle(.secondary).padding(.horizontal, 12).padding(.vertical, 6)
+            Text("Run new Sessions").font(Theme.font(11)).foregroundStyle(.secondary).padding(.horizontal, 12).padding(.vertical, 6)
             ForEach(RunnerDefaultPicker.options, id: \.0) { o in
                 HStack(spacing: 8) {
                     Image(systemName: "checkmark").opacity(o.id == "local" ? 1 : 0).frame(width: 12)
                     Text(o.label)
                     Spacer()
                 }
-                .font(.system(size: 13)).padding(.horizontal, 12).padding(.vertical, 4)
+                .font(Theme.font(13)).padding(.horizontal, 12).padding(.vertical, 4)
             }
         }
         .padding(.vertical, 6)

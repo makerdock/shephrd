@@ -42,7 +42,7 @@ struct DecisionButtons: View {
                     }
                     if let why = decision.choices.first(where: \.isRecommended)?.description {
                         HStack(spacing: 5) {
-                            Image(systemName: "star.fill").font(.system(size: 9))
+                            Image(systemName: "star.fill").font(Theme.font(9))
                             Text(why).lineLimit(2)
                         }
                         .font(Theme.font(12)).foregroundStyle(Theme.onFieldMuted)
@@ -86,7 +86,7 @@ struct DecisionChoiceButton: View {
     var body: some View {
         Button(action: action) {
             HStack(spacing: 5) {
-                if choice.isRecommended { Image(systemName: "star.fill").font(.system(size: 9.5)) }
+                if choice.isRecommended { Image(systemName: "star.fill").font(Theme.font(9.5)) }
                 Text(choice.label)
             }
         }
@@ -103,7 +103,7 @@ struct PickedChoice: View {
 
     var body: some View {
         HStack(spacing: 6) {
-            Image(systemName: "checkmark.circle.fill").font(.system(size: 11)).foregroundStyle(Theme.ok)
+            Image(systemName: "checkmark.circle.fill").font(Theme.font(11)).foregroundStyle(Theme.ok)
             Text(ownWords || label == nil ? "Answered in your own words" : label!)
                 .font(Theme.font(12.5, .medium)).foregroundStyle(Theme.textStrong)
         }

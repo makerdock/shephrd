@@ -51,7 +51,7 @@ struct IdeaLandingShots: View {
                             .frame(height: Self.height, alignment: .top)
                             .motionTransition(.opacity)
                     } else {
-                        Image(systemName: "photo").font(.system(size: 18)).foregroundStyle(Theme.iconFaint)
+                        Image(systemName: "photo").font(Theme.font(18)).foregroundStyle(Theme.iconFaint)
                             .frame(maxWidth: .infinity, maxHeight: .infinity)
                     }
                 }

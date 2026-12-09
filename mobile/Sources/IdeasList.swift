@@ -14,16 +14,16 @@ struct IdeasEntryRow: View {
         NavigationLink(value: OverviewRoute.ideas) {
             HStack(spacing: Theme.Space.m) {
                 Image(systemName: "lightbulb")
-                    .font(.system(size: 15, weight: .semibold))
+                    .font(Theme.font(15, .semibold))
                     .foregroundStyle(Theme.accent)
                     .frame(width: 28, height: 28)
                     .background(Theme.accentSoft, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
                 VStack(alignment: .leading, spacing: 2) {
-                    Text("Ideas").font(.body.weight(.semibold)).foregroundStyle(Theme.text)
-                    Text(Self.subtitle(list)).font(.footnote).foregroundStyle(Theme.text2).lineLimit(1)
+                    Text("Ideas").font(Theme.text(.body, .semibold)).foregroundStyle(Theme.text)
+                    Text(Self.subtitle(list)).font(Theme.text(.footnote)).foregroundStyle(Theme.text2).lineLimit(1)
                 }
                 Spacer(minLength: 0)
-                Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(Theme.text3)
+                Image(systemName: "chevron.right").font(Theme.text(.footnote, .semibold)).foregroundStyle(Theme.text3)
             }
             .padding(.horizontal, Theme.Space.l)
             .padding(.vertical, Theme.Space.m)
@@ -86,7 +86,7 @@ struct IdeasList: View {
                         .padding(.top, Theme.Space.s)
                     if !list.isEmpty { rows(list) }
                     if let archiveError {
-                        Text(archiveError).font(.footnote).foregroundStyle(Theme.destructive)
+                        Text(archiveError).font(Theme.text(.footnote)).foregroundStyle(Theme.destructive)
                             .padding(.horizontal, Theme.Space.margin)
                             .motionTransition(Motion.item)
                     }
@@ -99,7 +99,7 @@ struct IdeasList: View {
                                 Image(systemName: "chevron.down").rotationEffect(.degrees(showArchived ? 0 : -90))
                                     .accessibilityHidden(true)
                             }
-                            .font(.footnote.weight(.semibold))
+                            .font(Theme.text(.footnote, .semibold))
                             .foregroundStyle(Theme.text2)
                             .frame(maxWidth: .infinity)
                             .padding(.vertical, Theme.Space.s)
@@ -241,40 +241,40 @@ struct IdeaRow: View {
     var body: some View {
         HStack(alignment: .top, spacing: Theme.Space.m) {
             if idea.isNote {
-                Image(systemName: "note.text").font(.body).foregroundStyle(Theme.text2).padding(.top, 2)
+                Image(systemName: "note.text").font(Theme.text(.body)).foregroundStyle(Theme.text2).padding(.top, 2)
             }
             VStack(alignment: .leading, spacing: 4) {
                 HStack(spacing: 6) {
-                    Text(idea.name).font(.body.weight(.semibold)).foregroundStyle(Theme.text).lineLimit(1)
+                    Text(idea.name).font(Theme.text(.body, .semibold)).foregroundStyle(Theme.text).lineLimit(1)
                     if idea.isArchived {
-                        Text("Archived").font(.caption2.weight(.semibold)).foregroundStyle(Theme.text2)
+                        Text("Archived").font(Theme.text(.caption2, .semibold)).foregroundStyle(Theme.text2)
                             .padding(.horizontal, 6).padding(.vertical, 2)
                             .background(Theme.text2.opacity(0.15), in: Capsule())
                     } else if idea.graduatedTo != nil {
-                        Text("Graduated").font(.caption2.weight(.semibold)).foregroundStyle(Theme.done)
+                        Text("Graduated").font(Theme.text(.caption2, .semibold)).foregroundStyle(Theme.done)
                             .padding(.horizontal, 6).padding(.vertical, 2)
                             .background(Theme.done.opacity(0.15), in: Capsule())
                     }
                 }
                 // The tag says Archived; this line says why (graduated, or quiet for 5 days).
                 if let why = idea.archiveLabel, idea.archived?.reason == .stale || idea.archived?.reason == .graduated {
-                    Text(why).font(.caption).foregroundStyle(Theme.text2).lineLimit(1)
+                    Text(why).font(Theme.text(.caption)).foregroundStyle(Theme.text2).lineLimit(1)
                 }
                 if !idea.pitch.isEmpty {
-                    Text(idea.pitch).font(.footnote).foregroundStyle(Theme.text2).lineLimit(2).multilineTextAlignment(.leading)
+                    Text(idea.pitch).font(Theme.text(.footnote)).foregroundStyle(Theme.text2).lineLimit(2).multilineTextAlignment(.leading)
                 }
                 if idea.needsYou != nil {
                     // One of its agents is stuck on a terminal prompt: its card answers it.
                     // Aqua: the aqua badge marks the row that waits on you.
                     Pill(text: "Needs you", color: Theme.needs).motionTransition(Motion.item)
                 } else if let now = idea.underWay {
-                    Label(now, systemImage: "circle.dotted").font(.caption).foregroundStyle(Theme.working).lineLimit(1)
+                    Label(now, systemImage: "circle.dotted").font(Theme.text(.caption)).foregroundStyle(Theme.working).lineLimit(1)
                 }
             }
             Spacer(minLength: 0)
             VStack(alignment: .trailing, spacing: 6) {
                 if !idea.isNote { ProgressMeter(done: idea.done, total: idea.checklistTotal) }
-                Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(Theme.text3)
+                Image(systemName: "chevron.right").font(Theme.text(.footnote, .semibold)).foregroundStyle(Theme.text3)
             }
         }
         .padding(.horizontal, Theme.Space.l)

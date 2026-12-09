@@ -111,7 +111,7 @@ private struct MoveMachinesStage: View {
                 let why = MachineMoveStore.unavailable(c) ?? (c.id == taken ? "Picked on the other side" : nil)
                 Button { pick(c.id) } label: {
                     HStack(spacing: 12) {
-                        Image(systemName: c.id == picked ? "largecircle.fill.circle" : "circle").font(.system(size: 14))
+                        Image(systemName: c.id == picked ? "largecircle.fill.circle" : "circle").font(Theme.font(14))
                             .foregroundStyle(c.id == picked ? Theme.ink : Theme.icon)
                         VStack(alignment: .leading, spacing: 2) {
                             Text(c.name).font(Theme.font(14, .semibold)).foregroundStyle(why == nil ? Theme.textStrong : Theme.textFaint).lineLimit(1)

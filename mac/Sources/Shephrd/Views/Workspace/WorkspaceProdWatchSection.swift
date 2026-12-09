@@ -30,7 +30,7 @@ struct WorkspaceProdWatchSection: View {
         VStack(alignment: .leading, spacing: 0) {
             if !embedded {
                 HStack(alignment: .firstTextBaseline, spacing: 8) {
-                    Text("Prod watch").font(Theme.font(20, .bold)).tracking(-0.6).foregroundStyle(Theme.textStrong)
+                    Text("Prod watch").font(Theme.font(20, .bold)).tracking(-0.3).foregroundStyle(Theme.textStrong)
                     if !anomalies.isEmpty {
                         Text("\(anomalies.count)").font(Theme.font(13, .medium)).foregroundStyle(Theme.text)
                             .contentTransition(.numericText())

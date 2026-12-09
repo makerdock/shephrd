@@ -372,7 +372,7 @@ struct ProjectTab: View {
                     if let box = orchestrator.session?.cloud?.box {
                         // A tab that lost its connection to the box says so beside the ☁︎ (`CloudLink`), with the why on hover.
                         if let link = orchestrator.session?.cloud?.link {
-                            Image(systemName: link.state == "reconnecting" ? "arrow.triangle.2.circlepath" : "icloud.slash").font(.system(size: 10.5, weight: .medium))
+                            Image(systemName: link.state == "reconnecting" ? "arrow.triangle.2.circlepath" : "icloud.slash").font(Theme.font(10.5, .medium))
                                 .foregroundStyle(link.state == "detached" ? Theme.warning : Theme.textFaint).fixedSize()
                                 .help(link.detail).accessibilityLabel(CloudLinkNotice.title(link))
                         } else {
@@ -417,7 +417,7 @@ struct TabCloseButton: View {
 
     var body: some View {
         Button(action: action) {
-            Image(systemName: "xmark").font(.system(size: 8.5, weight: .bold))
+            Image(systemName: "xmark").font(Theme.font(8.5, .bold))
                 .foregroundStyle(hovering ? Theme.textStrong : Theme.icon)
                 .frame(width: 16, height: 16)
                 .background(Circle().fill(hovering ? Theme.ink4 : .clear))
@@ -463,7 +463,7 @@ struct TerminalTab: View {
     var body: some View {
         Button(action: action) {
             HStack(spacing: 7) {
-                Image(systemName: "terminal").font(.system(size: 11, weight: .medium)).foregroundStyle(selected ? Theme.textStrong : Theme.icon)
+                Image(systemName: "terminal").font(Theme.font(11, .medium)).foregroundStyle(selected ? Theme.textStrong : Theme.icon)
                 Text(title).font(Theme.font(13, .medium)).foregroundStyle(selected ? Theme.textStrong : Theme.text).lineLimit(1)
                     .frame(maxWidth: 190, alignment: .leading)
                 if session.running { Spinner(size: 9) }
@@ -502,7 +502,7 @@ struct NewTabMenu: View {
                 Button("\(kind.displayName) project…") { agent = .local(kind) }
             }
         } label: {
-            Image(systemName: "plus").font(.system(size: 11, weight: .medium)).foregroundStyle(Theme.icon)
+            Image(systemName: "plus").font(Theme.font(11, .medium)).foregroundStyle(Theme.icon)
                 .frame(width: 30, height: 30).contentShape(Circle())
         }
         .menuStyle(.borderlessButton)

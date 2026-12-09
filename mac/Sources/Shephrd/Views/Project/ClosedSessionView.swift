@@ -109,7 +109,7 @@ struct ReopenBar: View {
 
     var body: some View {
         HStack(spacing: 12) {
-            Image(systemName: "lock").font(.system(size: 12)).foregroundStyle(Theme.icon)
+            Image(systemName: "lock").font(Theme.font(12)).foregroundStyle(Theme.icon)
             VStack(alignment: .leading, spacing: 2) {
                 Text("This Session is closed. Its transcript is read-only.").font(Theme.font(14, .semibold)).foregroundStyle(Theme.textStrong)
                 Text(error ?? "Reopen it to keep talking: a new tab, same folder, same conversation.")

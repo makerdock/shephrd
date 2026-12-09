@@ -55,7 +55,7 @@ struct WorkspacePullRequestsSection: View {
             VStack(alignment: .leading, spacing: 0) {
                 HStack(alignment: .firstTextBaseline, spacing: 8) {
                     // Aqua: the section head of the mock (20 pt bold, the count beside it), hairline rows under it.
-                    Text("Pull requests").font(Theme.font(20, .bold)).tracking(-0.6).foregroundStyle(Theme.textStrong)
+                    Text("Pull requests").font(Theme.font(20, .bold)).tracking(-0.3).foregroundStyle(Theme.textStrong)
                     if !list.isEmpty {
                         Text("\(list.count)").font(Theme.font(13, .medium)).foregroundStyle(Theme.text).monospacedDigit()
                             .contentTransition(.numericText())
@@ -156,7 +156,7 @@ struct SessionPrRow: View {
         Button { if let url { NSWorkspace.shared.open(url) } } label: {
             HStack(alignment: .top, spacing: 10) {
                 Image(systemName: SessionPrStyle.symbol(pr))
-                    .font(.system(size: 13, weight: .medium)).foregroundStyle(SessionPrStyle.color(pr))
+                    .font(Theme.font(13, .medium)).foregroundStyle(SessionPrStyle.color(pr))
                     .frame(width: 16).padding(.top, 2)
                 VStack(alignment: .leading, spacing: 3) {
                     Text(pr.displayTitle).font(Theme.font(13.5, .semibold)).foregroundStyle(pr.isSettled ? Theme.text : Theme.textStrong)

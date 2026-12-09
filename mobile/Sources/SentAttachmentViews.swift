@@ -40,7 +40,7 @@ struct SentImageThumb: View {
                 if let image {
                     Image(uiImage: image).resizable().scaledToFill()
                 } else if missing {
-                    Image(systemName: "photo").font(.system(size: 17)).foregroundStyle(Theme.text3)
+                    Image(systemName: "photo").font(Theme.font(17)).foregroundStyle(Theme.text3)
                 } else {
                     ProgressView().controlSize(.small)
                 }
@@ -72,10 +72,10 @@ struct SentFileChip: View {
 
     var body: some View {
         HStack(spacing: 10) {
-            Image(systemName: item.symbol).font(.system(size: 20)).foregroundStyle(Theme.text2).frame(width: 24, height: 24)
+            Image(systemName: item.symbol).font(Theme.font(20)).foregroundStyle(Theme.text2).frame(width: 24, height: 24)
             VStack(alignment: .leading, spacing: 1) {
-                Text(item.title).font(.footnote.weight(.medium)).foregroundStyle(Theme.text).lineLimit(1)
-                Text(item.ext.uppercased()).font(.caption2).foregroundStyle(Theme.text3).lineLimit(1)
+                Text(item.title).font(Theme.text(.footnote, .medium)).foregroundStyle(Theme.text).lineLimit(1)
+                Text(item.ext.uppercased()).font(Theme.text(.caption2)).foregroundStyle(Theme.text3).lineLimit(1)
             }
         }
         .padding(.horizontal, 12)

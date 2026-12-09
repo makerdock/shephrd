@@ -21,14 +21,14 @@ struct PullRequestsSection: View {
                     SectionHeader(title: "Pull requests", count: list.isEmpty ? nil : list.count)
                     if !dynamicTypeSize.isAccessibilitySize { Spacer() }
                     if ready > 0 {
-                        Text("\(ready) ready").font(.caption.weight(.semibold)).foregroundStyle(Theme.done).monospacedDigit()
+                        Text("\(ready) ready").font(Theme.text(.caption, .semibold)).foregroundStyle(Theme.done).monospacedDigit()
                             .contentTransition(.numericText())
                             .padding(.leading, dynamicTypeSize.isAccessibilitySize ? 4 : 0)
                     }
                 }
                 if list.isEmpty {
                     Text("No pull requests yet. PRs your Sessions open show up here.")
-                        .font(.footnote).foregroundStyle(Theme.text3)
+                        .font(Theme.text(.footnote)).foregroundStyle(Theme.text3)
                         .padding(.horizontal, 4)
                 } else {
                     VStack(spacing: 0) {
@@ -40,7 +40,7 @@ struct PullRequestsSection: View {
                             Divider().overlay(Theme.line)
                             Button { withAnimation(Motion.standard) { expanded.toggle() } } label: {
                                 Text(expanded ? "Show fewer" : "Show all \(list.count)")
-                                    .font(.subheadline.weight(.medium)).foregroundStyle(Theme.accent)
+                                    .font(Theme.text(.subheadline, .medium)).foregroundStyle(Theme.accent)
                                     .frame(maxWidth: .infinity, minHeight: 44)
                                     .contentShape(Rectangle())
                             }
@@ -95,10 +95,10 @@ struct PullRequestRow: View {
         Button { if let url = URL(string: pr.url) { openURL(url) } } label: {
             HStack(alignment: .top, spacing: Theme.Space.m) {
                 Image(systemName: symbol)
-                    .font(.system(size: 14, weight: .semibold)).foregroundStyle(tint)
+                    .font(Theme.font(14, .semibold)).foregroundStyle(tint)
                     .frame(width: 24).padding(.top, 2)
                 VStack(alignment: .leading, spacing: 3) {
-                    Text(pr.displayTitle).font(.callout.weight(.medium)).foregroundStyle(pr.isSettled ? Theme.text2 : Theme.text)
+                    Text(pr.displayTitle).font(Theme.text(.callout, .medium)).foregroundStyle(pr.isSettled ? Theme.text2 : Theme.text)
                         .lineLimit(dynamicTypeSize.isAccessibilitySize ? 4 : 2).multilineTextAlignment(.leading)
                     // Number and status never give way; only the Session's name is cut (in the middle, so a Worker's name survives).
                     // At accessibility sizes the line wraps instead of cutting anything.
@@ -117,12 +117,12 @@ struct PullRequestRow: View {
                             }
                         }
                     }
-                    .font(.caption)
+                    .font(Theme.text(.caption))
                     .frame(maxWidth: .infinity, alignment: .leading)
                 }
                 Spacer(minLength: 0)
                 if !dynamicTypeSize.isAccessibilitySize {
-                    Image(systemName: "arrow.up.right").font(.caption.weight(.semibold)).foregroundStyle(Theme.text3).padding(.top, 5)
+                    Image(systemName: "arrow.up.right").font(Theme.text(.caption, .semibold)).foregroundStyle(Theme.text3).padding(.top, 5)
                 }
             }
             .padding(.horizontal, 14).padding(.vertical, 11)

@@ -111,7 +111,7 @@ private struct SideChatHeader: View {
                 }
                 Spacer(minLength: 6)
                 SideChatStatus(status: target.status)
-                Image(systemName: "chevron.down").font(.system(size: 9.5, weight: .semibold)).foregroundStyle(Theme.text)
+                Image(systemName: "chevron.down").font(Theme.font(9.5, .semibold)).foregroundStyle(Theme.text)
                     .rotationEffect(.degrees(open ? 180 : 0))
             }
             .padding(.horizontal, 10).padding(.vertical, 6)
@@ -184,7 +184,7 @@ private struct SideChatPickerRow: View {
         Button(action: action) {
             HStack(spacing: 9) {
                 if target.kind == .worker {
-                    Image(systemName: "arrow.turn.down.right").font(.system(size: 9.5)).foregroundStyle(Theme.iconFaint)
+                    Image(systemName: "arrow.turn.down.right").font(Theme.font(9.5)).foregroundStyle(Theme.iconFaint)
                         .frame(width: 12)
                 }
                 SideChatIcon(kind: target.kind, size: target.kind == .worker ? 18 : 22, onInk: selected)
@@ -197,7 +197,7 @@ private struct SideChatPickerRow: View {
                 }
                 Spacer(minLength: 6)
                 SideChatStatus(status: target.status)
-                Image(systemName: "checkmark").font(.system(size: 10, weight: .semibold)).foregroundStyle(selected ? Theme.onInk : Theme.textStrong)
+                Image(systemName: "checkmark").font(Theme.font(10, .semibold)).foregroundStyle(selected ? Theme.onInk : Theme.textStrong)
                     .opacity(selected ? 1 : 0)
             }
             .padding(.leading, target.kind == .worker ? 12 : 8).padding(.trailing, 10).padding(.vertical, 7)
@@ -225,8 +225,8 @@ private struct SideChatIcon: View {
         Group {
             switch kind {
             case .workspaceAgent: BotIcon(size: size * 0.52, color: onInk ? Theme.onInk : Theme.textStrong)
-            case .project: Image(systemName: "square.stack").font(.system(size: size * 0.46)).foregroundStyle(onInk ? Theme.onInk : Theme.icon)
-            case .worker: Image(systemName: "hammer").font(.system(size: size * 0.46)).foregroundStyle(onInk ? Theme.onInk : Theme.icon)
+            case .project: Image(systemName: "square.stack").font(Theme.font(size * 0.46)).foregroundStyle(onInk ? Theme.onInk : Theme.icon)
+            case .worker: Image(systemName: "hammer").font(Theme.font(size * 0.46)).foregroundStyle(onInk ? Theme.onInk : Theme.icon)
             }
         }
         .frame(width: size, height: size)

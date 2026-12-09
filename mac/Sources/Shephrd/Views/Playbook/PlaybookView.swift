@@ -98,7 +98,7 @@ struct PlaybookSheet: View {
     private var header: some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack(alignment: .firstTextBaseline, spacing: 10) {
-                Text("Playbook").font(Theme.font(26, .bold)).tracking(-0.9).foregroundStyle(Theme.textStrong)
+                Text("Playbook").font(Theme.font(26, .bold)).tracking(-0.45).foregroundStyle(Theme.textStrong)
                 Text("How the Workspace agent works. The hard safety rules live in Shephrd and can't be changed here.")
                     .font(Theme.font(12.5)).foregroundStyle(Theme.text).lineLimit(1)
                 Spacer()
@@ -160,7 +160,7 @@ struct PlaybookSheet: View {
 
     private var emptyOverride: some View {
         VStack(spacing: 10) {
-            Image(systemName: "square.stack.3d.up").font(.system(size: 22)).foregroundStyle(Theme.icon)
+            Image(systemName: "square.stack.3d.up").font(Theme.font(22)).foregroundStyle(Theme.icon)
             Text("No override — this workspace uses the global playbook")
                 .font(Theme.font(14, .semibold)).foregroundStyle(Theme.textStrong)
             Text("An override adds rules for \(workspace?.displayName ?? "this workspace") only. It's layered after the global playbook and wins where they conflict.")
@@ -219,7 +219,7 @@ struct PlaybookSheet: View {
                 withAnimation(Motion.standard) { showEffective.toggle() }
             } label: {
                 HStack(spacing: 6) {
-                    Image(systemName: "chevron.right").font(.system(size: 10, weight: .semibold))
+                    Image(systemName: "chevron.right").font(Theme.font(10, .semibold))
                         .rotationEffect(.degrees(showEffective ? 90 : 0))
                     Text("What the agent sees").font(Theme.font(12.5, .medium))
                     Text(scope == .workspace || hasOverride ? "global + this workspace's override" : "the global playbook")
@@ -386,7 +386,7 @@ struct PlaybookChangeRow: View {
                 } else if canUndo {
                     Button(action: onUndo) {
                         HStack(spacing: 4) {
-                            if undoing { Spinner(size: 9) } else { Image(systemName: "arrow.uturn.backward").font(.system(size: 10, weight: .semibold)) }
+                            if undoing { Spinner(size: 9) } else { Image(systemName: "arrow.uturn.backward").font(Theme.font(10, .semibold)) }
                             Text("Undo")
                         }
                     }

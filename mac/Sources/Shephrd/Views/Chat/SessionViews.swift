@@ -48,7 +48,7 @@ struct SessionChip: View {
                 }
                 if let o = target {
                     Button { store.jump(to: o.id) } label: {
-                        Image(systemName: "arrow.right").font(.system(size: 11, weight: .medium)).foregroundStyle(Theme.text)
+                        Image(systemName: "arrow.right").font(Theme.font(11, .medium)).foregroundStyle(Theme.text)
                             .frame(width: 16, height: 16).contentShape(Rectangle())
                             .offset(x: hover ? 3 : 0)
                     }
@@ -75,7 +75,7 @@ struct SessionChip: View {
     @ViewBuilder private var mark: some View {
         switch call.state {
         case .pending: Spinner(size: 10, color: Theme.text)
-        case .error: Image(systemName: "xmark.circle.fill").font(.system(size: 10)).foregroundStyle(Theme.destructive)
+        case .error: Image(systemName: "xmark.circle.fill").font(Theme.font(10)).foregroundStyle(Theme.destructive)
         default: EmptyView()
         }
     }
@@ -159,7 +159,7 @@ struct SystemChipView: View {
             Button { chatAnimate { open.toggle() } } label: {
                 HStack(spacing: 5) {
                     if chip.kind == .compaction {
-                        Image(systemName: "rectangle.compress.vertical").font(.system(size: 10.5))
+                        Image(systemName: "rectangle.compress.vertical").font(Theme.font(10.5))
                     }
                     Text(chip.label).lineLimit(1)
                     Text("·")
@@ -270,7 +270,7 @@ struct ReminderRow: View {
         let parsed = message.notice.map(Self.parsed) ?? Self.parse(message.text)
         VStack(alignment: .leading, spacing: 8) {
             HStack(alignment: .firstTextBaseline, spacing: 7) {
-                Image(systemName: "bell.fill").font(.system(size: 10.5)).foregroundStyle(Theme.textStrong)
+                Image(systemName: "bell.fill").font(Theme.font(10.5)).foregroundStyle(Theme.textStrong)
                 Text("Reminder").font(Theme.font(12.5, .medium)).foregroundStyle(Theme.text)
                 Text(parsed.title).font(Theme.font(12.5, .semibold)).foregroundStyle(Theme.textStrong).lineLimit(1).layoutPriority(1)
                 if !parsed.summary.isEmpty {
@@ -347,7 +347,7 @@ struct BranchBadge: View {
 
     var body: some View {
         HStack(spacing: 4) {
-            Image(systemName: "arrow.triangle.branch").font(.system(size: size - 2))
+            Image(systemName: "arrow.triangle.branch").font(Theme.font(size - 2))
             Text(branch).font(Theme.mono(size - 0.5)).lineLimit(1).truncationMode(.middle)
         }
         .foregroundStyle(Theme.text)

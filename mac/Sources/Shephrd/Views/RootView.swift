@@ -243,7 +243,7 @@ struct EmptyFleetView: View {
     }
 
     private func title(_ text: String) -> some View {
-        Text(text).font(Theme.font(56, .bold)).tracking(-3).foregroundStyle(Theme.textStrong)
+        Text(text).font(Theme.font(56, .bold)).tracking(-1.5).foregroundStyle(Theme.textStrong)
             .lineLimit(1).minimumScaleFactor(0.6)
             .accessibilityAddTraits(.isHeader)
     }

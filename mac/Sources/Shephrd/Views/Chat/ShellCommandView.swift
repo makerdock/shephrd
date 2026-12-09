@@ -93,7 +93,7 @@ struct ShellCommandView: View, Equatable {
             copied = true
             Task { try? await Task.sleep(for: .seconds(1.2)); copied = false }
         } label: {
-            Image(systemName: copied ? "checkmark" : "doc.on.doc").font(.system(size: 10))
+            Image(systemName: copied ? "checkmark" : "doc.on.doc").font(Theme.font(10))
                 .foregroundStyle(copied ? Theme.ok : Theme.icon)
                 .contentTransition(.symbolEffect(.replace))
                 .padding(5).background(RoundedRectangle(cornerRadius: Theme.radiusSm).fill(Theme.page))

@@ -36,7 +36,7 @@ struct SlackSummaryCard: View {
     private var header: some View {
         HStack(alignment: .top, spacing: 8) {
             VStack(alignment: .leading, spacing: 4) {
-                Text("Slack").font(Theme.font(20, .bold)).tracking(-0.6).foregroundStyle(Theme.textStrong)
+                Text("Slack").font(Theme.font(20, .bold)).tracking(-0.3).foregroundStyle(Theme.textStrong)
                     .accessibilityAddTraits(.isHeader)
                 if summary.isReady || summary.isError {
                     Text(summary.windowLabel()).font(Theme.font(12)).foregroundStyle(Theme.text)
@@ -53,7 +53,7 @@ struct SlackSummaryCard: View {
                 if busy { Spinner(size: 11).motionTransition(Motion.item) }
                 Button { Task { await store.loadSlackSummary(refresh: true) } } label: {
                     HoverWrap { hovering in
-                        Image(systemName: "arrow.clockwise").font(.system(size: 11, weight: .medium))
+                        Image(systemName: "arrow.clockwise").font(Theme.font(11, .medium))
                             .foregroundStyle(hovering ? Theme.textStrong : Theme.icon)
                             .frame(width: 22, height: 22).contentShape(Rectangle())
                             .motion(Motion.quick, value: hovering)
@@ -137,7 +137,7 @@ struct SlackTriageRow: View {
                 Menu {
                     SlackTriageMenu(item: item)
                 } label: {
-                    Image(systemName: "ellipsis").font(.system(size: 11, weight: .semibold)).foregroundStyle(Theme.icon)
+                    Image(systemName: "ellipsis").font(Theme.font(11, .semibold)).foregroundStyle(Theme.icon)
                         .frame(width: 20, height: 18).contentShape(Rectangle())
                 }
                 .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden).fixedSize()
@@ -224,7 +224,7 @@ struct SlackWorkChip: View {
             HStack(spacing: 4) {
                 Image(systemName: work.isFinished ? "checkmark.circle" : "arrow.triangle.branch").accessibilityHidden(true)
                 Text([work.statusLabel, work.sessionLabel].compactMap { $0 }.joined(separator: " · ")).lineLimit(1)
-                Image(systemName: "chevron.right").font(.system(size: 8, weight: .semibold)).accessibilityHidden(true)
+                Image(systemName: "chevron.right").font(Theme.font(8, .semibold)).accessibilityHidden(true)
             }
             .font(Theme.font(12, .medium)).foregroundStyle(work.isFinished ? Theme.ok : Theme.accent)
         }

@@ -58,7 +58,7 @@ struct ReplyCommandBlock: View {
                     withAnimation(Motion.quick) { copied = true }
                     Task { try? await Task.sleep(for: .seconds(1.2)); withAnimation(Motion.quick) { copied = false } }
                 } label: {
-                    Image(systemName: copied ? "checkmark" : "doc.on.doc").font(.caption2)
+                    Image(systemName: copied ? "checkmark" : "doc.on.doc").font(Theme.text(.caption2))
                         .foregroundStyle(copied ? Theme.done : Theme.text3)
                         .frame(width: 32, height: 32).contentShape(Rectangle())
                 }
@@ -67,7 +67,7 @@ struct ReplyCommandBlock: View {
             }
             if collapses {
                 Button(expanded ? "Show less" : "Show all") { withAnimation(Motion.standard) { expanded.toggle() } }
-                    .buttonStyle(.plain).font(.caption).foregroundStyle(Theme.text3)
+                    .buttonStyle(.plain).font(Theme.text(.caption)).foregroundStyle(Theme.text3)
             }
         }
         .padding(.leading, 12).padding(.trailing, 4).padding(.vertical, 6)

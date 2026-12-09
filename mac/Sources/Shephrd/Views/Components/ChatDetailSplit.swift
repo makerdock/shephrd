@@ -168,7 +168,7 @@ struct DetailToggleButton: View {
     var body: some View {
         let shown = column.isShown(total: total)
         Button { column.toggle(total: total) } label: {
-            Image(systemName: "sidebar.right").font(.system(size: 13))
+            Image(systemName: "sidebar.right").font(Theme.font(13))
         }
         .buttonStyle(QuietButtonStyle(fill: shown ? Theme.ink3 : Theme.ink2, foreground: shown ? Theme.textStrong : Theme.text,
                                       horizontal: 9))

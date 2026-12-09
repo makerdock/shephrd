@@ -11,10 +11,10 @@ struct ConnectedAppsSection: View {
         if let s = status {
             Section {
                 if !s.configured {
-                    Text("Not set up. Add a Composio API key on your Mac in Settings → Apps.").font(.footnote).foregroundStyle(Theme.text2)
+                    Text("Not set up. Add a Composio API key on your Mac in Settings → Apps.").font(Theme.text(.footnote)).foregroundStyle(Theme.text2)
                 } else {
                     if s.connections.isEmpty {
-                        Text("Nothing connected yet.").font(.footnote).foregroundStyle(Theme.text2)
+                        Text("Nothing connected yet.").font(Theme.text(.footnote)).foregroundStyle(Theme.text2)
                     }
                     ForEach(s.sortedConnections) { c in
                         HStack(spacing: 10) {
@@ -22,7 +22,7 @@ struct ConnectedAppsSection: View {
                             Text(c.displayName).fontWeight(.semibold).foregroundStyle(Theme.text)
                             Spacer()
                             if c.isActive { Pill(text: "Connected", color: Theme.done, systemImage: "checkmark") }
-                            else { Text(c.statusText).font(.caption).foregroundStyle(Theme.text3) }
+                            else { Text(c.statusText).font(Theme.text(.caption)).foregroundStyle(Theme.text3) }
                         }
                     }
                     NavigationLink {
@@ -32,8 +32,8 @@ struct ConnectedAppsSection: View {
                     }
                     let on = s.workspaces.filter(\.sessions).map(\.name)
                     Text(on.isEmpty ? "The Workspace agents can use them." : "The Workspace agents, and Sessions in \(on.joined(separator: ", ")).")
-                        .font(.caption).foregroundStyle(Theme.text2)
-                    if let err = s.error { Label(err, systemImage: "exclamationmark.triangle").font(.caption).foregroundStyle(Theme.destructive) }
+                        .font(Theme.text(.caption)).foregroundStyle(Theme.text2)
+                    if let err = s.error { Label(err, systemImage: "exclamationmark.triangle").font(Theme.text(.caption)).foregroundStyle(Theme.destructive) }
                 }
             } header: {
                 Text("Connected apps")
@@ -59,19 +59,19 @@ struct ConnectAppView: View {
 
     var body: some View {
         List {
-            if let error { Label(error, systemImage: "exclamationmark.triangle").font(.footnote).foregroundStyle(Theme.destructive).listRowBackground(Color.clear) }
+            if let error { Label(error, systemImage: "exclamationmark.triangle").font(Theme.text(.footnote)).foregroundStyle(Theme.destructive).listRowBackground(Color.clear) }
             ForEach(page?.items ?? []) { t in
                 HStack(spacing: 10) {
                     PhoneAppLogo(url: t.logo, name: t.name)
                     VStack(alignment: .leading, spacing: 2) {
                         Text(t.name).fontWeight(.semibold).foregroundStyle(Theme.text)
-                        Text(t.authLabel).font(.caption).foregroundStyle(Theme.text3)
+                        Text(t.authLabel).font(Theme.text(.caption)).foregroundStyle(Theme.text3)
                     }
                     Spacer()
                     if t.isConnected {
                         Pill(text: "Connected", color: Theme.done, systemImage: "checkmark")
                     } else if t.noAuth {
-                        Text("Ready").font(.caption).foregroundStyle(Theme.text3)
+                        Text("Ready").font(Theme.text(.caption)).foregroundStyle(Theme.text3)
                     } else if opening == t.slug {
                         ProgressView().transition(.opacity)
                     } else {
@@ -83,7 +83,7 @@ struct ConnectAppView: View {
                 .listRowBackground(Color.clear)
             }
             if let p = page {
-                Text("\(p.total) apps\(search.isEmpty ? "" : " match")").font(.caption).foregroundStyle(Theme.text3).listRowBackground(Color.clear)
+                Text("\(p.total) apps\(search.isEmpty ? "" : " match")").font(Theme.text(.caption)).foregroundStyle(Theme.text3).listRowBackground(Color.clear)
                     .contentTransition(.numericText())
             }
         }
@@ -153,7 +153,7 @@ struct PhoneAppLogo: View {
 
     private var letter: some View {
         Text(String(name.prefix(1)).uppercased())
-            .font(.system(size: 13, weight: .semibold))
+            .font(Theme.font(13, .semibold))
             .foregroundStyle(Theme.text2)
             .frame(width: 26, height: 26)
             .background(Theme.surface2, in: RoundedRectangle(cornerRadius: 6))

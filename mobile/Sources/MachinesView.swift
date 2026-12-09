@@ -143,17 +143,17 @@ struct MachinesView: View {
         return VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 8) {
                 MachinesDot(color: row.problem == nil ? Theme.done : HomeTone.warning)
-                Text(row.name).font(.subheadline.weight(.semibold)).foregroundStyle(Theme.text).lineLimit(1)
+                Text(row.name).font(Theme.text(.subheadline, .semibold)).foregroundStyle(Theme.text).lineLimit(1)
                 if isActive { MachinesTag("active") }
             }
-            Text(Self.serverDetail(row)).font(.footnote).foregroundStyle(Theme.text2)
+            Text(Self.serverDetail(row)).font(Theme.text(.footnote)).foregroundStyle(Theme.text2)
             if let problem = row.problem {
-                Text(problem.title(row.name)).font(.footnote.weight(.medium)).foregroundStyle(HomeTone.warning)
+                Text(problem.title(row.name)).font(Theme.text(.footnote, .medium)).foregroundStyle(HomeTone.warning)
                 Text(problem.detail.replacingOccurrences(of: " Retrying…", with: ""))
-                    .font(.caption).foregroundStyle(Theme.text2).fixedSize(horizontal: false, vertical: true)
+                    .font(Theme.text(.caption)).foregroundStyle(Theme.text2).fixedSize(horizontal: false, vertical: true)
             } else if let expiry = row.expiry {
                 Label(expiry.text + ": re-pair before it runs out", systemImage: "exclamationmark.triangle")
-                    .font(.footnote).foregroundStyle(HomeTone.warning)
+                    .font(Theme.text(.footnote)).foregroundStyle(HomeTone.warning)
             }
             HStack(spacing: 8) {
                 if row.needsRepair || row.expiry != nil {
@@ -207,8 +207,8 @@ struct MachinesView: View {
             if devices.isEmpty { MachinesNote(list == nil ? "Not read from this server." : "No paired devices.") }
             ForEach(devices) { d in
                 VStack(alignment: .leading, spacing: 3) {
-                    Text(d.name).font(.subheadline.weight(.semibold)).foregroundStyle(Theme.text)
-                    Text(Self.deviceDetail(d, now: now)).font(.footnote).foregroundStyle(d.status == .needsRepair ? HomeTone.warning : Theme.text2)
+                    Text(d.name).font(Theme.text(.subheadline, .semibold)).foregroundStyle(Theme.text)
+                    Text(Self.deviceDetail(d, now: now)).font(Theme.text(.footnote)).foregroundStyle(d.status == .needsRepair ? HomeTone.warning : Theme.text2)
                 }
                 .padding(14)
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -243,14 +243,14 @@ struct MachinesView: View {
                 VStack(alignment: .leading, spacing: 3) {
                     HStack(spacing: 6) {
                         Text(Self.shortId(b.id)).font(.system(.footnote, design: .monospaced).weight(.medium)).foregroundStyle(Theme.text)
-                        Text(b.name).font(.footnote).foregroundStyle(Theme.text2).lineLimit(1)
+                        Text(b.name).font(Theme.text(.footnote)).foregroundStyle(Theme.text2).lineLimit(1)
                         if orphan { MachinesTag("No Session — safe to delete?", warn: true) }
                     }
                     if let owner = b.owner {
-                        Text(owner.headline).font(.footnote.weight(.medium)).foregroundStyle(Theme.text).lineLimit(2)
-                        Text(owner.caption()).font(.footnote).foregroundStyle(Theme.text2).lineLimit(2)
+                        Text(owner.headline).font(Theme.text(.footnote, .medium)).foregroundStyle(Theme.text).lineLimit(2)
+                        Text(owner.caption()).font(Theme.text(.footnote)).foregroundStyle(Theme.text2).lineLimit(2)
                     }
-                    Text(Self.boxDetail(b)).font(.footnote).foregroundStyle(Theme.text2)
+                    Text(Self.boxDetail(b)).font(Theme.text(.footnote)).foregroundStyle(Theme.text2)
                 }
                 .padding(14)
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -302,19 +302,19 @@ struct MachinesView: View {
             ForEach(macs) { m in
                 VStack(alignment: .leading, spacing: 3) {
                     if let owner = m.owner {
-                        Text(owner.headline).font(.footnote.weight(.medium)).foregroundStyle(Theme.text).lineLimit(2)
-                        Text(owner.caption(kind: "Mac")).font(.footnote).foregroundStyle(Theme.text2).lineLimit(2)
+                        Text(owner.headline).font(Theme.text(.footnote, .medium)).foregroundStyle(Theme.text).lineLimit(2)
+                        Text(owner.caption(kind: "Mac")).font(Theme.text(.footnote)).foregroundStyle(Theme.text2).lineLimit(2)
                     } else {
-                        Text("Session unknown").font(.footnote.weight(.medium)).foregroundStyle(HomeTone.warning)
+                        Text("Session unknown").font(Theme.text(.footnote, .medium)).foregroundStyle(HomeTone.warning)
                     }
-                    Text(m.nomac?.mac?.detail(now: now) ?? m.detail).font(.footnote).foregroundStyle(Theme.text2)
+                    Text(m.nomac?.mac?.detail(now: now) ?? m.detail).font(Theme.text(.footnote)).foregroundStyle(Theme.text2)
                 }
                 .padding(14)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .machinesCard(warn: m.owner == nil)
             }
             if let mac {
-                Text(Self.nomacDetail(mac)).font(.footnote).foregroundStyle(mac.status == .ok ? Theme.text2 : HomeTone.warning)
+                Text(Self.nomacDetail(mac)).font(Theme.text(.footnote)).foregroundStyle(mac.status == .ok ? Theme.text2 : HomeTone.warning)
                     .padding(14)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .machinesCard(warn: mac.status != .ok)
@@ -348,9 +348,9 @@ private struct MachinesGroup<Content: View>: View {
         VStack(alignment: .leading, spacing: 8) {
             VStack(alignment: .leading, spacing: 1) {
                 // Aqua: a sentence-case ink section head (it was a small uppercase label).
-                Text(title).font(.headline.weight(.bold)).tracking(-0.3).foregroundStyle(Theme.text)
+                Text(title).font(Theme.text(.headline, .bold)).tracking(-0.3).foregroundStyle(Theme.text)
                     .accessibilityAddTraits(.isHeader)
-                if let subtitle { Text("on \(subtitle)").font(.caption).foregroundStyle(Theme.text3) }
+                if let subtitle { Text("on \(subtitle)").font(Theme.text(.caption)).foregroundStyle(Theme.text3) }
             }
             content
         }
@@ -360,7 +360,7 @@ private struct MachinesGroup<Content: View>: View {
 private struct MachinesNote: View {
     var text: String
     init(_ text: String) { self.text = text }
-    var body: some View { Text(text).font(.footnote).foregroundStyle(Theme.text3).motionTransition(Motion.item) }
+    var body: some View { Text(text).font(Theme.text(.footnote)).foregroundStyle(Theme.text3).motionTransition(Motion.item) }
 }
 
 private struct MachinesDot: View {
@@ -374,7 +374,7 @@ private struct MachinesTag: View {
     init(_ text: String, warn: Bool = false) { self.text = text; self.warn = warn }
 
     var body: some View {
-        Text(text).font(.caption2.weight(.semibold))
+        Text(text).font(Theme.text(.caption2, .semibold))
             .foregroundStyle(warn ? HomeTone.warning : Theme.done)
             .padding(.horizontal, 6).padding(.vertical, 2)
             .background(Capsule().fill((warn ? HomeTone.warning : Theme.done).opacity(0.15)))

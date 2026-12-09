@@ -85,7 +85,7 @@ enum RichMeasure {
     static func width(_ s: String, size: CGFloat, mono: Bool = false, weight: NSFont.Weight = .regular) -> CGFloat {
         let font: NSFont = mono
             ? (NSFont(name: "JetBrains Mono", size: size) ?? .monospacedSystemFont(ofSize: size, weight: weight))
-            : .systemFont(ofSize: size, weight: weight)
+            : Theme.nsFont(size, weight)
         let longest = s.split(separator: "\n", omittingEmptySubsequences: false).map(String.init).max { $0.count < $1.count } ?? s
         return ceil((longest as NSString).size(withAttributes: [.font: font]).width)
     }
@@ -111,7 +111,7 @@ struct RichCopyButton: View {
             DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) { copied = false }
         } label: {
             HStack(spacing: 4) {
-                Image(systemName: copied ? "checkmark" : "doc.on.doc").font(.system(size: 10, weight: .medium))
+                Image(systemName: copied ? "checkmark" : "doc.on.doc").font(Theme.font(10, .medium))
                 Text(copied ? "Copied" : label).font(Theme.font(11.5, .medium))
             }
             .foregroundStyle(copied ? Theme.ok : Theme.text)

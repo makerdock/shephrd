@@ -83,7 +83,7 @@ struct NeedsYouView: View {
                         Button { withAnimation(Motion.standard) { clearedOpen.toggle() } } label: {
                             HStack(spacing: 4) {
                                 Text("Cleared \(cleared.count)").contentTransition(.numericText())
-                                Image(systemName: "chevron.right").font(.system(size: 8.5, weight: .semibold))
+                                Image(systemName: "chevron.right").font(Theme.font(8.5, .semibold))
                                     .rotationEffect(.degrees(clearedOpen ? 90 : 0))
                             }
                             .contentShape(Rectangle())
@@ -116,7 +116,7 @@ struct NeedsYouView: View {
             // In the queue layout the column draws its own empty state (`WorkspaceRightColumn`).
             if !queue {
                 HStack(spacing: 8) {
-                    Image(systemName: "checkmark.circle").font(.system(size: 12)).foregroundStyle(onField ? Theme.onField : Theme.ok)
+                    Image(systemName: "checkmark.circle").font(Theme.font(12)).foregroundStyle(onField ? Theme.onField : Theme.ok)
                     Text("Nothing needs you").font(Theme.font(13)).foregroundStyle(onField ? Theme.onFieldMuted : Theme.text)
                     Spacer()
                 }
@@ -163,7 +163,7 @@ struct NeedsYouCard: View {
             header
             VStack(alignment: .leading, spacing: 10) {
                 // The age is in the meta line above (`header`).
-                Text(displayTitle).font(Theme.font(20, .bold)).tracking(-0.6).foregroundStyle(Theme.textStrong)
+                Text(displayTitle).font(Theme.font(20, .bold)).tracking(-0.3).foregroundStyle(Theme.textStrong)
                     .fixedSize(horizontal: false, vertical: true)
                 if let d = item.delivery { outcomeBadge(d) }
                 if let prompt = item.prompt {
@@ -274,7 +274,7 @@ struct NeedsYouCard: View {
     /// The outcome's label over the title: "Review plan", "Needs you to act", "Answer".
     private func outcomeBadge(_ d: OutcomeDelivery) -> some View {
         HStack(spacing: 6) {
-            Image(systemName: Self.outcomeSymbol(item.kind)).font(.system(size: 10.5, weight: .semibold))
+            Image(systemName: Self.outcomeSymbol(item.kind)).font(Theme.font(10.5, .semibold))
             Text(kindLabel).font(Theme.font(11.5, .medium))
         }
         .foregroundStyle(kindColor)
@@ -319,7 +319,7 @@ struct NeedsYouCard: View {
             // idea card: the server snoozes only a Workspace's cards.
             if !item.isIdeaCard && !item.isSystemCard { SnoozeMenu(item: item) }
             if snapshot {
-                Image(systemName: "ellipsis").font(.system(size: 12, weight: .semibold)).foregroundStyle(Theme.text)
+                Image(systemName: "ellipsis").font(Theme.font(12, .semibold)).foregroundStyle(Theme.text)
                     .frame(width: 22, height: 22)
             } else {
             Menu {
@@ -342,7 +342,7 @@ struct NeedsYouCard: View {
                 Button("Dismiss") { store.dismiss(item) }
                 }
             } label: {
-                Image(systemName: "ellipsis").font(.system(size: 12, weight: .semibold)).foregroundStyle(Theme.text)
+                Image(systemName: "ellipsis").font(Theme.font(12, .semibold)).foregroundStyle(Theme.text)
                     .frame(width: 22, height: 22)
             }
             .menuStyle(.borderlessButton)
@@ -370,7 +370,7 @@ struct NeedsYouCard: View {
 
     private func iconButton(_ system: String, _ help: String, action: @escaping () -> Void) -> some View {
         Button(action: action) {
-            Image(systemName: system).font(.system(size: 10.5, weight: .semibold))
+            Image(systemName: system).font(Theme.font(10.5, .semibold))
                 .frame(width: 22, height: 22)
         }
         .buttonStyle(CardIconButtonStyle())
@@ -459,7 +459,7 @@ struct NeedsYouCard: View {
         if item.chat != nil { ShowInChatButton(item: item) }
         if store.canOpenSession(item), item.kind != .done, !mergeArmed, item.chat == nil {
             Button { store.openAttention(item) } label: {
-                Image(systemName: "arrow.up.forward.square").font(.system(size: 12)).foregroundStyle(Theme.text)
+                Image(systemName: "arrow.up.forward.square").font(Theme.font(12)).foregroundStyle(Theme.text)
             }
             .buttonStyle(.plain)
             .help(store.openLabel(item))
@@ -536,7 +536,7 @@ struct OrphanStopButton: View {
             }
         } label: {
             HStack(spacing: 6) {
-                if busy { Spinner(size: 10, color: armed ? Theme.page : Theme.onField) } else { Image(systemName: "stop.fill").font(.system(size: 10, weight: .bold)) }
+                if busy { Spinner(size: 10, color: armed ? Theme.page : Theme.onField) } else { Image(systemName: "stop.fill").font(Theme.font(10, .bold)) }
                 Text(armed ? "Stop group \(item.orphan?.pgid ?? 0)?" : "Stop").font(Theme.font(13, .semibold)).lineLimit(1)
             }
             .foregroundStyle(armed ? Theme.page : Theme.onField)
@@ -584,7 +584,7 @@ struct DismissSplitButton: View {
             Button { withAnimation(Motion.standard) { store.dismiss(item) } } label: {
                 Group {
                     if compact {
-                        Image(systemName: "xmark").font(.system(size: 10.5, weight: .semibold)).padding(.vertical, 2)
+                        Image(systemName: "xmark").font(Theme.font(10.5, .semibold)).padding(.vertical, 2)
                     } else {
                         Text("Dismiss").font(Theme.font(13, .medium)).lineLimit(1)
                     }
@@ -598,7 +598,7 @@ struct DismissSplitButton: View {
             .help("Dismiss")
             Rectangle().fill(Theme.line).frame(width: 1, height: 16)
             if snapshot {
-                Image(systemName: "chevron.down").font(.system(size: 9, weight: .semibold)).foregroundStyle(Theme.text)
+                Image(systemName: "chevron.down").font(Theme.font(9, .semibold)).foregroundStyle(Theme.text)
                     .padding(.horizontal, 8).padding(.vertical, 9)
             } else {
             Menu {
@@ -606,7 +606,7 @@ struct DismissSplitButton: View {
                 if store.canOpenSession(item) { Button(store.openLabel(item)) { store.openAttention(item) } }
                 if isSession || item.actions.contains("close") { Button("Close session") { store.closeSession(item) } }
             } label: {
-                Image(systemName: "chevron.down").font(.system(size: 9, weight: .semibold)).foregroundStyle(Theme.text)
+                Image(systemName: "chevron.down").font(Theme.font(9, .semibold)).foregroundStyle(Theme.text)
                     .padding(.horizontal, 8).padding(.vertical, 9)
             }
             .menuStyle(.borderlessButton)
@@ -630,7 +630,7 @@ struct PRMiniCard: View {
                     .multilineTextAlignment(.leading).fixedSize(horizontal: false, vertical: true)
                 HStack(spacing: 6) {
                     Image(systemName: pr.state == "merged" ? "arrow.triangle.merge" : "arrow.triangle.pull")
-                        .font(.system(size: 10.5)).foregroundStyle(pr.state == "draft" ? Theme.textFaint : Theme.ok)
+                        .font(Theme.font(10.5)).foregroundStyle(pr.state == "draft" ? Theme.textFaint : Theme.ok)
                     Text(repoRef).font(Theme.font(12)).foregroundStyle(Theme.text).lineLimit(1).layoutPriority(2)
                     if let a = pr.additions { Text("+\(a)").font(Theme.font(12, .medium)).foregroundStyle(Theme.ok).fixedSize() }
                     if let d = pr.deletions { Text("−\(d)").font(Theme.font(12, .medium)).foregroundStyle(Theme.destructive).fixedSize() }
@@ -672,7 +672,7 @@ struct ChecksBadge: View {
             }
         }()
         HStack(spacing: 4) {
-            Image(systemName: icon).font(.system(size: 9.5))
+            Image(systemName: icon).font(Theme.font(9.5))
             Text(label).font(Theme.font(10.5, .medium))
         }
         .foregroundStyle(color)
@@ -735,7 +735,7 @@ struct RequestRow: View {
                     ForEach(request.sessions, id: \.orchestratorId) { s in
                         Button { store.jump(to: s.orchestratorId) } label: {
                             HStack(spacing: 4) {
-                                Image(systemName: "square.stack").font(.system(size: 9.5))
+                                Image(systemName: "square.stack").font(Theme.font(9.5))
                                 Text(s.label).font(Theme.font(11.5, .medium)).lineLimit(1)
                             }
                             .foregroundStyle(store.orchestrator(s.orchestratorId) == nil ? Theme.textFaint : Theme.textStrong)
@@ -749,7 +749,7 @@ struct RequestRow: View {
                     ForEach(request.prs, id: \.url) { pr in
                         Button { if let u = URL(string: pr.url) { store.open(u) } } label: {
                             HStack(spacing: 4) {
-                                Image(systemName: "arrow.triangle.pull").font(.system(size: 9.5))
+                                Image(systemName: "arrow.triangle.pull").font(Theme.font(9.5))
                                 Text(pr.number.map { "#\($0)" } ?? "PR").font(Theme.font(11.5, .medium))
                                 if let t = pr.title { Text(t).font(Theme.font(11.5)).lineLimit(1) }
                             }

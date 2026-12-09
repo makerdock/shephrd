@@ -170,7 +170,7 @@ struct OverviewView: View {
                         if store.loadingStandups {
                             Spinner(size: 11).motionTransition(Motion.item)
                         } else {
-                            Image(systemName: "arrow.clockwise").font(.system(size: 10.5, weight: .semibold)).motionTransition(Motion.item)
+                            Image(systemName: "arrow.clockwise").font(Theme.font(10.5, .semibold)).motionTransition(Motion.item)
                         }
                     }
                 }
@@ -290,7 +290,7 @@ struct OverviewNeedsYouTotal: View {
         HStack(alignment: .bottom, spacing: 10) {
             if count > 0 {
                 Text("\(count)")
-                    .font(Theme.font(104, .bold)).tracking(-7).monospacedDigit()
+                    .font(Theme.font(104, .bold)).tracking(-3.5).monospacedDigit()
                     .foregroundStyle(Theme.onField)
                     .lineLimit(1).minimumScaleFactor(0.5)
                     .fixedSize(horizontal: false, vertical: true)
@@ -300,16 +300,16 @@ struct OverviewNeedsYouTotal: View {
                     .contentTransition(.numericText())
                     .motion(Motion.standard, value: count)
                 Text(count == 1 ? "needs\nyou" : "need\nyou")
-                    .font(Theme.font(22, .bold)).tracking(-0.66).lineSpacing(-4)
+                    .font(Theme.font(22, .bold)).tracking(-0.33).lineSpacing(-4)
                     .foregroundStyle(Theme.onField)
                     .fixedSize()
                     .padding(.bottom, 6)
             } else {
-                Text("Needs you").font(Theme.font(20, .bold)).tracking(-0.6).foregroundStyle(Theme.textStrong)
+                Text("Needs you").font(Theme.font(20, .bold)).tracking(-0.3).foregroundStyle(Theme.textStrong)
             }
             Spacer(minLength: 0)
             Button { layout?.toggleNeedsYou() } label: {
-                Image(systemName: "sidebar.right").font(.system(size: 12, weight: .medium))
+                Image(systemName: "sidebar.right").font(Theme.font(12, .medium))
                     .foregroundStyle(count > 0 ? Theme.onFieldMuted : Theme.icon)
                     .frame(width: 26, height: 26).contentShape(Rectangle())
             }
@@ -404,10 +404,10 @@ struct OverviewQueueRow: View {
 struct OverviewAllClear: View {
     var body: some View {
         VStack(spacing: 8) {
-            Image(systemName: "checkmark").font(.system(size: 13, weight: .semibold)).foregroundStyle(Theme.ok)
+            Image(systemName: "checkmark").font(Theme.font(13, .semibold)).foregroundStyle(Theme.ok)
                 .frame(width: 30, height: 30)
                 .overlay(Circle().strokeBorder(Theme.line))
-            Text("All clear").font(Theme.font(20, .bold)).tracking(-0.6).foregroundStyle(Theme.textStrong)
+            Text("All clear").font(Theme.font(20, .bold)).tracking(-0.3).foregroundStyle(Theme.textStrong)
             Text("Nothing is waiting on you. New questions, plans and PRs to merge land here.")
                 .font(Theme.font(13)).foregroundStyle(Theme.text).multilineTextAlignment(.center)
                 .fixedSize(horizontal: false, vertical: true)
@@ -434,7 +434,7 @@ struct OverviewProjectHeader: View {
         Button { store.openWorkspaceAgentTab(workspace.id) } label: {
             VStack(alignment: .leading, spacing: 4) {
                 HStack(alignment: .firstTextBaseline, spacing: 8) {
-                    Text(workspace.displayName).font(Theme.font(20, .bold)).tracking(-0.6).foregroundStyle(Theme.textStrong)
+                    Text(workspace.displayName).font(Theme.font(20, .bold)).tracking(-0.3).foregroundStyle(Theme.textStrong)
                         .lineLimit(1)
                     // The harness its Workspace agent runs on (the heading opens that agent).
                     if let harness = store.agentState(workspace.id).harness { HarnessMark(harness: harness, size: 13) }

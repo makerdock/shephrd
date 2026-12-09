@@ -95,7 +95,7 @@ struct ToolStepView: View {
     @ViewBuilder private var stateMark: some View {
         switch step.state {
         case .pending: Spinner(size: 10, color: Theme.text)
-        case .error: Image(systemName: "xmark.circle.fill").font(.system(size: 10)).foregroundStyle(Theme.destructive)
+        case .error: Image(systemName: "xmark.circle.fill").font(Theme.font(10)).foregroundStyle(Theme.destructive)
         default: Circle().fill(Theme.iconFaint).frame(width: 5, height: 5).frame(width: 12, height: 10)
         }
     }
@@ -150,7 +150,7 @@ struct ToolStepView: View {
             }
         case .agent(let description, let prompt, let subagent):
             HStack(spacing: 6) {
-                Image(systemName: "person.2").font(.system(size: 10)).foregroundStyle(Theme.icon)
+                Image(systemName: "person.2").font(Theme.font(10)).foregroundStyle(Theme.icon)
                 Text(subagent ?? "Subagent").font(Theme.font(12.5, .medium)).foregroundStyle(Theme.textStrong)
                 Text(description).font(Theme.font(12.5)).foregroundStyle(Theme.text).lineLimit(1)
             }
@@ -162,7 +162,7 @@ struct ToolStepView: View {
             }
         case .web(let url, let query):
             HStack(spacing: 6) {
-                Image(systemName: "globe").font(.system(size: 10)).foregroundStyle(Theme.icon)
+                Image(systemName: "globe").font(Theme.font(10)).foregroundStyle(Theme.icon)
                 if let url, let u = URL(string: url) {
                     Text(AttributedString(url, attributes: AttributeContainer().link(u))).font(Theme.font(12.5)).tint(Theme.accent).lineLimit(1)
                 } else {
@@ -172,12 +172,12 @@ struct ToolStepView: View {
         case .mcp(let server, let tool, let input) where server == "shephrd":
             // The Workspace agent's housekeeping (list_sessions, recall, update_request): small muted rows.
             HStack(spacing: 6) {
-                Image(systemName: tool == "recall" ? "clock.arrow.circlepath" : "list.bullet").font(.system(size: 9.5)).foregroundStyle(Theme.textFaint)
+                Image(systemName: tool == "recall" ? "clock.arrow.circlepath" : "list.bullet").font(Theme.font(9.5)).foregroundStyle(Theme.textFaint)
                 Text(Self.shephrdLabel(tool, input)).font(Theme.font(12)).foregroundStyle(Theme.textFaint).lineLimit(1)
             }
         case .mcp(let server, let tool, let input):
             HStack(spacing: 6) {
-                Image(systemName: "puzzlepiece.extension").font(.system(size: 10)).foregroundStyle(Theme.icon)
+                Image(systemName: "puzzlepiece.extension").font(Theme.font(10)).foregroundStyle(Theme.icon)
                 Text("\(server) · \(tool)").font(Theme.mono(12)).foregroundStyle(Theme.textStrong).lineLimit(1)
             }
             if let input, !input.isEmpty {
@@ -212,9 +212,9 @@ struct ToolStepView: View {
 
     @ViewBuilder private func todoGlyph(_ status: String) -> some View {
         switch status {
-        case "completed": Image(systemName: "checkmark.circle.fill").font(.system(size: 11)).foregroundStyle(Theme.ok)
-        case "in_progress": Image(systemName: "circle.lefthalf.filled").font(.system(size: 11)).foregroundStyle(Theme.textStrong)
-        default: Image(systemName: "circle").font(.system(size: 11)).foregroundStyle(Theme.textFaint)
+        case "completed": Image(systemName: "checkmark.circle.fill").font(Theme.font(11)).foregroundStyle(Theme.ok)
+        case "in_progress": Image(systemName: "circle.lefthalf.filled").font(Theme.font(11)).foregroundStyle(Theme.textStrong)
+        default: Image(systemName: "circle").font(Theme.font(11)).foregroundStyle(Theme.textFaint)
         }
     }
 }

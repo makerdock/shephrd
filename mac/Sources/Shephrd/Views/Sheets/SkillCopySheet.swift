@@ -141,7 +141,7 @@ struct SkillCopySheet: View {
     private func resultView(_ r: SkillCopyResult) -> some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 8) {
-                Image(systemName: "checkmark.circle.fill").font(.system(size: 13)).foregroundStyle(Theme.ok)
+                Image(systemName: "checkmark.circle.fill").font(Theme.font(13)).foregroundStyle(Theme.ok)
                 Text(SkillCopyLogic.resultLine(r)).font(Theme.font(14, .semibold)).foregroundStyle(Theme.textStrong)
             }
             if let url = r.prUrl.flatMap(URL.init(string:)), url.scheme == "https" {

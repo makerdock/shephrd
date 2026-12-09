@@ -286,7 +286,7 @@ struct IdeaGraduateSheet: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
             VStack(alignment: .leading, spacing: 4) {
-                Text("Graduate \(idea.name)").font(Theme.font(22, .bold)).tracking(-0.6).foregroundStyle(Theme.textStrong)
+                Text("Graduate \(idea.name)").font(Theme.font(22, .bold)).tracking(-0.3).foregroundStyle(Theme.textStrong)
                 Text("It becomes a Workspace of its own. The folder moves out of your ideas folder (one copy, the repo, from now on), everything is committed on main, and its Workspace agent is briefed with what the idea produced: research, PRD, flows, screens, landing page and brand.")
                     .font(Theme.font(12)).foregroundStyle(Theme.textFaint)
                     .fixedSize(horizontal: false, vertical: true)
@@ -655,7 +655,7 @@ struct IdeaSectionHead: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 11) {
             HStack(alignment: .firstTextBaseline, spacing: 8) {
-                Text(title).font(Theme.font(20, .bold)).tracking(-0.6).foregroundStyle(Theme.textStrong)
+                Text(title).font(Theme.font(20, .bold)).tracking(-0.3).foregroundStyle(Theme.textStrong)
                 if let note {
                     Text(note).font(Theme.font(13, .medium)).foregroundStyle(Theme.text).contentTransition(.numericText())
                 }
@@ -772,7 +772,7 @@ struct IdeaMockups: View {
                                 Image(nsImage: image).resizable().aspectRatio(contentMode: .fit)
                                     .motionTransition(.opacity)
                             } else {
-                                Image(systemName: "photo").font(.system(size: 18)).foregroundStyle(Theme.iconFaint)
+                                Image(systemName: "photo").font(Theme.font(18)).foregroundStyle(Theme.iconFaint)
                             }
                         }
                         // Each mockup at its own aspect ratio (#96: phone portrait 2:3, desktop landscape 3:2).
@@ -853,7 +853,7 @@ struct IdeaAgentColumn: View {
                     Menu {
                         Button("Restart agent") { start(restart: true) }
                     } label: {
-                        Image(systemName: "ellipsis").font(.system(size: 12)).foregroundStyle(Theme.icon)
+                        Image(systemName: "ellipsis").font(Theme.font(12)).foregroundStyle(Theme.icon)
                     }
                     .menuStyle(.borderlessButton)
                     .menuIndicator(.hidden)

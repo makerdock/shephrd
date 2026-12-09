@@ -243,13 +243,13 @@ struct NeedsYouFieldHeader: View {
             Group {
                 if count > 0 {
                     HStack(alignment: .lastTextBaseline, spacing: 10) {
-                        Text("\(count)").font(Theme.font(132, .bold)).tracking(-9).monospacedDigit()
+                        Text("\(count)").font(Theme.font(132, .bold)).tracking(-4.5).monospacedDigit()
                             .foregroundStyle(ink.strong)
                             .lineLimit(1).minimumScaleFactor(0.4)
                             .contentTransition(.numericText())
                             // The numeral's own side bearing and line box: pull it to the field's edge and tighten it.
                             .padding(.leading, -6).padding(.vertical, -22)
-                        Text(count == 1 ? "needs\nyou" : "need\nyou").font(Theme.font(24, .bold)).tracking(-0.7)
+                        Text(count == 1 ? "needs\nyou" : "need\nyou").font(Theme.font(24, .bold)).tracking(-0.35)
                             .lineSpacing(-4)
                             .foregroundStyle(ink.strong)
                             .fixedSize()
@@ -262,7 +262,7 @@ struct NeedsYouFieldHeader: View {
                     .motionTransition(Motion.item)
                 } else {
                     VStack(alignment: .leading, spacing: 8) {
-                        Text("All clear").font(Theme.font(34, .bold)).tracking(-1.4).foregroundStyle(ink.strong)
+                        Text("All clear").font(Theme.font(34, .bold)).tracking(-0.7).foregroundStyle(ink.strong)
                             .accessibilityAddTraits(.isHeader)
                         Text("Nothing needs you. A question, a PR to merge or a decision shows up here the moment an agent has one.")
                             .font(Theme.font(13.5)).foregroundStyle(ink.muted).lineSpacing(3)
@@ -275,7 +275,7 @@ struct NeedsYouFieldHeader: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             // The same action, shortcut and labels as `NeedsYouCollapseButton`, in the field's ink.
             Button { layout?.toggleNeedsYou() } label: {
-                Image(systemName: "sidebar.right").font(.system(size: 12))
+                Image(systemName: "sidebar.right").font(Theme.font(12))
                     .frame(width: 28, height: 24)
             }
             .buttonStyle(FieldIconButtonStyle(ink: ink))
@@ -391,7 +391,7 @@ struct ProjectsList: View {
         VStack(alignment: .leading, spacing: 0) {
             Button { collapsed.toggle() } label: {
                 HStack(alignment: .firstTextBaseline, spacing: 8) {
-                    Image(systemName: collapsed ? "chevron.right" : "chevron.down").font(.system(size: 9, weight: .semibold))
+                    Image(systemName: collapsed ? "chevron.right" : "chevron.down").font(Theme.font(9, .semibold))
                         .foregroundStyle(Theme.textFaint).frame(width: 10)
                     Text("Projects").font(Theme.font(15, .semibold)).foregroundStyle(Theme.textStrong)
                     Text("\(projects.count)").font(Theme.font(13)).foregroundStyle(Theme.text)
@@ -438,7 +438,7 @@ struct ProjectRow: View {
                 }
                 Spacer(minLength: 6)
                 Text(ProjectSummary.fraction(plan)).font(Theme.font(12.5)).foregroundStyle(Theme.text)
-                Image(systemName: "bubble.left").font(.system(size: 12)).foregroundStyle(Theme.icon).padding(.leading, 6)
+                Image(systemName: "bubble.left").font(Theme.font(12)).foregroundStyle(Theme.icon).padding(.leading, 6)
             }
             .padding(.vertical, 10)
             .padding(.horizontal, 2)
@@ -464,7 +464,7 @@ struct ClosedSessionsList: View {
             VStack(alignment: .leading, spacing: 0) {
                 Button { expanded.toggle() } label: {
                     HStack(alignment: .firstTextBaseline, spacing: 8) {
-                        Image(systemName: expanded ? "chevron.down" : "chevron.right").font(.system(size: 9, weight: .semibold))
+                        Image(systemName: expanded ? "chevron.down" : "chevron.right").font(Theme.font(9, .semibold))
                             .foregroundStyle(Theme.textFaint).frame(width: 10)
                         Text("Closed").font(Theme.font(15, .semibold)).foregroundStyle(Theme.textStrong)
                         Text("\(closed.count)").font(Theme.font(13)).foregroundStyle(Theme.text)
@@ -498,7 +498,7 @@ struct ClosedSessionsList: View {
 
     private func row(_ c: ClosedSession) -> some View {
         HStack(spacing: 12) {
-            Image(systemName: c.auto ? "checkmark.circle" : "archivebox").font(.system(size: 11)).foregroundStyle(Theme.textFaint).frame(width: 12)
+            Image(systemName: c.auto ? "checkmark.circle" : "archivebox").font(Theme.font(11)).foregroundStyle(Theme.textFaint).frame(width: 12)
             VStack(alignment: .leading, spacing: 3) {
                 Text(c.name).font(Theme.font(13.5, .medium)).foregroundStyle(Theme.text).lineLimit(1)
                 HStack(spacing: 6) {

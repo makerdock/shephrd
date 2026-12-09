@@ -44,7 +44,7 @@ struct WorkspaceView: View {
                     }
                     if groups.isEmpty {
                         Text("No open Sessions. Ask the Workspace agent in Chat to start one.")
-                            .font(.callout).foregroundStyle(Theme.text2)
+                            .font(Theme.text(.callout)).foregroundStyle(Theme.text2)
                             .padding(.top, 24)
                             .motionTransition(Motion.item)
                     }
@@ -81,7 +81,7 @@ struct WorkspaceView: View {
                         HStack {
                             Label("Skills", systemImage: "sparkles").foregroundStyle(Theme.text)
                             Spacer()
-                            Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(Theme.text3)
+                            Image(systemName: "chevron.right").font(Theme.text(.footnote, .semibold)).foregroundStyle(Theme.text3)
                         }
                         .padding(.horizontal, 14).frame(minHeight: 44)
                         .card(radius: Theme.Radius.card)
@@ -182,13 +182,13 @@ struct SessionRow: View {
             StatusDot(orchestrator: o)
             VStack(alignment: .leading, spacing: 3) {
                 HStack(alignment: .firstTextBaseline, spacing: 6) {
-                    Text(o.displayName).font(.callout.weight(.medium)).lineLimit(2)
+                    Text(o.displayName).font(Theme.text(.callout, .medium)).lineLimit(2)
                         .strikethrough(finished).foregroundStyle(finished ? Theme.text2 : Theme.text)
                     HarnessMark(harness: o.harnessId, size: 13).alignmentGuide(.firstTextBaseline) { $0[.bottom] - 2 }
-                    if o.session?.cloud != nil { Text("☁︎").font(.caption).foregroundStyle(Theme.text2).accessibilityLabel("Cloud") }
+                    if o.session?.cloud != nil { Text("☁︎").font(Theme.text(.caption)).foregroundStyle(Theme.text2).accessibilityLabel("Cloud") }
                     ExecutionMark(execution: o.execution, size: 11)
                 }
-                if let why = o.execution?.whyLine { Text(why).font(.caption2).foregroundStyle(Theme.text3).lineLimit(2) }
+                if let why = o.execution?.whyLine { Text(why).font(Theme.text(.caption2)).foregroundStyle(Theme.text3).lineLimit(2) }
                 HStack(spacing: 8) {
                     if let pr = o.plan?.pullRequests.last {
                         PRPill(number: pr.number, state: pr.state)
@@ -202,7 +202,7 @@ struct SessionRow: View {
             if let p = o.progress, p.total > 0 {
                 ProgressMeter(done: p.done, total: p.total)
             }
-            Image(systemName: "chevron.right").font(.system(size: 13, weight: .semibold)).foregroundStyle(Theme.text3)
+            Image(systemName: "chevron.right").font(Theme.font(13, .semibold)).foregroundStyle(Theme.text3)
         }
         .padding(.vertical, 10).padding(.leading, 16).padding(.trailing, 14)
         .frame(minHeight: 60)
@@ -251,9 +251,9 @@ struct SectionHeader: View {
     var count: Int?
     var body: some View {
         HStack(alignment: .firstTextBaseline, spacing: 6) {
-            Text(title).font(.headline.weight(.bold)).tracking(-0.3).foregroundStyle(Theme.text)
+            Text(title).font(Theme.text(.headline, .bold)).tracking(-0.3).foregroundStyle(Theme.text)
             if let count {
-                Text("\(count)").font(.subheadline.monospacedDigit()).foregroundStyle(Theme.text3)
+                Text("\(count)").font(Theme.text(.subheadline).monospacedDigit()).foregroundStyle(Theme.text3)
                     .contentTransition(.numericText(value: Double(count)))
                     .motion(Motion.quick, value: count)
             }
@@ -276,8 +276,9 @@ struct PageTitle: View {
 
     var body: some View {
         Text(title)
-            .font(.system(size: size, weight: .bold))
-            .tracking(-size * 0.05)
+            .font(Theme.font(size, .bold))
+            // Geist Serif (Theme.font, bold at title size) needs about half the tightening the system sans took.
+            .tracking(-size * 0.025)
             .foregroundStyle(Theme.text)
             .lineLimit(1).minimumScaleFactor(0.5)
             .accessibilityAddTraits(.isHeader)
@@ -301,7 +302,7 @@ struct StatusSentence: View {
         (Text(text).foregroundStyle(Theme.text).fontWeight(.medium)
          + Text(needs > 0 ? "  \(needs) \(needs == 1 ? "needs" : "need") you." : "").foregroundStyle(Theme.needsText).fontWeight(.semibold)
          + Text(trailing.map { "  " + $0 } ?? "").foregroundStyle(Theme.text2))
-            .font(.subheadline)
+            .font(Theme.text(.subheadline))
             .fixedSize(horizontal: false, vertical: true)
             .contentTransition(.numericText())
             .motion(Motion.quick, value: needs)
@@ -330,9 +331,9 @@ struct NeedsYouCard: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 8) {
-                Text("Needs you").font(.headline.weight(.bold)).tracking(-0.3).foregroundStyle(Theme.text)
+                Text("Needs you").font(Theme.text(.headline, .bold)).tracking(-0.3).foregroundStyle(Theme.text)
                 Text("\(items.count)")
-                    .font(.footnote.weight(.bold).monospacedDigit())
+                    .font(Theme.text(.footnote, .bold).monospacedDigit())
                     .padding(.horizontal, 7)
                     .frame(minWidth: 22, minHeight: 22)
                     .foregroundStyle(Theme.onNeeds)
@@ -350,7 +351,7 @@ struct NeedsYouCard: View {
             }
             Rectangle().fill(Theme.line).frame(height: Theme.hairline)
             Text("Answer in Chat: the Workspace agent passes it on.")
-                .font(.footnote).foregroundStyle(Theme.text2)
+                .font(Theme.text(.footnote)).foregroundStyle(Theme.text2)
                 .padding(.top, 10).padding(.horizontal, 16).padding(.bottom, 12)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -363,12 +364,12 @@ struct NeedsYouCard: View {
         return VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 10) {
                 Circle().fill(Theme.needs).frame(width: 8, height: 8)
-                Text(o.displayName).font(.callout.weight(.semibold)).foregroundStyle(Theme.text).lineLimit(2)
+                Text(o.displayName).font(Theme.text(.callout, .semibold)).foregroundStyle(Theme.text).lineLimit(2)
                 Spacer(minLength: 8)
                 Pill(text: (o.labelTag ?? "question").capitalized, color: Theme.needs)
             }
             if let ask {
-                Text(ask).font(.subheadline).foregroundStyle(Theme.text2)
+                Text(ask).font(Theme.text(.subheadline)).foregroundStyle(Theme.text2)
                     .padding(.leading, 18).padding(.top, 6)
                     .fixedSize(horizontal: false, vertical: true)
             }
@@ -379,7 +380,7 @@ struct NeedsYouCard: View {
                 Spacer(minLength: 8)
                 if let at = o.lastActivityAt {
                     Text(Date(timeIntervalSince1970: at / 1000), format: .relative(presentation: .numeric, unitsStyle: .abbreviated))
-                        .font(.caption)
+                        .font(Theme.text(.caption))
                 }
             }
             .foregroundStyle(Theme.text3)
@@ -439,10 +440,10 @@ struct ClosedSessionsGroup: View {
             } label: {
                 HStack(spacing: 12) {
                     Image(systemName: "checkmark.circle.fill").foregroundStyle(Theme.done)
-                    Text("Closed").font(.callout.weight(.medium)).foregroundStyle(Theme.text)
-                    Text("\(entries.count)").font(.callout).foregroundStyle(Theme.text3)
+                    Text("Closed").font(Theme.text(.callout, .medium)).foregroundStyle(Theme.text)
+                    Text("\(entries.count)").font(Theme.text(.callout)).foregroundStyle(Theme.text3)
                     Spacer()
-                    Image(systemName: "chevron.down").font(.system(size: 13, weight: .semibold)).foregroundStyle(Theme.text3)
+                    Image(systemName: "chevron.down").font(Theme.font(13, .semibold)).foregroundStyle(Theme.text3)
                         .rotationEffect(.degrees(open ? 180 : 0))
                 }
                 .padding(.horizontal, 16).frame(minHeight: 48)
@@ -478,12 +479,12 @@ struct ClosedSessionsGroup: View {
         HStack(spacing: 12) {
             Image(systemName: icon).foregroundStyle(Theme.done.opacity(0.6))
             VStack(alignment: .leading, spacing: 2) {
-                Text(name).font(.subheadline).strikethrough(!archived).foregroundStyle(Theme.text2)
+                Text(name).font(Theme.text(.subheadline)).strikethrough(!archived).foregroundStyle(Theme.text2)
                 if let detail { Text(detail).font(.caption.monospaced()).foregroundStyle(Theme.text3) }
             }
             Spacer()
             if archived { Pill(text: "Archived", color: .secondary) }
-            Image(systemName: "chevron.right").font(.system(size: 13, weight: .semibold)).foregroundStyle(Theme.text3)
+            Image(systemName: "chevron.right").font(Theme.font(13, .semibold)).foregroundStyle(Theme.text3)
         }
         .padding(.horizontal, 16).padding(.vertical, 8)
         .contentShape(Rectangle())
@@ -554,7 +555,7 @@ struct SessionContextBar: View {
             HarnessMark(harness: o.harnessId, size: 14)
             VStack(alignment: .leading, spacing: 2) {
                 Text(currentTitle ?? (o.phase?.rawValue ?? o.status.rawValue).replacingOccurrences(of: "-", with: " ").capitalized)
-                    .font(.footnote.weight(.medium)).foregroundStyle(Theme.text).lineLimit(1)
+                    .font(Theme.text(.footnote, .medium)).foregroundStyle(Theme.text).lineLimit(1)
                 if let pr = o.plan?.pullRequests.last {
                     PRPill(number: pr.number, state: pr.state)
                 } else if let branch = o.session?.branch ?? o.plan?.branch {
@@ -604,9 +605,9 @@ struct ClosedSessionView: View {
         HStack(spacing: 12) {
             Image(systemName: "lock").foregroundStyle(Theme.text3)
             VStack(alignment: .leading, spacing: 2) {
-                Text("Closed · read-only").font(.footnote.weight(.semibold)).foregroundStyle(Theme.text)
+                Text("Closed · read-only").font(Theme.text(.footnote, .semibold)).foregroundStyle(Theme.text)
                 Text(asked ? "Asked the Workspace agent to reopen it." : closed.reason)
-                    .font(.caption).foregroundStyle(Theme.text3).lineLimit(2)
+                    .font(Theme.text(.caption)).foregroundStyle(Theme.text3).lineLimit(2)
             }
             Spacer(minLength: 8)
             Button(asked ? "Asked" : "Reopen") {
@@ -643,13 +644,13 @@ struct SessionPlanList: View {
             if let plan {
                 ForEach(plan.waves) { wave in
                     Section("Wave \(wave.n) · \(wave.status.rawValue)") {
-                        if !wave.summary.isEmpty { Text(wave.summary).font(.caption).foregroundStyle(.secondary) }
+                        if !wave.summary.isEmpty { Text(wave.summary).font(Theme.text(.caption)).foregroundStyle(.secondary) }
                         ForEach(wave.todos) { t in
                             HStack(alignment: .top) {
                                 Image(systemName: icon(t.status)).foregroundStyle(color(t.status))
                                 VStack(alignment: .leading, spacing: 2) {
-                                    Text(t.title).font(.subheadline)
-                                    if let d = t.detail { Text(d).font(.caption).foregroundStyle(.secondary) }
+                                    Text(t.title).font(Theme.text(.subheadline))
+                                    if let d = t.detail { Text(d).font(Theme.text(.caption)).foregroundStyle(.secondary) }
                                 }
                             }
                         }

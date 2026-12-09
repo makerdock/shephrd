@@ -13,7 +13,7 @@ struct JumpToBottomButton: View {
     var body: some View {
         Button(action: action) {
             Image(systemName: "arrow.down")
-                .font(.system(size: 13, weight: .semibold))
+                .font(Theme.font(13, .semibold))
                 .foregroundStyle(Theme.textStrong)
                 .frame(width: 34, height: 34)
                 // Aqua redesign: paper with a hairline that turns ink on hover (it was two fixed dark greys); it floats
@@ -25,7 +25,7 @@ struct JumpToBottomButton: View {
                     if newCount > 0 {
                         // New messages wait on you: the aqua count badge (the mocks' `.pill`).
                         Text(newCount > 99 ? "99+" : "\(newCount)")
-                            .font(.system(size: 10, weight: .bold).monospacedDigit())
+                            .font(Theme.font(10, .bold).monospacedDigit())
                             .foregroundStyle(Theme.onField)
                             .contentTransition(.numericText())
                             .padding(.horizontal, 5)

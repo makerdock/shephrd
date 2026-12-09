@@ -36,7 +36,7 @@ private struct SecretPasteCard: View {
                 SecretNameChip(name: request.name)
                 if request.replaces { AskChip(text: "replaces") }
             }
-            Text(SecretLinks.attributed(request.why, markdown: false)).font(.subheadline).foregroundStyle(Theme.onNeedsMuted)
+            Text(SecretLinks.attributed(request.why, markdown: false)).font(Theme.text(.subheadline)).foregroundStyle(Theme.onNeedsMuted)
                 .tint(Theme.onNeeds)
                 .fixedSize(horizontal: false, vertical: true)
             if !request.howTo.isEmpty { SecretHowToBox(markdown: request.howTo) }
@@ -74,12 +74,12 @@ private struct SecretPasteCard: View {
             .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(focused ? Theme.onNeeds : Theme.onNeedsLine, lineWidth: 1.5))
             .motion(Motion.quick, value: focused)
             if let failure {
-                Label(failure, systemImage: "exclamationmark.triangle").font(.footnote.weight(.semibold)).foregroundStyle(Theme.onNeeds)
+                Label(failure, systemImage: "exclamationmark.triangle").font(Theme.text(.footnote, .semibold)).foregroundStyle(Theme.onNeeds)
                     .fixedSize(horizontal: false, vertical: true)
                     .motionTransition(Motion.item)
             }
             Label("Goes straight into the file. The agent never sees it.", systemImage: "lock.fill")
-                .font(.caption).foregroundStyle(Theme.onNeedsMuted)
+                .font(Theme.text(.caption)).foregroundStyle(Theme.onNeedsMuted)
             HStack(spacing: 8) {
                 Button("Cancel") { send(nil) }
                     .buttonStyle(AskButtonStyle(primary: false, height: 34))
@@ -123,7 +123,7 @@ private struct SecretFileCard: View {
                 AskChip(text: request.acceptLabel, systemImage: "doc")
                 if request.replaces { AskChip(text: "replaces") }
             }
-            Text(SecretLinks.attributed(request.why, markdown: false)).font(.subheadline).foregroundStyle(Theme.onNeedsMuted)
+            Text(SecretLinks.attributed(request.why, markdown: false)).font(Theme.text(.subheadline)).foregroundStyle(Theme.onNeedsMuted)
                 .tint(Theme.onNeeds)
                 .fixedSize(horizontal: false, vertical: true)
             if !request.howTo.isEmpty { SecretHowToBox(markdown: request.howTo) }
@@ -132,12 +132,12 @@ private struct SecretFileCard: View {
                 .lineLimit(1).truncationMode(.middle)
             Button { picking = true } label: {
                 HStack(spacing: 10) {
-                    Image(systemName: file == nil ? "folder.badge.plus" : "doc.fill").font(.title3).foregroundStyle(Theme.onNeeds)
+                    Image(systemName: file == nil ? "folder.badge.plus" : "doc.fill").font(Theme.text(.title3)).foregroundStyle(Theme.onNeeds)
                     VStack(alignment: .leading, spacing: 2) {
-                        Text(file?.name ?? "Choose from Files").font(.callout.weight(.medium)).foregroundStyle(Theme.onNeeds)
+                        Text(file?.name ?? "Choose from Files").font(Theme.text(.callout, .medium)).foregroundStyle(Theme.onNeeds)
                             .lineLimit(1).truncationMode(.middle)
                         Text(file.map { SecretRequest.sizeText($0.data.count) } ?? "\(request.acceptLabel), up to \(SecretRequest.sizeText(request.maxBytes))")
-                            .font(.caption).foregroundStyle(Theme.onNeedsMuted)
+                            .font(Theme.text(.caption)).foregroundStyle(Theme.onNeedsMuted)
                     }
                     Spacer(minLength: 0)
                 }
@@ -150,12 +150,12 @@ private struct SecretFileCard: View {
             .buttonStyle(.plain)
             .accessibilityLabel(file == nil ? "Choose a file from Files" : "Replace the chosen file")
             if let failure {
-                Label(failure, systemImage: "exclamationmark.triangle").font(.footnote.weight(.semibold)).foregroundStyle(Theme.onNeeds)
+                Label(failure, systemImage: "exclamationmark.triangle").font(Theme.text(.footnote, .semibold)).foregroundStyle(Theme.onNeeds)
                     .fixedSize(horizontal: false, vertical: true)
                     .motionTransition(Motion.item)
             }
             Label("Stored on the server, mode 600. The agent only gets the path.", systemImage: "lock.fill")
-                .font(.caption).foregroundStyle(Theme.onNeedsMuted)
+                .font(Theme.text(.caption)).foregroundStyle(Theme.onNeedsMuted)
             HStack(spacing: 8) {
                 Button("Cancel") { cancel() }
                     .buttonStyle(AskButtonStyle(primary: false, height: 34))
@@ -226,8 +226,8 @@ private struct SecretNameChip: View {
     let name: String
     var body: some View {
         HStack(spacing: 4) {
-            Image(systemName: "key.fill").font(.system(size: 11, weight: .semibold))
-            Text(name).font(.caption.weight(.semibold)).lineLimit(1).truncationMode(.middle)
+            Image(systemName: "key.fill").font(Theme.font(11, .semibold))
+            Text(name).font(Theme.text(.caption, .semibold)).lineLimit(1).truncationMode(.middle)
         }
         .padding(.horizontal, 8)
         .frame(minHeight: 22)

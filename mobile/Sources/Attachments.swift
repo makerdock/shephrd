@@ -228,7 +228,7 @@ private struct RemoveBadge: View {
     var body: some View {
         Button(action: action) {
             Image(systemName: "xmark")
-                .font(.system(size: 9, weight: .heavy))
+                .font(Theme.font(9, .heavy))
                 // Aqua: an ink dot with a paper ring, in both appearances (it was white on black).
                 .foregroundStyle(Theme.onAccent)
                 .frame(width: 20, height: 20)
@@ -253,8 +253,8 @@ struct AttachmentChip: View {
         HStack(spacing: 10) {
             icon.frame(width: 24, height: 24)
             VStack(alignment: .leading, spacing: 1) {
-                Text(item.name).font(.footnote.weight(.medium)).foregroundStyle(Theme.text).lineLimit(1).truncationMode(.middle)
-                Text(caption).font(.caption2).foregroundStyle(item.failed ? Theme.destructive : Theme.text3).lineLimit(1)
+                Text(item.name).font(Theme.text(.footnote, .medium)).foregroundStyle(Theme.text).lineLimit(1).truncationMode(.middle)
+                Text(caption).font(Theme.text(.caption2)).foregroundStyle(item.failed ? Theme.destructive : Theme.text3).lineLimit(1)
             }
         }
         .padding(.horizontal, 12)
@@ -276,8 +276,8 @@ struct AttachmentChip: View {
         switch item.phase {
         case .preparing: ProgressView().controlSize(.small)
         case .uploading(let f): ProgressRing(fraction: f, track: Theme.surface3, tint: Theme.accent).frame(width: 20, height: 20)
-        case .failed: Image(systemName: item.data == nil ? "exclamationmark.triangle" : "arrow.clockwise").font(.system(size: 17, weight: .semibold)).foregroundStyle(Theme.destructive)
-        case .uploaded: Image(systemName: item.symbol).font(.system(size: 20)).foregroundStyle(Theme.text2)
+        case .failed: Image(systemName: item.data == nil ? "exclamationmark.triangle" : "arrow.clockwise").font(Theme.font(17, .semibold)).foregroundStyle(Theme.destructive)
+        case .uploaded: Image(systemName: item.symbol).font(Theme.font(20)).foregroundStyle(Theme.text2)
         }
     }
 
@@ -333,8 +333,8 @@ struct AttachmentThumb: View {
         case .failed:
             Color.black.opacity(0.45)
             VStack(spacing: 2) {
-                Image(systemName: "arrow.clockwise").font(.system(size: 15, weight: .bold))
-                Text("Retry").font(.system(size: 10, weight: .semibold))
+                Image(systemName: "arrow.clockwise").font(Theme.font(15, .bold))
+                Text("Retry").font(Theme.font(10, .semibold))
             }
             .foregroundStyle(.white)
         case .uploaded:

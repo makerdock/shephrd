@@ -9,7 +9,7 @@ struct ClosedRowAction: View {
 
     var body: some View {
         Button(action: action) {
-            Image(systemName: symbol).font(.system(size: 11, weight: .medium)).foregroundStyle(Theme.textStrong)
+            Image(systemName: symbol).font(Theme.font(11, .medium)).foregroundStyle(Theme.textStrong)
                 .frame(width: 26, height: 26)
                 .background(Circle().strokeBorder(Theme.line))
                 .contentShape(Circle())

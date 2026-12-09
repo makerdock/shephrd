@@ -44,10 +44,10 @@ struct AttentionCard: View {
                 Text(item.screenPrompt.map { $0.question ?? "Waiting on something in its terminal" }
                      ?? (item.isIdeaCard ? IdeaCards.displayTitle(item, ideaName: item.cardIdeaId.flatMap(store.idea)?.name) : Self.title(item, session: session)))
                     // Aqua: the card's title is set large and tight, as on the Mac's card.
-                    .font(.title3.weight(.bold)).tracking(-0.4).foregroundStyle(Theme.text)
+                    .font(Theme.text(.title3, .bold)).tracking(-0.2).foregroundStyle(Theme.text)
                     .fixedSize(horizontal: false, vertical: true)
                 Text(Date(timeIntervalSince1970: item.at / 1000), format: .relative(presentation: .named))
-                    .font(.caption).foregroundStyle(Theme.text3)
+                    .font(Theme.text(.caption)).foregroundStyle(Theme.text3)
                 if let prompt = item.prompt {
                     // A Session's AskUserQuestion or permission, held open by the plugin's hook: every question and
                     // option, answered right here (PendingPromptCard.swift), as on the Mac's card.
@@ -63,7 +63,7 @@ struct AttentionCard: View {
                     // An idea card (#90): no chat to reply in; the headline is just read. The long summary is under
                     // Details (with its choices, below).
                     if !headline.isEmpty {
-                        Text(headline).font(.subheadline).foregroundStyle(Theme.text2)
+                        Text(headline).font(Theme.text(.subheadline)).foregroundStyle(Theme.text2)
                             .lineLimit(3).fixedSize(horizontal: false, vertical: true)
                     }
                 } else if item.delivery == nil, !headline.isEmpty {
@@ -71,7 +71,7 @@ struct AttentionCard: View {
                     // under Details.
                     Button(action: reply) {
                         Text(headline)
-                            .font(.subheadline).foregroundStyle(Theme.text2)
+                            .font(Theme.text(.subheadline)).foregroundStyle(Theme.text2)
                             .lineLimit(3).multilineTextAlignment(.leading)
                             .fixedSize(horizontal: false, vertical: true)
                             .frame(maxWidth: .infinity, alignment: .leading)
@@ -135,7 +135,7 @@ struct AttentionCard: View {
     /// "Needs you  2/5" (the Mac card's header), the project when the deck mixes them, and ⋯.
     private var header: some View {
         HStack(spacing: 8) {
-            Text("Needs you").font(.subheadline.weight(.semibold)).foregroundStyle(Theme.text)
+            Text("Needs you").font(Theme.text(.subheadline, .semibold)).foregroundStyle(Theme.text)
             Text("\(index + 1)/\(count)").font(.footnote.monospaced()).foregroundStyle(Theme.text3)
                 .contentTransition(.numericText())
             Spacer(minLength: 6)
@@ -143,9 +143,9 @@ struct AttentionCard: View {
                 // An idea card belongs to no project: its idea instead (no ⋯: no Reply, no Session to open).
                 if showsProject {
                     HStack(spacing: 6) {
-                        Image(systemName: "lightbulb.fill").font(.system(size: 11, weight: .semibold)).foregroundStyle(Theme.needsText)
+                        Image(systemName: "lightbulb.fill").font(Theme.font(11, .semibold)).foregroundStyle(Theme.needsText)
                         Text(item.cardIdeaId.flatMap(store.idea)?.name ?? IdeaCards.ideaName(item) ?? "Idea")
-                            .font(.footnote.weight(.medium)).foregroundStyle(Theme.text2).lineLimit(1)
+                            .font(Theme.text(.footnote, .medium)).foregroundStyle(Theme.text2).lineLimit(1)
                     }
                     .padding(.trailing, 8)
                 }
@@ -154,8 +154,8 @@ struct AttentionCard: View {
                 // under the deck, where a reply goes.
                 if showsProject {
                     HStack(spacing: 6) {
-                        Image(systemName: "sparkles").font(.system(size: 11, weight: .semibold)).foregroundStyle(Theme.needsText)
-                        Text("Supervisor").font(.footnote.weight(.medium)).foregroundStyle(Theme.text2).lineLimit(1)
+                        Image(systemName: "sparkles").font(Theme.font(11, .semibold)).foregroundStyle(Theme.needsText)
+                        Text("Supervisor").font(Theme.text(.footnote, .medium)).foregroundStyle(Theme.text2).lineLimit(1)
                     }
                     .padding(.trailing, 8)
                 }
@@ -163,7 +163,7 @@ struct AttentionCard: View {
             if showsProject, let ws = store.workspace(item.workspaceId) {
                 HStack(spacing: 6) {
                     ProjectIcon(name: ws.displayName, imageURL: ws.logoURL, ground: ws.logo?.ground, size: 18)
-                    Text(ws.displayName).font(.footnote.weight(.medium)).foregroundStyle(Theme.text2).lineLimit(1)
+                    Text(ws.displayName).font(Theme.text(.footnote, .medium)).foregroundStyle(Theme.text2).lineLimit(1)
                 }
             }
             // Snooze: 1 hour … next week, or a custom time (SnoozeViews.swift).
@@ -179,7 +179,7 @@ struct AttentionCard: View {
                     Button("Dismiss", systemImage: "xmark", action: dismiss)
                 }
             } label: {
-                Image(systemName: "ellipsis").font(.system(size: 14, weight: .semibold)).foregroundStyle(Theme.text2)
+                Image(systemName: "ellipsis").font(Theme.font(14, .semibold)).foregroundStyle(Theme.text2)
                     .frame(width: 32, height: 28).contentShape(Rectangle())
             }
             .accessibilityLabel("More")
@@ -196,11 +196,11 @@ struct AttentionCard: View {
             Label(item.screenPrompt != nil ? (item.isIdeaCard ? "Idea · stuck on a prompt" : "Stuck on a prompt")
                   : item.isIdeaCard ? "Idea · " + IdeaCards.itemLabel(item.ideaItem ?? "") : Self.kindLabel(item),
                   systemImage: item.screenPrompt != nil ? "terminal" : item.isIdeaCard ? "lightbulb.fill" : InboxRow.icon(item.kind))
-                .font(.footnote.weight(.semibold)).foregroundStyle(InboxRow.color(item.kind))
+                .font(Theme.text(.footnote, .semibold)).foregroundStyle(InboxRow.color(item.kind))
                 .labelStyle(.titleAndIcon)
             if let session, item.kind != .blocked {
                 Text("·").foregroundStyle(Theme.text3)
-                Text(session).font(.footnote).foregroundStyle(Theme.text2).lineLimit(1)
+                Text(session).font(Theme.text(.footnote)).foregroundStyle(Theme.text2).lineLimit(1)
             }
         }
     }
@@ -215,7 +215,7 @@ struct AttentionCard: View {
             }
             Spacer(minLength: 0)
             if let url = item.pr.flatMap({ URL(string: $0.url) }) {
-                Link(destination: url) { Label("PR", systemImage: "arrow.up.right").font(.subheadline.weight(.semibold)) }
+                Link(destination: url) { Label("PR", systemImage: "arrow.up.right").font(Theme.text(.subheadline, .semibold)) }
                     .tint(Theme.accent).padding(.horizontal, 6)
             }
             Button("Open", action: open).buttonStyle(AnswerButtonStyle(height: 34))
@@ -287,7 +287,7 @@ struct IdeaCardChoices: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             if let failure {
-                Label(failure, systemImage: "exclamationmark.triangle").font(.footnote).foregroundStyle(Theme.destructive)
+                Label(failure, systemImage: "exclamationmark.triangle").font(Theme.text(.footnote)).foregroundStyle(Theme.destructive)
                     .motionTransition(Motion.item)
             }
             ForEach(Array(item.options.enumerated()), id: \.offset) { i, opt in
@@ -297,10 +297,10 @@ struct IdeaCardChoices: View {
                     VStack(alignment: .leading, spacing: 2) {
                         HStack(spacing: 6) {
                             if sending == opt.key { ProgressView().controlSize(.mini) }
-                            Text(opt.label).font(.subheadline.weight(.semibold))
+                            Text(opt.label).font(Theme.text(.subheadline, .semibold))
                         }
                         if let d = opt.description, !d.isEmpty {
-                            Text(d).font(.caption).foregroundStyle(i == 0 ? Theme.text2 : Theme.text3).lineLimit(2)
+                            Text(d).font(Theme.text(.caption)).foregroundStyle(i == 0 ? Theme.text2 : Theme.text3).lineLimit(2)
                         }
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
@@ -348,20 +348,20 @@ struct PRSummary: View {
     var body: some View {
         let link = URL(string: pr.url)
         VStack(alignment: .leading, spacing: 4) {
-            Text(pr.title).font(.subheadline.weight(.semibold)).foregroundStyle(Theme.text).lineLimit(2)
+            Text(pr.title).font(Theme.text(.subheadline, .semibold)).foregroundStyle(Theme.text).lineLimit(2)
             HStack(spacing: 8) {
                 Image(systemName: pr.state == "merged" ? "arrow.triangle.merge" : "arrow.triangle.pull")
-                    .font(.system(size: 11, weight: .semibold))
+                    .font(Theme.font(11, .semibold))
                     .foregroundStyle(pr.state == "draft" ? Theme.text3 : pr.state == "merged" ? Theme.review : Theme.done)
                 // The repo gives way before the number does.
                 if let repo = pr.repo { Text(repo).font(.footnote.monospaced()).foregroundStyle(Theme.text2).lineLimit(1) }
                 if let n = pr.number { Text("#\(n)").font(.footnote.monospaced()).foregroundStyle(Theme.text2).fixedSize() }
-                if let a = pr.additions { Text("+\(a)").font(.footnote.weight(.medium)).foregroundStyle(Theme.done).fixedSize() }
-                if let d = pr.deletions { Text("−\(d)").font(.footnote.weight(.medium)).foregroundStyle(Theme.destructive).fixedSize() }
+                if let a = pr.additions { Text("+\(a)").font(Theme.text(.footnote, .medium)).foregroundStyle(Theme.done).fixedSize() }
+                if let d = pr.deletions { Text("−\(d)").font(Theme.text(.footnote, .medium)).foregroundStyle(Theme.destructive).fixedSize() }
                 Spacer(minLength: 0)
                 if let checks = pr.checks {
                     Label(checks.capitalized, systemImage: checks == "passing" ? "checkmark.circle.fill" : checks == "failing" ? "xmark.circle.fill" : "clock")
-                        .font(.caption.weight(.medium)).labelStyle(.titleAndIcon)
+                        .font(Theme.text(.caption, .medium)).labelStyle(.titleAndIcon)
                         .foregroundStyle(checks == "passing" ? Theme.done : checks == "failing" ? Theme.destructive : Theme.text3)
                 }
             }
@@ -480,7 +480,7 @@ struct NeedsYouDeck: View {
                         Circle().fill(Theme.onNeeds).frame(width: 6, height: 6).opacity(on ? 1 : 0)
                             .alignmentGuide(.firstTextBaseline) { $0[.bottom] + 3 }
                         Text(Self.queueTitle(item, store: store))
-                            .font(.subheadline.weight(on ? .semibold : .medium)).foregroundStyle(Theme.onNeeds)
+                            .font(Theme.text(.subheadline, on ? .semibold : .medium)).foregroundStyle(Theme.onNeeds)
                             .lineLimit(1)
                         Spacer(minLength: 8)
                         Text(Date(timeIntervalSince1970: item.at / 1000), format: .relative(presentation: .numeric, unitsStyle: .narrow))
@@ -497,7 +497,7 @@ struct NeedsYouDeck: View {
             if items.count > Self.queueLimit {
                 Rectangle().fill(Theme.onNeedsLine).frame(height: Theme.hairline)
                 Text("\(items.count - Self.queueLimit) more")
-                    .font(.footnote).foregroundStyle(Theme.onNeedsMuted)
+                    .font(Theme.text(.footnote)).foregroundStyle(Theme.onNeedsMuted)
                     .contentTransition(.numericText())
                     .padding(.top, 10)
             }
@@ -526,7 +526,7 @@ struct NeedsYouDeck: View {
             .accessibilityElement()
             .accessibilityLabel("Card \(i + 1) of \(items.count)")
         } else {
-            Text("\(i + 1) of \(items.count)").font(.caption.monospacedDigit()).foregroundStyle(Theme.onNeedsMuted)
+            Text("\(i + 1) of \(items.count)").font(Theme.text(.caption).monospacedDigit()).foregroundStyle(Theme.onNeedsMuted)
                 .contentTransition(.numericText())
                 .motion(Motion.quick, value: i)
         }

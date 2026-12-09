@@ -185,7 +185,7 @@ struct CommandPalette: View {
     private func ideaRow(_ row: PaletteIndex.IdeaRow, index: Int) -> some View {
         let idea = row.idea
         return rowButton(id: row.id, index: index, action: { store.openIdeaFromPalette(idea) }) {
-            Image(systemName: idea.isNote ? "note.text" : "lightbulb").font(.system(size: 13)).foregroundStyle(Theme.icon)
+            Image(systemName: idea.isNote ? "note.text" : "lightbulb").font(Theme.font(13)).foregroundStyle(Theme.icon)
                 .frame(width: 20)
             lines(idea.name, idea.isNote ? "Note" : IdeaProgressSummary.label(idea))
             Spacer()

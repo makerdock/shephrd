@@ -13,7 +13,7 @@ struct QueuedToggle: View {
                 HoverWrap { hovering in
                     HStack(spacing: 3) {
                         Text("· \(count) queued").font(Theme.font(12.5))
-                        Image(systemName: "chevron.right").font(.system(size: 8, weight: .semibold))
+                        Image(systemName: "chevron.right").font(Theme.font(8, .semibold))
                             .rotationEffect(.degrees(open ? 90 : 0))
                     }
                     .foregroundStyle(hovering || open ? Theme.text : Theme.textFaint)

@@ -38,11 +38,11 @@ struct RecoveringRow: View {
             VStack(alignment: .leading, spacing: 0) {
                 Button { withAnimation(Motion.standard) { open.toggle() } } label: {
                     HStack(spacing: 6) {
-                        Image(systemName: "wrench.and.screwdriver").font(.system(size: 10.5, weight: .semibold))
+                        Image(systemName: "wrench.and.screwdriver").font(Theme.font(10.5, .semibold))
                         Text("Agents fixing").font(Theme.font(12.5, .medium))
                         Text("\(items.count)").font(Theme.mono(11.5)).contentTransition(.numericText())
                         Spacer()
-                        Image(systemName: "chevron.right").font(.system(size: 9.5, weight: .semibold))
+                        Image(systemName: "chevron.right").font(Theme.font(9.5, .semibold))
                             .rotationEffect(.degrees(open ? 90 : 0))
                     }
                     .foregroundStyle(ink.muted)
@@ -77,7 +77,7 @@ struct RecoveringItemRow: View {
         HStack(alignment: .top, spacing: 8) {
             Group {
                 if item.recovery?.status == .fixing { Spinner(size: 10, color: onField ? Theme.onField : Theme.accent) } else {
-                    Image(systemName: "clock.fill").font(.system(size: 10)).foregroundStyle(ink.muted)
+                    Image(systemName: "clock.fill").font(Theme.font(10)).foregroundStyle(ink.muted)
                 }
             }
             .frame(width: 12, height: 15)
@@ -136,7 +136,7 @@ struct RecoveryBlock: View {
 
     private func line(_ icon: String, _ color: Color, _ text: String, strong: Bool) -> some View {
         HStack(alignment: .firstTextBaseline, spacing: 6) {
-            Image(systemName: icon).font(.system(size: 10.5)).foregroundStyle(color)
+            Image(systemName: icon).font(Theme.font(10.5)).foregroundStyle(color)
             Text(text).font(Theme.font(12.5, strong ? .medium : .regular)).foregroundStyle(strong ? Theme.textStrong : Theme.text)
                 .lineLimit(4).fixedSize(horizontal: false, vertical: true)
         }

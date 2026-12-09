@@ -128,7 +128,7 @@ struct GitHubSections: View {
                 default: plain("GitHub isn’t signed in on your Mac.", "Run gh auth login there, then pull down to check again.", icon: "person.crop.circle.badge.exclamationmark")
                 }
             } else if let error = browser.error {
-                Section { Label(error, systemImage: "wifi.exclamationmark").foregroundStyle(HomeTone.warning).font(.footnote).listRowBackground(Theme.surface1) }
+                Section { Label(error, systemImage: "wifi.exclamationmark").foregroundStyle(HomeTone.warning).font(Theme.text(.footnote)).listRowBackground(Theme.surface1) }
                 Section { Button("Try again") { Task { await browser.loadOwners(feed) } }.listRowBackground(Theme.surface1) }
             } else {
                 Section { HStack(spacing: 10) { ProgressView(); Text("Checking GitHub…").foregroundStyle(Theme.text2) }.listRowBackground(Theme.surface1) }
@@ -149,9 +149,9 @@ struct GitHubSections: View {
     private func plain(_ title: String, _ detail: String, icon: String) -> some View {
         Section {
             VStack(alignment: .leading, spacing: 6) {
-                Label(title, systemImage: icon).font(.callout.weight(.semibold)).foregroundStyle(Theme.text)
-                Text(detail).font(.footnote).foregroundStyle(Theme.text2)
-                Text("You can still clone any repo by its URL on the other tab.").font(.footnote).foregroundStyle(Theme.text3)
+                Label(title, systemImage: icon).font(Theme.text(.callout, .semibold)).foregroundStyle(Theme.text)
+                Text(detail).font(Theme.text(.footnote)).foregroundStyle(Theme.text2)
+                Text("You can still clone any repo by its URL on the other tab.").font(Theme.text(.footnote)).foregroundStyle(Theme.text3)
             }
             .padding(.vertical, 6)
             .listRowBackground(Theme.surface1)
@@ -182,7 +182,7 @@ struct GitHubSections: View {
             }
         }
         if let error = browser.error, browser.owners != nil {
-            Section { Label(error, systemImage: "exclamationmark.triangle").foregroundStyle(HomeTone.warning).font(.footnote).listRowBackground(Theme.surface1) }
+            Section { Label(error, systemImage: "exclamationmark.triangle").foregroundStyle(HomeTone.warning).font(Theme.text(.footnote)).listRowBackground(Theme.surface1) }
         }
     }
 
@@ -212,7 +212,7 @@ struct GitHubSections: View {
                         Text(browser.query.isEmpty ? "\(o.login) has no repos your Mac’s login can see." : "No repos match “\(browser.query)”.")
                     }
                 }
-                .font(.footnote).foregroundStyle(Theme.text2)
+                .font(Theme.text(.footnote)).foregroundStyle(Theme.text2)
                 .frame(maxWidth: .infinity, minHeight: 60)
                 .listRowBackground(Theme.surface1)
             }
@@ -255,15 +255,15 @@ struct GitHubSections: View {
     private func needsAccess(_ o: GithubOwner) -> some View {
         Section {
             VStack(alignment: .leading, spacing: 10) {
-                Label("Needs access", systemImage: "lock.trianglebadge.exclamationmark").font(.callout.weight(.semibold)).foregroundStyle(HomeTone.warning)
-                Text(o.accessHint ?? "Your Mac’s GitHub login can’t list \(o.login)’s repos.").font(.footnote).foregroundStyle(Theme.text2)
+                Label("Needs access", systemImage: "lock.trianglebadge.exclamationmark").font(Theme.text(.callout, .semibold)).foregroundStyle(HomeTone.warning)
+                Text(o.accessHint ?? "Your Mac’s GitHub login can’t list \(o.login)’s repos.").font(Theme.text(.footnote)).foregroundStyle(Theme.text2)
                 HStack(spacing: 10) {
                     if let s = o.accessUrl, let u = URL(string: s), u.scheme == "https" {
-                        Link(destination: u) { Text("Open GitHub").font(.subheadline.weight(.semibold)).padding(.horizontal, 12).frame(minHeight: 36).background(Theme.accentSoft, in: Capsule()) }
+                        Link(destination: u) { Text("Open GitHub").font(Theme.text(.subheadline, .semibold)).padding(.horizontal, 12).frame(minHeight: 36).background(Theme.accentSoft, in: Capsule()) }
                             .foregroundStyle(Theme.accent)
                     }
                     Button { Task { await browser.loadOwners(feed) } } label: {
-                        Text("Check again").font(.subheadline.weight(.semibold)).padding(.horizontal, 12).frame(minHeight: 36).background(Theme.accentSoft, in: Capsule())
+                        Text("Check again").font(Theme.text(.subheadline, .semibold)).padding(.horizontal, 12).frame(minHeight: 36).background(Theme.accentSoft, in: Capsule())
                     }
                     .buttonStyle(.plain).foregroundStyle(Theme.accent)
                 }
@@ -289,8 +289,8 @@ struct OwnerChip: View {
             HStack(spacing: 6) {
                 RepoAvatar(url: owner.avatarUrl, name: owner.login, round: owner.kind == .user)
                 Text(owner.kind == .user ? "\(owner.login) (you)" : owner.login)
-                    .font(.subheadline.weight(selected ? .semibold : .regular)).lineLimit(1)
-                if !owner.canList { Image(systemName: "lock.trianglebadge.exclamationmark").font(.caption).foregroundStyle(HomeTone.warning) }
+                    .font(Theme.text(.subheadline, selected ? .semibold : .regular)).lineLimit(1)
+                if !owner.canList { Image(systemName: "lock.trianglebadge.exclamationmark").font(Theme.text(.caption)).foregroundStyle(HomeTone.warning) }
             }
             .foregroundStyle(selected ? Theme.onAccent : Theme.text)
             .padding(.leading, 6).padding(.trailing, 12)
@@ -316,7 +316,7 @@ struct RepoRow: View {
     var body: some View {
         HStack(alignment: .center, spacing: 12) {
             VStack(alignment: .leading, spacing: 3) {
-                Text(repo.name).font(.callout.weight(.medium)).foregroundStyle(Theme.text).lineLimit(1).truncationMode(.middle)
+                Text(repo.name).font(Theme.text(.callout, .medium)).foregroundStyle(Theme.text).lineLimit(1).truncationMode(.middle)
                 if repo.private || repo.fork || repo.archived {
                     HStack(spacing: 4) {
                         if repo.private { RepoBadge(text: "Private", icon: "lock.fill") }
@@ -324,15 +324,15 @@ struct RepoRow: View {
                         if repo.archived { RepoBadge(text: "Archived", icon: "archivebox", tint: HomeTone.warning) }
                     }
                 }
-                if let d = repo.description, !d.isEmpty { Text(d).font(.footnote).foregroundStyle(Theme.text2).lineLimit(2) }
-                Text(Self.pushed(repo.pushedAt)).font(.caption).foregroundStyle(Theme.text3)
+                if let d = repo.description, !d.isEmpty { Text(d).font(Theme.text(.footnote)).foregroundStyle(Theme.text2).lineLimit(2) }
+                Text(Self.pushed(repo.pushedAt)).font(Theme.text(.caption)).foregroundStyle(Theme.text3)
             }
             Spacer(minLength: 8)
             Button(action: repo.workspace == nil ? add : open) {
                 if busy {
                     ProgressView()
                 } else {
-                    Text(repo.workspace == nil ? "Add" : "Open").font(.subheadline.weight(.semibold))
+                    Text(repo.workspace == nil ? "Add" : "Open").font(Theme.text(.subheadline, .semibold))
                 }
             }
             .buttonStyle(.plain)
@@ -366,8 +366,8 @@ struct RepoBadge: View {
 
     var body: some View {
         HStack(spacing: 3) {
-            Image(systemName: icon).font(.system(size: 9))
-            Text(text).font(.caption2.weight(.medium))
+            Image(systemName: icon).font(Theme.font(9))
+            Text(text).font(Theme.text(.caption2, .medium))
         }
         .foregroundStyle(tint)
         .padding(.horizontal, 6).padding(.vertical, 2)
@@ -398,7 +398,7 @@ struct RepoAvatar: View {
     }
 
     private var monogram: some View {
-        Text(String(name.prefix(1)).uppercased()).font(.caption.weight(.semibold)).foregroundStyle(Theme.text)
+        Text(String(name.prefix(1)).uppercased()).font(Theme.text(.caption, .semibold)).foregroundStyle(Theme.text)
             .frame(width: size, height: size).background(Theme.surface3)
     }
 }
@@ -417,16 +417,16 @@ struct CloneCard: View {
                 case .done: Image(systemName: "checkmark.circle.fill").foregroundStyle(Theme.done)
                 default: ProgressView()
                 }
-                Text(Self.title(job)).font(.callout.weight(.semibold)).foregroundStyle(Theme.text).lineLimit(2)
+                Text(Self.title(job)).font(Theme.text(.callout, .semibold)).foregroundStyle(Theme.text).lineLimit(2)
             }
             if job.state == .cloning || job.state == .opening {
                 ProgressBar(fraction: min(max((job.percent ?? 0) / 100, 0), 1))
-                Text(Self.detail(job, home: home)).font(.footnote).foregroundStyle(Theme.text2)
-                Text("The project opens here when it’s done.").font(.footnote).foregroundStyle(Theme.text3)
+                Text(Self.detail(job, home: home)).font(Theme.text(.footnote)).foregroundStyle(Theme.text2)
+                Text("The project opens here when it’s done.").font(Theme.text(.footnote)).foregroundStyle(Theme.text3)
             }
             if job.state == .failed {
-                Text(job.error ?? "The clone didn’t finish.").font(.footnote).foregroundStyle(Theme.text2)
-                Button("Back to repos", action: back).font(.subheadline.weight(.semibold)).tint(Theme.accent)
+                Text(job.error ?? "The clone didn’t finish.").font(Theme.text(.footnote)).foregroundStyle(Theme.text2)
+                Button("Back to repos", action: back).font(Theme.text(.subheadline, .semibold)).tint(Theme.accent)
             }
         }
         .padding(.vertical, 6)

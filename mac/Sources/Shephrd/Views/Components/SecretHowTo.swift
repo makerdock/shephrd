@@ -127,7 +127,7 @@ struct SecretHowToView: View {
 
     private func text(_ s: String) -> some View {
         Text(SecretLinks.attributed(s, markdown: true))
-            .font(.system(size: size))
+            .font(Theme.font(size))
             .foregroundStyle(color)
             .lineSpacing(3)
             .fixedSize(horizontal: false, vertical: true)

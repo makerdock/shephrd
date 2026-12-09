@@ -90,6 +90,8 @@ private struct AppearanceModifier: ViewModifier {
 
     func body(content: Content) -> some View {
         content.preferredColorScheme((Appearance(rawValue: raw) ?? .system).scheme)
+            // Text with no font of its own is Fixel Text (Theme, "Fonts").
+            .font(Theme.font(13))
     }
 }
 

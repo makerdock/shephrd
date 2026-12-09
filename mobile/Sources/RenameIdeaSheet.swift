@@ -33,7 +33,7 @@ struct RenameIdeaSheet: View {
             Form {
                 Section {
                     TextField("Name", text: $name)
-                        .font(.headline)
+                        .font(Theme.text(.headline))
                         .focused($focused)
                         .submitLabel(.done)
                         .onSubmit(save)
@@ -51,7 +51,7 @@ struct RenameIdeaSheet: View {
                     caption
                 }
                 if let error {
-                    Section { Text(error).font(.footnote).foregroundStyle(Theme.destructive) }
+                    Section { Text(error).font(Theme.text(.footnote)).foregroundStyle(Theme.destructive) }
                 }
             }
             .scrollContentBackground(.hidden)

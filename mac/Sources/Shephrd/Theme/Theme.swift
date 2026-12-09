@@ -73,8 +73,38 @@ enum Theme {
     static let radiusSheet: CGFloat = 22
 
     // MARK: Fonts
+    // Fixel Text for text and Geist Serif for titles, from the files in `mac/Resources/Fonts/` (`AppFonts`). Without
+    // the files both fall back to the system font.
+
+    /// Bold at 20pt and up is a title, set in Geist Serif. Everything else is Fixel Text.
     static func font(_ size: CGFloat, _ weight: Font.Weight = .regular) -> Font {
-        .system(size: size, weight: weight)
+        guard AppFonts.ready else { return .system(size: size, weight: weight) }
+        if size >= 20 && weight == .bold { return .custom(AppFonts.display, fixedSize: size) }
+        return .custom(AppFonts.text(weight), fixedSize: size)
+    }
+
+    /// A system text style (`.caption`, `.callout`, ...) at its macOS size, in Fixel Text.
+    static func text(_ style: Font.TextStyle, _ weight: Font.Weight? = nil) -> Font {
+        let size: CGFloat
+        switch style {
+        case .largeTitle: size = 26
+        case .title: size = 22
+        case .title2: size = 17
+        case .title3: size = 15
+        case .headline, .body: size = 13
+        case .callout: size = 12
+        case .subheadline: size = 11
+        case .footnote, .caption, .caption2: size = 10
+        default: size = 13
+        }
+        return font(size, weight ?? (style == .headline ? .bold : .regular))
+    }
+
+    /// The same faces for AppKit text (the chat's `NSTextView`, text measuring).
+    static func nsFont(_ size: CGFloat, _ weight: NSFont.Weight = .regular) -> NSFont {
+        let w: Font.Weight = weight.rawValue >= NSFont.Weight.bold.rawValue ? .bold : weight.rawValue >= NSFont.Weight.semibold.rawValue ? .semibold : weight.rawValue >= NSFont.Weight.medium.rawValue ? .medium : .regular
+        guard AppFonts.ready, let f = NSFont(name: AppFonts.text(w), size: size) else { return .systemFont(ofSize: size, weight: weight) }
+        return f
     }
 
     /// JetBrains Mono when installed, otherwise the system monospaced face (SF Mono).

@@ -46,7 +46,7 @@ struct StandupSheetContent: View {
                     ProjectStandupCard(standup: standup, workspace: workspace) { onOpen(standup) }
                         .motionTransition(Motion.pageSwap)
                     Text("Updated \(Date(timeIntervalSince1970: standup.generatedAt / 1000), format: .relative(presentation: .named))")
-                        .font(.caption).foregroundStyle(Theme.text3)
+                        .font(Theme.text(.caption)).foregroundStyle(Theme.text3)
                         .frame(maxWidth: .infinity, alignment: .center)
                 } else if loading {
                     ProgressView("Asking the agents…").frame(maxWidth: .infinity).padding(.top, 40)

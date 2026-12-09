@@ -147,7 +147,7 @@ struct MoveCheckbox: View {
             .overlay(RoundedRectangle(cornerRadius: 4.5, style: .continuous).strokeBorder(filled ? Theme.ink : (enabled ? Theme.icon : Theme.iconFaint), lineWidth: 1.5))
             .overlay {
                 if filled {
-                    Image(systemName: on ? "checkmark" : "minus").font(.system(size: 9, weight: .bold)).foregroundStyle(Theme.onInk)
+                    Image(systemName: on ? "checkmark" : "minus").font(Theme.font(9, .bold)).foregroundStyle(Theme.onInk)
                         .motionTransition(Motion.item)
                 }
             }

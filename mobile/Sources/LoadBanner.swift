@@ -15,14 +15,14 @@ struct LoadBanner: View {
                     .accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: 3) {
                     Text(l.manualPause ? "Agents paused on \(server)" : l.level == .overloaded ? "\(server) overloaded" : "Local agents: \(l.slots.label)")
-                        .font(.subheadline.weight(.semibold))
+                        .font(Theme.text(.subheadline, .semibold))
                     Text(detail(l))
-                        .font(.footnote)
+                        .font(Theme.text(.footnote))
                         .foregroundStyle(Theme.text2)
                         .fixedSize(horizontal: false, vertical: true)
                     ForEach(l.slots.queue) { q in
                         HStack {
-                            Text("#\(q.position) \(q.label)").font(.footnote).lineLimit(1)
+                            Text("#\(q.position) \(q.label)").font(Theme.text(.footnote)).lineLimit(1)
                             Spacer(minLength: 0)
                             if q.canMoveToCloud { Button("Cloud") { Task { await store.slotQueueAction("move-to-cloud", q) } } }
                             Button("Cancel", role: .destructive) { Task { await store.slotQueueAction("cancel", q) } }

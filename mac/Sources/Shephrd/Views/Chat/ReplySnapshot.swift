@@ -101,7 +101,7 @@ private struct ReplyComposerMock: View {
             HStack(spacing: 10) {
                 Text(draft == nil ? "Ask for anything in shephrd…" : "Reply…").font(Theme.font(14.5)).foregroundStyle(Theme.textFaint)
                 Spacer()
-                Image(systemName: "arrow.up").font(.system(size: 13, weight: .semibold)).foregroundStyle(Theme.textStrong)
+                Image(systemName: "arrow.up").font(Theme.font(13, .semibold)).foregroundStyle(Theme.textStrong)
                     .frame(width: 34, height: 34)
                     .background(Circle().fill(Theme.page))
                     .overlay(Circle().strokeBorder(Theme.textStrong.opacity(0.85), lineWidth: 1.5))

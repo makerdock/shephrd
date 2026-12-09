@@ -55,7 +55,7 @@ struct VoiceStage: View {
                         .textFieldStyle(.plain).font(Theme.font(14)).foregroundStyle(Theme.textStrong)
                         .onSubmit(sendTyped)
                     Button(action: sendTyped) {
-                        Image(systemName: "arrow.up").font(.system(size: 12, weight: .semibold)).foregroundStyle(Theme.onInk)
+                        Image(systemName: "arrow.up").font(Theme.font(12, .semibold)).foregroundStyle(Theme.onInk)
                             .frame(width: 30, height: 30)
                             .background(Circle().fill(typed.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? Theme.iconFaint : Theme.ink))
                     }
@@ -138,7 +138,7 @@ struct VoiceStage: View {
             // fill with white text is gone: status colours stay small, so only the hang-up glyph is destructive.
             Button { voice.stopAll(); store.endVoice() } label: {
                 HStack(spacing: 8) {
-                    Image(systemName: "phone.down.fill").font(.system(size: 13, weight: .semibold)).foregroundStyle(Theme.destructive)
+                    Image(systemName: "phone.down.fill").font(Theme.font(13, .semibold)).foregroundStyle(Theme.destructive)
                     Text("End and save")
                 }
             }
@@ -177,7 +177,7 @@ struct CircleButton: View {
         // the border and lifts it a point (`Motion.quick`).
         HoverWrap { hovering in
             Button(action: action) {
-                Image(systemName: system).font(.system(size: 14, weight: .medium)).foregroundStyle(active ? Theme.onInk : Theme.textStrong)
+                Image(systemName: system).font(Theme.font(14, .medium)).foregroundStyle(active ? Theme.onInk : Theme.textStrong)
                     .contentTransition(.symbolEffect(.replace))
                     .frame(width: 44, height: 44)
                     .background(Circle().fill(active ? Theme.ink : .clear))

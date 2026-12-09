@@ -42,7 +42,7 @@ struct TerminalScreen: View {
 
     private var header: some View {
         HStack(spacing: 10) {
-            Image(systemName: "terminal").font(.system(size: 12, weight: .medium)).foregroundStyle(Theme.icon)
+            Image(systemName: "terminal").font(Theme.font(12, .medium)).foregroundStyle(Theme.icon)
             Text(session.cwd.isEmpty ? "Server machine" : session.cwd)
                 .font(Theme.mono(12)).foregroundStyle(Theme.textStrong)
                 .lineLimit(1).truncationMode(.head)
@@ -84,7 +84,7 @@ struct TerminalScreen: View {
 
     private func iconButton(_ symbol: String, help: String, tint: Color, action: @escaping () -> Void) -> some View {
         Button(action: action) {
-            Image(systemName: symbol).font(.system(size: 11.5, weight: .medium)).foregroundStyle(tint)
+            Image(systemName: symbol).font(Theme.font(11.5, .medium)).foregroundStyle(tint)
                 .contentTransition(.symbolEffect(.replace))
                 .frame(width: 28, height: 28).contentShape(Circle())
         }
@@ -107,7 +107,7 @@ struct TerminalScreen: View {
         case .failed(let message):
             // Aqua redesign: set like a page's empty state, a tight title, one sentence, one ink button.
             VStack(alignment: .leading, spacing: 10) {
-                Text("Can't open a terminal").font(Theme.font(24, .bold)).tracking(-0.8).foregroundStyle(Theme.textStrong)
+                Text("Can't open a terminal").font(Theme.font(24, .bold)).tracking(-0.4).foregroundStyle(Theme.textStrong)
                 Text(message).font(Theme.font(14)).foregroundStyle(Theme.text).frame(maxWidth: 420, alignment: .leading)
                     .fixedSize(horizontal: false, vertical: true)
                 Button("Try again") { Task { await session.retry() } }.buttonStyle(ChatButtonStyle(kind: .ink)).padding(.top, 6)

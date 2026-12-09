@@ -19,9 +19,9 @@ struct CardCheckLine: View {
 
     var body: some View {
         HStack(alignment: .firstTextBaseline, spacing: 7) {
-            Image(systemName: "exclamationmark.triangle.fill").font(.footnote).foregroundStyle(HomeTone.warning)
+            Image(systemName: "exclamationmark.triangle.fill").font(Theme.text(.footnote)).foregroundStyle(HomeTone.warning)
             (Text(text.lowercased().hasPrefix("check") ? "" : "Check: ").fontWeight(.semibold) + Text(text))
-                .font(.subheadline).foregroundStyle(Theme.text)
+                .font(Theme.text(.subheadline)).foregroundStyle(Theme.text)
                 .fixedSize(horizontal: false, vertical: true)
                 .frame(maxWidth: .infinity, alignment: .leading)
         }
@@ -53,9 +53,9 @@ struct CardDetailsDisclosure: View {
                     withAnimation(Motion.standard) { open.toggle() }
                 } label: {
                     HStack(spacing: 5) {
-                        Image(systemName: "chevron.right").font(.caption2.weight(.bold))
+                        Image(systemName: "chevron.right").font(Theme.text(.caption2, .bold))
                             .rotationEffect(.degrees(open ? 90 : 0))
-                        Text("Details").font(.footnote.weight(.medium))
+                        Text("Details").font(Theme.text(.footnote, .medium))
                     }
                     .foregroundStyle(Theme.text3)
                     .frame(minHeight: 28)
@@ -65,7 +65,7 @@ struct CardDetailsDisclosure: View {
                 .accessibilityLabel(open ? "Hide details" : "Show details")
                 if open {
                     ForEach(Array(blocks.enumerated()), id: \.offset) { _, text in
-                        Text(text).font(.footnote).foregroundStyle(Theme.text2)
+                        Text(text).font(Theme.text(.footnote)).foregroundStyle(Theme.text2)
                             .textSelection(.enabled)
                             .fixedSize(horizontal: false, vertical: true)
                             .frame(maxWidth: .infinity, alignment: .leading)

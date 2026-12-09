@@ -14,9 +14,9 @@ struct AckBadge: View {
             case .working:
                 Text("…").font(Theme.font(12, .semibold)).foregroundStyle(Theme.text)
             case .error:
-                Image(systemName: "exclamationmark").font(.system(size: 10, weight: .bold)).foregroundStyle(Theme.destructive)
+                Image(systemName: "exclamationmark").font(Theme.font(10, .bold)).foregroundStyle(Theme.destructive)
             default:
-                Text("👍").font(.system(size: 12))
+                Text("👍").font(Theme.font(12))
             }
         }
         .frame(minWidth: 24, minHeight: 22)

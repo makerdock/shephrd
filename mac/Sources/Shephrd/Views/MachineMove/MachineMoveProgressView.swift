@@ -10,7 +10,7 @@ struct MoveProgressStage: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             HStack(alignment: .firstTextBaseline) {
-                Text("\(store.sourceName) to \(store.destinationName)").font(Theme.font(20, .bold)).tracking(-0.6).foregroundStyle(Theme.textStrong)
+                Text("\(store.sourceName) to \(store.destinationName)").font(Theme.font(20, .bold)).tracking(-0.3).foregroundStyle(Theme.textStrong)
                     .lineLimit(1)
                 Spacer()
                 Text(tally).font(Theme.font(13, .medium)).foregroundStyle(Theme.text)
@@ -127,11 +127,11 @@ private struct MoveProgressCard: View {
 
     @ViewBuilder private var mark: some View {
         switch project.phase {
-        case .moved: Image(systemName: "checkmark.circle.fill").font(.system(size: 12)).foregroundStyle(Theme.ok)
-        case .stopped, .unarchived, .changed: Image(systemName: "exclamationmark.triangle.fill").font(.system(size: 12)).foregroundStyle(Theme.warning)
-        case .paused: Image(systemName: "pause.circle").font(.system(size: 12)).foregroundStyle(Theme.icon)
-        case .queued, .review: Image(systemName: "circle.dotted").font(.system(size: 12)).foregroundStyle(Theme.icon)
-        case .cancelled: Image(systemName: "xmark.circle").font(.system(size: 12)).foregroundStyle(Theme.icon)
+        case .moved: Image(systemName: "checkmark.circle.fill").font(Theme.font(12)).foregroundStyle(Theme.ok)
+        case .stopped, .unarchived, .changed: Image(systemName: "exclamationmark.triangle.fill").font(Theme.font(12)).foregroundStyle(Theme.warning)
+        case .paused: Image(systemName: "pause.circle").font(Theme.font(12)).foregroundStyle(Theme.icon)
+        case .queued, .review: Image(systemName: "circle.dotted").font(Theme.font(12)).foregroundStyle(Theme.icon)
+        case .cancelled: Image(systemName: "xmark.circle").font(Theme.font(12)).foregroundStyle(Theme.icon)
         default: Spinner(size: 12)
         }
     }

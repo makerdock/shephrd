@@ -213,6 +213,24 @@ targets:
       - path: ../mac/Resources/shephrd-notify.caf
         group: Shared
         buildPhase: resources
+      # The app's typefaces: Fixel Text and Geist Serif (SIL OFL), registered at launch by `AppFonts` and read by `Theme`.
+      - path: ../mac/Sources/Shephrd/Theme/AppFonts.swift
+        group: Shared
+      - path: ../mac/Resources/Fonts/FixelText-Regular.ttf
+        group: Shared
+        buildPhase: resources
+      - path: ../mac/Resources/Fonts/FixelText-Medium.ttf
+        group: Shared
+        buildPhase: resources
+      - path: ../mac/Resources/Fonts/FixelText-SemiBold.ttf
+        group: Shared
+        buildPhase: resources
+      - path: ../mac/Resources/Fonts/FixelText-Bold.ttf
+        group: Shared
+        buildPhase: resources
+      - path: ../mac/Resources/Fonts/GeistSerif-Regular.ttf
+        group: Shared
+        buildPhase: resources
     dependencies:
       - package: ThinkingOrbs
     settings:

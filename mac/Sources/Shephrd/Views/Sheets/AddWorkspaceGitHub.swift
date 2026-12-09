@@ -121,7 +121,7 @@ struct AddWorkspaceGitHub: View {
     private var searchField: some View {
         if renderingSnapshot {
             HStack(spacing: 6) {
-                Image(systemName: "magnifyingglass").font(.system(size: 11)).foregroundStyle(Theme.textFaint)
+                Image(systemName: "magnifyingglass").font(Theme.font(11)).foregroundStyle(Theme.textFaint)
                 SnapshotField(text: query, placeholder: "Search repos", minHeight: 24)
             }
         } else {

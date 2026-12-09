@@ -38,7 +38,7 @@ struct RichSegmentView: View {
             VStack(alignment: .leading, spacing: 6) {
                 RichCodeView(props: UiCodeProps(code: text, language: "ui", title: nil, path: nil))
                 HStack(spacing: 5) {
-                    Image(systemName: "exclamationmark.circle").font(.system(size: 10.5))
+                    Image(systemName: "exclamationmark.circle").font(Theme.font(10.5))
                     Text(error.isEmpty ? "This block couldn't be shown as UI." : "Shown as text: \(error)")
                         .font(Theme.font(11.5)).fixedSize(horizontal: false, vertical: true)
                 }

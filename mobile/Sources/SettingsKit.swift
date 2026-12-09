@@ -41,7 +41,7 @@ struct SettingsGroup<Content: View>: View {
         VStack(alignment: .leading, spacing: 8) {
             if let title {
                 // Aqua: a bold section head over an ink rule (the mock's settings `h2`), not a small caps caption.
-                Text(title).font(.system(size: 20, weight: .bold)).tracking(-0.4).foregroundStyle(Theme.text)
+                Text(title).font(Theme.font(20, .bold)).tracking(-0.2).foregroundStyle(Theme.text)
                     .accessibilityAddTraits(.isHeader)
                 Rectangle().fill(Theme.text).frame(height: 1.5)
             }
@@ -56,7 +56,7 @@ struct SettingsGroup<Content: View>: View {
                 .padding(.top, title == nil ? 0 : -8)
                 .overlay(alignment: .bottom) { Rectangle().fill(Theme.line).frame(height: 1 / UIScreen.main.scale) }
             if let footer {
-                Text(footer).font(.footnote).foregroundStyle(Theme.text2).fixedSize(horizontal: false, vertical: true)
+                Text(footer).font(Theme.text(.footnote)).foregroundStyle(Theme.text2).fixedSize(horizontal: false, vertical: true)
                     .contentTransition(.opacity)
             }
         }
@@ -74,9 +74,9 @@ struct SettingsRow<Trailing: View>: View {
         HStack(spacing: 12) {
             if let icon { SettingsIcon(name: icon) }
             VStack(alignment: .leading, spacing: 2) {
-                Text(title).font(.callout.weight(.semibold)).foregroundStyle(Theme.text).lineLimit(2)
+                Text(title).font(Theme.text(.callout, .semibold)).foregroundStyle(Theme.text).lineLimit(2)
                 if let subtitle {
-                    Text(subtitle).font(.footnote).foregroundStyle(Theme.text2).lineLimit(2)
+                    Text(subtitle).font(Theme.text(.footnote)).foregroundStyle(Theme.text2).lineLimit(2)
                         .contentTransition(.opacity)
                 }
             }
@@ -96,7 +96,7 @@ struct SettingsIcon: View {
 
     var body: some View {
         // Aqua: a plain glyph, no tile behind it.
-        Image(systemName: name).font(.system(size: 15, weight: .medium)).foregroundStyle(Theme.text2)
+        Image(systemName: name).font(Theme.font(15, .medium)).foregroundStyle(Theme.text2)
             .frame(width: 24, height: SettingsMetrics.iconTile)
     }
 }
@@ -112,7 +112,7 @@ struct SettingsNavRow<Destination: View>: View {
     var body: some View {
         NavigationLink(destination: destination) {
             SettingsRow(icon: icon, title: title, subtitle: subtitle ?? "Placeholder summary of the setting") {
-                Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(Theme.text3)
+                Image(systemName: "chevron.right").font(Theme.text(.footnote, .semibold)).foregroundStyle(Theme.text3)
             }
             .redacted(reason: loaded ? [] : .placeholder)
         }
@@ -134,7 +134,7 @@ struct SettingsValue: View {
     }
 
     var body: some View {
-        Text(text).font(.callout).foregroundStyle(tone ?? Theme.text2)
+        Text(text).font(Theme.text(.callout)).foregroundStyle(tone ?? Theme.text2)
             .lineLimit(1).truncationMode(.middle).frame(maxWidth: 190, alignment: .trailing)
             .redacted(reason: loaded ? [] : .placeholder)
             .contentTransition(.opacity)
@@ -154,7 +154,7 @@ struct SettingsStatus: View {
     var body: some View {
         HStack(spacing: 6) {
             Circle().fill(ok == true ? Theme.done : ok == false ? Theme.needsText : Theme.idle).frame(width: 8, height: 8)
-            Text(text).font(.callout).foregroundStyle(Theme.text2).contentTransition(.opacity)
+            Text(text).font(Theme.text(.callout)).foregroundStyle(Theme.text2).contentTransition(.opacity)
         }
         .motion(Motion.quick, value: text)
     }
@@ -176,8 +176,8 @@ struct SettingsMenu<T: Hashable>: View {
             }
         } label: {
             HStack(spacing: 6) {
-                Text(options.first { $0.1 == selection }?.0 ?? placeholder).font(.callout).lineLimit(1)
-                Image(systemName: "chevron.up.chevron.down").font(.caption2.weight(.semibold))
+                Text(options.first { $0.1 == selection }?.0 ?? placeholder).font(Theme.text(.callout)).lineLimit(1)
+                Image(systemName: "chevron.up.chevron.down").font(Theme.text(.caption2, .semibold))
             }
             // Aqua: an outlined capsule (the mock's `.btn`).
             .foregroundStyle(Theme.text)
@@ -201,7 +201,7 @@ struct SettingsStepper<V: Strideable>: View {
 
     var body: some View {
         HStack(spacing: 10) {
-            Text(format(value)).font(.callout.monospacedDigit()).foregroundStyle(Theme.text).lineLimit(1).fixedSize()
+            Text(format(value)).font(Theme.text(.callout).monospacedDigit()).foregroundStyle(Theme.text).lineLimit(1).fixedSize()
                 .contentTransition(.numericText())
                 .motion(Motion.quick, value: format(value))
             Stepper("", value: Binding(get: { value }, set: onChange), in: range, step: step).labelsHidden()
@@ -217,7 +217,7 @@ struct SettingsBanner: View {
     var body: some View {
         HStack(alignment: .top, spacing: 10) {
             Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(Theme.destructive)
-            Text(text).font(.footnote).foregroundStyle(Theme.text).fixedSize(horizontal: false, vertical: true)
+            Text(text).font(Theme.text(.footnote)).foregroundStyle(Theme.text).fixedSize(horizontal: false, vertical: true)
             Spacer(minLength: 0)
             if let retry { Button("Retry", action: retry).buttonStyle(CapsuleButtonStyle(filled: true, height: 30)) }
         }
@@ -243,7 +243,7 @@ struct SettingsLede: View {
         (Text(text).foregroundStyle(Theme.text)
             + Text(needs.map { " " + $0 } ?? "").foregroundStyle(Theme.needsText)
             + Text(saving ? " Saving…" : "").foregroundStyle(Theme.text3))
-            .font(.callout)
+            .font(Theme.text(.callout))
             .fixedSize(horizontal: false, vertical: true)
             .frame(maxWidth: .infinity, alignment: .leading)
             .redacted(reason: loaded ? [] : .placeholder)
@@ -289,7 +289,7 @@ struct InkCapsuleButtonStyle: ButtonStyle {
     @Environment(\.isEnabled) private var enabled
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
-            .font(.headline)
+            .font(Theme.text(.headline))
             .frame(maxWidth: .infinity, minHeight: 52)
             .foregroundStyle(enabled ? Theme.onAccent : Theme.text3)
             .background(enabled ? Theme.accent : Theme.surface3, in: Capsule())

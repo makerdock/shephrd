@@ -40,7 +40,7 @@ struct SnoozeMenu: View {
     }
 
     private var icon: some View {
-        Image(systemName: "clock").font(.system(size: 11, weight: .semibold)).foregroundStyle(Theme.text)
+        Image(systemName: "clock").font(Theme.font(11, .semibold)).foregroundStyle(Theme.text)
             .frame(width: 22, height: 22).contentShape(Rectangle())
             .accessibilityLabel("Snooze")
     }
@@ -87,11 +87,11 @@ struct SnoozedRow: View {
             VStack(alignment: .leading, spacing: 0) {
                 Button { withAnimation(Motion.standard) { open.toggle() } } label: {
                     HStack(spacing: 6) {
-                        Image(systemName: "clock").font(.system(size: 10.5, weight: .semibold))
+                        Image(systemName: "clock").font(Theme.font(10.5, .semibold))
                         Text("Snoozed").font(Theme.font(12.5, .medium))
                         Text("\(items.count)").font(Theme.mono(11.5)).contentTransition(.numericText())
                         Spacer()
-                        Image(systemName: "chevron.right").font(.system(size: 9.5, weight: .semibold))
+                        Image(systemName: "chevron.right").font(Theme.font(9.5, .semibold))
                             .rotationEffect(.degrees(open ? 90 : 0))
                     }
                     .foregroundStyle(ink.muted)

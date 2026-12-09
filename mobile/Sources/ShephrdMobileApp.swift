@@ -6,9 +6,13 @@ struct ShephrdMobileApp: App {
     @UIApplicationDelegateAdaptor(PushDelegate.self) private var pushDelegate
     @State private var store = MobileStore.shared
 
+    init() { Theme.styleNavigationBar() }
+
     var body: some Scene {
         WindowGroup {
             RootView()
+                // Text with no font of its own is Fixel Text (Theme, "Fonts").
+                .font(Theme.text(.body))
                 .environment(store)
                 // Light or dark with the system (Aqua redesign; it was dark only).
                 .tint(Theme.accent)
@@ -216,7 +220,7 @@ struct SlackFixtureScreen: View {
     private func placeholder(_ title: String, _ text: String) -> some View {
         VStack(alignment: .leading, spacing: 10) {
             SectionHeader(title: title)
-            Text(text).font(.subheadline).foregroundStyle(Theme.text2)
+            Text(text).font(Theme.text(.subheadline)).foregroundStyle(Theme.text2)
                 .padding(14).frame(maxWidth: .infinity, alignment: .leading)
                 .card(radius: Theme.Radius.card)
         }

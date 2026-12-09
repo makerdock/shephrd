@@ -28,7 +28,7 @@ struct PendingPromptCard: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             if let heading {
-                Text(heading).font(.system(size: 18, weight: .bold)).tracking(-0.3)
+                Text(heading).font(Theme.font(18, .bold)).tracking(-0.15)
                     .fixedSize(horizontal: false, vertical: true)
             }
             if prompt.kind == .permission {
@@ -37,7 +37,7 @@ struct PendingPromptCard: View {
                 ForEach(Array(prompt.questions.prefix(4).enumerated()), id: \.offset) { i, q in question(i, q) }
             }
             if let failure {
-                Label(failure, systemImage: "exclamationmark.triangle").font(.footnote.weight(.semibold)).foregroundStyle(Theme.onNeeds)
+                Label(failure, systemImage: "exclamationmark.triangle").font(Theme.text(.footnote, .semibold)).foregroundStyle(Theme.onNeeds)
                     .fixedSize(horizontal: false, vertical: true)
                     .motionTransition(Motion.item)
             }
@@ -65,11 +65,11 @@ struct PendingPromptCard: View {
     private func question(_ i: Int, _ q: PendingPromptQuestion) -> some View {
         VStack(alignment: .leading, spacing: 8) {
             if let h = q.header { AskChip(text: h) }
-            Text(q.question).font(.callout.weight(.semibold)).foregroundStyle(Theme.onNeeds)
+            Text(q.question).font(Theme.text(.callout, .semibold)).foregroundStyle(Theme.onNeeds)
                 .fixedSize(horizontal: false, vertical: true)
             if q.multiSelect {
                 let n = picks[i]?.count ?? 0
-                Text(n == 0 ? "Pick one or more" : "\(n) picked").font(.caption).foregroundStyle(Theme.onNeedsMuted)
+                Text(n == 0 ? "Pick one or more" : "\(n) picked").font(Theme.text(.caption)).foregroundStyle(Theme.onNeedsMuted)
                     .contentTransition(.numericText())
             }
             if q.layout == .buttons {
@@ -92,13 +92,13 @@ struct PendingPromptCard: View {
                     Image(systemName: selected ? "checkmark.square.fill" : "square")
                         .foregroundStyle(selected ? Theme.needs : Theme.onNeedsMuted)
                 } else {
-                    Text("\(opt.n)").font(.caption.monospacedDigit().weight(.semibold)).frame(width: 14)
+                    Text("\(opt.n)").font(Theme.text(.caption).monospacedDigit().weight(.semibold)).frame(width: 14)
                         .foregroundStyle(selected ? Theme.needs : Theme.onNeedsMuted)
                 }
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(opt.label).font(.subheadline.weight(.semibold)).fixedSize(horizontal: false, vertical: true)
+                    Text(opt.label).font(Theme.text(.subheadline, .semibold)).fixedSize(horizontal: false, vertical: true)
                     if let d = opt.description {
-                        Text(d).font(.footnote).opacity(0.8).fixedSize(horizontal: false, vertical: true)
+                        Text(d).font(Theme.text(.footnote)).opacity(0.8).fixedSize(horizontal: false, vertical: true)
                     }
                 }
                 Spacer(minLength: 0)
@@ -125,9 +125,9 @@ struct PendingPromptCard: View {
         let selected = picks[i]?.contains(opt.n) == true
         return Button { tap(i, q, opt) } label: {
             HStack(alignment: .firstTextBaseline, spacing: 6) {
-                Text("\(opt.n)").font(.caption.monospacedDigit().weight(.semibold))
+                Text("\(opt.n)").font(Theme.text(.caption).monospacedDigit().weight(.semibold))
                     .foregroundStyle(selected ? Theme.needs : Theme.onNeedsMuted)
-                Text(opt.label).font(.subheadline.weight(.semibold)).fixedSize(horizontal: false, vertical: true)
+                Text(opt.label).font(Theme.text(.subheadline, .semibold)).fixedSize(horizontal: false, vertical: true)
             }
             .multilineTextAlignment(.leading)
             .foregroundStyle(selected ? Theme.needs : Theme.onNeeds)
@@ -149,9 +149,9 @@ struct PendingPromptCard: View {
         VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 6) {
                 if let tool = prompt.tool { AskChip(text: tool, systemImage: "lock.shield") }
-                Text(prompt.title).font(.callout.weight(.semibold)).foregroundStyle(Theme.onNeeds)
+                Text(prompt.title).font(Theme.text(.callout, .semibold)).foregroundStyle(Theme.onNeeds)
             }
-            if !prompt.body.isEmpty { Text(prompt.body).font(.footnote).foregroundStyle(Theme.onNeedsMuted) }
+            if !prompt.body.isEmpty { Text(prompt.body).font(Theme.text(.footnote)).foregroundStyle(Theme.onNeedsMuted) }
             if let c = prompt.command {
                 Text(c).font(.footnote.monospaced()).foregroundStyle(Theme.onNeeds).textSelection(.enabled)
                     .lineLimit(10)
@@ -164,7 +164,7 @@ struct PendingPromptCard: View {
                     HStack(alignment: .firstTextBaseline, spacing: 8) {
                         Image(systemName: effect == .allow ? "checkmark" : effect == .allowAlways ? "infinity" : "xmark")
                         VStack(alignment: .leading, spacing: 2) {
-                            Text(opt.label).font(.subheadline.weight(.semibold))
+                            Text(opt.label).font(Theme.text(.subheadline, .semibold))
                             if effect == .allowAlways, let rule = prompt.alwaysRule {
                                 Text("Always allows \(rule)").font(.caption.monospaced()).fixedSize(horizontal: false, vertical: true)
                             }
@@ -196,7 +196,7 @@ struct PendingPromptCard: View {
         let single = oneTap || prompt.questions.count == 1
         return HStack(spacing: 8) {
             TextField("", text: $texts[i], prompt: Text(placeholder).foregroundStyle(Theme.onNeedsMuted), axis: .vertical)
-                .font(.subheadline).lineLimit(1...4)
+                .font(Theme.text(.subheadline)).lineLimit(1...4)
                 .foregroundStyle(Theme.onNeeds)
                 .submitLabel(single ? .send : .done)
                 .onSubmit { if single { sendText(i) } }
@@ -209,7 +209,7 @@ struct PendingPromptCard: View {
                     if !typed.isEmpty { picks[i] = nil }
                 }
             if single {
-                Button { sendText(i) } label: { Image(systemName: "arrow.up.circle.fill").font(.title2).foregroundStyle(Theme.onNeeds) }
+                Button { sendText(i) } label: { Image(systemName: "arrow.up.circle.fill").font(Theme.text(.title2)).foregroundStyle(Theme.onNeeds) }
                     .disabled(texts[i].trimmingCharacters(in: .whitespaces).isEmpty)
                     .accessibilityLabel("Send")
             }

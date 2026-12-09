@@ -116,9 +116,9 @@ struct AgentToolsChip: View {
                 Button { showing = true } label: {
                     HStack(spacing: 5) {
                         Image(systemName: caps.phoneHasProblem ? "exclamationmark.triangle.fill" : "wrench.and.screwdriver")
-                            .font(.system(size: 11, weight: .semibold))
+                            .font(Theme.font(11, .semibold))
                         Text("\(caps.phoneActiveMcps.count) MCP\(caps.phoneActiveMcps.count == 1 ? "" : "s") · \(caps.phoneEnabledSkills.count) skill\(caps.phoneEnabledSkills.count == 1 ? "" : "s")")
-                            .font(.caption.weight(.semibold)).lineLimit(1)
+                            .font(Theme.text(.caption, .semibold)).lineLimit(1)
                     }
                     .foregroundStyle(caps.phoneHasProblem ? Theme.onNeeds : Theme.text2)
                     .padding(.horizontal, 10)
@@ -193,14 +193,14 @@ struct AgentToolsSheet: View {
                 let d = AgentToolsDigest(caps, query: query)
                 Section {
                     Text("\(caps.harness.phoneLabel) · \(caps.source == .live ? "reported by the agent" : "from its launch settings") · \(Date(timeIntervalSince1970: caps.observedAt / 1000).formatted(.relative(presentation: .named)))")
-                        .font(.footnote).foregroundStyle(Theme.text2)
+                        .font(Theme.text(.footnote)).foregroundStyle(Theme.text2)
                     if workspace != nil, scope != nil, scope != LanScope.full {
-                        Label(WorkspaceAgentToolsView.readOnlyReason, systemImage: "lock").font(.footnote).foregroundStyle(Theme.text2)
+                        Label(WorkspaceAgentToolsView.readOnlyReason, systemImage: "lock").font(Theme.text(.footnote)).foregroundStyle(Theme.text2)
                     }
-                    if let error { Label(error, systemImage: "exclamationmark.triangle").font(.footnote).foregroundStyle(Theme.destructive) }
-                    if saving { Text("Saving…").font(.footnote).foregroundStyle(Theme.text3).transition(.opacity) }
+                    if let error { Label(error, systemImage: "exclamationmark.triangle").font(Theme.text(.footnote)).foregroundStyle(Theme.destructive) }
+                    if saving { Text("Saving…").font(Theme.text(.footnote)).foregroundStyle(Theme.text3).transition(.opacity) }
                     if let policy, AgentToolsSwitch.pendingRestart(caps, policy) {
-                        Label("Changes reach this agent on its next start.", systemImage: "arrow.clockwise").font(.footnote).foregroundStyle(Theme.text2)
+                        Label("Changes reach this agent on its next start.", systemImage: "arrow.clockwise").font(Theme.text(.footnote)).foregroundStyle(Theme.text2)
                     }
                 }
                 .listRowBackground(Color.clear)
@@ -210,13 +210,13 @@ struct AgentToolsSheet: View {
                         fold("~problems") {
                             ForEach(d.problems) { m in mcpRow(m) }
                             ForEach(Array(d.pluginErrors.enumerated()), id: \.offset) { _, e in
-                                Text(e).font(.caption).foregroundStyle(Theme.text2)
+                                Text(e).font(Theme.text(.caption)).foregroundStyle(Theme.text2)
                             }
                             if d.problems.contains(where: { $0.status == .needsAuth }) {
-                                Text("Sign in from a Claude Code terminal with /mcp on the Mac.").font(.caption).foregroundStyle(Theme.text3)
+                                Text("Sign in from a Claude Code terminal with /mcp on the Mac.").font(Theme.text(.caption)).foregroundStyle(Theme.text3)
                             }
                         } label: {
-                            Label(line, systemImage: "exclamationmark.triangle.fill").foregroundStyle(Theme.needsText).font(.subheadline.weight(.semibold))
+                            Label(line, systemImage: "exclamationmark.triangle.fill").foregroundStyle(Theme.needsText).font(Theme.text(.subheadline, .semibold))
                         }
                     }
                     .listRowBackground(Color.clear)
@@ -229,14 +229,14 @@ struct AgentToolsSheet: View {
                             fold("~not-connected") {
                                 ForEach(d.notConnected) { m in mcpRow(m) }
                             } label: {
-                                Label("claude.ai connectors not connected · \(d.notConnected.count)", systemImage: "link").font(.subheadline)
+                                Label("claude.ai connectors not connected · \(d.notConnected.count)", systemImage: "link").font(Theme.text(.subheadline))
                             }
                         }
                         if !d.off.isEmpty {
                             fold("~off") {
                                 ForEach(d.off) { m in mcpRow(m) }
                             } label: {
-                                Label("Off · \(d.off.count)", systemImage: "nosign").font(.subheadline)
+                                Label("Off · \(d.off.count)", systemImage: "nosign").font(Theme.text(.subheadline))
                             }
                         }
                     } header: {
@@ -262,7 +262,7 @@ struct AgentToolsSheet: View {
 
                 if d.isEmpty {
                     Text(query.isEmpty ? "No MCP servers or skills." : "Nothing matches \u{201C}\(query)\u{201D}.")
-                        .font(.footnote).foregroundStyle(Theme.text2).listRowBackground(Color.clear)
+                        .font(Theme.text(.footnote)).foregroundStyle(Theme.text2).listRowBackground(Color.clear)
                 }
             } else {
                 ProgressView().frame(maxWidth: .infinity).listRowBackground(Color.clear)
@@ -313,7 +313,7 @@ struct AgentToolsSheet: View {
         HStack(spacing: 8) {
             Label(g.title, systemImage: g.id == AgentToolsDigest.SkillGroup.personal ? "person" : "shippingbox")
                 .foregroundStyle(Theme.text).lineLimit(1)
-            Text(count(shown(g.skills), of: g.skills.count)).font(.footnote).foregroundStyle(Theme.text3).monospacedDigit()
+            Text(count(shown(g.skills), of: g.skills.count)).font(Theme.text(.footnote)).foregroundStyle(Theme.text3).monospacedDigit()
             Spacer(minLength: 4)
             if scope == LanScope.full, let policy {
                 Toggle("Show the \(g.title) skills", isOn: Binding(get: { AgentToolsSwitch.isOn(g, policy) },
@@ -332,7 +332,7 @@ struct AgentToolsSheet: View {
             VStack(alignment: .leading, spacing: 2) {
                 Text(m.name).foregroundStyle(m.status == .denied ? Theme.text3 : Theme.text).lineLimit(1).truncationMode(.middle)
                 let detail = mcpDetail(m, reasons: reasons)
-                if !detail.isEmpty { Text(detail).font(.caption).foregroundStyle(Theme.text3).lineLimit(2) }
+                if !detail.isEmpty { Text(detail).font(Theme.text(.caption)).foregroundStyle(Theme.text3).lineLimit(2) }
             }
             Spacer(minLength: 4)
             if reasons != nil || m.sensitive == true { Pill(text: "Sensitive", color: .secondary, systemImage: "lock") }
@@ -364,7 +364,7 @@ struct AgentToolsSheet: View {
                 Toggle("Show \(s.name)", isOn: Binding(get: { on }, set: { v in change { AgentToolsSwitch.setting([s], on: v, in: $0) } }))
                     .labelsHidden().disabled(!editable)
             } else if !on {
-                Text("Hidden").font(.caption).foregroundStyle(Theme.text3)
+                Text("Hidden").font(Theme.text(.caption)).foregroundStyle(Theme.text3)
             }
         }
         .accessibilityElement(children: .combine)
@@ -439,24 +439,24 @@ struct WorkspaceAgentToolsView: View {
                 .listRowBackground(Color.clear).listRowSeparator(.hidden)
             if loaded != nil, let scope, scope != LanScope.full {
                 Label(Self.readOnlyReason, systemImage: "lock")
-                    .font(.footnote).foregroundStyle(Theme.text2)
+                    .font(Theme.text(.footnote)).foregroundStyle(Theme.text2)
                     .listRowBackground(Color.clear)
             }
             if let error {
-                Label(error, systemImage: "exclamationmark.triangle").font(.footnote).foregroundStyle(Theme.destructive)
+                Label(error, systemImage: "exclamationmark.triangle").font(Theme.text(.footnote)).foregroundStyle(Theme.destructive)
                     .listRowBackground(Color.clear)
             }
             if let w = loaded {
                 if !w.inventory.errors.isEmpty {
                     Section("Couldn't read") {
                         ForEach(Array(w.inventory.errors.enumerated()), id: \.offset) { _, e in
-                            Text(e).font(.caption).foregroundStyle(Theme.text2)
+                            Text(e).font(Theme.text(.caption)).foregroundStyle(Theme.text2)
                         }
                     }
                     .listRowBackground(Color.clear)
                 }
                 Section {
-                    if w.inventory.mcps.isEmpty { Text("No MCP servers configured.").font(.footnote).foregroundStyle(Theme.text2) }
+                    if w.inventory.mcps.isEmpty { Text("No MCP servers configured.").font(Theme.text(.footnote)).foregroundStyle(Theme.text2) }
                     ForEach(w.inventory.mcps.sorted { $0.name < $1.name }) { m in mcpRow(m) }
                 } header: {
                     Text("MCP servers")
@@ -469,12 +469,12 @@ struct WorkspaceAgentToolsView: View {
                     let q = skillSearch.trimmingCharacters(in: .whitespaces).lowercased()
                     let skills = w.inventory.skills.filter { q.isEmpty || $0.name.lowercased().contains(q) }.sorted { $0.name < $1.name }
                     TextField("Filter skills", text: $skillSearch).textInputAutocapitalization(.never).autocorrectionDisabled()
-                    if skills.isEmpty { Text("No skills.").font(.footnote).foregroundStyle(Theme.text2) }
+                    if skills.isEmpty { Text("No skills.").font(Theme.text(.footnote)).foregroundStyle(Theme.text2) }
                     ForEach(skills) { s in
                         Toggle(isOn: binding(\.skills.deny, s.name)) {
                             VStack(alignment: .leading, spacing: 2) {
                                 Text(s.name).lineLimit(1).truncationMode(.middle)
-                                Text(s.harnesses.present.map(\.harness.phoneLabel).joined(separator: ", ")).font(.caption).foregroundStyle(Theme.text3)
+                                Text(s.harnesses.present.map(\.harness.phoneLabel).joined(separator: ", ")).font(Theme.text(.caption)).foregroundStyle(Theme.text3)
                             }
                         }
                         .disabled(!editable)
@@ -519,7 +519,7 @@ struct WorkspaceAgentToolsView: View {
                 if m.sensitive { Pill(text: "Sensitive", color: .secondary, systemImage: "lock") }
             }
             Text((m.harnesses.present.map(\.harness.phoneLabel) + m.sensitiveReasons.map(\.phoneLabel)).joined(separator: " · "))
-                .font(.caption).foregroundStyle(Theme.text3).lineLimit(2)
+                .font(Theme.text(.caption)).foregroundStyle(Theme.text3).lineLimit(2)
             Toggle("Deny", isOn: binding(\.mcp.deny, m.name))
                 .disabled(!editable)
                 .accessibilityLabel("Deny \(m.name)")
@@ -529,7 +529,7 @@ struct WorkspaceAgentToolsView: View {
                     .accessibilityLabel("Allow \(m.name) for Sessions")
             }
         }
-        .font(.subheadline)
+        .font(Theme.text(.subheadline))
     }
 
     /// A switch over "this name is in that list" of the draft policy.
@@ -611,7 +611,7 @@ struct AgentToolsFixtureScreen: View {
                     Button { showing = true } label: {
                         Label("\(AgentToolsFixtures.agent.phoneActiveMcps.count) MCPs · \(AgentToolsFixtures.agent.phoneEnabledSkills.count) skills",
                               systemImage: "exclamationmark.triangle.fill")
-                            .font(.caption.weight(.semibold)).foregroundStyle(Theme.onNeeds)
+                            .font(Theme.text(.caption, .semibold)).foregroundStyle(Theme.onNeeds)
                             .padding(.horizontal, 10).frame(minHeight: 26)
                             .background(Theme.needs, in: Capsule())
                     }

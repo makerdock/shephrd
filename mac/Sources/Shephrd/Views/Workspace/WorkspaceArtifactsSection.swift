@@ -44,7 +44,7 @@ struct WorkspaceArtifactsSection: View {
         let shown = model.expanded ? list : Array(list.prefix(Self.collapsedCount))
         VStack(alignment: .leading, spacing: 0) {
             HStack(alignment: .firstTextBaseline, spacing: 8) {
-                Text("Artifacts").font(Theme.font(20, .bold)).tracking(-0.6).foregroundStyle(Theme.textStrong)
+                Text("Artifacts").font(Theme.font(20, .bold)).tracking(-0.3).foregroundStyle(Theme.textStrong)
                 if !list.isEmpty {
                     Text("\(list.count)").font(Theme.font(13, .medium)).foregroundStyle(Theme.text).monospacedDigit()
                         .contentTransition(.numericText())
@@ -100,7 +100,7 @@ struct WorkspaceArtifactRow: View {
                 // Aqua: no glyph on a healthy row (the mock's rows are text only); a missing page keeps its warning.
                 if missing {
                     Image(systemName: "exclamationmark.triangle")
-                        .font(.system(size: 13, weight: .medium)).foregroundStyle(Theme.warning)
+                        .font(Theme.font(13, .medium)).foregroundStyle(Theme.warning)
                         .frame(width: 16).padding(.top, 2)
                 }
                 VStack(alignment: .leading, spacing: 3) {
@@ -112,7 +112,7 @@ struct WorkspaceArtifactRow: View {
                 Spacer(minLength: 6)
                 if comments > 0 {
                     HStack(spacing: 3) {
-                        Image(systemName: "bubble.left").font(.system(size: 10.5))
+                        Image(systemName: "bubble.left").font(Theme.font(10.5))
                         Text(comments > 99 ? "99+" : "\(comments)").font(Theme.font(11.5, .medium)).monospacedDigit()
                     }
                     .foregroundStyle(Theme.text).padding(.top, 2)

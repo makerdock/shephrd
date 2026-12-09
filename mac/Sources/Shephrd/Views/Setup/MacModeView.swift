@@ -79,7 +79,7 @@ struct MacModeView: View {
             Spacer(minLength: 20)
             VStack(alignment: .leading, spacing: 12) {
                 Text("How should this Mac run Shephrd?")
-                    .font(Theme.font(46, .bold)).tracking(-2.1)
+                    .font(Theme.font(46, .bold)).tracking(-1.05)
                     .foregroundStyle(Theme.textStrong)
                     .lineLimit(3).minimumScaleFactor(0.7)
                     .fixedSize(horizontal: false, vertical: true)
@@ -121,16 +121,16 @@ struct MacModeView: View {
         let picked = choice == c
         return Button { choice = c; error = nil } label: {
             HStack(alignment: .top, spacing: 14) {
-                Image(systemName: glyph).font(.system(size: 18, weight: .medium))
+                Image(systemName: glyph).font(Theme.font(18, .medium))
                     .foregroundStyle(picked ? Theme.textStrong : Theme.icon).frame(width: 26, height: 26)
                 VStack(alignment: .leading, spacing: 5) {
-                    Text(title).font(Theme.font(20, .bold)).tracking(-0.6).foregroundStyle(Theme.textStrong)
+                    Text(title).font(Theme.font(20, .bold)).tracking(-0.3).foregroundStyle(Theme.textStrong)
                     Text(detail).font(Theme.font(13)).foregroundStyle(Theme.text).lineSpacing(2)
                         .fixedSize(horizontal: false, vertical: true)
                 }
                 Spacer(minLength: 8)
                 Image(systemName: picked ? "largecircle.fill.circle" : "circle")
-                    .font(.system(size: 15)).foregroundStyle(picked ? Theme.ink : Theme.iconFaint)
+                    .font(Theme.font(15)).foregroundStyle(picked ? Theme.ink : Theme.iconFaint)
             }
             .padding(.horizontal, 20).padding(.vertical, 18)
             .frame(maxWidth: .infinity, alignment: .leading)

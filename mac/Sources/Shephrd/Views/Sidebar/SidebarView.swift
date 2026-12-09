@@ -93,7 +93,7 @@ struct SidebarWorkspacesPage: View {
                     Button { withAnimation(Motion.standard) { showArchived.toggle() } } label: {
                         HStack(spacing: 6) {
                             Text("Archived").font(Theme.font(11, .medium)).foregroundStyle(Theme.text)
-                            Image(systemName: "chevron.right").font(.system(size: 8, weight: .semibold))
+                            Image(systemName: "chevron.right").font(Theme.font(8, .semibold))
                                 .foregroundStyle(Theme.icon)
                                 .rotationEffect(.degrees(showArchived ? 90 : 0))
                             Spacer()
@@ -223,7 +223,7 @@ struct MeetingRow: View {
 
                 if live {
                     Button { store.join(meeting) } label: {
-                        Image(systemName: "mic").font(.system(size: 10, weight: .semibold)).foregroundStyle(Theme.onInk)
+                        Image(systemName: "mic").font(Theme.font(10, .semibold)).foregroundStyle(Theme.onInk)
                             .frame(width: 24, height: 24)
                             .background(Circle().fill(Theme.ink))
                     }
@@ -410,7 +410,7 @@ struct CoverageIndicator: View {
             HStack(spacing: 6) {
                 if !good {
                     Image(systemName: "exclamationmark.triangle.fill")
-                        .font(.system(size: 10)).foregroundStyle(Theme.warning)
+                        .font(Theme.font(10)).foregroundStyle(Theme.warning)
                 }
                 Text(label(missing: missing, appIssues: appIssues))
                     .font(Theme.font(12, .medium)).foregroundStyle(good ? Theme.textStrong : Theme.warning).lineLimit(1)

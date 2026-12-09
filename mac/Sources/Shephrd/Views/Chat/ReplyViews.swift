@@ -79,7 +79,7 @@ struct ReplyQuoteView: View {
     var body: some View {
         Button { if let paneId { store.showReplied(ref, in: paneId) } } label: {
             HStack(spacing: 6) {
-                Image(systemName: "arrowshape.turn.up.left.fill").font(.system(size: 9)).foregroundStyle(Theme.text)
+                Image(systemName: "arrowshape.turn.up.left.fill").font(Theme.font(9)).foregroundStyle(Theme.text)
                 Text(ref.quote).font(Theme.font(12)).foregroundStyle(hover ? Theme.textStrong : Theme.text).lineLimit(1).truncationMode(.tail)
             }
             // Aqua redesign: a hairline capsule (it was a tinted bar with an accent edge).
@@ -102,7 +102,7 @@ struct ReplyHoverButton: View {
 
     var body: some View {
         Button(action: action) {
-            Image(systemName: "arrowshape.turn.up.left").font(.system(size: 11, weight: .medium)).foregroundStyle(Theme.text)
+            Image(systemName: "arrowshape.turn.up.left").font(Theme.font(11, .medium)).foregroundStyle(Theme.text)
                 .frame(width: 26, height: 26)
                 .background(Circle().fill(Theme.page))
                 .overlay(Circle().strokeBorder(Theme.line))

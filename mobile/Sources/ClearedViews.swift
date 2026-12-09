@@ -19,11 +19,11 @@ struct ClearedSection: View {
             VStack(alignment: .leading, spacing: 0) {
                 Button { withAnimation(Motion.standard) { open.toggle() } } label: {
                     HStack(spacing: 8) {
-                        Image(systemName: "checkmark.circle").font(.footnote.weight(.semibold))
-                        Text("Cleared (\(items.count))").font(.subheadline.weight(.medium)).contentTransition(.numericText())
+                        Image(systemName: "checkmark.circle").font(Theme.text(.footnote, .semibold))
+                        Text("Cleared (\(items.count))").font(Theme.text(.subheadline, .medium)).contentTransition(.numericText())
                         Spacer()
                         // Aqua: one chevron that turns as the section opens (`Motion.standard`).
-                        Image(systemName: "chevron.right").font(.caption.weight(.semibold))
+                        Image(systemName: "chevron.right").font(Theme.text(.caption, .semibold))
                             .rotationEffect(.degrees(open ? 90 : 0))
                     }
                     .foregroundStyle(Theme.text2)
@@ -54,13 +54,13 @@ struct ClearedRow: View {
     var body: some View {
         HStack(spacing: 10) {
             VStack(alignment: .leading, spacing: 3) {
-                Text(item.title).font(.subheadline).foregroundStyle(Theme.text).lineLimit(2)
-                Text(subtitle).font(.caption).foregroundStyle(Theme.text3).lineLimit(1)
+                Text(item.title).font(Theme.text(.subheadline)).foregroundStyle(Theme.text).lineLimit(2)
+                Text(subtitle).font(Theme.text(.caption)).foregroundStyle(Theme.text3).lineLimit(1)
             }
             Spacer(minLength: 6)
             if let pr = item.prs.last, let url = URL(string: pr.url) {
                 Link("Open PR", destination: url)
-                    .font(.subheadline.weight(.semibold)).tint(Theme.accent)
+                    .font(Theme.text(.subheadline, .semibold)).tint(Theme.accent)
                     .fixedSize()
             }
         }

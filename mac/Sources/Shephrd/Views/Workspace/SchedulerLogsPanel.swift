@@ -66,7 +66,7 @@ struct SchedulerLogsPanel: View {
             HStack(spacing: 8) {
                 Button(action: back) {
                     HStack(spacing: 5) {
-                        Image(systemName: "chevron.left").font(.system(size: 10, weight: .semibold))
+                        Image(systemName: "chevron.left").font(Theme.font(10, .semibold))
                         Text("Scheduled").font(Theme.font(12.5, .medium))
                     }
                 }
@@ -74,14 +74,14 @@ struct SchedulerLogsPanel: View {
                 .help("Back to Scheduled (Esc)")
                 .accessibilityLabel("Back to Scheduled")
                 Spacer(minLength: 4)
-                Button(action: close) { Image(systemName: "xmark").font(.system(size: 11, weight: .semibold)).frame(width: 26, height: 26) }
+                Button(action: close) { Image(systemName: "xmark").font(Theme.font(11, .semibold)).frame(width: 26, height: 26) }
                     .buttonStyle(CardIconButtonStyle())
                     .help("Close")
                     .accessibilityLabel("Close drawer")
             }
             VStack(alignment: .leading, spacing: 3) {
                 Text("Logs").font(Theme.font(12, .medium)).foregroundStyle(Theme.text)
-                Text(target.title).font(Theme.font(20, .bold)).tracking(-0.6).foregroundStyle(Theme.textStrong)
+                Text(target.title).font(Theme.font(20, .bold)).tracking(-0.3).foregroundStyle(Theme.textStrong)
                     .lineLimit(3).fixedSize(horizontal: false, vertical: true)
                 if !target.detail.isEmpty {
                     Text(target.detail).font(Theme.font(12.5)).foregroundStyle(Theme.textFaint).lineLimit(2)
@@ -115,7 +115,7 @@ struct SchedulerLogsPanel: View {
 
     private func stateMessage<Action: View>(icon: String, title: String, detail: String, @ViewBuilder action: () -> Action) -> some View {
         VStack(spacing: 8) {
-            Image(systemName: icon).font(.system(size: 20, weight: .light)).foregroundStyle(Theme.iconFaint)
+            Image(systemName: icon).font(Theme.font(20, .light)).foregroundStyle(Theme.iconFaint)
             Text(title).font(Theme.font(13.5, .semibold)).foregroundStyle(Theme.textStrong)
             Text(detail).font(Theme.font(12.5)).foregroundStyle(Theme.textFaint).multilineTextAlignment(.center)
                 .lineLimit(6).fixedSize(horizontal: false, vertical: true)
@@ -181,7 +181,7 @@ private struct SchedulerRunRow: View {
         VStack(alignment: .leading, spacing: 0) {
             Button(action: toggle) {
                 HStack(alignment: .top, spacing: 8) {
-                    Image(systemName: "chevron.right").font(.system(size: 9, weight: .semibold)).foregroundStyle(Theme.textFaint)
+                    Image(systemName: "chevron.right").font(Theme.font(9, .semibold)).foregroundStyle(Theme.textFaint)
                         .rotationEffect(.degrees(open ? 90 : 0)).frame(width: 10).padding(.top, 5)
                     VStack(alignment: .leading, spacing: 5) {
                         HStack(spacing: 8) {

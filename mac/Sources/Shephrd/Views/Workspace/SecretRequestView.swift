@@ -34,7 +34,7 @@ struct SecretRequestView: View {
                 .fixedSize(horizontal: false, vertical: true)
             if !request.howTo.isEmpty { SecretHowToBox(markdown: request.howTo) }
             HStack(spacing: 5) {
-                Image(systemName: "doc.text").font(.system(size: 10))
+                Image(systemName: "doc.text").font(Theme.font(10))
                 Text(request.displayTarget).font(Theme.mono(11)).lineLimit(1).truncationMode(.middle)
             }
             .foregroundStyle(Theme.textFaint)
@@ -44,7 +44,7 @@ struct SecretRequestView: View {
                 Text(error).font(Theme.font(11.5)).foregroundStyle(Theme.destructive).fixedSize(horizontal: false, vertical: true)
             }
             HStack(spacing: 8) {
-                Image(systemName: "lock.fill").font(.system(size: 9.5))
+                Image(systemName: "lock.fill").font(Theme.font(9.5))
                 Text("Goes straight into the file. The agent never sees it.").font(Theme.font(11))
                 Spacer()
                 if saving { Spinner(size: 11, color: Theme.text) }
@@ -81,13 +81,13 @@ struct SecretRequestView: View {
             Button {
                 if let s = NSPasteboard.general.string(forType: .string) { value = s.trimmingCharacters(in: .whitespacesAndNewlines) }
             } label: {
-                Image(systemName: "doc.on.clipboard").font(.system(size: 11))
+                Image(systemName: "doc.on.clipboard").font(Theme.font(11))
             }
             .buttonStyle(.plain)
             .foregroundStyle(Theme.textFaint)
             .help("Paste from the clipboard")
             Button { reveal.toggle() } label: {
-                Image(systemName: reveal ? "eye.slash" : "eye").font(.system(size: 11))
+                Image(systemName: reveal ? "eye.slash" : "eye").font(Theme.font(11))
             }
             .buttonStyle(.plain)
             .foregroundStyle(Theme.textFaint)
@@ -148,7 +148,7 @@ struct SecretFileForm: View {
                 .fixedSize(horizontal: false, vertical: true)
             if !request.howTo.isEmpty { SecretHowToBox(markdown: request.howTo) }
             HStack(spacing: 5) {
-                Image(systemName: "folder").font(.system(size: 10))
+                Image(systemName: "folder").font(Theme.font(10))
                 Text(request.displayTarget).font(Theme.mono(11)).lineLimit(1).truncationMode(.middle)
             }
             .foregroundStyle(Theme.textFaint)
@@ -159,7 +159,7 @@ struct SecretFileForm: View {
                     .fixedSize(horizontal: false, vertical: true)
             }
             HStack(spacing: 8) {
-                Image(systemName: "lock.fill").font(.system(size: 9.5))
+                Image(systemName: "lock.fill").font(Theme.font(9.5))
                 Text("Stored on the server, mode 600. The agent only gets the path.").font(Theme.font(11))
                 Spacer()
                 if saving { Spinner(size: 11, color: Theme.text) }
@@ -205,7 +205,7 @@ struct SecretFileForm: View {
         VStack(spacing: 7) {
             if let picked {
                 HStack(spacing: 8) {
-                    Image(systemName: "doc.fill").font(.system(size: 15)).foregroundStyle(Theme.accent)
+                    Image(systemName: "doc.fill").font(Theme.font(15)).foregroundStyle(Theme.accent)
                     VStack(alignment: .leading, spacing: 1) {
                         Text(picked.name).font(Theme.mono(12)).foregroundStyle(Theme.textStrong).lineLimit(1).truncationMode(.middle)
                         Text(SecretRequest.sizeText(picked.size)).font(Theme.font(11)).foregroundStyle(Theme.textFaint)
@@ -213,11 +213,11 @@ struct SecretFileForm: View {
                     Spacer(minLength: 8)
                     Button("Replace") { choosing = true }
                         .buttonStyle(OutlineCapsuleButtonStyle(size: 11.5, horizontal: 9, height: 22))
-                    Button { self.picked = nil; error = nil } label: { Image(systemName: "xmark.circle.fill").font(.system(size: 13)) }
+                    Button { self.picked = nil; error = nil } label: { Image(systemName: "xmark.circle.fill").font(Theme.font(13)) }
                         .buttonStyle(.plain).foregroundStyle(Theme.textFaint).help("Remove the file")
                 }
             } else {
-                Image(systemName: targeted ? "arrow.down.doc.fill" : "arrow.down.doc").font(.system(size: 20, weight: .regular))
+                Image(systemName: targeted ? "arrow.down.doc.fill" : "arrow.down.doc").font(Theme.font(20, .regular))
                     .foregroundStyle(targeted ? Theme.accent : Theme.textFaint)
                 Text(targeted ? "Drop to attach" : "Drop \(request.acceptLabel) here").font(Theme.font(12.5, .medium))
                     .foregroundStyle(targeted ? Theme.textStrong : Theme.text)

@@ -105,7 +105,7 @@ struct SkillBrowseView: View {
                 Text("\(Self.count(s.installs)) installs").font(Theme.mono(11.5)).foregroundStyle(Theme.text)
                     .help("\(s.installs) installs")
                 Button { toggle(s) } label: {
-                    Image(systemName: "chevron.down").font(.system(size: 10, weight: .semibold)).foregroundStyle(Theme.text)
+                    Image(systemName: "chevron.down").font(Theme.font(10, .semibold)).foregroundStyle(Theme.text)
                         .rotationEffect(.degrees(open == s.id ? 180 : 0))
                         .frame(width: 28, height: 28).contentShape(Circle())
                 }

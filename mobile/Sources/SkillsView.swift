@@ -112,10 +112,10 @@ struct SkillsView: View {
                 section("User skills", rows: SkillRows.user(ws, installed: installed),
                         empty: "No user skills.")
             case .unavailable:
-                Text("Skills aren't available from this server.").font(.footnote).foregroundStyle(Theme.text2)
+                Text("Skills aren't available from this server.").font(Theme.text(.footnote)).foregroundStyle(Theme.text2)
                     .listRowBackground(Color.clear)
             case .failed(let message):
-                Label(message, systemImage: "exclamationmark.triangle").font(.footnote).foregroundStyle(Theme.destructive)
+                Label(message, systemImage: "exclamationmark.triangle").font(Theme.text(.footnote)).foregroundStyle(Theme.destructive)
                     .listRowBackground(Color.clear)
             case nil:
                 ProgressView().frame(maxWidth: .infinity).listRowBackground(Color.clear)
@@ -145,7 +145,7 @@ struct SkillsView: View {
     private func section(_ title: String, rows: [SkillRow], empty: String) -> some View {
         let shown = rows.filter { $0.matches(search) }
         Section {
-            if shown.isEmpty { Text(rows.isEmpty ? empty : "No matches.").font(.footnote).foregroundStyle(Theme.text2) }
+            if shown.isEmpty { Text(rows.isEmpty ? empty : "No matches.").font(Theme.text(.footnote)).foregroundStyle(Theme.text2) }
             ForEach(shown) { r in row(r) }
         } header: {
             Text(title) + Text("  \(rows.count)").foregroundStyle(Theme.text3)
@@ -156,7 +156,7 @@ struct SkillsView: View {
     private func row(_ r: SkillRow) -> some View {
         VStack(alignment: .leading, spacing: 4) {
             Text(r.name).fontWeight(.semibold).foregroundStyle(Theme.text).lineLimit(1).truncationMode(.middle)
-            if !r.detail.isEmpty { Text(r.detail).font(.caption).foregroundStyle(Theme.text2).lineLimit(2) }
+            if !r.detail.isEmpty { Text(r.detail).font(Theme.text(.caption)).foregroundStyle(Theme.text2).lineLimit(2) }
             Text(r.source).font(.caption.monospaced()).foregroundStyle(Theme.text3).lineLimit(1).truncationMode(.middle)
             HStack(spacing: 6) {
                 if r.needsReview { Pill(text: "Needs review on your Mac", color: Theme.needsText, systemImage: "eye") }
@@ -165,7 +165,7 @@ struct SkillsView: View {
                 if r.untracked { Pill(text: "Untracked: not in cloud boxes", color: .secondary, systemImage: "icloud.slash") }
             }
         }
-        .font(.subheadline)
+        .font(Theme.text(.subheadline))
         .accessibilityElement(children: .combine)
     }
 

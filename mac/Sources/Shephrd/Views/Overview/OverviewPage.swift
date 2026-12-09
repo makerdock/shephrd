@@ -107,7 +107,7 @@ struct SupervisorHeader: View {
     var body: some View {
         let settings = store.supervisorSettings
         HStack(spacing: 10) {
-            Text("Supervisor").font(Theme.font(20, .bold)).tracking(-0.6).foregroundStyle(Theme.textStrong)
+            Text("Supervisor").font(Theme.font(20, .bold)).tracking(-0.3).foregroundStyle(Theme.textStrong)
                 .accessibilityAddTraits(.isHeader)
             AgentStatusLabel(state: store.agentState(Supervisor.id)).font(Theme.font(13)).foregroundStyle(Theme.text)
             Spacer()

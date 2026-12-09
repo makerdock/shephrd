@@ -73,7 +73,7 @@ struct SettingsHeader<Controls: View>: View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(alignment: .lastTextBaseline, spacing: 16) {
                 if let title {
-                    Text(title).font(Theme.font(40, .bold)).tracking(-2).foregroundStyle(Theme.textStrong)
+                    Text(title).font(Theme.font(40, .bold)).tracking(-1).foregroundStyle(Theme.textStrong)
                         .lineLimit(1).fixedSize().accessibilityAddTraits(.isHeader)
                 }
                 Spacer(minLength: 0)
@@ -169,7 +169,7 @@ struct SettingsSection<Trailing: View, Content: View>: View {
         VStack(alignment: .leading, spacing: 0) {
             if let title {
                 HStack(alignment: .firstTextBaseline, spacing: 8) {
-                    Text(title).font(Theme.font(20, .bold)).tracking(-0.6).foregroundStyle(Theme.textStrong)
+                    Text(title).font(Theme.font(20, .bold)).tracking(-0.3).foregroundStyle(Theme.textStrong)
                         .lineLimit(2).accessibilityAddTraits(.isHeader)
                     if let detail {
                         Text(detail).font(Theme.font(13, .medium)).foregroundStyle(Theme.text).lineLimit(1)
@@ -308,7 +308,7 @@ struct SettingsNotice: View {
     var body: some View {
         HStack(alignment: .firstTextBaseline, spacing: 10) {
             Image(systemName: isError ? "exclamationmark.triangle.fill" : "info.circle.fill")
-                .font(.system(size: 11)).foregroundStyle(isError ? Theme.warning : Theme.text)
+                .font(Theme.font(11)).foregroundStyle(isError ? Theme.warning : Theme.text)
             Text(text).font(Theme.font(13)).foregroundStyle(Theme.textStrong).fixedSize(horizontal: false, vertical: true)
                 .textSelection(.enabled)
             Spacer(minLength: 0)
@@ -490,7 +490,7 @@ struct SettingsMenuPicker<Value: Hashable>: View {
         } label: {
             HStack(spacing: 6) {
                 Text(options.first { $0.value == selection }?.title ?? "Choose").font(Theme.font(13, .medium)).lineLimit(1)
-                Image(systemName: "chevron.up.chevron.down").font(.system(size: 9, weight: .semibold)).foregroundStyle(Theme.text)
+                Image(systemName: "chevron.up.chevron.down").font(Theme.font(9, .semibold)).foregroundStyle(Theme.text)
             }
             .foregroundStyle(Theme.textStrong)
             .padding(.horizontal, 13).frame(height: 30)
@@ -511,7 +511,7 @@ struct SettingsMoreMenu<Items: View>: View {
 
     var body: some View {
         Menu { items() } label: {
-            Image(systemName: "ellipsis").font(.system(size: 12, weight: .semibold)).foregroundStyle(Theme.textStrong)
+            Image(systemName: "ellipsis").font(Theme.font(12, .semibold)).foregroundStyle(Theme.textStrong)
                 .frame(width: 38, height: 30)
                 .overlay(SettingsCapsuleEdge().strokeBorder(Theme.line, lineWidth: 1))
                 .contentShape(Capsule())
@@ -554,7 +554,7 @@ struct SettingsStepper: View {
     private func side(_ symbol: String, _ active: Bool, _ action: @escaping () -> Void) -> some View {
         Button(action: action) {
             HoverWrap { hovering in
-                Image(systemName: symbol).font(.system(size: 10, weight: .semibold))
+                Image(systemName: symbol).font(Theme.font(10, .semibold))
                     .foregroundStyle(hovering && active ? Theme.textStrong : Theme.text)
                     .frame(width: 28, height: 28)
                     .background(hovering && active ? Theme.canvas : .clear, in: Circle())
@@ -615,7 +615,7 @@ struct SettingsCheckboxStyle: ToggleStyle {
                         .overlay(RoundedRectangle(cornerRadius: 5, style: .continuous).strokeBorder(configuration.isOn ? Theme.ink : Theme.text, lineWidth: 1.5))
                         .overlay {
                             if configuration.isOn {
-                                Image(systemName: "checkmark").font(.system(size: 10, weight: .bold)).foregroundStyle(Theme.onInk)
+                                Image(systemName: "checkmark").font(Theme.font(10, .bold)).foregroundStyle(Theme.onInk)
                                     .transition(.opacity.combined(with: .scale(scale: 0.6)))
                             }
                         }
@@ -752,7 +752,7 @@ struct SheetHeading: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
-            Text(title).font(Theme.font(22, .bold)).tracking(-0.7).foregroundStyle(Theme.textStrong)
+            Text(title).font(Theme.font(22, .bold)).tracking(-0.35).foregroundStyle(Theme.textStrong)
                 .fixedSize(horizontal: false, vertical: true).accessibilityAddTraits(.isHeader)
             if let subtitle {
                 Text(subtitle).font(Theme.font(13)).foregroundStyle(Theme.text).fixedSize(horizontal: false, vertical: true)
@@ -844,7 +844,7 @@ struct SettingsSidebar: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 0) {
-                Text("Settings").font(Theme.font(20, .bold)).tracking(-0.6).foregroundStyle(Theme.textStrong)
+                Text("Settings").font(Theme.font(20, .bold)).tracking(-0.3).foregroundStyle(Theme.textStrong)
                     .padding(.horizontal, 10).padding(.top, 4).padding(.bottom, 4)
                 ForEach(SettingsGroup.allCases, id: \.self) { group in
                     VStack(alignment: .leading, spacing: 2) {

@@ -25,7 +25,7 @@ struct IdeaPreviewThumb: View {
                         .frame(width: Self.size.width, height: Self.size.height, alignment: .top)
                         .motionTransition(.opacity)
                 } else {
-                    Image(systemName: "photo").font(.system(size: 15)).foregroundStyle(Theme.iconFaint)
+                    Image(systemName: "photo").font(Theme.font(15)).foregroundStyle(Theme.iconFaint)
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
             }

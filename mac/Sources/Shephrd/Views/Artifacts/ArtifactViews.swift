@@ -19,7 +19,7 @@ struct ArtifactsSection: View {
                 VStack(alignment: .leading, spacing: 0) {
                     HStack(alignment: .firstTextBaseline, spacing: 8) {
                         // Aqua: the section head of the mock (20 pt bold, the count beside it), hairline rows.
-                        Text("Artifacts").font(Theme.font(20, .bold)).tracking(-0.6).foregroundStyle(Theme.textStrong)
+                        Text("Artifacts").font(Theme.font(20, .bold)).tracking(-0.3).foregroundStyle(Theme.textStrong)
                         Text("\(list.count)").font(Theme.font(13, .medium)).foregroundStyle(Theme.text)
                             .contentTransition(.numericText())
                         Spacer()
@@ -58,7 +58,7 @@ struct ArtifactRow: View {
                     Text(subtitle).font(Theme.font(12)).foregroundStyle(Theme.text).lineLimit(1)
                 }
                 Spacer(minLength: 8)
-                Image(systemName: "arrow.up.forward.square").font(.system(size: 11)).foregroundStyle(hover ? Theme.textStrong : Theme.textFaint).padding(.top, 3)
+                Image(systemName: "arrow.up.forward.square").font(Theme.font(11)).foregroundStyle(hover ? Theme.textStrong : Theme.textFaint).padding(.top, 3)
             }
             .padding(.vertical, 11)
             .contentShape(Rectangle())
@@ -187,7 +187,7 @@ struct ArtifactViewer: View {
                 ArtifactWebView(webView: browser.webView)
                 if let f = browser.failure {
                     VStack(spacing: 10) {
-                        Image(systemName: "exclamationmark.triangle").font(.system(size: 22)).foregroundStyle(Theme.warning)
+                        Image(systemName: "exclamationmark.triangle").font(Theme.font(22)).foregroundStyle(Theme.warning)
                         Text("Couldn't load this artifact").font(Theme.font(14, .semibold)).foregroundStyle(Theme.textStrong)
                         Text(f).font(Theme.font(12.5)).foregroundStyle(Theme.text).multilineTextAlignment(.center)
                         Button("Try again") { browser.reload() }
@@ -257,7 +257,7 @@ struct ArtifactViewer: View {
             // A browser can't send a remote server's bearer token (it would get a 401), so only for This Mac.
             if !store.isRemote { Button { openInBrowser() } label: { Label("Open in Safari", systemImage: "safari") } }
         } label: {
-            Image(systemName: "ellipsis").font(.system(size: 13, weight: .semibold)).foregroundStyle(Theme.textStrong)
+            Image(systemName: "ellipsis").font(Theme.font(13, .semibold)).foregroundStyle(Theme.textStrong)
                 .frame(width: 28, height: 24).contentShape(Rectangle())
         }
         .menuStyle(.button)
@@ -317,7 +317,7 @@ struct ArtifactViewer: View {
 
     private func iconButton(_ symbol: String, _ help: String, enabled: Bool = true, action: @escaping () -> Void) -> some View {
         Button(action: action) {
-            Image(systemName: symbol).font(.system(size: 12, weight: .semibold)).frame(width: 26, height: 24)
+            Image(systemName: symbol).font(Theme.font(12, .semibold)).frame(width: 26, height: 24)
                 .foregroundStyle(enabled ? Theme.textStrong : Theme.iconFaint)
                 .contentShape(Rectangle())
         }
@@ -433,7 +433,7 @@ struct ArtifactActionButton: View {
         Button(action: run) {
             HStack(spacing: 5) {
                 if sending { Spinner(size: 9, color: primary ? Theme.onInk : Theme.textStrong) }
-                else if sent { Image(systemName: "checkmark").font(.system(size: 10, weight: .bold)) }
+                else if sent { Image(systemName: "checkmark").font(Theme.font(10, .bold)) }
                 Text(action.label).font(Theme.font(12.5, .medium)).lineLimit(1)
             }
             // Aqua: the first action is primary but not "needs you", so it is ink with paper text; the rest are

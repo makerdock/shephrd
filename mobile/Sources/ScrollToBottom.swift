@@ -10,7 +10,7 @@ struct JumpToBottomButton: View {
     var body: some View {
         Button(action: action) {
             Image(systemName: "arrow.down")
-                .font(.system(size: 16, weight: .bold))
+                .font(Theme.font(16, .bold))
                 .foregroundStyle(Theme.text)
                 .frame(width: 40, height: 40)
                 // Aqua: paper with an ink ring, no shadow (the composer's border family).

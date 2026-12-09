@@ -31,8 +31,8 @@ struct ReplyQuote: View {
                 // The accent rule is its own capsule, inset from the strip's corners: clipped to the strip's 12 pt
                 // corners, a 2.5 pt rule at its very edge was cut into a curved sliver.
                 Capsule().fill(Theme.text3).frame(width: 2.5).padding(.vertical, 1)
-                Image(systemName: "arrowshape.turn.up.left.fill").font(.system(size: 10, weight: .semibold)).foregroundStyle(Theme.text2)
-                Text(ref.quote).font(.footnote).foregroundStyle(Theme.text2).lineLimit(1).truncationMode(.tail)
+                Image(systemName: "arrowshape.turn.up.left.fill").font(Theme.font(10, .semibold)).foregroundStyle(Theme.text2)
+                Text(ref.quote).font(Theme.text(.footnote)).foregroundStyle(Theme.text2).lineLimit(1).truncationMode(.tail)
             }
             .fixedSize(horizontal: false, vertical: true)
             .frame(maxWidth: fills ? .infinity : nil, alignment: .leading)
@@ -91,13 +91,13 @@ struct PhoneReplyBar: View {
         HStack(spacing: 10) {
             Capsule().fill(Theme.text).frame(width: 3)
             VStack(alignment: .leading, spacing: 2) {
-                Text("Replying to \(draft.author)").font(.caption.weight(.semibold)).foregroundStyle(Theme.text)
+                Text("Replying to \(draft.author)").font(Theme.text(.caption, .semibold)).foregroundStyle(Theme.text)
                     .lineLimit(1).truncationMode(.tail)
-                Text(draft.ref.quote).font(.footnote).foregroundStyle(Theme.text2).lineLimit(1).truncationMode(.tail)
+                Text(draft.ref.quote).font(Theme.text(.footnote)).foregroundStyle(Theme.text2).lineLimit(1).truncationMode(.tail)
             }
             Spacer(minLength: 4)
             Button(action: cancel) {
-                Image(systemName: "xmark").font(.system(size: 12, weight: .bold)).foregroundStyle(Theme.text2)
+                Image(systemName: "xmark").font(Theme.font(12, .bold)).foregroundStyle(Theme.text2)
                     .frame(width: 30, height: 30).background(Theme.surface3, in: Circle())
             }
             .buttonStyle(.plain)

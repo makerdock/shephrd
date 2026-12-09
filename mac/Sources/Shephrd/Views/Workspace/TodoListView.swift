@@ -119,12 +119,12 @@ struct TodoCheck: View {
             case .done:
                 ZStack {
                     Circle().fill(Theme.ok.opacity(0.22))
-                    Image(systemName: "checkmark").font(.system(size: size * 0.55, weight: .bold)).foregroundStyle(Theme.ok)
+                    Image(systemName: "checkmark").font(Theme.font(size * 0.55, .bold)).foregroundStyle(Theme.ok)
                 }
             case .failed:
                 ZStack {
                     Circle().strokeBorder(Theme.destructive, lineWidth: 1.25)
-                    Image(systemName: "xmark").font(.system(size: size * 0.45, weight: .bold)).foregroundStyle(Theme.destructive)
+                    Image(systemName: "xmark").font(Theme.font(size * 0.45, .bold)).foregroundStyle(Theme.destructive)
                 }
             }
         }
@@ -217,7 +217,7 @@ struct TodoList: View {
                 HStack(alignment: .firstTextBaseline, spacing: 8) {
                     Button { withAnimation(Motion.standard) { collapsed.toggle() } } label: {
                         HStack(alignment: .firstTextBaseline, spacing: 8) {
-                            Image(systemName: collapsed ? "chevron.right" : "chevron.down").font(.system(size: 9, weight: .semibold))
+                            Image(systemName: collapsed ? "chevron.right" : "chevron.down").font(Theme.font(9, .semibold))
                                 .foregroundStyle(Theme.textFaint).frame(width: 10)
                             Text("Projects").font(Theme.font(15, .semibold)).foregroundStyle(Theme.textStrong).fixedSize()
                             Text("\(open.count + done.count)").font(Theme.font(13)).foregroundStyle(Theme.text).lineLimit(1)
@@ -257,7 +257,7 @@ struct TodoList: View {
                 VStack(alignment: .leading, spacing: 0) {
                     Button { withAnimation(Motion.standard) { archivedExpanded.toggle() } } label: {
                         HStack(alignment: .firstTextBaseline, spacing: 8) {
-                            Image(systemName: (expandAll || archivedExpanded) ? "chevron.down" : "chevron.right").font(.system(size: 9, weight: .semibold))
+                            Image(systemName: (expandAll || archivedExpanded) ? "chevron.down" : "chevron.right").font(Theme.font(9, .semibold))
                                 .foregroundStyle(Theme.textFaint).frame(width: 10)
                             Text("Archived").font(Theme.font(15, .semibold)).foregroundStyle(Theme.textStrong)
                             Text("\(archived.count)").font(Theme.font(13)).foregroundStyle(Theme.text)
@@ -353,7 +353,7 @@ struct ListItemRow: View {
         VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 8) {
                 Button(action: toggle) {
-                    Image(systemName: expanded ? "chevron.down" : "chevron.right").font(.system(size: 9, weight: .semibold))
+                    Image(systemName: expanded ? "chevron.down" : "chevron.right").font(Theme.font(9, .semibold))
                         .foregroundStyle(Theme.textFaint).frame(width: 12, height: 20).contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
@@ -445,7 +445,7 @@ struct ListItemRow: View {
                 SmallButton(title: "Restore") { act { try await store.api.unarchiveItem(entry.itemId) } }
             } else if entry.isDone && (hovering || snapshot) {
                 Button { act { try await store.api.archiveItem(entry.itemId) } } label: {
-                    Image(systemName: "archivebox").font(.system(size: 12)).foregroundStyle(Theme.icon)
+                    Image(systemName: "archivebox").font(Theme.font(12)).foregroundStyle(Theme.icon)
                 }
                 .buttonStyle(.plain)
                 .help("Archive")
@@ -453,10 +453,10 @@ struct ListItemRow: View {
             switch entry {
             case .live(let o):
                 if hovering && !snapshot { OpenInSideChatButton(paneId: o.leadPaneId) }
-                Image(systemName: "bubble.left").font(.system(size: 12)).foregroundStyle(Theme.icon)
+                Image(systemName: "bubble.left").font(Theme.font(12)).foregroundStyle(Theme.icon)
             case .closed(let c):
                 if entry.archivedAt == nil && (hovering || snapshot) {
-                    Button { reopen(c) } label: { Image(systemName: "arrow.uturn.backward").font(.system(size: 12)).foregroundStyle(Theme.icon) }
+                    Button { reopen(c) } label: { Image(systemName: "arrow.uturn.backward").font(Theme.font(12)).foregroundStyle(Theme.icon) }
                         .buttonStyle(.plain)
                         .help("Reopen: a new tab, same folder, same conversation")
                 }

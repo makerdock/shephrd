@@ -43,7 +43,7 @@ private struct MoveReviewCard: View {
         VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 8) {
                 if scanning { Spinner(size: 12) } else {
-                    Image(systemName: project.isReady ? "checkmark.circle.fill" : "exclamationmark.triangle.fill").font(.system(size: 12))
+                    Image(systemName: project.isReady ? "checkmark.circle.fill" : "exclamationmark.triangle.fill").font(Theme.font(12))
                         .foregroundStyle(project.isReady ? Theme.ok : Theme.warning)
                 }
                 Text(project.name).font(Theme.font(16, .bold)).tracking(-0.3).foregroundStyle(Theme.textStrong).lineLimit(1)

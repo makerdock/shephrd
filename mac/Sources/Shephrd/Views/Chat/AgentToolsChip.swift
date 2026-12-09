@@ -46,7 +46,7 @@ struct AgentToolsChip: View {
                 let summary = AgentToolsSummary(caps)
                 Button { open.toggle() } label: {
                     HStack(spacing: 5) {
-                        Image(systemName: "puzzlepiece.extension").font(.system(size: compact ? 13 : 11))
+                        Image(systemName: "puzzlepiece.extension").font(Theme.font(compact ? 13 : 11))
                         if !compact { AgentToolsChipText(summary: summary) }
                     }
                     .foregroundStyle(summary.warnings > 0 ? Theme.warning : Theme.text)
@@ -84,7 +84,7 @@ struct AgentToolsChipText: View {
             Text(summary.text).fixedSize()
             HStack(spacing: 5) {
                 Text(summary.shortText).lineLimit(1)
-                if summary.warnings > 0 { Image(systemName: "exclamationmark.triangle.fill").font(.system(size: 10)) }
+                if summary.warnings > 0 { Image(systemName: "exclamationmark.triangle.fill").font(Theme.font(10)) }
             }
         }
         .monospacedDigit()

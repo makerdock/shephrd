@@ -243,7 +243,7 @@ struct NewIdeaThumbnail: View {
         .overlay(RoundedRectangle(cornerRadius: Theme.radiusLg, style: .continuous).strokeBorder(attachment.error != nil ? Theme.warning : Theme.line))
         .overlay(alignment: .topTrailing) {
             Button(action: remove) {
-                Image(systemName: "xmark").font(.system(size: 8, weight: .bold)).foregroundStyle(Theme.textStrong)
+                Image(systemName: "xmark").font(Theme.font(8, .bold)).foregroundStyle(Theme.textStrong)
                     .frame(width: 18, height: 18)
                     .background(Circle().fill(Theme.raised))
                     .overlay(Circle().strokeBorder(Theme.line))

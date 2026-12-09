@@ -606,7 +606,7 @@ struct MachinesSpend: View {
         VStack(alignment: .leading, spacing: 14) {
             HStack(alignment: .lastTextBaseline, spacing: 16) {
                 Text(spent.map { "$" + String(format: "%.2f", $0) } ?? "—")
-                    .font(Theme.font(64, .bold)).tracking(-3.5).monospacedDigit()
+                    .font(Theme.font(64, .bold)).tracking(-1.75).monospacedDigit()
                     .foregroundStyle(Theme.textStrong)
                     .lineLimit(1).fixedSize()
                     .padding(.leading, -3)

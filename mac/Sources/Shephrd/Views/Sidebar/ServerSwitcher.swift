@@ -123,7 +123,7 @@ struct ServerSwitcherLabel: View {
         let warn = active.needsRepair || expiry != nil
         HStack(spacing: 8) {
             Image(systemName: ServerSwitcher.glyph(active))
-                .font(.system(size: 12, weight: .medium))
+                .font(Theme.font(12, .medium))
                 .foregroundStyle(warn ? (expiry == .expired ? Theme.destructive : Theme.warning) : Theme.icon)
                 .frame(width: 14)
             VStack(alignment: .leading, spacing: 1) {
@@ -134,7 +134,7 @@ struct ServerSwitcherLabel: View {
                     .lineLimit(1)
             }
             Spacer(minLength: 0)
-            Image(systemName: "chevron.up.chevron.down").font(.system(size: 9, weight: .semibold)).foregroundStyle(Theme.iconFaint)
+            Image(systemName: "chevron.up.chevron.down").font(Theme.font(9, .semibold)).foregroundStyle(Theme.iconFaint)
         }
         .padding(.horizontal, 8).padding(.vertical, 6)
         .contentShape(Rectangle())

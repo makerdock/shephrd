@@ -362,7 +362,7 @@ private struct DialogPanel: View {
 
     var body: some View {
         VStack(spacing: 10) {
-            Image(systemName: "exclamationmark.triangle.fill").font(.system(size: 30)).foregroundStyle(Theme.warning)
+            Image(systemName: "exclamationmark.triangle.fill").font(Theme.font(30)).foregroundStyle(Theme.warning)
             Text(title).font(Theme.font(13, .semibold)).foregroundStyle(Theme.textStrong).multilineTextAlignment(.center)
             Text(message).font(Theme.font(11.5)).foregroundStyle(Theme.textFaint).multilineTextAlignment(.center)
                 .fixedSize(horizontal: false, vertical: true)
@@ -399,11 +399,11 @@ private struct MenuRow: View {
     var body: some View {
         HStack(spacing: 8) {
             if let glyph {
-                Image(systemName: glyph).font(.system(size: 12)).frame(width: 16)
+                Image(systemName: glyph).font(Theme.font(12)).frame(width: 16)
             }
             Text(title).font(Theme.font(13))
             Spacer(minLength: 24)
-            if submenu { Image(systemName: "chevron.right").font(.system(size: 10, weight: .semibold)) }
+            if submenu { Image(systemName: "chevron.right").font(Theme.font(10, .semibold)) }
         }
         .foregroundStyle(highlighted ? Color.white : Theme.textStrong)
         .padding(.horizontal, 8).padding(.vertical, 4)

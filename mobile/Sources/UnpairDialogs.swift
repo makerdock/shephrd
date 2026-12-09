@@ -51,7 +51,7 @@ struct UnpairFixtureScreen: View {
         let server = Connection(url: URL(string: "https://100.101.102.103:4849")!, fingerprint: nil, token: "fixture", deviceId: "d1",
                                 expiresAt: (Date().timeIntervalSince1970 + 21 * 86_400) * 1000, server: nil, name: "shephrd-standin")
         VStack(spacing: 8) {
-            Image(systemName: "ellipsis.circle").font(.largeTitle).foregroundStyle(Theme.text)
+            Image(systemName: "ellipsis.circle").font(Theme.text(.largeTitle)).foregroundStyle(Theme.text)
             Text("⋯ → Unpair").foregroundStyle(Theme.text)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)

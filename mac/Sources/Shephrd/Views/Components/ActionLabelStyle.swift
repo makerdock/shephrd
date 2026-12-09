@@ -7,7 +7,7 @@ struct ActionLabelStyle: LabelStyle {
 
     func makeBody(configuration: Configuration) -> some View {
         if compact {
-            configuration.icon.font(.system(size: 13))
+            configuration.icon.font(Theme.font(13))
         } else {
             TitleAndIconLabelStyle().makeBody(configuration: configuration).lineLimit(1)
         }

@@ -11,7 +11,7 @@ struct ExecutionMark: View {
     var body: some View {
         if let e = execution, !e.compact.isEmpty {
             Text(e.compact)
-                .font(.system(size: size, weight: .medium))
+                .font(Theme.font(size, .medium))
                 .foregroundStyle(.secondary)
                 .lineLimit(1).fixedSize()
                 .help(e.detail)
@@ -24,7 +24,7 @@ struct ExecutionMark: View {
 /// The header chip: "[☁︎ Instabox · Workers ☁︎ ×2 · NoMac]", with the detail on hover.
 struct ExecutionChip: View {
     var execution: ExecutionInfo?
-    var font: Font = .system(size: 12)
+    var font: Font = Theme.font(12)
     @State private var showWhy = false
 
     var body: some View {
@@ -50,7 +50,7 @@ struct ExecutionReasonView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
-            Text(execution.summary).font(.system(size: 13, weight: .semibold))
+            Text(execution.summary).font(Theme.font(13, .semibold))
             if let reason = execution.reason, !reason.isEmpty {
                 (Text("Why: ").foregroundColor(.secondary) + Text(reason))
             }
@@ -61,7 +61,7 @@ struct ExecutionReasonView: View {
                 (Text("Workers local because: ").foregroundColor(.secondary) + Text(local))
             }
         }
-        .font(.system(size: 12))
+        .font(Theme.font(12))
         .fixedSize(horizontal: false, vertical: true)
         .frame(width: 300, alignment: .leading)
         .padding(12)

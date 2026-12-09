@@ -75,12 +75,12 @@ struct FullScreenViewer<Content: View, Bottom: View>: View {
     private var bar: some View {
         HStack(spacing: 10) {
             VStack(alignment: .leading, spacing: 2) {
-                Text(title).font(.subheadline.weight(.semibold)).lineLimit(1).truncationMode(.middle)
-                if let subtitle { Text(subtitle).font(.caption).foregroundStyle(.white.opacity(0.6)) }
+                Text(title).font(Theme.text(.subheadline, .semibold)).lineLimit(1).truncationMode(.middle)
+                if let subtitle { Text(subtitle).font(Theme.text(.caption)).foregroundStyle(.white.opacity(0.6)) }
             }
             Spacer()
             // Esc on a hardware keyboard (iPad keyboard, Mac-style keyboards) closes it too, back to the chat as it was.
-            Button("Done") { dismiss() }.font(.body.weight(.semibold)).keyboardShortcut(.cancelAction)
+            Button("Done") { dismiss() }.font(Theme.text(.body, .semibold)).keyboardShortcut(.cancelAction)
         }
         .foregroundStyle(.white)
         .padding(.horizontal, 18).padding(.vertical, 10)
