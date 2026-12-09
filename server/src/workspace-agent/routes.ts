@@ -51,7 +51,8 @@ import { archiveItem, unarchiveItem } from '../store/list-items.ts';
 import { getTodos, unfinishedMessage } from '../store/session-todos.ts';
 import { closeFromApp, closePreview, readAgentText, sendToSession } from './sessions.ts';
 import { Activity, isTestCommand } from './activity.ts';
-import { Routines, addRoutine, cancelRoutine, listRoutines } from './routines.ts';
+import { Routines, addRoutine, cancelRoutine, getRoutine, listRoutines } from './routines.ts';
+import { schedulerRunsRouter } from './scheduler-runs-routes.ts';
 import { addReminderFromTool, cancelForTool, compactReminder, listForTool, snoozeForTool } from './reminder-tools.ts';
 import { addReminder, cancelReminder, getReminder, isBadRequest, listReminders, scheduledItems, setBuiltinHandler, snoozeReminder, updateReminder } from './reminders.ts';
 import { classifyWithHaiku, gatherFacts, runHealthCheck } from './health.ts';
@@ -771,6 +772,13 @@ export function workspaceAgentRouter(fleet: Fleet, prompts: PromptParser) {
       fail(res, err);
     }
   });
+
+  r.use(
+    schedulerRunsRouter({
+      hasWorkspace: (id) => fleet.state.workspaces.some((x) => x.id === id),
+      itemWorkspace: (kind, id) => (kind === 'reminder' ? getReminder(id) : getRoutine(id))?.workspaceId ?? null,
+    }),
+  );
 
   r.post('/routines/:id/cancel', (req, res) => {
     changed(res, cancelRoutine(String(req.params.id)), 'Routine');
