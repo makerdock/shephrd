@@ -31,7 +31,7 @@ struct PhoneAccessView: View {
         Group {
             if snapshot { content } else { ScrollView { content } }
         }
-        .frame(width: 520)
+        .frame(width: SettingsMetrics.paneWidth)
         .frame(minHeight: 260)
         // Again on a server switch, so the sheet never shows the previous server's devices or code.
         .task(id: store.serverId) {

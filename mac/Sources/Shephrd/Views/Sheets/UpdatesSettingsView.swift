@@ -16,7 +16,7 @@ struct UpdatesSettingsView: View {
 
     var body: some View {
         Group { if rendering { content } else { ScrollView { content } } }
-        .frame(width: 600)
+        .frame(width: SettingsMetrics.paneWidth)
         .frame(minHeight: 420, alignment: .top)
         .task(id: store.serverId) {
             guard !rendering else { return }

@@ -41,8 +41,10 @@ enum MachineMoveSnapshot {
         ]
     }
 
-    /// The real `SettingsView` on its Move tab, tab strip included. A titled window would hand the tabs to its toolbar, which
-    /// `cacheDisplay` can't draw (an empty band and a blank pill), so this hosts it borderless: SwiftUI then draws the strip itself.
+    /// The real `SettingsView` on its Move page, sidebar and title bar included, at the window's one fixed size
+    /// (`SettingsMetrics`). The shell draws its own sidebar (no toolbar tabs for `cacheDisplay` to miss), so the whole
+    /// window is kept, hosted borderless. Off screen the page has no ScrollView, so Move content taller than the pane is cut
+    /// at the pane's bottom edge, where the real window scrolls.
     private static func drawSettings(to out: URL) {
         let registry = StoreRegistry(demo: true, connects: false)
         MachineMoveStore.shared.show(stage: .machines, connections: MachineMoveFixtures.connections(), source: ServerConnection.localId, destination: "core")
@@ -50,43 +52,19 @@ enum MachineMoveSnapshot {
         let host = NSHostingView(rootView: SettingsView().environment(registry).environment(registry.store(for: ServerConnection.localId))
             .environment(\.renderingSnapshot, true).background(Theme.surface).preferredColorScheme(.dark))
         host.appearance = NSAppearance(named: .darkAqua)
-        let window = NSWindow(contentRect: NSRect(x: -10_000, y: -10_000, width: 720, height: 600), styleMask: [.borderless], backing: .buffered, defer: false)
+        let size = NSSize(width: SettingsMetrics.sidebarWidth + SettingsMetrics.paneWidth, height: SettingsMetrics.windowHeight)
+        let window = NSWindow(contentRect: NSRect(x: -10_000, y: -10_000, width: size.width, height: size.height), styleMask: [.borderless], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
         window.contentView = host
         defer { window.contentView = nil; window.close() }
-        RunLoop.main.run(until: Date().addingTimeInterval(0.6))
-        let size = host.fittingSize
-        host.frame = NSRect(x: 0, y: 0, width: max(720, size.width).rounded(.down), height: max(400, size.height).rounded(.down))
+        host.frame = NSRect(origin: .zero, size: size)
         host.layoutSubtreeIfNeeded()
-        RunLoop.main.run(until: Date().addingTimeInterval(0.3))
+        RunLoop.main.run(until: Date().addingTimeInterval(0.6))
         guard let rep = host.bitmapImageRepForCachingDisplay(in: host.bounds) else { exit(1) }
         host.cacheDisplay(in: host.bounds, to: rep)
-        // The tab strip doesn't draw off screen (a blank white bar); keep the Settings content only, without the empty band below.
-        guard let image = rep.cgImage, let cropped = image.cropping(to: contentRows(rep, width: image.width)) else { exit(1) }
-        guard let png = NSBitmapImageRep(cgImage: cropped).representation(using: .png, properties: [:]),
+        guard let png = rep.representation(using: .png, properties: [:]),
               (try? png.write(to: out.appendingPathComponent("12-settings-window.png"))) != nil else { exit(1) }
         print("12-settings-window")
-    }
-
-    /// Rows below any near-white bar at the top, down to the last row that isn't plain background, plus a margin.
-    private static func contentRows(_ rep: NSBitmapImageRep, width: Int) -> CGRect {
-        let h = rep.pixelsHigh
-        func row(_ y: Int) -> [NSColor] { stride(from: 8, to: width - 8, by: 8).compactMap { rep.colorAt(x: $0, y: y)?.usingColorSpace(.sRGB) } }
-        func bright(_ y: Int) -> Bool { let r = row(y); return r.filter { $0.brightnessComponent > 0.9 }.count * 2 > r.count }
-        var top = 0
-        while top < h / 3, !bright(top) { top += 1 }
-        if top < h / 3 { while top < h, bright(top) { top += 1 } } else { top = 0 }
-        let ground = rep.colorAt(x: width / 2, y: h - 6)?.usingColorSpace(.sRGB)
-        func plain(_ y: Int) -> Bool {
-            guard let g = ground else { return false }
-            return row(y).allSatisfy { abs($0.redComponent - g.redComponent) + abs($0.greenComponent - g.greenComponent) + abs($0.blueComponent - g.blueComponent) < 0.03 }
-        }
-        var bottom = h - 6
-        while bottom > top, plain(bottom) { bottom -= 1 }
-        let margin = 48
-        top = min(h - 1, top + 8)
-        bottom = min(h - 1, bottom + margin)
-        return CGRect(x: 0, y: top, width: width, height: max(1, bottom - top))
     }
 
     private static func draw(_ name: String, _ store: MachineMoveStore, to out: URL) {

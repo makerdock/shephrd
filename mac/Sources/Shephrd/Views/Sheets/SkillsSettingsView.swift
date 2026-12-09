@@ -50,7 +50,7 @@ struct SkillsSettingsView: View {
         Group {
             if snapshot { content } else { ScrollView { content } }
         }
-        .frame(width: 640)
+        .frame(width: SettingsMetrics.paneWidth)
         .frame(minHeight: 360)
         .task { if !snapshot { await store.loadSkills() } }
         .sheet(item: $target) { t in

@@ -10,14 +10,8 @@ struct MacModeSettings: View {
     var body: some View {
         let mode = registry.connections.mode ?? .local
         let remotes = registry.connections.remotes
-        Section {
-            LabeledContent("This Mac") {
-                Text(mode == .client ? "Client only" : "Runs a server")
-            }
-            Text(Self.explain(mode, remotes: remotes.map(\.name)))
-                .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-            HStack {
-                Spacer()
+        SettingsSection(title: "This Mac", footer: Self.explain(mode, remotes: remotes.map(\.name))) {
+            SettingsRow(icon: mode == .client ? "laptopcomputer.and.iphone" : "server.rack", title: mode == .client ? "Client only" : "Runs a server") {
                 Button(mode == .client ? "Run a Server on This Mac…" : "Use as a Client Only…") { confirm = mode == .client ? .local : .client }
                     .disabled(registry.demo)
             }
