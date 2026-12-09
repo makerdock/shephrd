@@ -111,7 +111,7 @@ struct ComposioSettingsView: View {
                     }
                     Text("Or put COMPOSIO_API_KEY=ak_… in \((status?.envFile.map { ($0 as NSString).abbreviatingWithTildeInPath }) ?? "~/.shephrd/.env") (no restart needed).")
                         .font(Theme.font(12)).foregroundStyle(Theme.text).textSelection(.enabled)
-                    Link("Get a key at dashboard.composio.dev → your project → Settings → API Keys", destination: URL(string: "https://dashboard.composio.dev")!)
+                    Link("Get a key at dashboard.composio.dev → your project → Project Settings → API Keys (a project key, not a user or organization key)", destination: URL(string: "https://dashboard.composio.dev")!)
                         .font(Theme.font(12)).tint(Theme.accent)
                 }
                 .padding(.vertical, 4)
