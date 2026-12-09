@@ -66,6 +66,12 @@ struct ChatView: View {
         return true
     }
 
+    /// A cloud Session's link while its tab is not attached to its box (`SessionInfo.cloud.link`); nil otherwise.
+    private var cloudLink: CloudLink? {
+        guard case .session(let tabId) = chat else { return nil }
+        return store.workspace(workspaceId)?.orchestrators.first { $0.id == tabId }?.session?.cloud?.link
+    }
+
     /// The agent is mid-turn: the Workspace agent's status, or the Session's Lead.
     private var working: Bool {
         switch chat {
@@ -125,6 +131,9 @@ struct ChatView: View {
                     }
                     if store.chats[key] == nil {
                         ProgressView().frame(maxWidth: .infinity).padding(.top, 40)
+                    } else if let link = cloudLink, all.isEmpty {
+                        // A cloud Session whose tab lost its box: the last screen the server kept, marked by a small icon.
+                        CloudLinkChatView(link: link, screen: store.terminals[key], emptyText: emptyText)
                     } else if let screen = store.terminals[key], all.isEmpty {
                         // A harness with no transcript Shephrd can read: its screen, as the Mac shows it.
                         Text(screen.split(separator: "\n", omittingEmptySubsequences: false).suffix(30).joined(separator: "\n"))

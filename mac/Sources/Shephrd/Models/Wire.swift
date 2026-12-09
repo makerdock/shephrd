@@ -1593,6 +1593,8 @@ struct Reminder: Codable, Hashable, Identifiable, Sendable {
     var createdAt: Double
     /// `workspace agent`, `user`, `shephrd` (built-in), or a pane id.
     var createdBy: String
+    /// Its newest run-log entry; only on `Workspace.scheduled`. nil before the first run.
+    var lastRun: SchedulerRun?
 
     var isRecurring: Bool { schedule.isRecurring }
     var isHealthCheck: Bool { builtin == .health }
@@ -1660,8 +1662,51 @@ struct Routine: Codable, Hashable, Identifiable, Sendable {
     var createdBy: String
     var checks: Int
     var last: LastCheck?
+    /// Its newest run-log entry; only on `Workspace.scheduled`. nil before the first run.
+    var lastRun: SchedulerRun?
 
     var nextDate: Date { Date(timeIntervalSince1970: nextAt / 1000) }
+}
+
+enum SchedulerKind: String, LenientEnum {
+    case reminder, routine, unknown
+    static let unknownCase = SchedulerKind.unknown
+}
+
+/// How a run ended (`SchedulerRunStatus` in packages/shared): `fired` is still running.
+enum SchedulerRunStatus: String, LenientEnum {
+    case fired, ok, failed, cancelled, skipped, unknown
+    static let unknownCase = SchedulerRunStatus.unknown
+}
+
+enum SchedulerTrigger: String, LenientEnum {
+    case schedule, manual, unknown
+    static let unknownCase = SchedulerTrigger.unknown
+}
+
+/// One run of a reminder or routine (`SchedulerRun` in packages/shared; server/src/workspace-agent/scheduler-runs.ts).
+struct SchedulerRun: Codable, Hashable, Identifiable, Sendable {
+    var id: Int
+    var kind: SchedulerKind
+    var itemId: String
+    var workspaceId: String
+    var startedAt: Double
+    /// nil while `fired`.
+    var finishedAt: Double?
+    var status: SchedulerRunStatus
+    var trigger: SchedulerTrigger
+    var durationMs: Double?
+    /// The result, or the error when `failed`; at most 4096 characters.
+    var text: String?
+    var truncated: Bool
+
+    var startedDate: Date { Date(timeIntervalSince1970: startedAt / 1000) }
+}
+
+/// `GET /workspaces/:id/scheduler/:kind/:itemId/runs`: newest first; `nextBefore` is the next page's `before`.
+struct SchedulerRunPage: Codable, Hashable, Sendable {
+    @DefaultEmpty var runs: [SchedulerRun] = []
+    var nextBefore: Int?
 }
 
 /// `GET /workspaces/:id/scheduled`, and `Workspace.scheduled`: what the "Scheduled" section shows.
@@ -1670,6 +1715,10 @@ struct ScheduledItems: Codable, Hashable, Sendable {
     @DefaultEmpty var reminders: [Reminder] = []
     /// Active routines, soonest first.
     @DefaultEmpty var routines: [Routine] = []
+    /// One-off reminders that have fired, newest first (at most 10): kept so their run log stays reachable.
+    @DefaultEmpty var finishedReminders: [Reminder] = []
+    /// Routines that settled or expired, newest first (at most 10).
+    @DefaultEmpty var finishedRoutines: [Routine] = []
 }
 
 /// One new Needs-you card (`notify` event; the iPhone gets the same as an APNs push). Sent once per card id; a grouped

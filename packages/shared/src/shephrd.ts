@@ -1176,6 +1176,8 @@ export interface Routine {
   createdBy: string;
   checks: number;
   last: { at: number; answer: boolean; why: string; fingerprint: string | null } | null;
+  /** The newest entry of its run log (`GET /workspaces/:id/scheduler/routine/:id/runs`); only on `scheduled`, null before its first run. */
+  lastRun?: SchedulerRun | null;
 }
 
 // ---- Reminders: time-triggered check-ins (the Routine's time-based sibling) ----------------
@@ -1218,6 +1220,44 @@ export interface Reminder {
   createdAt: number;
   /** `workspace agent`, `user` (the app), `shephrd` (built-in), or a pane id. */
   createdBy: string;
+  /** The newest entry of its run log (`GET /workspaces/:id/scheduler/reminder/:id/runs`); only on `scheduled`, null before its first run. */
+  lastRun?: SchedulerRun | null;
+}
+
+// ---- Scheduler run log: one row per time a reminder or routine fired ------------------------
+
+export type SchedulerKind = 'reminder' | 'routine';
+
+/**
+ * `fired`: started, not finished (or delivered and awaiting nothing more); `ok`: finished; `failed`: threw, `text` is the
+ * error; `cancelled`: its item was cancelled mid-run; `skipped`: it came due and did nothing (a routine with nothing new
+ * to check, an expired routine, a built-in with no handler).
+ */
+export type SchedulerRunStatus = 'fired' | 'ok' | 'failed' | 'cancelled' | 'skipped';
+export type SchedulerTrigger = 'schedule' | 'manual';
+
+/** One run of a reminder or routine (server/src/workspace-agent/scheduler-runs.ts). Kept: the newest 50 per item. */
+export interface SchedulerRun {
+  id: number;
+  kind: SchedulerKind;
+  itemId: string;
+  workspaceId: string;
+  startedAt: number;
+  /** null while `fired` (still running). */
+  finishedAt: number | null;
+  status: SchedulerRunStatus;
+  trigger: SchedulerTrigger;
+  /** `finishedAt - startedAt`; null while running. */
+  durationMs: number | null;
+  /** The result, or the error when `failed`; at most 4096 characters (`truncated` says it was cut). */
+  text: string | null;
+  truncated: boolean;
+}
+
+/** `GET /workspaces/:id/scheduler/:kind/:itemId/runs?limit=&before=`: newest first. Pass `nextBefore` as `before` for the next page. */
+export interface SchedulerRunPage {
+  runs: SchedulerRun[];
+  nextBefore: number | null;
 }
 
 /** `GET /workspaces/:id/scheduled`: what the app's "Scheduled" section shows. */
@@ -1226,6 +1266,10 @@ export interface ScheduledItems {
   reminders: Reminder[];
   /** Active routines, soonest first. */
   routines: Routine[];
+  /** One-off reminders that have fired (`status: 'done'`), newest first, at most 10: kept so their run log stays reachable. */
+  finishedReminders: Reminder[];
+  /** Routines that settled or expired (`fired` / `expired`), newest first, at most 10. */
+  finishedRoutines: Routine[];
 }
 
 // ---- Standups: one short update per project (Workspace folder), the Overview page ------------------
