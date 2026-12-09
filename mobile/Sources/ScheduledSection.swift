@@ -2,15 +2,19 @@ import SwiftUI
 
 /// The project's reminders and routines on the Todo page, as a folded group like "Closed": `Workspace.scheduled`,
 /// live with every `state` event (nil on an older server, which reads as nothing). Read-only: snooze, cancel and
-/// reschedule stay on the Mac (those routes aren't on the phone's allowlist); the next `state` refreshes the list.
+/// reschedule stay on the Mac (those routes aren't on the phone's allowlist); the next `state` refreshes the list. A row
+/// opens its run log (`SchedulerLogsView`, `GET …/scheduler/:kind/:itemId/runs`, which is on the allowlist).
 struct ScheduledSection: View {
     let workspace: Workspace
     @State private var open = false
+    /// The "Fired" group (finished one-offs and routines, for their logs), folded.
+    @State private var firedOpen = false
 
     var body: some View {
         let items = workspace.scheduled ?? ScheduledItems()
         let reminders = items.reminders
         let routines = items.routines
+        let finished = items.finishedReminders.count + items.finishedRoutines.count
         VStack(spacing: 0) {
             Button {
                 withAnimation(.snappy) { open.toggle() }
@@ -36,9 +40,41 @@ struct ScheduledSection: View {
                     Divider().overlay(Theme.line).padding(.leading, 44)
                     ScheduledRoutineRow(routine: r, session: sessionName(r.orchestratorId))
                 }
+                if finished > 0 { firedGroup(items) }
             }
         }
         .card(radius: Theme.Radius.group)
+    }
+
+    /// "Fired (N)": folded; each finished item opens its run log.
+    @ViewBuilder private func firedGroup(_ items: ScheduledItems) -> some View {
+        Divider().overlay(Theme.line)
+        Button { withAnimation(.snappy) { firedOpen.toggle() } } label: {
+            HStack(spacing: 8) {
+                Image(systemName: "checkmark.circle").font(.footnote.weight(.semibold))
+                Text("Fired (\(items.finishedReminders.count + items.finishedRoutines.count))").font(.subheadline.weight(.medium))
+                Spacer()
+                Image(systemName: firedOpen ? "chevron.down" : "chevron.right").font(.caption.weight(.semibold))
+            }
+            .foregroundStyle(Theme.text2)
+            .padding(.horizontal, 16).frame(minHeight: 44)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        if firedOpen {
+            ForEach(items.finishedReminders) { r in
+                Divider().overlay(Theme.line).padding(.leading, 44)
+                FinishedRow(icon: "bell", title: r.title, run: r.lastRun) {
+                    SchedulerLogsView(workspaceId: r.workspaceId, kind: .reminder, itemId: r.id, title: r.title, detail: "Fired once")
+                }
+            }
+            ForEach(items.finishedRoutines) { r in
+                Divider().overlay(Theme.line).padding(.leading, 44)
+                FinishedRow(icon: "checklist", title: r.title, run: r.lastRun) {
+                    SchedulerLogsView(workspaceId: r.workspaceId, kind: .routine, itemId: r.id, title: r.title, detail: r.status == .expired ? "Expired" : "Settled")
+                }
+            }
+        }
     }
 
     /// The row's trailing "· <Session>" — the Session the reminder or routine watches, by orchestrator id.
@@ -47,15 +83,49 @@ struct ScheduledSection: View {
     }
 }
 
+/// A finished item in "Fired": icon, title, "last OK 14:02", a chevron; it pushes its run log.
+private struct FinishedRow<Destination: View>: View {
+    let icon: String
+    let title: String
+    let run: SchedulerRun?
+    @ViewBuilder let destination: () -> Destination
+
+    var body: some View {
+        NavigationLink(destination: destination) {
+            HStack(alignment: .top, spacing: 12) {
+                Image(systemName: icon).font(.system(size: 12)).foregroundStyle(Theme.text3).frame(width: 14).padding(.top, 3)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(title).font(.subheadline.weight(.medium)).foregroundStyle(Theme.text2).lineLimit(2)
+                    Text(SchedulerRunText.last(run) ?? "no run recorded").font(.caption).foregroundStyle(Theme.text3).lineLimit(1)
+                }
+                Spacer(minLength: 6)
+                Image(systemName: "chevron.right").font(.caption2.weight(.semibold)).foregroundStyle(Theme.text3).padding(.top, 3)
+            }
+            .padding(.horizontal, 16).padding(.vertical, 9)
+            .contentShape(Rectangle())
+            .accessibilityElement(children: .combine)
+        }
+        .buttonStyle(.plain)
+    }
+}
+
 /// One reminder: icon, title (plus the health check's last result), "every 2h · <Session>", and the next run on the
-/// right ("Paused" for the paused built-in).
+/// right ("Paused" for the paused built-in). Tap it for its run log.
 private struct ScheduledReminderRow: View {
     let reminder: Reminder
     let session: String?
 
     var body: some View {
+        NavigationLink {
+            SchedulerLogsView(workspaceId: reminder.workspaceId, kind: .reminder, itemId: reminder.id, title: reminder.title,
+                              detail: PhoneScheduleText.words(reminder) ?? "Once")
+        } label: { row }
+            .buttonStyle(.plain)
+    }
+
+    private var row: some View {
         let paused = !reminder.enabled
-        HStack(alignment: .top, spacing: 12) {
+        return HStack(alignment: .top, spacing: 12) {
             Image(systemName: icon).font(.system(size: 12)).foregroundStyle(paused ? Theme.text3 : Theme.working)
                 .frame(width: 14).padding(.top, 3)
             VStack(alignment: .leading, spacing: 2) {
@@ -68,6 +138,7 @@ private struct ScheduledReminderRow: View {
             Spacer(minLength: 6)
             Text(paused ? "Paused" : PhoneScheduleText.next(reminder.nextAt))
                 .font(.caption).foregroundStyle(Theme.text3).lineLimit(1)
+            Image(systemName: "chevron.right").font(.caption2.weight(.semibold)).foregroundStyle(Theme.text3).padding(.top, 3)
         }
         .padding(.horizontal, 16).padding(.vertical, 9)
         .contentShape(Rectangle())
@@ -83,17 +154,26 @@ private struct ScheduledReminderRow: View {
     private var subtitle: String {
         var parts: [String] = []
         if let words = PhoneScheduleText.words(reminder) { parts.append(words) }
+        if let last = SchedulerRunText.last(reminder.lastRun) { parts.append(last) }
         if let session { parts.append(session) }
         return parts.joined(separator: " · ")
     }
 }
 
-/// One routine: a checklist icon, its title, "checks every 10m · <last answer> · <Session>", next run on the right.
+/// One routine: a checklist icon, its title, "checks every 10m · <last answer> · <Session>", next run on the right. Tap it for its run log.
 private struct ScheduledRoutineRow: View {
     let routine: Routine
     let session: String?
 
     var body: some View {
+        NavigationLink {
+            SchedulerLogsView(workspaceId: routine.workspaceId, kind: .routine, itemId: routine.id, title: routine.title,
+                              detail: "Checks every \(PhoneScheduleText.interval(routine.everyMs))")
+        } label: { row }
+            .buttonStyle(.plain)
+    }
+
+    private var row: some View {
         HStack(alignment: .top, spacing: 12) {
             Image(systemName: "checklist").font(.system(size: 12)).foregroundStyle(Theme.working)
                 .frame(width: 14).padding(.top, 3)
@@ -103,6 +183,7 @@ private struct ScheduledRoutineRow: View {
             }
             Spacer(minLength: 6)
             Text(PhoneScheduleText.next(routine.nextAt)).font(.caption).foregroundStyle(Theme.text3).lineLimit(1)
+            Image(systemName: "chevron.right").font(.caption2.weight(.semibold)).foregroundStyle(Theme.text3).padding(.top, 3)
         }
         .padding(.horizontal, 16).padding(.vertical, 9)
         .contentShape(Rectangle())
@@ -111,7 +192,8 @@ private struct ScheduledRoutineRow: View {
 
     private var subtitle: String {
         var parts = ["checks every \(PhoneScheduleText.interval(routine.everyMs))"]
-        if let why = routine.last?.why, !why.isEmpty { parts.append(why) }
+        if let last = SchedulerRunText.last(routine.lastRun) { parts.append(last) }
+        else if let why = routine.last?.why, !why.isEmpty { parts.append(why) }
         if let session { parts.append(session) }
         return parts.joined(separator: " · ")
     }

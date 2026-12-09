@@ -485,10 +485,10 @@ describe('the listener', () => {
 
 describe('the Mac\'s Workspace artifact list', () => {
   const serve = async (running: boolean) => {
-    const { publicHostRouter } = await import('./routes.ts');
+    const { publicHostArtifactsRouter } = await import('./routes.ts');
     const express = (await import('express')).default;
     const a = express();
-    a.use('/api/public-host', publicHostRouter({ status: () => ({ running, urls: ['http://localhost:4850/'] }) } as never));
+    a.use('/api/public-host', publicHostArtifactsRouter({ status: () => ({ running, urls: ['http://localhost:4850/'] }) } as never));
     const s = await new Promise<Server>((resolve) => {
       const x = a.listen(0, '127.0.0.1', () => resolve(x));
     });

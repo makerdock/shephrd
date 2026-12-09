@@ -40,6 +40,8 @@ targets:
         group: Shared
       - path: ../mac/Sources/Shephrd/Models/MediaDecode.swift
         group: Shared
+      - path: ../mac/Sources/Shephrd/Models/CloudLinkNotice.swift
+        group: Shared
       # The harness mark beside a Session's / Worker's / the Workspace agent's name (pure SwiftUI; `Harness` is in Wire.swift).
       - path: ../mac/Sources/Shephrd/Views/Components/HarnessMark.swift
         group: Shared
@@ -55,7 +57,21 @@ targets:
       # Snooze quick picks and the "until" label (Foundation only).
       - path: ../mac/Sources/Shephrd/Models/Snooze.swift
         group: Shared
+      # The scheduler run log's row words: status, duration, time, one-line result (Foundation only).
+      - path: ../mac/Sources/Shephrd/Models/SchedulerRunText.swift
+        group: Shared
+      - path: ../mac/Sources/Shephrd/Models/SchedulerLogModel.swift
+        group: Shared
       - path: ../mac/Sources/Shephrd/Models/RichUI.swift
+        group: Shared
+      # The caret after a reply that is still streaming in (pure SwiftUI).
+      - path: ../mac/Sources/Shephrd/Views/Components/StreamingCaret.swift
+        group: Shared
+      # The model's reasoning as a fold (pure SwiftUI).
+      - path: ../mac/Sources/Shephrd/Views/Components/ReasoningFold.swift
+        group: Shared
+      # The agent's tool steps as one row (pure SwiftUI).
+      - path: ../mac/Sources/Shephrd/Views/Components/ToolStepsRow.swift
         group: Shared
       # Shephrd's own turns (reports, reminders, compaction) as chat chips, and the compact quick reply (Foundation only).
       - path: ../mac/Sources/Shephrd/Models/SystemChips.swift

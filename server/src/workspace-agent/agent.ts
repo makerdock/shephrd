@@ -433,6 +433,9 @@ export class WorkspaceAgent {
     }])) as unknown as BackendEvents;
   }
 
+  /** Set by the routes: read the chat source now (eve's live stream), see `BackendEvents.chatChanged`. */
+  onChatChanged: (() => void) | null = null;
+
   constructor(workspaceId: string, fleet: Fleet, emit: (ev: ServerEvent) => void) {
     this.workspaceId = workspaceId;
     this.fleet = fleet;
@@ -567,6 +570,7 @@ export class WorkspaceAgent {
       if (this.state.status !== 'waiting') this.set({ status: 'working' });
     },
     partialText: (sessionId, update) => this.onPartialText(sessionId, update),
+    chatChanged: () => this.onChatChanged?.(),
     turnEnded: (errorDetail) => {
       this.state.queued = Math.max(0, this.state.queued - 1);
       const origin = this.turnOrigins.shift() ?? null;
@@ -654,7 +658,7 @@ export class WorkspaceAgent {
     const draft = this.liveDraft;
     this.liveDraft = null;
     if (!draft || !this.liveMessage) return;
-    const message = withRich({ id: this.liveMessage.key, role: 'assistant', text: draft.update.text, ts: this.liveMessage.ts }, { streaming: !draft.update.done });
+    const message = withRich({ id: this.liveMessage.key, role: 'assistant', text: draft.update.text, ts: this.liveMessage.ts, ...(draft.update.done ? {} : { streaming: true }) }, { streaming: !draft.update.done });
     // The Workspace agent chat's pane id (`agentPane` in routes.ts), as the transcript poll sends it.
     this.emit({ type: 'messages', paneIds: [`agent:${this.workspaceId}`], sessionId: draft.sessionId, messages: [message] });
   }
@@ -933,6 +937,8 @@ export class WorkspaceAgents {
   activity: Activity | null = null;
   /** Where every agent's reply to a Supervisor instruction goes (supervisor/agent.ts, wired in http/routes.ts). */
   onSupervisorReply: WorkspaceAgent['onSupervisorReply'] = null;
+  /** Every agent's live chat pulse (eve): the routes read that agent's chat at once. */
+  onChatChanged: ((workspaceId: string) => void) | null = null;
   private fleet: Fleet;
   private emit: (ev: ServerEvent) => void;
 
@@ -947,6 +953,7 @@ export class WorkspaceAgents {
       a = new WorkspaceAgent(workspaceId, this.fleet, this.emit);
       a.activity = this.activity;
       a.onSupervisorReply = (r) => this.onSupervisorReply?.(r);
+      a.onChatChanged = () => this.onChatChanged?.(workspaceId);
       this.agents.set(workspaceId, a);
     }
     return a;
