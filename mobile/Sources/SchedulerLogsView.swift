@@ -15,6 +15,8 @@ struct SchedulerLogsView: View {
     let detail: String
     @State private var model: SchedulerLogModel?
     @State private var expanded: Set<Int> = []
+    /// Fixtures hand in a model: it is shown as is, never reloaded.
+    private let fixture: Bool
 
     /// `preloaded`: fixtures hand in a loaded model (and which rows are open); `nil` reads the server.
     init(workspaceId: String, kind: SchedulerKind, itemId: String, title: String, detail: String, preloaded: SchedulerLogModel? = nil, expanded: Set<Int> = []) {
@@ -23,6 +25,7 @@ struct SchedulerLogsView: View {
         self.itemId = itemId
         self.title = title
         self.detail = detail
+        self.fixture = preloaded != nil
         _model = State(initialValue: preloaded)
         _expanded = State(initialValue: expanded)
     }
@@ -59,6 +62,7 @@ struct SchedulerLogsView: View {
         .navigationTitle("Logs")
         .navigationBarTitleDisplayMode(.inline)
         .task(id: live.lastRunId) {
+            guard !fixture else { return }
             if model == nil { model = makeModel() }
             await model?.reload()
         }
@@ -180,6 +184,7 @@ private struct SchedulerRunRow: View {
             .font(.system(.footnote, design: .monospaced))
             .foregroundStyle(text == nil ? Theme.text3 : (run.status == .failed ? Theme.destructive : Theme.text))
             .textSelection(.enabled)
+            .fixedSize(horizontal: false, vertical: true)
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(10)
         VStack(alignment: .leading, spacing: 8) {

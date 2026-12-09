@@ -220,6 +220,7 @@ private struct SchedulerRunRow: View {
             .font(Theme.mono(11.5))
             .foregroundStyle(self.text == nil ? Theme.textFaint : (run.status == .failed ? Theme.destructive : Theme.text))
             .textSelection(.enabled)
+            .fixedSize(horizontal: false, vertical: true)
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(10)
         Group {

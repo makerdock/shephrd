@@ -70,7 +70,7 @@ final class SchedulerRunsTests: XCTestCase {
         let model = SchedulerLogModel { before in
             served.append(before)
             if before == nil { return SchedulerRunPage(runs: newest, nextBefore: 9) }
-            return SchedulerRunPage(runs: [run(8), run(7)], nextBefore: nil)
+            return SchedulerRunPage(runs: [self.run(8), self.run(7)], nextBefore: nil)
         }
         XCTAssertEqual(model.phase, .loading)
         await model.reload()
