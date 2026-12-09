@@ -43,9 +43,15 @@ struct SecretRequestView: View {
             if let error {
                 Text(error).font(Theme.font(11.5)).foregroundStyle(Theme.destructive).fixedSize(horizontal: false, vertical: true)
             }
-            HStack(spacing: 8) {
+            // The note has a line of its own and the buttons the next one (the user's request): side by side in the
+            // column, the note wrapped to three short lines beside them.
+            HStack(alignment: .firstTextBaseline, spacing: 6) {
                 Image(systemName: "lock.fill").font(.system(size: 9.5))
                 Text("Goes straight into the file. The agent never sees it.").font(Theme.font(11))
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            .foregroundStyle(Theme.textFaint)
+            HStack(spacing: 8) {
                 Spacer()
                 if saving { Spinner(size: 11, color: Theme.text) }
                 Button("Cancel") { send(nil) }
@@ -158,9 +164,15 @@ struct SecretFileForm: View {
                 Label(error, systemImage: "exclamationmark.triangle.fill").font(Theme.font(11.5)).foregroundStyle(Theme.destructive)
                     .fixedSize(horizontal: false, vertical: true)
             }
-            HStack(spacing: 8) {
+            // The note has a line of its own and the buttons the next one (the user's request): side by side in the
+            // column, the note wrapped to three short lines beside them.
+            HStack(alignment: .firstTextBaseline, spacing: 6) {
                 Image(systemName: "lock.fill").font(.system(size: 9.5))
                 Text("Stored on the server, mode 600. The agent only gets the path.").font(Theme.font(11))
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            .foregroundStyle(Theme.textFaint)
+            HStack(spacing: 8) {
                 Spacer()
                 if saving { Spinner(size: 11, color: Theme.text) }
                 Button("Cancel") { cancel() }
@@ -270,11 +282,33 @@ struct SecretFileForm: View {
 }
 
 /// `SecretRequest.howTo` on a Mac card: numbered steps in a quiet inset box, links open in the browser.
+/// It folds: "How to get it" with a chevron is the box's head, and a click closes the steps to that one line (open to
+/// start with, so the steps are read once; the user asked for it to be collapsable).
 struct SecretHowToBox: View {
     var markdown: String
+    @State private var open = true
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
-        SecretHowToView(markdown: markdown, size: 12.5, color: Theme.text, faint: Theme.textFaint, accent: Theme.accent)
+        VStack(alignment: .leading, spacing: 8) {
+            Button {
+                withAnimation(reduceMotion ? Motion.reduced : Motion.standard) { open.toggle() }
+            } label: {
+                HStack(spacing: 6) {
+                    FoldChevron(open: open)
+                    Text("How to get it").font(Theme.font(12, .medium)).foregroundStyle(Theme.text)
+                    Spacer(minLength: 0)
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("How to get it")
+            .accessibilityValue(open ? "expanded" : "collapsed")
+            if open {
+                SecretHowToView(markdown: markdown, size: 12.5, color: Theme.text, faint: Theme.textFaint, accent: Theme.accent)
+                    .motionTransition(.opacity)
+            }
+        }
             .padding(.horizontal, 10).padding(.vertical, 8)
             .frame(maxWidth: .infinity, alignment: .leading)
             .background(RoundedRectangle(cornerRadius: Theme.radiusLg).strokeBorder(Theme.line))

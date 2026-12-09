@@ -7,9 +7,12 @@ import SwiftUI
 /// The bar's geometry. Pure, so `NeedsYouDockTests` pins it.
 enum NeedsYouDockLayout {
     /// The panel's own width (the cards inside lay out at `width - 24`, above their 300 pt floor).
-    static let width: CGFloat = 340
+    /// (400 since the user asked for a wider column; it was 340.)
+    static let width: CGFloat = 400
     /// The page keeps at least this much beside the expanded panel; below it the panel floats over the page instead.
-    static let minPage: CGFloat = 400
+    /// (380, down from 400, with the panel at 400: the default 1440 window with the sidebar and side chat open leaves
+    /// the page 388, and the three still sit side by side there, `LayoutPrefsTests`.)
+    static let minPage: CGFloat = 380
 
     /// What the panel takes from the page when it sits beside it: its width and the inset gap on its trailing side
     /// (the leading gap is the page's own padding).
