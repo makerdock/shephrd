@@ -41,45 +41,49 @@ struct CloudLinkChatView: View {
 /// `-cloudLinkFixture [before|cached|reconnecting|paused|none|old|huge]`: a dropped cloud Session's chat on made-up data (the icon alone marks it),
 /// no server, for screenshots. `before` is today's blank chat; `none`, `old` and `huge` are the worst cases.
 struct CloudLinkFixtureScreen: View {
-    var body: some View {
+    private static let now = Date()
+    private static func link(_ state: String, ago: Double = 12 * 60) -> CloudLink {
+        CloudLink(state: state, detail: "", canReconnect: state == "detached", since: now.timeIntervalSince1970 * 1000 - ago * 1000)
+    }
+    private static let screen = """
+    ● I pushed the branch and opened the PR.
+
+      ⎿  https://github.com/acme/shop/pull/412
+
+    ● Waiting on CI. Test results so far:
+      ✔ server  1,204 passed
+      ✔ shared  88 passed
+      … mac     running
+
+    ✻ Churned for 4m 12s
+    """
+    private static let huge = (0..<5000).map { "line \($0) " + String(repeating: "wide ", count: 60) }.joined(separator: "\n")
+    private static let empty = "No messages yet. Write to Fix flaky checkout test below."
+
+    private var mode: String {
         let args = ProcessInfo.processInfo.arguments
-        let mode = args.firstIndex(of: "-cloudLinkFixture").flatMap { $0 + 1 < args.count ? args[$0 + 1] : nil } ?? "cached"
-        let now = Date()
-        let ms = now.timeIntervalSince1970 * 1000
-        func link(_ state: String, ago: Double = 12 * 60) -> CloudLink {
-            CloudLink(state: state, detail: "", canReconnect: state == "detached", since: ms - ago * 1000)
-        }
-        let screen = """
-        ● I pushed the branch and opened the PR.
+        return args.firstIndex(of: "-cloudLinkFixture").flatMap { $0 + 1 < args.count ? args[$0 + 1] : nil } ?? "cached"
+    }
 
-          ⎿  https://github.com/acme/shop/pull/412
-
-        ● Waiting on CI. Test results so far:
-          ✔ server  1,204 passed
-          ✔ shared  88 passed
-          … mac     running
-
-        ✻ Churned for 4m 12s
-        """
-        let huge = (0..<5000).map { "line \($0) " + String(repeating: "wide ", count: 60) }.joined(separator: "\n")
+    var body: some View {
         NavigationStack {
             ScrollView {
-                VStack(alignment: .leading, spacing: 18) {
-                    switch mode {
-                    case "before":
-                        Text("No messages yet. Write to Fix flaky checkout test below.").font(.callout).foregroundStyle(Theme.text2).padding(.top, 40)
-                    case "reconnecting": CloudLinkChatView(link: link("reconnecting"), screen: screen, now: now)
-                    case "paused": CloudLinkChatView(link: link("paused", ago: 2 * 3600), screen: screen, now: now)
-                    case "none": CloudLinkChatView(link: link("detached"), screen: nil, now: now)
-                    case "old": CloudLinkChatView(link: link("deleted", ago: 3 * 86_400 + 600), screen: screen, now: now)
-                    case "huge": CloudLinkChatView(link: link("detached"), screen: huge, now: now)
-                    default: CloudLinkChatView(link: link("detached"), screen: screen, now: now)
-                    }
-                }
-                .padding(16)
+                chat.padding(16)
             }
             .background(Theme.bg)
             .navigationTitle("Fix flaky checkout test").navigationBarTitleDisplayMode(.inline)
+        }
+    }
+
+    @ViewBuilder private var chat: some View {
+        switch mode {
+        case "before": Text(Self.empty).font(.callout).foregroundStyle(Theme.text2).padding(.top, 40)
+        case "reconnecting": CloudLinkChatView(link: Self.link("reconnecting"), screen: Self.screen, emptyText: Self.empty, now: Self.now)
+        case "paused": CloudLinkChatView(link: Self.link("paused", ago: 2 * 3600), screen: Self.screen, emptyText: Self.empty, now: Self.now)
+        case "none": CloudLinkChatView(link: Self.link("detached"), screen: nil, emptyText: Self.empty, now: Self.now)
+        case "old": CloudLinkChatView(link: Self.link("deleted", ago: 3 * 86_400 + 600), screen: Self.screen, emptyText: Self.empty, now: Self.now)
+        case "huge": CloudLinkChatView(link: Self.link("detached"), screen: Self.huge, emptyText: Self.empty, now: Self.now)
+        default: CloudLinkChatView(link: Self.link("detached"), screen: Self.screen, emptyText: Self.empty, now: Self.now)
         }
     }
 }
