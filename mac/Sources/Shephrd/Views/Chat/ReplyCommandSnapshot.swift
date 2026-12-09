@@ -92,7 +92,7 @@ enum ReplyCommandSnapshot {
             .frame(maxWidth: 620, alignment: .leading)
             .padding(20)
             .frame(width: 660, alignment: .leading)
-            .background(dark ? Theme.canvas : Color.white)
+            .background(dark ? Theme.canvas : Theme.page)
             .environment(store)
             .environment(\.renderingSnapshot, true)
             .environment(\.colorScheme, dark ? .dark : .light)

@@ -209,15 +209,38 @@ private struct SecretFileCard: View {
 }
 
 /// `SecretRequest.howTo` on a phone card: numbered steps in an inset box, links open in the browser.
+/// It folds: "How to get it" with a chevron is the box's head, closed to start with; a tap opens the steps.
 struct SecretHowToBox: View {
     var markdown: String
+    @State private var open = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         // Aqua: it sits inside the aqua block, so its text is `onNeeds` and its box a faint ink wash.
-        SecretHowToView(markdown: markdown, size: 14, color: Theme.onNeeds, faint: Theme.onNeedsMuted, accent: Theme.onNeeds)
-            .padding(.horizontal, 12).padding(.vertical, 10)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Theme.onNeeds.opacity(0.08)))
+        VStack(alignment: .leading, spacing: 8) {
+            Button {
+                withAnimation(reduceMotion ? nil : .easeOut(duration: 0.2)) { open.toggle() }
+            } label: {
+                HStack(spacing: 6) {
+                    Image(systemName: "chevron.right").font(.system(size: 11, weight: .semibold))
+                        .rotationEffect(.degrees(open ? 90 : 0))
+                    Text("How to get it").font(.subheadline.weight(.medium))
+                    Spacer(minLength: 0)
+                }
+                .foregroundStyle(Theme.onNeeds)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("How to get it")
+            .accessibilityValue(open ? "expanded" : "collapsed")
+            if open {
+                SecretHowToView(markdown: markdown, size: 14, color: Theme.onNeeds, faint: Theme.onNeedsMuted, accent: Theme.onNeeds)
+                    .transition(.opacity)
+            }
+        }
+        .padding(.horizontal, 12).padding(.vertical, 10)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Theme.onNeeds.opacity(0.08)))
     }
 }
 
