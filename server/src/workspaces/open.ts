@@ -156,9 +156,20 @@ export function githubCloneError(stderr: string): string {
   // git quotes the URL and the folder; a repo named `access-denied` must not read as the reason.
   const text = stderr.replaceAll(/'[^'\r\n]*'/g, "''");
   if (/repository (?:'' )?not found|could not read username|authentication failed|invalid username or token|returned error: 40[134]|access denied/i.test(text)) {
-    return 'GitHub wouldn’t let this login clone that repository. Connect GitHub (gh auth login), or add it from the GitHub picker.';
+    // GitHub answers "not found" for a private repo this login can't read and for a mistyped URL alike.
+    return 'GitHub wouldn’t let this login clone that repository. Check the URL, connect GitHub (gh auth login), or add it from the GitHub picker.';
   }
   return 'Could not clone the repository. Check the URL, network and SSH access, then try again.';
+}
+
+/**
+ * Who may clone a pasted URL with the Mac's GitHub login: the user at the Mac (no LAN device) and a full-scope device.
+ * A phone-scope device gets null, so its URL clone stays anonymous: `POST /api/workspaces` is on the phone's allowlist
+ * (lan/app.ts), and with the login a paired phone could make the Mac clone any private repo the token can read, past
+ * the "only repos this login lists" check of `POST /github/clone` (github/routes.ts).
+ */
+export function ghForCaller(device: { scope?: string } | undefined, gh: () => string | null): (() => string | null) | null {
+  return !device || device.scope === 'full' ? gh : null;
 }
 
 /** Both HTTP request forms finish in Fleet.openWorkspace, preserving discovery and the workspace.created hook. */
@@ -166,14 +177,17 @@ export async function openWorkspaceRequest(
   body: unknown,
   open: (root: unknown) => Promise<OpenWorkspaceResult>,
   clone: typeof cloneRepo = cloneRepo,
-  /** Absolute path of `gh`, or null when it isn't installed. */
-  gh: () => string | null = () => null,
+  /**
+   * Resolves the absolute path of `gh` (null when it isn't installed). Null, the default, means this caller's clone
+   * never uses the GitHub login (`ghForCaller`): it runs exactly as before, anonymous over HTTPS.
+   */
+  gh: (() => string | null) | null = null,
 ): Promise<OpenWorkspaceResult> {
   const request = body && typeof body === 'object' && !Array.isArray(body) ? body as Record<string, unknown> : null;
   if (request && ('repoUrl' in request || 'parentDir' in request)) {
     if ('root' in request) throw new RootError(400, 'Send root or repoUrl and parentDir, not both.');
     // A private repo only clones with the GitHub login: give github.com HTTPS URLs `gh` as their credential helper.
-    const github = isGithubHttps(checkRepoUrl(request.repoUrl).url);
+    const github = gh !== null && isGithubHttps(checkRepoUrl(request.repoUrl).url);
     const root = await clone(request.repoUrl, request.parentDir, undefined, undefined,
       github ? { gh: gh() ?? undefined, explain: githubCloneError } : {});
     try { return await open(root); }
