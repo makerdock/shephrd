@@ -57,6 +57,11 @@ targets:
       # Snooze quick picks and the "until" label (Foundation only).
       - path: ../mac/Sources/Shephrd/Models/Snooze.swift
         group: Shared
+      # The scheduler run log's row words: status, duration, time, one-line result (Foundation only).
+      - path: ../mac/Sources/Shephrd/Models/SchedulerRunText.swift
+        group: Shared
+      - path: ../mac/Sources/Shephrd/Models/SchedulerLogModel.swift
+        group: Shared
       - path: ../mac/Sources/Shephrd/Models/RichUI.swift
         group: Shared
       # The caret after a reply that is still streaming in (pure SwiftUI).
