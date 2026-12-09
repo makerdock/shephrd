@@ -1501,14 +1501,16 @@ CloudLink { state: 'reconnecting' | 'paused' | 'deleted' | 'detached'; detail: s
     in place of the cards read off the tab's screen; a paused box makes a card only when the Session was waiting on
     you). A message to the Session wakes a paused box, and the tab then reconnects by itself.
   - For a running box (`reconnecting`) it reads the pane's last lines. Only an ssh disconnect message followed by one
-    line, the bare prompt, unchanged for 4 s, is typed into (or its own earlier attach line that failed, followed by
-    that same prompt). The bare prompt is read off the line each attach is typed on and kept on the pane
-    (`shephrd_prompt`), so text left on the prompt line is told from the prompt; a tab opened before this has none
-    until its first reattach. The box's state is asked again right before typing. It then types the same fixed attach
-    line and Enter. The line is built from the box id alone; nothing
-    from a request, a pane or a box goes into it.
-  - Retries wait 15 s, 30 s, 60 s, 2 min, 5 min; after 6 attempts in a row the link is `detached`. The count starts
-    over once the tab has stayed attached for 10 minutes.
+    line (the prompt, or text left on it), unchanged for 4 s, is typed into (or its own earlier attach line that failed,
+    followed by the prompt it was typed at). The box's state is asked again right before typing. Then Ctrl+C is sent
+    twice: on an empty line each draws a fresh prompt, so the last two lines being the same prompt shows the line is
+    empty (text left on it is cleared; nothing is remembered about the prompt, so any tab works at its first drop).
+    If that can't be shown nothing is typed. Otherwise it types the same fixed attach line, and presses Enter only when
+    the line reads exactly "<prompt> <attach line>" (else Ctrl+U clears it). The line is built from
+    the box id alone; nothing from a request, a pane or a box goes into it.
+  - Retries wait 15 s, 30 s, 60 s, 2 min, 5 min; after 6 attempts in a row the link is `detached` and one more attempt
+    is made every 30 minutes without a click. The count starts over once the tab has stayed attached for 10 minutes, or
+    when the box was seen paused and runs again.
   - `detached`: you typed or ran something in the tab after the drop, something is running in it, or the retries ran
     out. Shephrd leaves the tab alone and the card offers **Reconnect** (`POST /agents/:paneId/reconnect`, also what
     `/agents/:paneId/prompt/answer` `{optionIndex: 0}` does for such a pane). Reconnect clears the prompt line (Ctrl+C)
