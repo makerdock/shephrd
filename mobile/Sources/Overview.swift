@@ -193,8 +193,6 @@ struct OverviewPage: View {
                 RecoveringSection(showsProject: true)
                 // Snoozed cards across every project, folded (SnoozeViews.swift).
                 SnoozedSection(showsProject: true)
-                // Cards that cleared themselves (merged PRs, ended requests), folded (ClearedViews.swift).
-                ClearedSection(showsProject: true)
             }
             .padding(.horizontal, Theme.Space.margin)
         }
