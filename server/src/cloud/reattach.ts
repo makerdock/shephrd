@@ -17,12 +17,14 @@
  *    with a Reconnect action, and nothing typed.
  * 4. **Attach** (`type`): the foreground is read once more, then Ctrl+C is sent twice. On an empty prompt line each
  *    one draws a fresh prompt, so the two last lines of the screen being the same prompt proves the line is empty
- *    (anything typed on it, mouse-report junk included, is cleared and shows as a difference): the prompt is read
- *    fresh, never remembered. Then the fixed attach line (`attachLine(boxId)`: the provider's argv for
- *    `ATTACH_COMMAND`, never anything from a pane, a box or a request) is typed, and Enter is pressed only when the
- *    line reads exactly "<that prompt> <attach line>"; else Ctrl+U clears it and nothing runs.
+ *    (anything typed on it, mouse-report junk included, is cleared and shows as a difference). Then the fixed attach
+ *    line (`attachLine(boxId)`: the provider's argv for `ATTACH_COMMAND`, never anything from a pane, a box or a
+ *    request) is typed in one send, and Enter is pressed once the whole line shows echoed at the end of the last line
+ *    (the prompt before it is whatever the shell draws, not compared). If it never shows, Ctrl+U clears it,
+ *    nothing runs, and the next attempt follows the backoff. The prompts those clean-ups redraw are read as one prompt
+ *    (`readDrop`), so a failed attempt never turns the tab `detached`.
  *
- * Backoff, no cap: after attempt n the next waits `backoffMs[n-1]` (15 s … 5 min, the last repeating), for as long as
+ * Backoff, no cap: after attempt n the next waits `backoffMs[n-1]` (5 s, 15 s, 30 s, 1 min, 2 min, the last repeating), for as long as
  * the box runs, so every outage heals without a click and nothing asks the user to act. A box seen paused or stopped
  * starts the attempts over for when it runs again. The count starts over once a pane has stayed attached for `resetMs`
  * (10 min), so a box that keeps dropping is retried at the slow end of the backoff.
@@ -116,8 +118,11 @@ const YOURS = 'Something was typed or run in this tab after the connection dropp
 export function readDrop(screen: string, attachLine: string): DropReading {
   const lines = screen
     .split('\n')
-    .map((l) => stripMouseReports(l).trimEnd())
+    .map((l) => stripMouseReports(l).replace(/\^C\s*$/, '').trimEnd())
     .filter((l) => l.trim());
+  // Our own Ctrl+C / Ctrl+U clean-ups (`freshPrompt`, a refused line) leave the same bare prompt drawn again and again:
+  // those repeats are one prompt, not commands you ran, or a failed attempt would hand the tab over for good.
+  while (lines.length > 1 && skeleton(lines.at(-1)!) && !DROP_RE.test(lines.at(-1)!) && isPrompt(lines.at(-2)!, lines.at(-1)!)) lines.splice(-2, 1);
   const no = (why: string, wait = false): DropReading => ({ safe: false, wait, why, tail: lines.slice(-4).join('\n') });
   if (!lines.length) return no('The tab is blank.', true);
   const end = lines.length - 1;
@@ -149,21 +154,19 @@ export function readDrop(screen: string, attachLine: string): DropReading {
 }
 
 /**
- * The bare prompt, read off a line just typed and not yet run ("<prompt> <typed>"). The terminal echoes a long line
- * in pieces, so this looks a few times (up to about a second) for the start of `typed`; null when it never shows or the
- * prompt has no letters or digits to compare.
- */
-export async function promptBefore(readScreen: () => Promise<string>, typed: string, tries = 8, gapMs = 150): Promise<string | null> {
-  const head = typed.slice(0, 40);
+ * Whether the last line of the screen ends with the whole of `typed`, looked for a few times while the echo catches up,
+ * and what precedes it reads as a prompt: the one the empty line showed, or anything ending in a prompt sigil (`$`, `%`,
+ * `❯`, a clock's `]`), never a word that someone typed. */
+export async function echoed(readScreen: () => Promise<string>, typed: string, prompt: string, tries = 20, gapMs = 150): Promise<boolean> {
   for (let i = 0; i < tries; i++) {
-    const at = stripMouseReports(await readScreen().catch(() => '')).split('\n').findLast((l) => l.includes(head));
-    if (at) {
-      const bare = at.slice(0, at.indexOf(head)).trimEnd();
-      return skeleton(bare) ? bare : null;
+    const last = stripMouseReports(await readScreen().catch(() => '')).split('\n').map((l) => l.trimEnd()).findLast((l) => l.trim());
+    if (last?.endsWith(typed)) {
+      const bare = last.slice(0, last.length - typed.length).trimEnd();
+      if (isPrompt(bare, prompt) || (bare && !/[A-Za-z0-9]$/.test(bare))) return true;
     }
     await new Promise((r) => setTimeout(r, gapMs));
   }
-  return null;
+  return false;
 }
 
 /** The herdr calls reattaching needs. `session.ts` passes the real client; tests pass a fake terminal. */
@@ -255,7 +258,7 @@ interface Watch {
   escalated: boolean;
 }
 
-export const DEFAULT_BACKOFF_MS = [15_000, 30_000, 60_000, 120_000, 300_000];
+export const DEFAULT_BACKOFF_MS = [5_000, 15_000, 30_000, 60_000, 120_000];
 const ESCALATE_AFTER_MS = 900_000;
 /** The least time between an attach line and a Reconnect typing another. */
 const RECONNECT_GAP_MS = 10_000;
@@ -472,10 +475,12 @@ export class MirrorReattach {
     if (foreground(await this.deps.herdr.processInfo(p.paneId).catch(() => null), p.boxId) !== 'shell') return true;
     const line = this.deps.attachLine(p.boxId);
     await this.deps.herdr.sendText(p.paneId, line);
-    const bare = await promptBefore(() => this.deps.herdr.readScreen(p.paneId), line);
-    if (bare === null || !isPrompt(bare, prompt)) {
+    // The line was empty (`freshPrompt`), so whatever precedes the echoed attach line is the shell's prompt, however it
+    // is drawn (a clock, two lines, a right-hand segment). Enter needs the whole attach line, echoed, at the end of the
+    // last line after a prompt; a slow echo gets about three seconds.
+    if (!(await echoed(() => this.deps.herdr.readScreen(p.paneId), line, prompt))) {
       await this.deps.herdr.sendKeys(p.paneId, ['ctrl+u']);
-      console.error(`[cloud] reattach ${p.paneId}: the line didn't read as the prompt plus the attach line; cleared it (attempt ${w.attempts})`);
+      console.error(`[cloud] reattach ${p.paneId}: the attach line never showed on the prompt; cleared it, retrying in ${Math.round((w.nextAt - this.now()) / 1000)}s (attempt ${w.attempts})`);
       return true;
     }
     await this.deps.herdr.sendKeys(p.paneId, ['enter']);
