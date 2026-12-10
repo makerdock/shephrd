@@ -254,6 +254,17 @@ without `kind`), a Session (`spawn_session` without `harness`) and an idea's pla
 `spawn_worker`. Both default to `claude`. Cloud Sessions always run Claude Code; the headless
 Workspace agent follows `orchestrator` (Claude on the Agent SDK, Codex and Devin on acpx). The Mac edits it in Settings → General; the phone in its Settings page (`/api/settings/phone`, below). Both routes are on the LAN allowlist.
 
+### Prompt enrichment (`GET`/`PUT /api/settings/enrich`)
+
+Before a new Session (local or cloud) starts, a short read-only Agent SDK pass over the repo
+(`server/src/workspace-agent/enrich.ts`) appends an advisory `## Context Shephrd found` block (relevant files,
+STRUCTURE docs, related PRs, existing behavior, pitfalls, acceptance criteria, skills) to the Workspace agent's prompt.
+The prompt itself is never changed. `EnrichSettings` `{enabled, model, timeoutSeconds}` (default `true`,
+`claude-sonnet-5-5`, 75 s; kept in `<dataDir>/enrich.json`); `PUT` takes any field alone. `spawn_session` takes
+`enrich: false` to skip it for one call. The block (≤ 4000 chars) is stored on the ledger request as
+`RequestRecord.enrichment`, so `GET` of a request and `read_session` show it. A timeout, error or missing SDK logs one
+`[enrich]` line and the Session starts with the original prompt.
+
 ### Phone settings (`GET`/`PUT /api/settings/phone`)
 
 The iPhone's Settings page (`server/src/phone-settings.ts`, wire types `packages/shared/src/phone-settings.ts`, Swift

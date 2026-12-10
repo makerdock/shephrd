@@ -831,6 +831,8 @@ export interface RequestRecord {
   text: string;
   /** The refined prompt it sent. */
   prompt: string | null;
+  /** The advisory `## Context Shephrd found` block appended to the Session's first brief (prompt enrichment); absent when none was added. */
+  enrichment?: string | null;
   /** Feature or bug, when the Workspace agent classified it (every request that spawned a Session). */
   kind?: WorkKind | null;
   /** What its Session ends in; absent (= `pr`) for requests from before outcomes. */

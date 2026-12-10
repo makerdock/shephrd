@@ -1398,6 +1398,8 @@ struct RequestRecord: Codable, Hashable, Sendable, Identifiable {
     var workspaceId: String
     var text: String
     var prompt: String?
+    /// The advisory context block Shephrd appended to the Session's first brief (prompt enrichment).
+    var enrichment: String?
     var kind: WorkKind?
     var outcome: SessionOutcome?
     var status: RequestStatus

@@ -17,7 +17,8 @@ import { visualProofBrief } from './visual-proof.ts';
 import { SECRET_LINE } from '../secrets/help.ts';
 import { freeAgentName } from '../tabs/new-tab.ts';
 import { type UnsavedFacts, describeUnsaved, previewFacts, summaryPrompt, withSummary } from '../tabs/close-preview.ts';
-import { getRequest, newRequest, remember, saveRequest } from './ledger.ts';
+import { getRequest, listRequests, newRequest, remember, saveRequest } from './ledger.ts';
+import { enrichPrompt, withEnrichment } from './enrich.ts';
 import { sessionMemoryBlock } from '../memory/inject.ts';
 import { markActed, stillRunning } from './phase.ts';
 import { recordClosed, setWorktreeKept } from './archive.ts';
@@ -314,9 +315,24 @@ export async function repoFolder(root: string, fallback: string): Promise<string
   return fallback;
 }
 
+/**
+ * The prompt a new Session gets: the Workspace agent's prompt verbatim, plus the read-only enrichment pass's advisory
+ * addendum (`enrich.ts`) unless `enrich: false` or it is off in settings. The addendum is saved on the ledger request.
+ * Never throws: on any trouble it is the prompt alone.
+ */
+async function enrichForSpawn(ws: Workspace, root: string, opts: { prompt: string; kind: WorkKind; enrich?: boolean }, outcome: SessionOutcome, req: RequestRecord): Promise<string> {
+  if (opts.enrich === false) return opts.prompt;
+  const addendum = await enrichPrompt({ prompt: opts.prompt, kind: opts.kind, outcome, workspaceName: ws.name, cwd: root, recent: listRequests(ws.id, 10).filter((r) => r.id !== req.id) }).catch(() => null);
+  if (addendum) {
+    req.enrichment = addendum;
+    saveRequest(req);
+  }
+  return withEnrichment(opts.prompt, addendum);
+}
+
 export async function spawnSession(
   ws: Workspace,
-  opts: { title: string; prompt: string; request: string; kind: WorkKind; outcome?: SessionOutcome; requestId?: string; harness?: TabAgentKind; runner?: SessionRunner; runnerReason?: string; runnerBy?: RunnerChosenBy },
+  opts: { title: string; prompt: string; request: string; kind: WorkKind; outcome?: SessionOutcome; enrich?: boolean; requestId?: string; harness?: TabAgentKind; runner?: SessionRunner; runnerReason?: string; runnerBy?: RunnerChosenBy },
 ): Promise<Spawned> {
   if (!ws.root) throw new Error(`${ws.name} has no folder`);
   const outcome = opts.outcome ?? 'pr';
@@ -347,7 +363,8 @@ export async function spawnSession(
     await stampPane(tab.paneId, { [PARENT_TOKEN]: ws.id, [REQUEST_TOKEN]: req.id, [KIND_TOKEN]: opts.kind, [OUTCOME_TOKEN]: outcome, ...(branch ? { [BRANCH_TOKEN]: branch } : {}), ...(opts.runnerReason ? { [RUNNER_REASON_TOKEN]: opts.runnerReason.slice(0, 300) } : {}), ...(opts.runnerBy ? { [RUNNER_BY_TOKEN]: opts.runnerBy } : {}) });
     // Related earlier work from long-term memory (memory/inject.ts), never the request itself; '' when nothing clears the bar.
     const memory = await sessionMemoryBlock(`${opts.request}\n${opts.prompt}`, ws.id, [req.id]).catch(() => '');
-    first = `${rolePreamble(kind, ws.name)}${briefFor(opts.kind, outcome)}\n\n${opts.prompt}${memory}${branch ? outcomeFooter(outcome) : `${NO_COMMITS_FOOTER}${deliverNote(outcome)}`}`;
+    const enriched = await enrichForSpawn(ws, root, opts, outcome, req);
+    first = `${rolePreamble(kind, ws.name)}${briefFor(opts.kind, outcome)}\n\n${enriched}${memory}${branch ? outcomeFooter(outcome) : `${NO_COMMITS_FOOTER}${deliverNote(outcome)}`}`;
     try {
       launch = firstMessageArgs(kind, writePromptFile(req.id, first));
     } catch {
@@ -398,7 +415,7 @@ export async function spawnSession(
  * and Claude Code live in a sandbox box and the tab mirrors it over SSH. Needs a GitHub `origin` (the box clones it) and
  * Claude Code (no other harness runs in the box yet). Caps refuse with a 429 `CloudError`; nothing is left behind.
  */
-async function spawnCloudSession(ws: Workspace, opts: { title: string; prompt: string; request: string; kind: WorkKind; outcome?: SessionOutcome; requestId?: string; harness?: TabAgentKind; runnerReason?: string; runnerBy?: RunnerChosenBy }): Promise<Spawned> {
+async function spawnCloudSession(ws: Workspace, opts: { title: string; prompt: string; request: string; kind: WorkKind; outcome?: SessionOutcome; enrich?: boolean; requestId?: string; harness?: TabAgentKind; runnerReason?: string; runnerBy?: RunnerChosenBy }): Promise<Spawned> {
   const root = ws.root!;
   const outcome = opts.outcome ?? 'pr';
   if (opts.harness && opts.harness !== 'claude') throw new Error('A cloud Session runs Claude Code only; drop `harness` or use runner: local.');
@@ -412,8 +429,9 @@ async function spawnCloudSession(ws: Workspace, opts: { title: string; prompt: s
   const branch = `${opts.kind === 'bug' ? 'fix' : 'feat'}/${slugify(opts.title)}-${req.id.slice(-4).toLowerCase().replace(/[^a-z0-9]/g, '0')}`;
   let out: Awaited<ReturnType<typeof spawnCloud>>;
   const memory = await sessionMemoryBlock(`${opts.request}\n${opts.prompt}`, ws.id, [req.id]).catch(() => '');
+  const enriched = await enrichForSpawn(ws, root, opts, outcome, req);
   try {
-    out = await spawnCloud({ ws, title: opts.title, kind: opts.kind, outcome, branch, base, repo, requestId: req.id, runnerReason: opts.runnerReason, runnerBy: opts.runnerBy, brief: `${briefFor(opts.kind, outcome)}\n\n${opts.prompt}${memory}${CLOUD_FOOTER}${deliverNote(outcome)}${outcome === 'plan' || outcome === 'answer' ? CLOUD_DOC_NOTE : ''}` });
+    out = await spawnCloud({ ws, title: opts.title, kind: opts.kind, outcome, branch, base, repo, requestId: req.id, runnerReason: opts.runnerReason, runnerBy: opts.runnerBy, brief: `${briefFor(opts.kind, outcome)}\n\n${enriched}${memory}${CLOUD_FOOTER}${deliverNote(outcome)}${outcome === 'plan' || outcome === 'answer' ? CLOUD_DOC_NOTE : ''}` });
   } catch (err) {
     if (!existing) {
       req.status = 'cancelled';

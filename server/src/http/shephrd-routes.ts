@@ -10,6 +10,7 @@ import { getPlan } from '../store/plans.ts';
 import { audit } from '../audit.ts';
 import { AlignmentError, getAlignment, latestAlignment } from '../store/alignments.ts';
 import { MeetingError, createMeeting, dayRange, deleteMeeting, listMeetings, readMeeting, updateMeeting } from '../store/meetings.ts';
+import { parseEnrichSettings, readEnrichSettings, writeEnrichSettings } from '../workspace-agent/enrich.ts';
 import { parseHarnessSettings, readHarnessSettings, writeHarnessSettings } from '../settings.ts';
 
 /**
@@ -43,6 +44,19 @@ export function shephrdRouter(fleet: Fleet, interviews: Interviews, scheduler: S
     if (!parsed) return void res.status(400).json({ error: `expected {orchestrator, worker} with values in ${TAB_AGENT_KINDS.join(', ')}` });
     const settings = { ...readHarnessSettings(), ...parsed };
     writeHarnessSettings(settings);
+    res.json(settings);
+  });
+
+  /** `EnrichSettings`: prompt enrichment before a Session starts. `PUT` takes any of `enabled`, `model`, `timeoutSeconds`. */
+  r.get('/settings/enrich', (_req, res) => {
+    res.json(readEnrichSettings());
+  });
+
+  r.put('/settings/enrich', (req, res) => {
+    const parsed = parseEnrichSettings(req.body);
+    if (!parsed) return void res.status(400).json({ error: 'expected {enabled?, model?, timeoutSeconds?}' });
+    const settings = { ...readEnrichSettings(), ...parsed };
+    writeEnrichSettings(settings);
     res.json(settings);
   });
 
