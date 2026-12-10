@@ -38,12 +38,13 @@ final class ViewerEscapeTests: XCTestCase {
     }
 
 
-    // MARK: Real events (through NSApp.sendEvent, so the monitor and hit-testing run as in the app)
+    // MARK: Real events (through NSApp.sendEvent, so the key monitor runs as in the app)
 
-    /// The loaded viewer over a focused composer field, driven by real events: Esc closes it, a click on the dark backdrop
-    /// (the window's margin, and the scroll view's own empty area beside a small image) closes it, a click on the image or the
-    /// caption bar does not.
-    func testRealEventsEscAndBackdropClick() throws {
+    /// The loaded viewer over a focused composer field, Esc sent through `NSApp.sendEvent` (so the key-down monitor runs as in
+    /// the app, not `handle` called by hand): it closes. The viewer's own scroll view then closes on a click beside the image
+    /// and not on the image (its `mouseDown`, called directly: a click posted to the test window never reaches SwiftUI's own
+    /// controls here, the × included, so the SwiftUI backdrop's tap can't be driven from a test).
+    func testRealEscapeClosesTheLoadedViewerWhileTheComposerHasFocus() throws {
         let png = FileManager.default.temporaryDirectory.appendingPathComponent("viewer-\(UUID().uuidString).png")
         let img = NSImage(size: NSSize(width: 100, height: 100), flipped: false) { r in NSColor.systemTeal.setFill(); r.fill(); return true }
         let rep = try XCTUnwrap(NSBitmapImageRep(data: try XCTUnwrap(img.tiffRepresentation)))
@@ -51,64 +52,39 @@ final class ViewerEscapeTests: XCTestCase {
         defer { try? FileManager.default.removeItem(at: png) }
 
         let store = AppStore(demo: true)
-        func open() { store.mediaViewer = ChatMediaViewerState(items: [ChatMedia(src: png.path, alt: "A caption", kind: .image)], index: 0) }
+        store.mediaViewer = ChatMediaViewerState(items: [ChatMedia(src: png.path, alt: "A caption", kind: .image)], index: 0)
         let w = TestWindow.make(ZStack {
             TextField("Message", text: .constant("draft")).frame(width: 300)
             ChatMediaViewerOverlay()
         }.environment(store), size: NSSize(width: 800, height: 600), key: true)
+        wait { self.all(ViewerScrollView.self, in: w).first?.documentView?.frame.width ?? 0 > 0 }
+        // The loaded image takes key focus for ← → (a main-queue hop after it lands); the composer is focused after it.
+        wait(0.3)
 
-        func ready() {
-            open()
-            wait { self.all(ViewerScrollView.self, in: w).first?.documentView?.frame.width ?? 0 > 0 }
-            // The loaded image takes key focus for ← → (a main-queue hop after it lands); the composer is focused after it.
-            wait(0.3)
-            if let field = all(NSTextField.self, in: w).first(where: \.isEditable) { w.makeFirstResponder(field) }
-            wait(0.2)
+        let scroll = try XCTUnwrap(all(ViewerScrollView.self, in: w).first)
+        let doc = try XCTUnwrap(scroll.documentView)
+        let imageRect = doc.convert(doc.bounds, to: nil)
+        let box = scroll.convert(scroll.bounds, to: nil)
+        let onImage = NSPoint(x: imageRect.midX, y: imageRect.midY)
+        let empty = NSPoint(x: box.maxX - 4, y: box.maxY - 4)
+        XCTAssertFalse(imageRect.contains(empty), "a corner of the scroll view is not the image (image at \(imageRect), view \(box))")
+        var closed = 0
+        scroll.onClose = { closed += 1 }
+        func mouseDown(_ p: NSPoint) {
+            scroll.mouseDown(with: NSEvent.mouseEvent(with: .leftMouseDown, location: p, modifierFlags: [], timestamp: 0,
+                windowNumber: w.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1)!)
         }
-        NSApp.activate(ignoringOtherApps: true)
-        func click(_ p: NSPoint) {
-            for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
-                let e = NSEvent.mouseEvent(with: type, location: p, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
-                                           windowNumber: w.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1)!
-                NSApp.sendEvent(e)
-            }
-            wait(0.5)
-        }
+        mouseDown(onImage)
+        XCTAssertEqual(closed, 0, "a click on the image does not close it")
+        mouseDown(empty)
+        XCTAssertEqual(closed, 1, "a click in the dark area around it does")
 
-        ready()
+        if let field = all(NSTextField.self, in: w).first(where: \.isEditable) { w.makeFirstResponder(field) }
+        wait(0.2)
         XCTAssertTrue(w.firstResponder is NSTextView, "the composer has focus")
         NSApp.sendEvent(key(53, in: w))
         wait(0.5)
         XCTAssertNil(store.mediaViewer, "Esc through the real monitor, composer focused")
-
-        // The harness itself: a real click on the viewer's own ×, top right, closes it (else clicks don't reach SwiftUI here).
-        ready()
-        click(NSPoint(x: 766, y: 570))
-        let harnessClicks = store.mediaViewer == nil
-        XCTAssertTrue(harnessClicks, "a real click on × closes it")
-
-        ready()
-        click(NSPoint(x: 20, y: 300))
-        XCTAssertNil(store.mediaViewer, "a click in the window's margin closes it (harness clicks work: \(harnessClicks))")
-
-        // Where the image really is, in window coordinates: the scroll view's empty area is anywhere else inside it.
-        ready()
-        let scroll = try XCTUnwrap(all(ViewerScrollView.self, in: w).first)
-        let doc = try XCTUnwrap(scroll.documentView)
-        let imageRect = doc.convert(doc.bounds, to: nil)
-        let onImage = NSPoint(x: imageRect.midX, y: imageRect.midY)
-        let beside = NSPoint(x: imageRect.maxX + 40, y: imageRect.midY)
-        XCTAssertTrue(scroll.convert(scroll.bounds, to: nil).contains(beside), "beside it is still inside the scroll view")
-        XCTAssertTrue(scroll.isBackground(beside), "beside the image is background")
-        XCTAssertFalse(scroll.isBackground(onImage), "the image is not (image at \(imageRect))")
-        click(beside)
-        XCTAssertNil(store.mediaViewer, "a real click in the scroll view's empty area beside the image closes it")
-
-        ready()
-        click(NSPoint(x: onImage.x, y: onImage.y))
-        XCTAssertNotNil(store.mediaViewer, "a click on the image does not")
-        click(NSPoint(x: 400, y: 30))
-        XCTAssertNotNil(store.mediaViewer, "a click on the caption bar does not")
     }
 
     func testOneMonitorWhileInAWindow() {
