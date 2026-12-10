@@ -274,6 +274,10 @@ enum WorkspacePullRequestsSnapshot {
             store.attention[ws.id] = real
             store.attentionCurrent[ws.id] = nil
         }
+        // An option card ("Close anyway / Keep it open"): its footer row.
+        if let opt = real.first(where: { !$0.options.isEmpty && ($0.kind == .approval || $0.kind == .blocked) }) {
+            shoot("8-option-card", NeedsYouCard(item: opt, index: 0, count: 1).padding(12).background(Theme.canvas), out, store)
+        }
         // All clear: the open section is one ground from its header to the PRs strip, at a tall and a short window.
         store.attention[ws.id] = []
         for (tag, h) in [("tall", CGFloat(900)), ("short", 480)] {

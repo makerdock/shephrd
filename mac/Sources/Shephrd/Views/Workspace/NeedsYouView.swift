@@ -436,6 +436,11 @@ struct NeedsYouCard: View {
     private var prFooter: some View {
         VStack(alignment: .leading, spacing: 10) {
             MergeErrorLine(item: item)
+            // An option card: the options sit above, and this row is the quiet controls only: the chat / Open icon at the
+            // leading edge, Dismiss as a quiet text button at the trailing edge, one row at any width.
+            if isOptionCard {
+                HStack(spacing: 8) { leadingActions; Spacer(minLength: 4); dismissButton(compact: false, quiet: true) }
+            } else {
             // Aqua: the answer comes first (Merge / Open / Stop), then the quiet ones, then the pager at the trailing
             // edge; when the row is too narrow the pager takes a row of its own, then Dismiss folds to its icon.
             ViewThatFits(in: .horizontal) {
@@ -452,6 +457,7 @@ struct NeedsYouCard: View {
                     HStack(spacing: 8) { trailingActions; Spacer(minLength: 0) }
                     HStack(spacing: 8) { dismissButton(compact: true); leadingActions; Spacer(minLength: 0); pager }
                 }
+            }
             }
         }
         .padding(.horizontal, 18).padding(.bottom, 16)
@@ -474,8 +480,13 @@ struct NeedsYouCard: View {
         }
     }
 
-    @ViewBuilder private func dismissButton(compact: Bool) -> some View {
-        if !mergeArmed { DismissSplitButton(item: item, compact: compact) }
+    /// A card whose answer is its stacked options (`options`), not a Merge / Open.
+    private var isOptionCard: Bool {
+        item.prompt == nil && item.screenPrompt == nil && !item.isIdeaCard && !item.options.isEmpty && (item.kind == .approval || item.kind == .blocked)
+    }
+
+    @ViewBuilder private func dismissButton(compact: Bool, quiet: Bool = false) -> some View {
+        if !mergeArmed { DismissSplitButton(item: item, compact: compact, quiet: quiet) }
     }
 
     /// Any card with a PR: Merge (two taps), Fix checks, or a lock; then Open when there is no Merge.
@@ -585,6 +596,8 @@ struct DismissSplitButton: View {
     @Environment(\.renderingSnapshot) private var snapshot
     var item: AttentionItem
     var compact = false
+    /// A plain text button with its menu chevron, no outline: the quiet secondary on an option card's footer.
+    var quiet = false
 
     var body: some View {
         let isSession = item.orchestratorId.flatMap(store.orchestrator)?.session != nil
@@ -604,7 +617,7 @@ struct DismissSplitButton: View {
             }
             .buttonStyle(.plain)
             .help("Dismiss")
-            Rectangle().fill(Theme.line).frame(width: 1, height: 16)
+            if !quiet { Rectangle().fill(Theme.line).frame(width: 1, height: 16) }
             if snapshot {
                 Image(systemName: "chevron.down").font(.system(size: 9, weight: .semibold)).foregroundStyle(Theme.text)
                     .padding(.horizontal, 8).padding(.vertical, 9)
@@ -623,7 +636,7 @@ struct DismissSplitButton: View {
             }
         }
         // Aqua: a quiet outlined capsule, not a filled one.
-        .background(Capsule().strokeBorder(Theme.line))
+        .background(Capsule().strokeBorder(Theme.line).opacity(quiet ? 0 : 1))
     }
 }
 
