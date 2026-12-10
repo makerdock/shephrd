@@ -396,6 +396,13 @@ export const CLOUD_CALLS: Record<string, CallSpec> = {
     },
   }),
 
+  // host_cli (hostcli/): the server runs an allowlisted railway / vercel / gh command with its own login and sends the
+  // result back. A mutation waits for a Needs-you approval (up to 10 min), so the reply may be slow: a detached handler.
+  host_cli: detachedPost(`${MCP}/host-cli`, (a) => ({
+    ...pick(a, { tool: 20, cwd: 10 }),
+    args: Array.isArray(a.args) ? a.args.slice(0, 41).map((x) => (typeof x === 'string' ? x.slice(0, 501) : x)) : a.args,
+  })),
+
   // Handlers. request_secret (#188): open → poll → close as the mirror pane; the value goes into the box only.
   request_secret: requestSecretCall(),
 

@@ -14,6 +14,9 @@ import { ScreenPromptError, stuckPrompts } from '../prompts/stuck.ts';
 import { pendingPrompts } from '../prompts/pending.ts';
 import { promptRouter } from '../prompts/routes.ts';
 import { secretRequests } from '../secrets/requests.ts';
+import { promptApprover } from '../hostcli/approve.ts';
+import { hostCliRouter } from '../hostcli/routes.ts';
+import { HostCli } from '../hostcli/service.ts';
 import { secretNotifier } from '../secrets/notify.ts';
 import { secretRouter } from '../secrets/routes.ts';
 import { writeBoxEnv } from '../cloud/envwrite.ts';
@@ -478,6 +481,8 @@ export function apiRouter(fleet: Fleet, skills: Pick<SkillsRouterOptions, 'servi
   r.use(promptRouter(fleet, pendingPrompts));
   // `request_secret`: an agent asks for an API key, the user pastes it on a card, it goes into an env file (secrets/).
   r.use(secretRouter(fleet, secretRequests));
+  // `host_cli`: a cloud Session's box borrows the server's logged-in railway / vercel / gh, allowlisted (hostcli/).
+  r.use(hostCliRouter(fleet, new HostCli({ approve: promptApprover(pendingPrompts) })));
   // Composio: settings, connect links, and the MCP proxy agents use (composio/).
   r.use(composioRouter(fleet, pendingPrompts));
   // Settings → Instabox: sign-in, the Secrets boxes use, and whether the orchestrator's Sessions run in one (cloud/).

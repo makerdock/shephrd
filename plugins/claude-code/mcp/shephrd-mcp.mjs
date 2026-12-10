@@ -44,10 +44,11 @@ const REQUEST_SECRET_TIMEOUT_MS = 3 * 60_000;
 const SECRET_PENDING_NOTE = "Shephrd hasn't answered request_secret yet (the Mac may be asleep). Don't ask again; check ~/.config/shephrd/env later.";
 
 /** Per-tool wait for a reply in a box, when not the default 60 s. Reports return fast: they matter even unanswered. */
-const CLOUD_TIMEOUTS = { report_to_workspace: 15_000, report_plan: 15_000, request_secret: REQUEST_SECRET_TIMEOUT_MS, start_project: 12 * 60_000, spawn_worker: 12 * 60_000 };
+const CLOUD_TIMEOUTS = { report_to_workspace: 15_000, report_plan: 15_000, request_secret: REQUEST_SECRET_TIMEOUT_MS, start_project: 12 * 60_000, spawn_worker: 12 * 60_000, host_cli: 12 * 60_000 };
 /** What a timed-out spawn says (#190). */
 const SPAWN_NOTE = "Shephrd is still starting it in its own cloud box (it can take several minutes, or the Mac may be asleep). Don't call it again: check `hierarchy` in a few minutes for the new pane.";
-const CLOUD_NOTES = { request_secret: SECRET_PENDING_NOTE, start_project: SPAWN_NOTE, spawn_worker: SPAWN_NOTE };
+const HOST_CLI_NOTE = "Shephrd hasn't answered host_cli yet: a command that changes something waits for the user's approval card (up to 10 minutes). Don't call it again; carry on with other work and try the read-only commands meanwhile.";
+const CLOUD_NOTES = { host_cli: HOST_CLI_NOTE, request_secret: SECRET_PENDING_NOTE, start_project: SPAWN_NOTE, spawn_worker: SPAWN_NOTE };
 /** A publish pulls the page out of the box first (up to 16 MB), so it may take longer than the default. */
 const CLOUD_LONG_TIMEOUTS = { publish_artifact: 180_000, upload_artifact: 20 * 60_000, attach_release_asset: 12 * 60_000 };
 
@@ -546,6 +547,21 @@ const TOOLS = [
       required: ['name', 'why', 'howTo'],
     },
     call: requestSecret,
+  },
+  {
+    name: 'host_cli',
+    description:
+      "Cloud Sessions: run a railway, vercel or gh command on the Shephrd server, which is logged in to them; your box is not. Use this instead of asking the user for a Railway / Vercel key or token (`request_secret` is not the first move for these). The server runs it with its own login in the Workspace's repo checkout (so the linked project resolves), and you get `{exitCode, stdout, stderr}` (200 KB at most, the middle cut with a note; secrets are redacted and never returned). Only an allowlist works, and `args` is an argv array (no shell: `;`, `&&` and `$()` do nothing). Read-only, runs at once: railway whoami / status / logs / variables (names only) / deployment list; vercel whoami / ls / inspect / logs / env ls / project ls / domains ls; gh pr / issue / run / workflow / release list and view, auth status. Logs are read for a few seconds, never followed: bound them with --lines / --since. Changes (railway redeploy, variables set, domain; vercel deploy, redeploy, rollback, promote, env add / rm, domains add / rm, alias set; gh run rerun / cancel, workflow run) raise a Needs-you approval card naming you, the exact command and the project, and wait up to 10 minutes: the user approves (the Workspace agent may approve non-production ones for them; production changes are the user's call). Never available: env pull, railway run, tokens, login, logout, shell passthrough, gh api. If the repo isn't linked on the server the error says which link is missing: report it, don't work around it. 30 calls per 10 minutes per Session.",
+    inputSchema: {
+      type: 'object',
+      properties: {
+        tool: { type: 'string', enum: ['railway', 'vercel', 'gh'] },
+        args: { type: 'array', items: { type: 'string' }, description: 'The command and its flags as an argv, e.g. ["logs", "--service", "api", "--lines", "200"] or ["env", "ls"]. The command comes first; flags after it.' },
+        cwd: { type: 'string', enum: ['repo'], description: "Only 'repo' (the Workspace's checkout on the server); the default." },
+      },
+      required: ['tool', 'args'],
+    },
+    call: (a) => api('POST', '/host-cli', { tool: a.tool, args: a.args, cwd: a.cwd }),
   },
   {
     name: 'publish_artifact',

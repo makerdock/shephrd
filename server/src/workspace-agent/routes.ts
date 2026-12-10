@@ -5,7 +5,7 @@ import type { AttentionMergeError, AttentionPrStatus, AttentionSnoozeResult, Cha
 import { SUPERVISOR_ID } from '@shephrd/shared';
 import type { Fleet } from '../fleet.ts';
 import type { PromptParser } from '../prompts/parse.ts';
-import { pendingPrompts } from '../prompts/pending.ts';
+import { isProdHostCli, pendingPrompts } from '../prompts/pending.ts';
 import { getTracker, type TranscriptTracker } from '../transcripts/claude.ts';
 import { livePulse } from './live-pulse.ts';
 import { getEveTracker, pruneEveTrackers, type EveTracker } from '../transcripts/eve.ts';
@@ -650,7 +650,8 @@ export function workspaceAgentRouter(fleet: Fleet, prompts: PromptParser) {
         answerPrompt: async (id, answer) => {
           const p = pendingPrompts.get(id);
           if (!p) throw new Error('that prompt is no longer waiting');
-          await pendingPrompts.answer(id, answer);
+          if (isProdHostCli(p)) throw new Error('that approval is for a production change on the Shephrd server: only the user can approve it');
+          await pendingPrompts.answer(id, answer, undefined, 'workspace-agent');
           const o = fleet.orchestratorOf(p.paneId);
           if (o) markActed(o.id);
         },
