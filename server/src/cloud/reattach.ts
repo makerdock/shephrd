@@ -22,10 +22,15 @@
  *    `ATTACH_COMMAND`, never anything from a pane, a box or a request) is typed, and Enter is pressed only when the
  *    line reads exactly "<that prompt> <attach line>"; else Ctrl+U clears it and nothing runs.
  *
- * Backoff and cap: after attempt n the next waits `backoffMs[n-1]` (15 s … 5 min); after `maxAttempts` (6) the pane is
- * `detached`, and tried once more every `slowRetryMs` (30 min) with no click, so a long outage heals. A box seen paused
- * or stopped gives the pane a fresh set of attempts for when it runs again. The count starts over once a pane has stayed
- * attached for `resetMs` (10 min), so a box that keeps dropping stops being retyped into.
+ * Backoff, no cap: after attempt n the next waits `backoffMs[n-1]` (15 s … 5 min, the last repeating), for as long as
+ * the box runs, so every outage heals without a click and nothing asks the user to act. A box seen paused or stopped
+ * starts the attempts over for when it runs again. The count starts over once a pane has stayed attached for `resetMs`
+ * (10 min), so a box that keeps dropping is retried at the slow end of the backoff.
+ *
+ * Escalation (`onEscalate`, never a user card): a pane down for `escalateAfterMs` (15 min) with its box running is
+ * reported once per episode so the Workspace agent can look into it; a deleted box is reported once, so the agent can
+ * close the Session. `detached` (something else runs in the tab, or its screen is not the bare prompt) is only the
+ * link's state now: it is retried like the rest where it can be, and has no card.
  */
 import type { CloudLink, CloudLinkState } from '@shephrd/shared';
 import type { PaneProcessInfo } from '../herdr/client.ts';
@@ -186,26 +191,35 @@ export interface ReattachDeps {
   onScreen?(boxId: string, text: string): void;
   /** A dropped pane is attached again: herdr's agent state for it can be reported afresh. */
   onAttached?(paneId: string): void;
+  /** A pane that cannot be put back by itself: told once per episode (`stuck`) or once (`deleted`) to the Workspace agent. */
+  onEscalate?(e: MirrorEscalation): void;
+  /** How long a pane with a running box may stay down before it is escalated (15 min). */
+  escalateAfterMs?: number;
   now?: () => number;
   tickMs?: number;
   /** The least time between two reads of an attached pane's screen for `onScreen` (20 s). */
   screenMs?: number;
   /** The wait after each Ctrl+C for the shell to redraw its prompt (250 ms). */
   cancelGapMs?: number;
-  /** How often a pane that used up its attempts is tried once more (30 min). */
-  slowRetryMs?: number;
   /** How long a safe screen must stay unchanged before the attach line is typed (4 s). */
   settleMs?: number;
   /** The wait after attempt n is `backoffMs[n-1]` (the last one repeats). */
   backoffMs?: number[];
-  /** Attach attempts per run of drops; past it the pane is `detached` until Reconnect (6). */
-  maxAttempts?: number;
   /** A pane attached this long has recovered: its attempt count starts over (10 min). */
   resetMs?: number;
   /** How long a pane never yet seen attached may sit at a shell with no drop on screen before it is `detached` (60 s). */
   openGraceMs?: number;
   /** The least time between two provider lists (30 s, the bridge's own idle check: a paused box is the normal idle state). */
   boxCheckMs?: number;
+}
+
+export interface MirrorEscalation {
+  paneId: string;
+  boxId: string;
+  kind: 'stuck' | 'deleted';
+  /** What the link says, and for `stuck` how long it has been down. */
+  detail: string;
+  attempts: number;
 }
 
 /** A refused Reconnect: `status` is the HTTP status, `message` says what to do instead. */
@@ -235,10 +249,14 @@ interface Watch {
   screenAt: number;
   /** When the attach line was last typed. */
   typedAt: number;
+  /** When this episode began (down with its box running); null while attached or while the box is down. */
+  downSince: number | null;
+  /** This episode, or the deletion, was already reported. */
+  escalated: boolean;
 }
 
 export const DEFAULT_BACKOFF_MS = [15_000, 30_000, 60_000, 120_000, 300_000];
-export const DEFAULT_MAX_ATTEMPTS = 6;
+const ESCALATE_AFTER_MS = 900_000;
 /** The least time between an attach line and a Reconnect typing another. */
 const RECONNECT_GAP_MS = 10_000;
 
@@ -285,7 +303,7 @@ export class MirrorReattach {
   private watch(p: MirrorPane): Watch {
     let w = this.watches.get(p.paneId);
     if (!w || w.boxId !== p.boxId) {
-      w = { boxId: p.boxId, link: null, attempts: 0, nextAt: 0, tail: null, tailAt: 0, attachedSince: null, firstSeenAt: this.now(), everAttached: false, typedAt: Number.NEGATIVE_INFINITY, screenAt: Number.NEGATIVE_INFINITY };
+      w = { boxId: p.boxId, link: null, attempts: 0, nextAt: 0, tail: null, tailAt: 0, attachedSince: null, firstSeenAt: this.now(), everAttached: false, typedAt: Number.NEGATIVE_INFINITY, downSince: null, escalated: false, screenAt: Number.NEGATIVE_INFINITY };
       this.watches.set(p.paneId, w);
     }
     return w;
@@ -338,6 +356,8 @@ export class MirrorReattach {
       w.attachedSince ??= now;
       w.everAttached = true;
       w.tail = null;
+      w.downSince = null;
+      w.escalated = false;
       if (this.deps.onScreen && !w.link && now - w.screenAt >= (this.deps.screenMs ?? 20_000)) {
         w.screenAt = now;
         const screen = await this.deps.herdr.readScreen(p.paneId).catch(() => '');
@@ -354,35 +374,40 @@ export class MirrorReattach {
     w.attachedSince = null;
     if (fg === 'busy') {
       w.tail = null;
-      return this.set(p.paneId, w, 'detached', 'The tab lost its connection to the cloud box and something else is running in it now. Stop that, then reconnect.');
+      return this.down(p, w, 'detached', 'The tab lost its connection to the cloud box and something else is running in it now.');
     }
 
     // The pane sits at its shell: the mirror dropped. Is there a running box to go back to?
     const boxes = await this.listBoxes();
     if (!boxes) return this.set(p.paneId, w, 'reconnecting', "The tab lost its connection to the cloud box. Instabox can't be reached to check on it yet; trying again.");
     const box = boxes.find((b) => b.id === p.boxId);
-    if (!box || box.state === 'gone') return this.set(p.paneId, w, 'deleted', DELETED);
+    if (!box || box.state === 'gone') {
+      w.downSince = null;
+      if (!w.escalated) {
+        w.escalated = true;
+        this.deps.onEscalate?.({ paneId: p.paneId, boxId: p.boxId, kind: 'deleted', detail: DELETED, attempts: w.attempts });
+      }
+      return this.set(p.paneId, w, 'deleted', DELETED);
+    }
     // A box that was down and is back gets a fresh set of attempts: the ones used up before were for a different outage.
     if (box.state === 'paused' || box.state === 'stopped') {
       w.attempts = 0;
       w.nextAt = 0;
       w.tail = null;
+      w.downSince = null;
+      w.escalated = false;
       return this.set(p.paneId, w, 'paused', PAUSED);
     }
     if (box.state !== 'running') return this.set(p.paneId, w, 'reconnecting', 'The tab lost its connection to the cloud box, which is starting up. Reconnecting when it runs.');
 
-    const max = this.deps.maxAttempts ?? DEFAULT_MAX_ATTEMPTS;
     const reading = readDrop(await this.deps.herdr.readScreen(p.paneId).catch(() => ''), this.deps.attachLine(p.boxId));
     // A tab being opened is a stamped shell whose attach line is not typed or not run yet (`openMirror`): not a drop.
     if (!reading.safe && !w.everAttached && now - w.firstSeenAt < (this.deps.openGraceMs ?? 60_000)) return;
     if (!reading.safe && !reading.wait) {
       w.tail = null;
-      return this.set(p.paneId, w, 'detached', `The tab lost its connection to the cloud box. ${reading.why}`);
+      return this.down(p, w, 'detached', `The tab lost its connection to the cloud box. ${reading.why}`);
     }
-    // Out of attempts: one more every `slowRetryMs`, so a long outage heals without a click.
-    if (w.attempts >= max && now - w.typedAt >= (this.deps.slowRetryMs ?? 1_800_000)) w.attempts = max - 1;
-    if (w.attempts >= max) return this.set(p.paneId, w, 'detached', `The tab lost its connection to the cloud box and reconnecting failed ${max} times in a row, so Shephrd stopped trying.`);
-    this.set(p.paneId, w, 'reconnecting', w.attempts ? `The tab lost its connection to the cloud box. Reconnecting (attempt ${w.attempts + 1} of ${max}).` : 'The tab lost its connection to the cloud box. Reconnecting.');
+    this.down(p, w, 'reconnecting', w.attempts ? `The tab lost its connection to the cloud box. Reconnecting (attempt ${w.attempts + 1}).` : 'The tab lost its connection to the cloud box. Reconnecting.');
     if (!reading.safe) return;
     if (reading.tail !== w.tail) {
       w.tail = reading.tail;
@@ -394,6 +419,17 @@ export class MirrorReattach {
     const fresh = (await this.listBoxes(true))?.find((b) => b.id === p.boxId);
     if (fresh?.state !== 'running') return;
     await this.type(p, w);
+  }
+
+  /** The pane is down with a box that may be running: set the link, and escalate once when the episode runs long. */
+  private down(p: MirrorPane, w: Watch, state: CloudLinkState, detail: string) {
+    const now = this.now();
+    w.downSince ??= now;
+    this.set(p.paneId, w, state, detail);
+    if (w.escalated || now - w.downSince < (this.deps.escalateAfterMs ?? ESCALATE_AFTER_MS)) return;
+    w.escalated = true;
+    const mins = Math.round((now - w.downSince) / 60_000);
+    this.deps.onEscalate?.({ paneId: p.paneId, boxId: p.boxId, kind: 'stuck', detail: `${detail} Down for ${mins} min, ${w.attempts} reattach attempts.`, attempts: w.attempts });
   }
 
   /**

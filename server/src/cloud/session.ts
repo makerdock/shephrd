@@ -33,7 +33,7 @@ import { type CloseBoxOutcome, CloudBoxes, CloudError } from './lifecycle.ts';
 import { ATTACH_COMMAND } from './prework.ts';
 import type { BoxProvider } from './provider.ts';
 import { LastScreens } from './last-screen.ts';
-import { type MirrorPane, MirrorReattach, ReattachError } from './reattach.ts';
+import { type MirrorEscalation, type MirrorPane, MirrorReattach, ReattachError } from './reattach.ts';
 import { originRepo } from './repo.ts';
 import { redact } from './secrets.ts';
 import { WorkerBoxRegistry, WorkerBoxes, isWorkerBox } from './worker-boxes.ts';
@@ -353,6 +353,8 @@ export interface MirrorFleet {
   refreshNow?(): void;
   cloudLink?: ((paneId: string) => CloudLink | null) | null;
   cloudLastScreen?: ((paneId: string) => { text: string; at: number } | null) | null;
+  /** Fleet is an EventEmitter: `cloud-link-escalated` carries a `MirrorEscalation` to the Workspace agent's reports. */
+  emit?(event: 'cloud-link-escalated', e: MirrorEscalation): unknown;
 }
 
 /**
@@ -368,6 +370,7 @@ export function mirrorWatch(fleet: MirrorFleet, provider: BoxProvider = instance
     panes: () => (fleet.snapshot ? mirrorPanes(fleet.snapshot) : null),
     attachLine: (boxId) => attachLine(provider, boxId),
     onChange: () => fleet.refreshNow?.(),
+    onEscalate: (e) => void fleet.emit?.('cloud-link-escalated', e),
     onScreen: (boxId, text) => lastScreens.note(boxId, text, Date.now()),
     // herdr can't see the agent inside the ssh session: say again what the bridge last knew, so the tab's status is current.
     onAttached: (paneId) => {
