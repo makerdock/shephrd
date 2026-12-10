@@ -157,6 +157,8 @@ final class AppStore {
     var attentionRecovering: [String: [AttentionItem]] = [:]
     /// The load guard's reading (`GET /system/load`, then `load` events; `LoadStore.swift`). Nil until the first one.
     var systemLoad: SystemLoad?
+    /// The sidebar load popover (what is heavy, what is queued): a queued Session row in the chat opens it.
+    var showLoadDetails = false
     /// Pause all / Resume all is in flight.
     var loadActionBusy = false
     @ObservationIgnored var thermalObserver: NSObjectProtocol?

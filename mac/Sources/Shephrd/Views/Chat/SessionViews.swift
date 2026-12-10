@@ -3,41 +3,48 @@ import SwiftUI
 // What the Workspace agent's thread shows beyond text and work blocks: its own Session tools as chips, and
 // Shephrd's automatic `[report]` turns as compact system rows, and fired `[reminder]` turns as tinted rows.
 
-/// `mcp__shephrd__spawn_session` → "Started session <title> · <branch>" (linked to the tab once it exists),
-/// `send_to_session` → "Sent to …", `read_session` → "Read …", `close_session` → "Closed …".
+/// `mcp__shephrd__spawn_session` → "Started session <title> · <branch>", `send_to_session` → "Sent to …", `reopen_session` →
+/// "Reopened …", `read_session` → "Read …", `close_session` → "Closed …". Once the result is in, the row opens what it
+/// acted on (`SessionToolOutcome`): the Session's tab, a closed one's history, or the queue for a held-back spawn. A
+/// refusal shows its message under the title instead, and leads nowhere.
 struct SessionChip: View {
     @Environment(AppStore.self) private var store
     var call: ToolCall
     @State private var open = false
-    @State private var hover = false
+    @State private var hover: Bool
+    @State private var errorOpen: Bool
+
+    /// `hovering` / `errorOpen`: start in that state (the `--render-session-rows` snapshot); the thread starts both off.
+    init(call: ToolCall, hovering: Bool = false, errorOpen: Bool = false) {
+        self.call = call
+        _hover = State(initialValue: hovering)
+        _errorOpen = State(initialValue: errorOpen)
+    }
+
+    /// The error text is clamped to this many lines until it is expanded.
+    static let errorLines = 2
 
     var body: some View {
         let tool = ChatItem.shephrdTool(call) ?? call.name
         let input = Self.input(call)
-        let target = resolve(tool: tool, input: input)
+        let outcome = SessionToolOutcome.parse(tool: tool, state: call.state, result: call.result)
+        let action = store.sessionRowAction(outcome)
+        let tab: Orchestrator? = { if case .tab(let id)? = action { return store.workspace(of: id)?.orchestrators.first { $0.id == id } } else { return nil } }()
+        let title = name(tool: tool, input: input, tab: tab)
         VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 10) {
-                mark
-                Text(verb(tool)).font(Theme.font(13)).foregroundStyle(Theme.text)
-                if let o = target {
-                    Button { store.jump(to: o.id) } label: {
-                        Text(store.title(of: o)).font(Theme.font(13, .semibold)).foregroundStyle(Theme.textStrong).lineLimit(1)
-                            .underline(false)
-                    }
-                    .buttonStyle(.plain)
-                    .help("Open its tab")
-                    .contextMenu {
-                        Button("Open its tab") { store.jump(to: o.id) }
-                        OpenInSideChatMenuItem(paneId: o.leadPaneId)
-                    }
+                if let action {
+                    Button { store.perform(action) } label: { header(tool: tool, input: input, title: title, tab: tab, clickable: true) }
+                        .buttonStyle(SessionRowButtonStyle())
+                        .onHover { inside in
+                            hover = inside
+                            if inside { NSCursor.pointingHand.push() } else { NSCursor.pop() }
+                        }
+                        .help(Self.help(action))
+                        .accessibilityLabel(Self.accessibilityLabel(action, title: title))
                 } else {
-                    Text(name(tool: tool, input: input)).font(Theme.font(13, .semibold)).foregroundStyle(Theme.textStrong).lineLimit(1)
+                    header(tool: tool, input: input, title: title, tab: tab, clickable: false)
                 }
-                if let branch = target?.session?.branch ?? (input["branch"] as? String) {
-                    // The mocks' receipt writes the branch as plain mono text, not a badge.
-                    Text(branch).font(Theme.mono(12)).foregroundStyle(Theme.text).lineLimit(1).truncationMode(.middle)
-                }
-                Spacer(minLength: 0)
                 if detailText(tool: tool, input: input) != nil {
                     Button { chatAnimate { open.toggle() } } label: {
                         FoldChevron(open: open, size: 8)
@@ -46,16 +53,15 @@ struct SessionChip: View {
                     .buttonStyle(.plain)
                     .accessibilityLabel(open ? "Hide what was sent" : "Show what was sent")
                 }
-                if let o = target {
-                    Button { store.jump(to: o.id) } label: {
-                        Image(systemName: "arrow.right").font(.system(size: 11, weight: .medium)).foregroundStyle(Theme.text)
-                            .frame(width: 16, height: 16).contentShape(Rectangle())
-                            .offset(x: hover ? 3 : 0)
-                    }
-                    .buttonStyle(.plain)
-                    .help("Open its tab")
-                    .accessibilityLabel("Open its tab")
+                if action != nil {
+                    Image(systemName: "arrow.right").font(.system(size: 11, weight: .medium)).foregroundStyle(hover ? Theme.textStrong : Theme.text)
+                        .frame(width: 16, height: 16)
+                        .offset(x: hover ? 3 : 0)
+                        .accessibilityHidden(true)
                 }
+            }
+            if case .failed(let message) = outcome {
+                errorText(message)
             }
             if open, let d = detailText(tool: tool, input: input) {
                 Text(d).font(Theme.font(12.5)).foregroundStyle(Theme.text).textSelection(.enabled)
@@ -64,29 +70,71 @@ struct SessionChip: View {
             }
         }
         // Aqua redesign: the mocks' `.receipt` ("Sent to <title> <branch> →"): the sidebar's ground, radius 12, no
-        // border, no tool icon.
+        // border, no tool icon. A row that opens something darkens a step under the pointer.
         .padding(.horizontal, 14).padding(.vertical, 10)
         .frame(maxWidth: 660, alignment: .leading)
-        .chatWell()
-        .onHover { hover = $0 }
+        .background(RoundedRectangle(cornerRadius: 12).fill(hover && action != nil ? Theme.raised : Theme.canvas))
         .motion(Motion.quick, value: hover)
+        .motion(Motion.quick, value: action != nil)
     }
 
-    @ViewBuilder private var mark: some View {
-        switch call.state {
-        case .pending: Spinner(size: 10, color: Theme.text)
-        case .error: Image(systemName: "xmark.circle.fill").font(.system(size: 10)).foregroundStyle(Theme.destructive)
-        default: EmptyView()
+    @ViewBuilder private func header(tool: String, input: [String: Any], title: String, tab: Orchestrator?, clickable: Bool) -> some View {
+        HStack(spacing: 10) {
+            mark
+            Text(verb(tool)).font(Theme.font(13)).foregroundStyle(Theme.text)
+            Text(title).font(Theme.font(13, .semibold)).foregroundStyle(Theme.textStrong).lineLimit(1)
+            if let branch = tab?.session?.branch ?? (input["branch"] as? String) {
+                // The mocks' receipt writes the branch as plain mono text, not a badge.
+                Text(branch).font(Theme.mono(12)).foregroundStyle(Theme.text).lineLimit(1).truncationMode(.middle)
+            }
+            Spacer(minLength: 0)
+        }
+        .contentShape(Rectangle())
+    }
+
+    /// The refusal, in plain words under the title: two lines, then "Show more"; selectable either way.
+    @ViewBuilder private func errorText(_ message: String) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(message).font(Theme.font(12.5)).foregroundStyle(Theme.destructive)
+                .lineLimit(errorOpen ? nil : Self.errorLines)
+                .fixedSize(horizontal: false, vertical: true)
+                .textSelection(.enabled)
+            if Self.errorIsLong(message) {
+                Button { chatAnimate { errorOpen.toggle() } } label: {
+                    Text(errorOpen ? "Show less" : "Show more").font(Theme.font(12, .medium)).foregroundStyle(Theme.text)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(errorOpen ? "Show less of the error" : "Show the full error")
+            }
+        }
+        .padding(.leading, 20)
+    }
+
+    /// Whether `message` is likely to run past `errorLines` lines at the row's width (about 80 characters a line).
+    static func errorIsLong(_ message: String) -> Bool {
+        message.count > 80 * errorLines - 20 || message.filter { $0 == "\n" }.count >= errorLines
+    }
+
+    static func accessibilityLabel(_ action: SessionRowAction, title: String) -> String {
+        switch action {
+        case .tab, .closed: return "Open Session \(title)"
+        case .queue: return "Show the queue for Session \(title)"
         }
     }
 
-    private func icon(_ tool: String) -> String {
-        switch tool {
-        case "spawn_session": return "plus.square.on.square"
-        case "send_to_session": return "paperplane"
-        case "read_session": return "text.magnifyingglass"
-        case "close_session": return "xmark.square"
-        default: return "square.stack"
+    static func help(_ action: SessionRowAction) -> String {
+        switch action {
+        case .tab: return "Open its tab"
+        case .closed: return "Open its history"
+        case .queue: return "Show the queue"
+        }
+    }
+
+    @ViewBuilder private var mark: some View {
+        if call.state == .pending {
+            Spinner(size: 10, color: Theme.text)
+        } else if case .failed = SessionToolOutcome.parse(tool: ChatItem.shephrdTool(call) ?? call.name, state: call.state, result: call.result) {
+            Image(systemName: "exclamationmark.triangle.fill").font(.system(size: 10)).foregroundStyle(Theme.destructive)
         }
     }
 
@@ -99,12 +147,15 @@ struct SessionChip: View {
         case "send_to_session": return "Sent to"
         case "read_session": return "Read"
         case "close_session": return "Closed"
+        case "reopen_session": return "Reopened"
         default: return tool
         }
     }
 
-    private func name(tool: String, input: [String: Any]) -> String {
-        (input["title"] as? String) ?? (input["session"] as? String) ?? call.hint ?? "session"
+    private func name(tool: String, input: [String: Any], tab: Orchestrator?) -> String {
+        if let tab { return store.title(of: tab) }
+        if tool == "reopen_session", let id = input["id"] as? String, let c = store.closedSession(id) { return c.name }
+        return (input["title"] as? String) ?? (input["session"] as? String) ?? (input["id"] as? String) ?? call.hint ?? "session"
     }
 
     private func detailText(tool: String, input: [String: Any]) -> String? {
@@ -116,25 +167,20 @@ struct SessionChip: View {
         }
     }
 
-    /// The tab the call is about: by title for a spawn, by the ref (tab id, branch, request id or name) otherwise.
-    private func resolve(tool: String, input: [String: Any]) -> Orchestrator? {
-        let all = (store.selectedWorkspace?.orchestrators ?? []) + store.workspaces.flatMap(\.orchestrators)
-        if tool == "spawn_session", let title = input["title"] as? String {
-            let t = title.lowercased()
-            return all.first { $0.session != nil && store.title(of: $0).lowercased() == t }
-                ?? all.first { store.title(of: $0).lowercased() == t || $0.displayName.lowercased().contains(t) }
-        }
-        guard let ref = (input["session"] as? String)?.lowercased() else { return nil }
-        return all.first {
-            $0.id.lowercased() == ref || $0.session?.branch?.lowercased() == ref || $0.session?.requestId?.lowercased() == ref
-                || store.title(of: $0).lowercased() == ref || $0.name.lowercased() == ref
-        }
-    }
-
     static func input(_ call: ToolCall) -> [String: Any] {
         guard case .mcp(_, _, let raw)? = call.detail, let raw, let data = raw.data(using: .utf8),
               let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return [:] }
         return obj
+    }
+}
+
+/// A Session row's press: it sinks a hair and dims, as the chat's other buttons do (the hover fill is the row's own).
+private struct SessionRowButtonStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .opacity(configuration.isPressed ? 0.7 : 1)
+            .scaleEffect(configuration.isPressed ? 0.99 : 1, anchor: .leading)
+            .motion(Motion.quick, value: configuration.isPressed)
     }
 }
 

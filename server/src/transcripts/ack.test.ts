@@ -140,6 +140,8 @@ test('a send that failed ("No Session …") names no target; the input\'s sessio
   ]);
   await t.refresh();
   assert.equal(t.sessionTargets.size, 0);
+  // The chat row shows what the tool said.
+  assert.equal(t.messages.flatMap((m) => m.tools ?? [])[0]?.result, 'No Session "wH:tZZ". Call list_sessions.');
   assert.deepEqual(deriveAcks(t.messages, sources(t)).get('u1'), { state: 'done', kind: 'sent', targets: [{ ref: 'wH:tZZ', label: 'wH:tZZ' }] });
   assert.equal(sessionTargetOf('No Session'), null);
   assert.equal(sessionTargetOf('{"sent":"wH:t1"}'), 'wH:t1');
