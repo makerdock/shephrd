@@ -49,6 +49,8 @@ export interface OrchestratorToolContext {
   findSession(ref: string): Orchestrator | undefined;
   activity(): Activity | null;
   report(message: string): void;
+  /** Set for an orchestrator that has no skills of its own (eve): `skill_list` / `skill_get` then cover the Workspace's folders' skills too. */
+  readonly fileSkills?: boolean;
 }
 
 /**
@@ -624,7 +626,7 @@ export function orchestratorTools(ctx: OrchestratorToolContext): OrchestratorToo
           },
         ),
         def('skill_list', 'List the skills you can use here (this Workspace\'s and the owner\'s): name, description, the live version and any draft waiting for approval.', {}, async () =>
-          text(JSON.stringify(skillList(ctx.workspaceId))),
+          text(JSON.stringify(skillList(ctx.workspaceId, ctx.fileSkills ? { id: ctx.workspaceId, root: ctx.ws().root } : undefined))),
         ),
         def(
           'skill_get',
@@ -632,7 +634,7 @@ export function orchestratorTools(ctx: OrchestratorToolContext): OrchestratorToo
           { name: z.string(), version: z.number().int().optional() },
           async (a) => {
             try {
-              return text(JSON.stringify(skillGet(ctx.workspaceId, a.name, a.version)));
+              return text(JSON.stringify(skillGet(ctx.workspaceId, a.name, a.version, ctx.fileSkills ? { id: ctx.workspaceId, root: ctx.ws().root } : undefined)));
             } catch (err) {
               return text((err as Error).message);
             }

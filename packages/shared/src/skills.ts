@@ -218,3 +218,29 @@ export interface TaughtSkillDetail {
   draft: number | null;
   versions: TaughtSkillVersion[];
 }
+
+/** Where a composer skill comes from: the Workspace's `.claude/skills`, the user's, a plugin's, or taught in chat. */
+export type ComposerSkillSource = 'project' | 'user' | 'plugin' | 'taught';
+
+/** One row of the composer's `/` autocomplete. Light on purpose: no body, no path. */
+export interface ComposerSkill {
+  /** What follows the slash: `fleet-task`, `plugin:skill`, a taught skill's name. */
+  name: string;
+  /** One line (at most 160 chars). Empty when the skill has none. */
+  description: string;
+  source: ComposerSkillSource;
+}
+
+/** A built-in chat command the composer completes next to the skills (none today: the group stays empty). */
+export interface ComposerCommand {
+  name: string;
+  description: string;
+}
+
+/** `GET /api/workspaces/:id/composer-skills` (docs/API.md "Composer skills"): the `/` autocomplete's list. */
+export interface ComposerSkills {
+  skills: ComposerSkill[];
+  commands: ComposerCommand[];
+  /** Changes whenever `skills` does: the client keeps its cache while it is equal. */
+  version: string;
+}

@@ -1,3 +1,4 @@
+import { catalogSkills, loadCatalogSkill, type CatalogWorkspace } from '../capabilities/skill-catalog.ts';
 import type { Fleet } from '../fleet.ts';
 import { requestApproval } from './approval.ts';
 import { liveOf, listSkills, pendingOf, readSkill, saveVersion, SkillError, type SkillVersion } from './store.ts';
@@ -31,13 +32,36 @@ export async function skillSave(fleet: Fleet, workspaceId: string, input: { name
   return { ...compact(skill), approval: card, note: `Saved as a draft: a "Needs you" card asks the user to approve v${skill.version}. The previous version stays in force until they do. Do not ask in chat.` };
 }
 
-export function skillList(workspaceId: string) {
+function taughtList(workspaceId: string) {
   return listSkills(workspaceId).map((s) => ({ name: s.name, description: s.description, scope: s.scope === '' ? 'owner' : 'this Workspace', live: s.live, draft: s.draft, versions: s.versions }));
 }
 
+/**
+ * `files`: the Workspace too, for an orchestrator with no skills of its own (eve): the project, user and plugin skills
+ * in folders are listed after the taught ones, with their `source` and no version.
+ */
+export function skillList(workspaceId: string): ReturnType<typeof taughtList>;
+export function skillList(workspaceId: string, files: CatalogWorkspace | undefined): (ReturnType<typeof taughtList>[number] | { name: string; description: string; source: string })[];
+export function skillList(workspaceId: string, files?: CatalogWorkspace) {
+  const taught = taughtList(workspaceId);
+  if (!files) return taught;
+  const names = new Set(taught.map((t) => t.name));
+  return [...taught, ...catalogSkills(files).filter((c) => c.source !== 'taught' && !names.has(c.name)).map((c) => ({ name: c.name, description: c.description, source: c.source }))];
+}
+
 /** The live body by name; `version` reads a specific one (a draft included) for editing. */
-export function skillGet(workspaceId: string, name: string, version?: number) {
+export function skillGet(workspaceId: string, name: string, version?: number): ReturnType<typeof taughtGet>;
+export function skillGet(workspaceId: string, name: string, version: number | undefined, files: CatalogWorkspace | undefined): ReturnType<typeof taughtGet> | { name: string; source: string; description: string; body: string; folder?: string };
+export function skillGet(workspaceId: string, name: string, version?: number, files?: CatalogWorkspace) {
   const found = readSkill(workspaceId, name);
+  if ((!found || (version === undefined && !liveOf(found.versions))) && files) {
+    const f = loadCatalogSkill(files, name);
+    if (f) return { name: f.name, source: f.source, description: f.description, body: f.body, ...(f.dir ? { folder: f.dir } : {}) };
+  }
+  return taughtGet(found, name, version);
+}
+
+function taughtGet(found: ReturnType<typeof readSkill>, name: string, version?: number) {
   if (!found) throw new SkillError(`No skill "${name}". Call skill_list.`);
   const pick = version === undefined ? liveOf(found.versions) : found.versions.find((v) => v.version === version);
   if (!pick) throw new SkillError(version === undefined ? `"${name}" has no published version yet; ask for version ${found.versions[0]!.version} to read the draft.` : `"${name}" has no version ${version}.`);
