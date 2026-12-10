@@ -281,6 +281,72 @@ test('a line that did not come out as prompt + attach line is cleared, not run',
   assert.deepEqual(h.keys.at(-1), ['ctrl+u']);
 });
 
+test('a line that was refused is retried after the short backoff, and never turns the tab detached', async () => {
+  const h = harness({ attachWorks: true });
+  let stray = true;
+  const send = h.w['deps'].herdr.sendText;
+  h.w['deps'].herdr.sendText = async (pane, text) => {
+    if (stray) {
+      h.term.screen[h.term.screen.length - 1] += ' stray';
+      h.term.input = 'stray';
+    }
+    await send(pane, text);
+  };
+  await h.w.tick();
+  await h.pass();
+  // First attempt cleared its line; the redrawn prompts are one prompt, so the next pass still reads a safe drop.
+  assert.ok(!h.keys.some((k) => k.includes('enter')));
+  assert.equal(h.w.attempts(PANE), 1);
+  stray = false;
+  await h.pass(5000); // settle
+  await h.pass(5000);
+  await h.pass(5000);
+  assert.notEqual(h.w.link(PANE)?.state, 'detached');
+  assert.equal(h.w.attempts(PANE), 2);
+  assert.equal(h.term.info.foreground_processes?.[0]?.name, 'ssh');
+});
+
+test('a custom prompt (clock, own glyphs) reattaches: the echoed attach line after a prompt is enough', async () => {
+  const h = harness();
+  const custom = 'user@dev-mac ~/code/shephrd (main *) [12:01:07] ❯';
+  h.term.screen[h.term.screen.length - 1] = custom;
+  const keys = h.w['deps'].herdr.sendKeys;
+  // The clock ticks: every redrawn prompt differs from the one before it in digits.
+  let n = 0;
+  h.w['deps'].herdr.sendKeys = async (pane, k) => {
+    await keys(pane, k);
+    if (k.includes('ctrl+c')) h.term.screen[h.term.screen.length - 1] = custom;
+    n++;
+  };
+  await h.w.tick();
+  await h.pass();
+  assert.deepEqual(h.typed, [h.line]);
+  assert.ok(h.keys.some((k) => k.includes('enter')));
+  assert.ok(n >= 2);
+});
+
+test('the default backoff starts at 5 s and climbs to 2 min, without ever stalling for 15 minutes', async () => {
+  const h = harness({ attachWorks: false });
+  const at: number[] = [];
+  let last = 0;
+  for (let i = 0; i < 1000 && at.length < 8; i++) {
+    await h.pass(1000);
+    if (h.typed.length > last) {
+      last = h.typed.length;
+      at.push(i);
+    }
+  }
+  assert.equal(at.length, 8, `typed ${at.length}`);
+  const gaps = at.slice(1).map((v, i) => v - at[i]!);
+  assert.deepEqual(DEFAULT_BACKOFF_MS, [5000, 15_000, 30_000, 60_000, 120_000]);
+  // Each gap is the backoff plus at most the settle (4 s) and a pass; the last step repeats.
+  gaps.forEach((g, i) => {
+    const want = DEFAULT_BACKOFF_MS[Math.min(i, 4)]! / 1000 - 1;
+    assert.ok(g >= want && g <= want + 8, `gap ${i}: ${g}s vs ${want}s`);
+  });
+  assert.equal(h.w.link(PANE)?.state, 'reconnecting');
+});
+
 test('a pane with no prompt known anywhere reattaches at its first drop', async () => {
   const h = harness();
   await h.w.tick();
