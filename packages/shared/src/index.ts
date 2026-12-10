@@ -592,6 +592,14 @@ export interface HarnessSettings {
   worker: TabAgentKind;
 }
 
+/** Prompt enrichment before a Session starts (`GET`/`PUT /api/settings/enrich`): on by default, `model` a fast one. */
+export interface EnrichSettings {
+  enabled: boolean;
+  model: string;
+  /** Time-box of the read-only pass; on timeout the Session starts with the original prompt. */
+  timeoutSeconds: number;
+}
+
 /** An image attached to a new tab's first Message, base64 in the JSON body. */
 export interface NewTabImage {
   /** `image/png`, `image/jpeg`, `image/gif` or `image/webp`. */

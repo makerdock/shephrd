@@ -163,6 +163,7 @@ export function orchestratorTools(ctx: OrchestratorToolContext): OrchestratorToo
             prompt: z.string().describe('The refined, self-contained prompt for the Session agent.'),
             request: z.string().describe("The user's request in one line, for the ledger."),
             requestId: z.string().optional().describe('An existing request this continues.'),
+            enrich: z.boolean().optional().describe('Default true: Shephrd adds an advisory `## Context Shephrd found` block (files, docs, related PRs, pitfalls) from a short read-only pass over the repo. Pass `false` for trivial or ops prompts. Your prompt is never altered either way.'),
             harness: z.enum(['claude', 'codex', 'opencode', 'devin']).optional().describe(HARNESS_HELP),
             runner: z
               .enum(['local', 'cloud'])
