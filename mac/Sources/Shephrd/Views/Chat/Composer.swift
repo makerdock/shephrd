@@ -36,12 +36,18 @@ struct Composer: View {
     var focusRequest: Binding<Bool>? = nil
     /// Whether the server is on another machine; nil reads the store's (`AppStore.isRemote`). Set by tests.
     var serverIsRemote: Bool? = nil
+    /// The skills the `/` list offers, in place of the store's (snapshots and tests). Nil: the Workspace's, read from the server.
+    var slashSkills: ComposerSkills? = nil
 
     @Environment(AppStore.self) private var store
     @Environment(\.renderingSnapshot) private var renderingSnapshot
     @State private var text = ""
     @State private var target: Mentionable?
     @State private var highlighted = 0
+    /// The row the `/` list has highlighted (an index into `slashResult.items`).
+    @State private var slashHighlighted = 0
+    /// The `/query` Esc closed the list for; typing on, or a different query, opens it again.
+    @State private var slashClosedFor: String?
     @FocusState private var focused: Bool
     @State private var dropTargeted = false
     /// Dropped images still uploading.
@@ -64,6 +70,19 @@ struct Composer: View {
         return String(last.dropFirst())
     }
 
+    /// The `/query` being typed (a `/` at the start of the text or after whitespace), while the list is open: not while
+    /// the box is disabled, an `@mention` is being typed, or Esc closed this query. Nil without a Workspace to ask.
+    private var slashQuery: String? {
+        guard !disabled, uploadWorkspaceId != nil || slashSkills != nil, mentionQuery == nil,
+              let q = SlashSuggest.query(in: text), q != slashClosedFor else { return nil }
+        return q
+    }
+
+    private var slashResult: SlashResult {
+        guard let q = slashQuery else { return SlashResult(commands: [], skills: [], hidden: 0) }
+        return SlashSuggest.results(for: q, in: slashSkills ?? store.composerSkills(for: uploadWorkspaceId))
+    }
+
     private var matches: [Mentionable] {
         guard let q = mentionQuery?.lowercased() else { return [] }
         let list = q.isEmpty ? mentionables : mentionables.filter {
@@ -83,6 +102,16 @@ struct Composer: View {
             }
             ZStack(alignment: .bottomLeading) {
                 box
+                    // An overlay, so the list floating above the box adds nothing to the composer's own height.
+                    .overlay(alignment: .topLeading) {
+                        let slash = slashResult
+                        if !slash.isEmpty {
+                            SlashList(result: slash, highlighted: min(slashHighlighted, slash.items.count - 1), compact: compact, onPick: pickSlash)
+                                .alignmentGuide(.top) { $0[.bottom] + 10 }
+                                .transition(SlashList.transition)
+                        }
+                    }
+                    .zIndex(1)
                 if !matches.isEmpty {
                     mentionList.offset(y: -(Self.boxHeight(compact) + 10)).zIndex(1)
                         .motionTransition(Motion.overlay)
@@ -103,6 +132,7 @@ struct Composer: View {
         .motion(value: accessory != nil)
         .motion(value: pasteErrors.isEmpty)
         .motion(Motion.quick, value: matches.isEmpty)
+        .motion(Motion.quick, value: slashResult.isEmpty)
     }
 
     /// The box and what follows its large pastes (apart from `body`, which is too long a chain to type-check with it).
@@ -375,7 +405,13 @@ struct Composer: View {
                 .onKeyPress(.upArrow) { moveHighlight(-1) }
                 .onKeyPress(.downArrow) { moveHighlight(1) }
                 .onKeyPress(.tab) { pickHighlighted() }
+                .onKeyPress(.escape) { closeSlash() }
                 .onChange(of: mentionQuery) { highlighted = 0 }
+                .onChange(of: slashQuery) {
+                    slashHighlighted = 0
+                    if slashQuery != nil, slashSkills == nil { store.touchComposerSkills(uploadWorkspaceId) }
+                }
+                .onChange(of: text) { if SlashSuggest.query(in: text) == nil { slashClosedFor = nil } }
             if let ws = uploadWorkspaceId, !disabled {
                 Button { chooseFiles(workspaceId: ws) } label: {
                     Image(systemName: "paperclip").font(.system(size: 13)).foregroundStyle(Theme.text)
@@ -526,14 +562,38 @@ struct Composer: View {
     }
 
     private func moveHighlight(_ delta: Int) -> KeyPress.Result {
+        let rows = slashResult.items.count
+        if rows > 0 {
+            slashHighlighted = (min(slashHighlighted, rows - 1) + delta + rows) % rows
+            return .handled
+        }
         guard !matches.isEmpty else { return .ignored }
         highlighted = (highlighted + delta + matches.count) % matches.count
         return .handled
     }
 
     private func pickHighlighted() -> KeyPress.Result {
+        let slash = slashResult.items
+        if !slash.isEmpty {
+            pickSlash(slash[min(slashHighlighted, slash.count - 1)])
+            return .handled
+        }
         guard !matches.isEmpty else { return .ignored }
         pick(matches[min(highlighted, matches.count - 1)])
+        return .handled
+    }
+
+    /// `/name ` in place of the `/query` being typed. It goes through `text`, so the draft saves it like any edit.
+    private func pickSlash(_ item: SlashItem) {
+        text = SlashSuggest.insert(item.name, into: text)
+        slashClosedFor = nil
+        focused = true
+    }
+
+    /// Esc: close the `/` list for this query. Ignored (so the window's own Esc still works) while it is not open.
+    private func closeSlash() -> KeyPress.Result {
+        guard let q = slashQuery, !slashResult.isEmpty else { return .ignored }
+        slashClosedFor = q
         return .handled
     }
 
@@ -554,6 +614,15 @@ struct Composer: View {
     }
 
     private func submit() {
+        // Return picks the highlighted skill, unless the name is already typed out in full: then it sends (Return-to-send).
+        let slash = slashResult.items
+        if !slash.isEmpty {
+            let item = slash[min(slashHighlighted, slash.count - 1)]
+            if item.name.lowercased() != (slashQuery ?? "").lowercased() {
+                pickSlash(item)
+                return
+            }
+        }
         if !matches.isEmpty {
             pick(matches[min(highlighted, matches.count - 1)])
             return

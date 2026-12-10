@@ -40,6 +40,9 @@ targets:
         group: Shared
       - path: ../mac/Sources/Shephrd/Models/MediaDecode.swift
         group: Shared
+      # The composer's `/` skill autocomplete: wire mirror and rules (Foundation only).
+      - path: ../mac/Sources/Shephrd/Models/SlashSuggest.swift
+        group: Shared
       - path: ../mac/Sources/Shephrd/Models/CloudLinkNotice.swift
         group: Shared
       # Made-up Session todo lists for the `-sessionTodosFixture` screen (Foundation only).

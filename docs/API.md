@@ -2189,6 +2189,7 @@ and reports `tls: false`.
 | GET | `/api/composio/toolkits` | Composio's catalog, searched (`ComposioToolkitPage`). Read-only. |
 | POST | `/api/composio/connect` | A sign-in link for one app (`{redirectUrl}`), which the phone opens in Safari. It changes nothing until the user signs in on Composio's page. Disconnecting, the key and the switches stay on the Mac. |
 | GET | `/api/capabilities`, `/api/workspaces/:id/capabilities`, `/api/agents/:paneId/capabilities`, `/api/capabilities/skills-link` | Agent tools, read-only (see "Agent tools"): names only. Changing a policy and linking or unlinking skills need a `full`-scope token or the Mac. |
+| GET | `/api/workspaces/:id/composer-skills` | The composer's `/` list (see "Composer skills"). |
 | GET | `/api/skills`, `/api/workspaces/:id/skills` | Skills, read-only (see "Skills"): the registry overview and a Workspace's project skills. Every skills write is 404 for a phone token. |
 | POST | `/api/calls` `CallStartRequest` | Starts a voice call with a Workspace's agent ("Voice calls" above). |
 | GET | `/api/calls/:id` | The call (`CallSession`, never its client secret). |
@@ -2349,6 +2350,20 @@ The apps show "☁︎ Instabox · Workers ☁︎ ×2 · NoMac" (header) or "☁�
 **NoMac.** A local Worker or Session uses the CLI and key on this machine (`~/.nomac/credentials.json` from Settings / `nomac login`, or `NOMAC_API_KEY`; `docs/nomac.md`). **Every box gets it automatically**, Session or Worker: at box start the server saves the key as the Instabox Secret `NOMAC_API_KEY` (`SHEPHRD_CLOUD_NOMAC_SECRET` renames it; allowed only on `nomac.app`; piped to `instabox secrets set` on stdin, re-saved only when the key changes, only a fingerprint remembered), attaches it to the box by name like `GH_TOKEN` (the box sees a placeholder that Instabox's egress proxy swaps on requests to that host, so `nomac` works with no login and the key is in no script, env, repo or log), and prework installs `@nomac/cli`. No key on this server → no Secret, and Swift/Xcode Workers stay local, where they use NoMac per `docs/nomac.md`.
 
 **Skills in boxes.** At start every box (Session or Worker) gets the built-ins plus each registry skill that is enabled, `cloud: true`, reviewed at its current hash and not in `DENIED_SKILLS` (`skills/cloud-spec.ts`; quarantined or unreviewed skills never sync). Installed into `~/.claude/skills/<name>` and `~/.agents/skills/<name>` with a `.shephrd-pin` marker. Boxes start with a fresh home, so this happens at every start. NoMac installs nothing: it is an exec target and `nomac sync` carries the committed worktree.
+
+## Composer skills
+
+`GET /api/workspaces/:id/composer-skills` (also on the phone allowlist): the list behind the composer's `/` autocomplete, one light payload.
+`ComposerSkills` `{skills, commands, version}` (`packages/shared/src/skills.ts`; Swift `Models/SlashSuggest.swift`, compiled into the iPhone app):
+`skills` is `{name, description, source}` with `source` `project` | `user` | `plugin` | `taught` and `description` one line of at most 160 chars (empty
+when the skill has none); `commands` is the built-in commands group (none yet); `version` changes whenever the list does. 404 for an unknown Workspace.
+It is the Workspace agent's skill set from one place, `capabilities/skill-catalog.ts`: the inventory's Claude skills (the header "N skills" chip's
+source: project, user, plugin) minus the Workspace's denied skills, plus the live taught skills (a taught skill hides a folder skill of the same name).
+No body and no path ever leave the server. The clients cache it per Workspace, read it again when a `/` is typed after 30 s, and drop it on a
+`skills` or `capabilities` SSE event.
+
+The same catalog gives the eve orchestrator its skills (docs/overview/STRUCTURE_EVE.md "Skills"): their name and one line in its per-turn context,
+`skill_list` / `skill_get` for the bodies, and a user message that starts with `/skill-name [args]` loads that skill's body into the turn.
 
 ## Taught skills
 

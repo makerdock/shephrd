@@ -140,6 +140,7 @@ Workspace's checkout, per `.claude|.agents|.devin|.cognition/skills` dir with it
 requests `SkillImportRequest` / `SkillEnableRequest` / `SkillUpdateRequest` / `SkillCopyRequest`, `SkillCopyResult`, and `SkillsEvent`
 (SSE `skills`, in the `ServerEvent` union). Swift mirror: `mac/…/Models/Skills.swift` (compiled into both apps); change both together.
 Later tickets add optional fields only.
+`ComposerSkills` / `ComposerSkill` / `ComposerCommand` / `ComposerSkillSource` (`GET /api/workspaces/:id/composer-skills`, the composer's `/` autocomplete; Swift mirror `Models/SlashSuggest.swift`, Mac and iPhone).
 
 Taught skills (docs/API.md "Taught skills"; the skills the user teaches the Workspace agent in chat, kept in `shephrd.db`):
 `TaughtSkillVersion` (one version, never overwritten: `version`, `description`, `body`, `status: 'published' | 'draft' | 'rejected'`,

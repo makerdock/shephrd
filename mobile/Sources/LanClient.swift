@@ -526,6 +526,11 @@ final class LanClient: @unchecked Sendable {
         try await send(WorkspaceSkills.self, "GET", "api/workspaces/\(workspaceId)/skills")
     }
 
+    /// `GET /api/workspaces/:id/composer-skills`: the composer's `/` list (on the phone's allowlist).
+    func composerSkills(_ workspaceId: String) async throws -> ComposerSkills {
+        try await send(ComposerSkills.self, "GET", "api/workspaces/\(workspaceId)/composer-skills")
+    }
+
     func knownWorkspaces() async throws -> KnownWorkspaces { try await send(KnownWorkspaces.self, "GET", "api/workspaces/known") }
 
     /// `POST /api/workspaces`: opens a Workspace on an existing git repo inside the Mac user's home. The Mac checks the

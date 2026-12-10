@@ -32,6 +32,9 @@ final class MobileStore {
     /// Per Workspace: where its loaded chat starts (server pages, newest first).
     var chatPages: [String: TranscriptPage] = [:]
     var loadingOlder: Set<String> = []
+    /// The composer's `/` list per Workspace and when each was read (`SlashSuggestions.swift`).
+    var composerSkills: [String: ComposerSkills] = [:]
+    var composerSkillsReadAt: [String: Date] = [:]
     private(set) var state: FleetState?
     /// The event stream is up.
     private(set) var live = false
@@ -604,6 +607,9 @@ final class MobileStore {
         case .capabilities(let agent):
             // Only agents a chat has opened: the rest are read when their chip appears.
             if capabilities[agent.paneId] != nil, capabilities[agent.paneId] != agent { capabilities[agent.paneId] = agent }
+            composerSkillsReadAt = [:]
+        case .skills:
+            composerSkillsReadAt = [:]
         default:
             break
         }

@@ -59,6 +59,18 @@ struct ChatView: View {
     private var chat: ChatTarget { target ?? .workspaceAgent(workspaceId) }
     private var key: String { chat.key }
 
+    /// The `/query` in the field, while skills can be suggested: a Workspace agent's or a Session's chat (not an idea's or
+    /// the Supervisor's, which have no Workspace skills) with a composer showing.
+    private var slashQuery: String? {
+        guard footer == nil, !ChatTarget.isIdeaKey(workspaceId), !chat.isSupervisor else { return nil }
+        return SlashSuggest.query(in: draft)
+    }
+
+    private var slashResult: SlashResult {
+        guard let q = slashQuery else { return SlashResult(commands: [], skills: [], hidden: 0) }
+        return SlashSuggest.results(for: q, in: store.composerSkills(for: workspaceId), limit: 5)
+    }
+
     /// A large paste uploads to `/api/workspaces/:id/uploads` (the idea routes take images only), and only where the
     /// agent can read the file: a cloud Session's pane runs in a box, not on the Mac (the Mac's `PasteOffload.isCloud`).
     private var canOffloadPastes: Bool {
@@ -413,6 +425,13 @@ struct ChatView: View {
                     .padding(.horizontal, 16).padding(.top, 6)
                     .motionTransition(Motion.panel(.bottom))
             }
+            let slash = slashResult
+            if !slash.isEmpty {
+                // Tap inserts `/name ` through the draft, so it is saved and sent like typed text.
+                SlashSuggestionList(result: slash) { item in draft = SlashSuggest.insert(item.name, into: draft) }
+                    .padding(.horizontal, 16).padding(.top, 6)
+                    .motionTransition(Motion.panel(.bottom))
+            }
             VStack(alignment: .leading, spacing: 0) {
                 if !tray.isEmpty {
                     AttachmentStrip(tray: tray) { id in tray.retry(id, workspaceId: workspaceId, store: store) }
@@ -489,6 +508,8 @@ struct ChatView: View {
             .padding(.horizontal, 16).padding(.top, 6).padding(.bottom, 10)
         }
         .motion(value: replying?.ref)
+        .motion(value: slashResult.isEmpty)
+        .onChange(of: slashQuery) { if slashQuery != nil { store.touchComposerSkills(workspaceId) } }
         .motion(value: sendFailure)
         .motion(value: pasteUpload)
         // Attachment chips arriving and leaving, and the composer growing for them.
