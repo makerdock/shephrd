@@ -1527,6 +1527,53 @@ struct WorkspacePrs: Codable, Hashable, Sendable {
     var prs: [SessionPr]
 }
 
+/// A PR as the Workspace todo list draws its chip (`TodoPr` in packages/shared).
+struct TodoPr: Codable, Hashable, Sendable {
+    var number: Int
+    var url: String
+    /// `open`, `draft`, `merged`, `closed`.
+    var state: String
+    /// `passing`, `failing`, `pending`, or nil when there are no checks.
+    var checks: String?
+}
+
+/// One item of a Session's list in the combined Workspace list (`WorkspaceTodoItem`).
+struct WorkspaceTodoItem: Codable, Hashable, Identifiable, Sendable {
+    var id: String
+    var title: String
+    /// `pending`, `in_progress`, `done`.
+    var status: String
+    var parentId: String?
+    var pr: TodoPr?
+}
+
+/// One live Session's todos: open items, the done fold and its PRs (`WorkspaceTodoGroup`).
+struct WorkspaceTodoGroup: Codable, Hashable, Identifiable, Sendable {
+    var orchestratorId: String
+    var name: String
+    var items: [WorkspaceTodoItem]
+    var done: [WorkspaceTodoItem]
+    var prs: [TodoPr]
+    var id: String { orchestratorId }
+}
+
+/// A Needs-you card as a todo row (`WorkspaceTodoNeeds`); `id` is the card's `AttentionItem.id`.
+struct WorkspaceTodoNeeds: Codable, Hashable, Identifiable, Sendable {
+    var id: String
+    var kind: String
+    var title: String
+    var at: Double
+    var orchestratorId: String?
+    var pr: TodoPr?
+}
+
+/// `GET /api/workspaces/:id/todos` (`WorkspaceTodos`).
+struct WorkspaceTodos: Codable, Hashable, Sendable {
+    var workspaceId: String
+    var needsYou: [WorkspaceTodoNeeds]
+    var sessions: [WorkspaceTodoGroup]
+}
+
 /// A closed Project or Session (`ClosedSession` in packages/shared). Closing is reversible.
 struct ClosedSession: Codable, Hashable, Identifiable, Sendable {
     struct PR: Codable, Hashable, Sendable { var url: String; var number: Int?; var state: String? }

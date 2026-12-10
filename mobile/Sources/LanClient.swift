@@ -583,6 +583,11 @@ final class LanClient: @unchecked Sendable {
         try await send(WorkspacePrs.self, "GET", "api/workspaces/\(workspaceId)/pull-requests", timeout: 30).prs
     }
 
+    /// `GET /api/workspaces/:id/todos`: every live Session's open todos, PR chips and the Needs-you rows.
+    func workspaceTodos(_ workspaceId: String) async throws -> WorkspaceTodos {
+        try await send(WorkspaceTodos.self, "GET", "api/workspaces/\(workspaceId)/todos", timeout: 30)
+    }
+
     /// `GET /api/artifacts?workspace=`: a Workspace's HTML artifacts, newest first.
     func artifacts(_ workspaceId: String) async throws -> [Artifact] {
         var c = URLComponents(url: base.appendingPathComponent("api/artifacts"), resolvingAgainstBaseURL: false)!

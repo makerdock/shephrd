@@ -443,16 +443,12 @@ struct ProjectPage: View {
         .background(Theme.bg)
         .safeAreaInset(edge: .top, spacing: 0) {
             VStack(spacing: 8) {
-                let needs = store.needsYou(workspaceId).count
-                // Aqua: in Todo the page itself opens with the aqua field (`WorkspaceView`), so the strip is for Chat
-                // and Artifacts only.
-                if needs > 0, mode != .todo { NeedsYouStrip(count: needs, action: showInbox).motionTransition(Motion.item) }
+                // No "N need you" bar: the header block opens the Needs-you sheet, and Todo lists the cards as rows.
                 ModeSwitch(mode: $mode, badge: todoBadge, artifactCount: store.artifacts[workspaceId]?.count ?? 0)
                 if store.error != nil { ConnectionErrorView(compact: true).motionTransition(Motion.item) }
             }
             .padding(.horizontal, Theme.Space.margin).padding(.top, 2).padding(.bottom, 10)
             .background(Theme.bg)
-            .motion(value: needs(mode))
             .motion(value: store.error != nil)
         }
         .task(id: workspaceId) { await store.loadArtifacts(workspaceId) }
@@ -509,9 +505,6 @@ struct ProjectPage: View {
             ToolbarItem(placement: .topBarTrailing) { ConnectionMenu(showAll: $showAll, inToolbar: true) }
         }
     }
-
-    /// Whether the strip shows in `mode` (what its appearing and leaving animates on).
-    private func needs(_ mode: ProjectMode) -> Bool { mode != .todo && !store.needsYou(workspaceId).isEmpty }
 
     /// The Todo badge: how many Sessions need you (amber), else how many are open (neutral), else none.
     /// Aqua: the "need you" badge is the aqua one.
