@@ -218,3 +218,56 @@ test('a failure that repeats every tick is logged once per box per 10 minutes', 
     console.error = orig;
   }
 });
+
+const mkBox = (h: ReturnType<typeof harness>) => h.p.create({ name: 'b', snapshot: null, template: 't', vcpus: 2, memMib: 4096, env: {}, secrets: [], meta: { shephrd: '1' }, autoSuspendMin: 10, deleteAfterHours: 24 }).then((b) => b.id);
+const PROBE = 'SHEPHRD_AGENT_';
+
+test('a cloud agent that died mid-turn (no Stop) stops counting as working once its process is gone', async () => {
+  const h = harness();
+  const box = await mkBox(h);
+  let alive = true;
+  h.p.handlers.push({ match: PROBE, reply: () => ({ code: 0, stdout: alive ? 'SHEPHRD_AGENT_ALIVE\n' : 'SHEPHRD_AGENT_GONE\n', stderr: '' }) });
+  h.bridge.track(box, 'p1');
+  h.write({ id: 'a', ts: h.now, kind: 'hook', body: { event: 'PreToolUse' } });
+  await h.bridge.tick();
+  assert.equal(h.bridge.stateOf('p1'), 'working');
+  h.advance(6 * 60_000);
+  await h.bridge.tick();
+  assert.equal(h.bridge.stateOf('p1'), 'working', 'quiet but its process is alive: a long tool call');
+  alive = false;
+  h.advance(61_000);
+  await h.bridge.tick();
+  assert.equal(h.bridge.stateOf('p1'), 'idle');
+  assert.deepEqual(h.states.at(-1), { pane: 'p1', state: 'idle' });
+  assert.equal(h.p.leases.size, 0, 'the lease no longer holds the box awake');
+});
+
+test('a working box that is gone or paused with no live agent stops counting as working', async () => {
+  for (const [state, want] of [['gone', 'unknown'], ['paused', 'idle'], ['stopped', 'idle']] as const) {
+    const h = harness();
+    const box = await mkBox(h);
+    h.bridge.track(box, 'p1');
+    h.advance(6 * 60_000);
+    if (state === 'gone') h.p.boxes.delete(box);
+    else h.p.boxes.get(box)!.state = state;
+    await h.bridge.tick();
+    assert.equal(h.bridge.stateOf('p1'), want, state);
+    assert.equal(h.p.calls.filter((c) => c.op === 'exec' && String(c.args[1]).includes(PROBE)).length, 0, 'a paused box is not woken to ask');
+  }
+});
+
+test('hooks keep the probe away, and a probe that cannot tell changes nothing', async () => {
+  const h = harness();
+  const box = await mkBox(h);
+  h.p.handlers.push({ match: PROBE, reply: () => ({ code: 1, stdout: '', stderr: 'boom' }) });
+  h.bridge.track(box, 'p1');
+  h.advance(4 * 60_000);
+  h.write({ id: 'a', ts: h.now, kind: 'hook', body: { event: 'PostToolUse' } });
+  await h.bridge.tick();
+  h.advance(4 * 60_000);
+  await h.bridge.tick();
+  assert.equal(h.p.calls.filter((c) => c.op === 'exec' && String(c.args[1]).includes(PROBE)).length, 0);
+  h.advance(2 * 60_000);
+  await h.bridge.tick();
+  assert.equal(h.bridge.stateOf('p1'), 'working', 'exec failed: unknown, so unchanged');
+});

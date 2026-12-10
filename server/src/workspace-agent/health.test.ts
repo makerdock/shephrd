@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
-import { type Classification, type Classifier, type SessionFacts, RESURFACE_MS, decide, heuristic, healthRows, readClassification, runHealthCheck } from './health.ts';
+import { type Classification, type Classifier, type SessionFacts, RESURFACE_MS, decide, quietSince, heuristic, healthRows, readClassification, runHealthCheck } from './health.ts';
 import { testFailure } from './activity.ts';
 
 // Runs under `npm test` (a temp SHEPHRD_DATA_DIR). No model, no herdr, no gh: facts and the classifier are injected.
@@ -220,4 +220,12 @@ test('testFailure: passing summaries and the word "fail" do not count; real fail
   assert.equal(testFailure('--- FAIL: TestParse (0.00s)\nFAIL\nFAIL\texample.com/pkg\t0.012s'), 'failed');
   assert.equal(testFailure('all good', 1), 'exit code 1');
   assert.equal(testFailure('all good', 0), null);
+});
+
+test('quietSince: a missing timestamp is never read as the epoch', () => {
+  const now = 1_800_000_000_000;
+  assert.equal(quietSince([0, undefined, null], null, now), 0, 'nothing known and no last check: not quiet');
+  assert.equal(quietSince([0], now - 120_000, now), 120_000, 'falls back to the last check');
+  assert.equal(quietSince([0, now - 60_000], now - 120_000, now), 60_000, 'the newest real stamp wins');
+  assert.ok(quietSince([0], null, now) < 29_000_000 * 60_000);
 });
