@@ -558,7 +558,7 @@ struct ChatMediaViewer: View {
                         Image(nsImage: image).resizable().aspectRatio(contentMode: .fit).padding(.horizontal, 72).padding(.vertical, 64)
                     } else {
                         ZoomableImage(image: image, command: zoom, onClose: close, onMove: move)
-                            .padding(.horizontal, 64).padding(.top, 56).padding(.bottom, 24)
+                            .padding(.horizontal, 64).padding(.top, 56).padding(.bottom, ViewerCaptionBar.hasText(media) ? 96 : 24)
                     }
                 } else if !snapshot {
                     ProgressView().controlSize(.small).tint(ViewerInk.strong)
@@ -577,8 +577,6 @@ struct ChatMediaViewer: View {
             }
             VStack {
                 HStack(spacing: 10) {
-                    Text(media.caption).font(Theme.font(13, .medium)).foregroundStyle(ViewerInk.strong)
-                        .lineLimit(1).truncationMode(.middle)
                     if state.items.count > 1 {
                         Text("\(state.index + 1) of \(state.items.count)").font(Theme.mono(12)).foregroundStyle(ViewerInk.muted)
                             .contentTransition(.numericText())
@@ -595,6 +593,11 @@ struct ChatMediaViewer: View {
                 .padding(.horizontal, 18).padding(.top, 14)
                 Spacer()
             }
+            // Over the image's foot, never over a click that should close: only the bar's own text takes clicks.
+            VStack {
+                Spacer()
+                ViewerCaptionBar(media: media).id(media.src)
+            }
         }
         .motion(Motion.quick, value: image == nil)
         .onExitCommand(perform: close)
@@ -605,6 +608,55 @@ struct ChatMediaViewer: View {
             let api = store?.remoteAPI
             image = ChatMediaCache.shared.cached(media, maxPixel: 4096, api: api)
             if image == nil { image = await ChatMediaCache.shared.image(media, maxPixel: 4096, api: api) }
+        }
+    }
+}
+
+/// The image's file name and its caption (the markdown alt text) along the foot of the viewer, on a gradient so it reads
+/// on any image. The caption clamps to 3 lines; a click expands it (and folds it back). Nothing when it has neither.
+/// A click on the bar never closes the viewer: it takes the click itself.
+struct ViewerCaptionBar: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    var media: ChatMedia
+    @State private var expanded = false
+
+    /// The title is the file name; a path or URL with none (an empty name) shows no title.
+    static func title(_ m: ChatMedia) -> String { m.fileName.trimmingCharacters(in: .whitespacesAndNewlines) }
+    static func caption(_ m: ChatMedia) -> String { m.alt.trimmingCharacters(in: .whitespacesAndNewlines) }
+    static func hasText(_ m: ChatMedia) -> Bool { !title(m).isEmpty || !caption(m).isEmpty }
+
+    var body: some View {
+        let title = Self.title(media), caption = Self.caption(media)
+        if !title.isEmpty || !caption.isEmpty {
+            VStack(alignment: .leading, spacing: 4) {
+                if !title.isEmpty {
+                    Text(title).font(Theme.font(13, .semibold)).foregroundStyle(ViewerInk.strong)
+                        .lineLimit(1).truncationMode(.middle)
+                }
+                if !caption.isEmpty {
+                    ScrollView(expanded ? .vertical : []) {
+                        Text(caption).font(Theme.font(13)).foregroundStyle(ViewerInk.strong.opacity(0.85))
+                            .lineLimit(expanded ? nil : 3)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .textSelection(.enabled)
+                    }
+                    .frame(maxHeight: expanded ? 220 : nil)
+                    .fixedSize(horizontal: false, vertical: !expanded)
+                }
+            }
+            .frame(maxWidth: 720, alignment: .leading)
+            .padding(.horizontal, 24).padding(.top, 28).padding(.bottom, 18)
+            .frame(maxWidth: .infinity)
+            .background(alignment: .bottom) {
+                LinearGradient(colors: [.clear, .black.opacity(0.78)], startPoint: .top, endPoint: .bottom)
+                    .allowsHitTesting(false)
+            }
+            .contentShape(Rectangle())
+            .onTapGesture { withAnimation(reduceMotion ? Motion.reduced : Motion.quick) { expanded.toggle() } }
+            .help(expanded ? "Click to fold" : "Click to expand")
+            .accessibilityElement(children: .combine)
+            .transition(.opacity)
         }
     }
 }

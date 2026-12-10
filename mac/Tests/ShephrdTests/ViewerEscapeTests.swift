@@ -37,6 +37,63 @@ final class ViewerEscapeTests: XCTestCase {
         XCTAssertTrue(w.firstResponder is NSTextView, "focus is still in the chat")
     }
 
+
+    // MARK: Real events (through NSApp.sendEvent, so the monitor and hit-testing run as in the app)
+
+    /// The loaded viewer over a focused composer field, driven by real events: Esc closes it, a click on the dark backdrop
+    /// (the window's margin, and the scroll view's own empty area beside a small image) closes it, a click on the image or the
+    /// caption bar does not.
+    func testRealEventsEscAndBackdropClick() throws {
+        let png = FileManager.default.temporaryDirectory.appendingPathComponent("viewer-\(UUID().uuidString).png")
+        let img = NSImage(size: NSSize(width: 100, height: 100), flipped: false) { r in NSColor.systemTeal.setFill(); r.fill(); return true }
+        let rep = try XCTUnwrap(NSBitmapImageRep(data: try XCTUnwrap(img.tiffRepresentation)))
+        try XCTUnwrap(rep.representation(using: .png, properties: [:])).write(to: png)
+        defer { try? FileManager.default.removeItem(at: png) }
+
+        let store = AppStore(demo: true)
+        func open() { store.mediaViewer = ChatMediaViewerState(items: [ChatMedia(src: png.path, alt: "A caption", kind: .image)], index: 0) }
+        let w = TestWindow.make(ZStack {
+            TextField("Message", text: .constant("draft")).frame(width: 300)
+            ChatMediaViewerOverlay()
+        }.environment(store), size: NSSize(width: 800, height: 600), key: true)
+
+        func ready() {
+            open()
+            wait { self.all(ViewerScrollView.self, in: w).first?.documentView?.frame.width ?? 0 > 0 }
+            if let field = all(NSTextField.self, in: w).first(where: \.isEditable) { w.makeFirstResponder(field) }
+            wait(0.2)
+        }
+        func click(_ p: NSPoint) {
+            for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
+                let e = NSEvent.mouseEvent(with: type, location: p, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                                           windowNumber: w.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1)!
+                NSApp.sendEvent(e)
+            }
+            wait(0.5)
+        }
+
+        ready()
+        XCTAssertTrue(w.firstResponder is NSTextView, "the composer has focus")
+        NSApp.sendEvent(key(53, in: w))
+        wait(0.5)
+        XCTAssertNil(store.mediaViewer, "Esc through the real monitor, composer focused")
+
+        ready()
+        click(NSPoint(x: 20, y: 300))
+        XCTAssertNil(store.mediaViewer, "a click in the window's margin closes it")
+
+        ready()
+        click(NSPoint(x: 150, y: 300))
+        XCTAssertNil(store.mediaViewer, "a click in the scroll view's empty area beside the image closes it")
+
+        ready()
+        click(NSPoint(x: 400, y: 300))
+        XCTAssertNotNil(store.mediaViewer, "a click on the image does not")
+
+        click(NSPoint(x: 400, y: 30))
+        XCTAssertNotNil(store.mediaViewer, "a click on the caption bar does not")
+    }
+
     func testOneMonitorWhileInAWindow() {
         let v = ViewerEscapeView()
         XCTAssertFalse(v.isWatching)
