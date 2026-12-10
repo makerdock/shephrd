@@ -45,6 +45,8 @@ export interface BridgeDeps {
   /** How long after a call the box stays on the fast poll (10 s): agents tend to chain tool calls. */
   hotMs?: number;
   idleCheckMs?: number;
+  /** How long a working or blocked box may send no hook before its agent is checked for life (5 min). */
+  quietProbeMs?: number;
   leaseTtlSec?: number;
   /** The first wait before retrying a delivery that threw (1 s, doubling). Tests set it small. */
   deliverBackoffMs?: number;
@@ -81,8 +83,14 @@ interface Tracked {
   hotUntil: number;
   /** Set once a version-mismatch line has been logged for this box. */
   warnedVersion: boolean;
+  /** When the box last showed signs of a live turn: tracked, a hook delivered, or the pane was sent something. */
+  lastSignalAt: number;
+  lastProbeAt: number;
 }
 
+/** No hook for this long: check the agent is still there (a turn can run a long tool, so not sooner). */
+const QUIET_PROBE_MS = 5 * 60_000;
+export const AGENT_PROBE_SCRIPT = `if pgrep -f '[c]laude' >/dev/null 2>&1; then echo SHEPHRD_AGENT_ALIVE; else echo SHEPHRD_AGENT_GONE; fi`;
 export const LEASE_TASK = 'shephrd-turn';
 /** Passes a failed reply write is retried on (about 10 s on the fast poll). */
 const MAX_REPLY_RETRIES = 10;
@@ -110,7 +118,7 @@ export class CloudBridge {
   /** Start watching a box. A new Session starts `working`: its first turn is the brief. */
   track(boxId: string, paneId: string, state: PaneAgentState = 'working') {
     if (this.boxes.has(boxId)) return;
-    this.boxes.set(boxId, { boxId, paneId, offset: this.deps.offsets?.load(boxId) ?? 0, state, lastReadAt: 0, lastIdleCheckAt: 0, leasedUntil: 0, busy: false, unsent: [], unsentTries: 0, running: 0, hotUntil: 0, warnedVersion: false });
+    this.boxes.set(boxId, { boxId, paneId, offset: this.deps.offsets?.load(boxId) ?? 0, state, lastReadAt: 0, lastIdleCheckAt: 0, leasedUntil: 0, busy: false, unsent: [], unsentTries: 0, running: 0, hotUntil: 0, warnedVersion: false, lastSignalAt: this.now(), lastProbeAt: 0 });
   }
 
   untrack(boxId: string) {
@@ -129,7 +137,10 @@ export class CloudBridge {
 
   /** You or the Workspace agent sent this pane something: poll it as working from now. */
   markWorking(paneId: string) {
-    for (const t of this.boxes.values()) if (t.paneId === paneId && t.state !== 'working') t.state = 'working';
+    for (const t of this.boxes.values()) if (t.paneId === paneId) {
+        t.lastSignalAt = this.now();
+        if (t.state !== 'working') t.state = 'working';
+      }
   }
 
   start() {
@@ -184,6 +195,7 @@ export class CloudBridge {
         }
         if (box.state !== 'running') return;
       }
+      if ((t.state === 'working' || t.state === 'blocked') && (await this.probeDead(t))) return;
       await this.read(t);
       if (t.state === 'working' || t.state === 'blocked') await this.holdLease(t);
       else if (t.leasedUntil) await this.dropLease(t);
@@ -205,6 +217,36 @@ export class CloudBridge {
     if (last !== undefined && now - last < LOG_EVERY_MS) return;
     seen.set(message, now);
     console.error(`[cloud] bridge ${boxId}:`, message);
+  }
+
+  /**
+   * A turn that never got its Stop (the agent was killed, the box paused or deleted) would stay `working` forever, and
+   * the lease would keep the box awake. After `quietProbeMs` without a hook, ask whether the agent can still be
+   * working: box gone → `unknown`; stopped (or paused, for a working one) → `idle`; running with no claude process → `idle`.
+   * A probe that can't tell (the list or exec failed) changes nothing. True when it changed the state.
+   */
+  private async probeDead(t: Tracked): Promise<boolean> {
+    const now = this.now();
+    const quiet = this.deps.quietProbeMs ?? QUIET_PROBE_MS;
+    if (now - t.lastSignalAt < quiet || now - t.lastProbeAt < Math.min(quiet, 60_000)) return false;
+    t.lastProbeAt = now;
+    const list = await this.provider.list({ shephrd: '1' }).catch(() => null);
+    if (!list) return false;
+    const box = list.find((b) => b.id === t.boxId);
+    if (!box) {
+      await this.setState(t, 'unknown');
+      return true;
+    }
+    if (box.state === 'stopped' || (box.state === 'paused' && t.state === 'working')) {
+      await this.setState(t, 'idle');
+      return true;
+    }
+    if (box.state !== 'running') return false;
+    const out = await this.provider.exec(t.boxId, AGENT_PROBE_SCRIPT, { timeoutMs: 20_000 }).catch(() => null);
+    if (!out || out.code !== 0 || !out.stdout.includes('SHEPHRD_AGENT_')) return false;
+    if (out.stdout.includes('SHEPHRD_AGENT_ALIVE')) return false;
+    await this.setState(t, 'idle');
+    return true;
   }
 
   /** Read and deliver everything new in the box's outbox. */
@@ -309,6 +351,7 @@ export class CloudBridge {
       }
     }
     if (e.kind === 'hook') {
+      t.lastSignalAt = this.now();
       const next = stateForHook(body.event);
       if (next && next !== t.state) await this.setState(t, next);
     }
