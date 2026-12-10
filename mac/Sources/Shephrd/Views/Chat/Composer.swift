@@ -50,6 +50,13 @@ struct Composer: View {
     @State private var composerId = UUID()
     /// Images and files attached, shown above the box (ComposerAttachments.swift).
     @State private var attachments = AttachmentList()
+    /// The draft key `text` and `attachments` belong to now; edits are saved only while it is the current `draftKey`.
+    @State private var loadedKey: String?
+
+    /// Where this box's unsent text and attachments are kept (`AppStore.drafts`): the chat it shows, and apart from it
+    /// the side panel's box on the same chat. Nil for a box with no chat.
+    private var draftKey: String? { draftKey(pasteChat) }
+    private func draftKey(_ chat: String?) -> String? { chat.map { compact ? $0 + "#side" : $0 } }
 
     /// The `@word` being typed at the end of the text, if any.
     private var mentionQuery: String? {
@@ -101,9 +108,16 @@ struct Composer: View {
     /// The box and what follows its large pastes (apart from `body`, which is too long a chain to type-check with it).
     private var pasteAware: some View {
         stack
-        .onAppear { takePastes() }
+        .onAppear {
+            loadDraft()
+            takePastes()
+        }
+        .onChange(of: text) { saveDraft(for: draftKey) }
+        .onChange(of: attachments) { saveDraft(for: draftKey) }
         .onChange(of: pasteChat) { old, _ in
             leavePastes(of: old)
+            saveDraft(for: draftKey(old))
+            loadDraft()
             takePastes()
         }
         .onChange(of: readyPastes) { takePastes() }
@@ -112,7 +126,11 @@ struct Composer: View {
         .onChange(of: pasteErrors) { old, new in
             if new.count > old.count, let why = new.last { store.toast = "Couldn't attach the paste: \(why)" }
         }
-        .onDisappear { leavePastes(of: pasteChat) }
+        .onDisappear {
+            leavePastes(of: pasteChat)
+            saveDraft(for: draftKey)
+            if let k = draftKey { store.drafts.flush(k) }
+        }
         .onChange(of: text) { uploadLocalFiles() }
     }
 
@@ -127,6 +145,27 @@ struct Composer: View {
         .onChange(of: focusRequest?.wrappedValue) { takeRequestedFocus() }
         .onChange(of: focused) { if focusRequest == nil { store.composerFocused = focused } }
         .onDisappear { if focused && focusRequest == nil { store.composerFocused = false } }
+    }
+
+    // MARK: - Drafts (ComposerDrafts.swift)
+
+    /// Keeps the box's text and attachments for the chat `key` (only while they are that chat's).
+    private func saveDraft(for key: String?) {
+        guard let key, !renderingSnapshot, loadedKey == key else { return }
+        store.drafts.set(text, for: key)
+        store.composerAttachments[key] = attachments.isEmpty ? nil : attachments
+    }
+
+    /// Puts the shown chat's draft in the box. An upload that was running when the box was rebuilt can't report back, so
+    /// its image shows as failed, with Retry.
+    private func loadDraft() {
+        guard let key = draftKey, !renderingSnapshot else { return }
+        loadedKey = key
+        let saved = store.drafts.text(key)
+        if text != saved { text = saved }
+        var list = store.composerAttachments[key] ?? AttachmentList()
+        for item in list.items where item.isUploading { list.markFailed(item.id, "Interrupted") }
+        if attachments != list { attachments = list }
     }
 
     // MARK: - Large pastes (PasteOffload.swift)

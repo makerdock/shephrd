@@ -177,6 +177,10 @@ final class AppStore {
     var decisionPicks: [String: String] = [:]
     /// The Workspace agent's approval answer in flight.
     var answeringApproval: Set<String> = []
+    /// What each chat's composer holds, unsent, by `Composer.draftKey`: the text (kept on disk too) and the attachments (this
+    /// run only). The composer's own state is lost when its view is rebuilt; it reloads from here.
+    @ObservationIgnored let drafts: ComposerDrafts
+    @ObservationIgnored var composerAttachments: [String: AttachmentList] = [:]
     /// Text a suggestion chip puts in a pane's composer.
     var composerPrefill: [String: String] = [:]
     /// Bumped to scroll the Needs-you column into view (the header's "K need you").
@@ -322,6 +326,7 @@ final class AppStore {
     init(demo: Bool, connections: ConnectionStore? = nil, prefs: UserDefaults = .standard, serverId: String? = nil) {
         self.demo = demo
         self.prefs = prefs
+        drafts = ComposerDrafts(defaults: demo ? nil : prefs)
         if demo { setupGate = .open }
         archivedWorkspaceKeys = Set(prefs.stringArray(forKey: "archivedWorkspaces") ?? [])
         lastViewedAt = (prefs.dictionary(forKey: "workspaceLastViewedAt") as? [String: Double]) ?? [:]
