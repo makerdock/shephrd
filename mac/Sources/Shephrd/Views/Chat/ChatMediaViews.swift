@@ -555,7 +555,7 @@ struct ChatMediaViewer: View {
             Group {
                 if let image {
                     if snapshot {
-                        Image(nsImage: image).resizable().aspectRatio(contentMode: .fit).padding(.horizontal, 72).padding(.vertical, 64)
+                        Image(nsImage: image).resizable().aspectRatio(contentMode: .fit).padding(.horizontal, 72).padding(.top, 64).padding(.bottom, ViewerCaptionBar.hasText(media) ? 120 : 64)
                     } else {
                         ZoomableImage(image: image, command: zoom, onClose: close, onMove: move)
                             .padding(.horizontal, 64).padding(.top, 56).padding(.bottom, ViewerCaptionBar.hasText(media) ? 96 : 24)
@@ -634,15 +634,13 @@ struct ViewerCaptionBar: View {
                         .lineLimit(1).truncationMode(.middle)
                 }
                 if !caption.isEmpty {
-                    ScrollView(expanded ? .vertical : []) {
-                        Text(caption).font(Theme.font(13)).foregroundStyle(ViewerInk.strong.opacity(0.85))
-                            .lineLimit(expanded ? nil : 3)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .fixedSize(horizontal: false, vertical: true)
-                            .textSelection(.enabled)
-                    }
-                    .frame(maxHeight: expanded ? 220 : nil)
-                    .fixedSize(horizontal: false, vertical: !expanded)
+                    let text = Text(caption).font(Theme.font(13)).foregroundStyle(ViewerInk.strong.opacity(0.85))
+                        .lineLimit(expanded ? nil : 3)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .textSelection(.enabled)
+                    // Folded: the text itself (a ScrollView would also not draw in the off-screen renders).
+                    if expanded { ScrollView { text }.frame(maxHeight: 220) } else { text }
                 }
             }
             .frame(maxWidth: 720, alignment: .leading)

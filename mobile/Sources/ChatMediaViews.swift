@@ -315,14 +315,11 @@ struct ViewerCaptionBar: View {
                     Text(title).font(.subheadline.weight(.semibold)).lineLimit(1).truncationMode(.middle)
                 }
                 if !caption.isEmpty {
-                    ScrollView(expanded ? .vertical : []) {
-                        Text(caption).font(.footnote).foregroundStyle(.white.opacity(0.85))
-                            .lineLimit(expanded ? nil : 3)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .fixedSize(horizontal: false, vertical: true)
-                    }
-                    .frame(maxHeight: expanded ? 200 : nil)
-                    .fixedSize(horizontal: false, vertical: !expanded)
+                    let text = Text(caption).font(.footnote).foregroundStyle(.white.opacity(0.85))
+                        .lineLimit(expanded ? nil : 3)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .fixedSize(horizontal: false, vertical: true)
+                    if expanded { ScrollView { text }.frame(maxHeight: 200) } else { text }
                 }
             }
             .foregroundStyle(.white)
