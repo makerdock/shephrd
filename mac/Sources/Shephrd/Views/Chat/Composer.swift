@@ -160,9 +160,10 @@ struct Composer: View {
     /// its image shows as failed, with Retry.
     private func loadDraft() {
         guard let key = draftKey, !renderingSnapshot else { return }
+        let wasLoaded = loadedKey == key
         loadedKey = key
         let saved = store.drafts.text(key)
-        if text != saved { text = saved }
+        if let shown = Self.draftToShow(saved: saved, current: text, sameChat: loadedKey == key && wasLoaded, editing: focused) { text = shown }
         var list = store.composerAttachments[key] ?? AttachmentList()
         for item in list.items where item.isUploading { list.markFailed(item.id, "Interrupted") }
         if attachments != list { attachments = list }
@@ -369,8 +370,7 @@ struct Composer: View {
                 // Return sends (`onSubmit`); ⇧Return and ⌥Return insert a newline at the cursor instead.
                 .onKeyPress(.return, phases: .down) { press in
                     guard Composer.returnAction(press.modifiers) == .newline else { return .ignored }
-                    NSApp.sendAction(#selector(NSTextView.insertNewlineIgnoringFieldEditor(_:)), to: nil, from: nil)
-                    return .handled
+                    return Composer.insertNewline(in: NSApp.keyWindow?.firstResponder as? NSTextView) ? .handled : .ignored
                 }
                 .onKeyPress(.upArrow) { moveHighlight(-1) }
                 .onKeyPress(.downArrow) { moveHighlight(1) }
@@ -506,6 +506,23 @@ struct Composer: View {
     /// `ShortcutCatalog.returnSends`, shared with the phone's composer).
     static func returnAction(_ modifiers: EventModifiers) -> ReturnAction {
         ShortcutCatalog.returnSends(modifiers) ? .send : .newline
+    }
+
+    /// ⇧Return / ⌥Return: one "\n" at the selection, through the field editor's own insertion path (so the text view
+    /// lays itself out once and reports the edit to the binding), not a `sendAction` round trip. False without a text view.
+    @discardableResult
+    static func insertNewline(in textView: NSTextView?) -> Bool {
+        guard let textView else { return false }
+        textView.insertText("\n", replacementRange: textView.selectedRange())
+        return true
+    }
+
+    /// The text to put in the box from the chat's saved draft, or nil to leave it alone. The box is never written to
+    /// while it is the same chat's and being edited (the store only echoes what the box last gave it), and an equal text is
+    /// not re-set.
+    static func draftToShow(saved: String, current: String, sameChat: Bool, editing: Bool) -> String? {
+        guard saved != current, !(sameChat && editing) else { return nil }
+        return saved
     }
 
     private func moveHighlight(_ delta: Int) -> KeyPress.Result {
