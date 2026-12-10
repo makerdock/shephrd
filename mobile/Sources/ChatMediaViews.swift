@@ -274,8 +274,8 @@ struct ChatMediaViewer: View {
 
     var body: some View {
         let index = items.firstIndex { $0.src == selection } ?? 0
-        FullScreenViewer(title: items[index].caption, subtitle: items.count > 1 ? "\(index + 1) of \(items.count)" : nil,
-                         drivesOwnDrag: true) {
+        // The file name and caption sit in the bottom bar (`ViewerCaptionBar`); the top one counts the images.
+        FullScreenViewer(title: items.count > 1 ? "\(index + 1) of \(items.count)" : "", drivesOwnDrag: true) {
             TabView(selection: $selection) {
                 ForEach(items) { m in
                     ViewerPage(media: m).tag(m.src)
@@ -283,6 +283,8 @@ struct ChatMediaViewer: View {
             }
             .tabViewStyle(.page(indexDisplayMode: items.count > 1 ? .automatic : .never))
             .ignoresSafeArea()
+        } bottom: {
+            ViewerCaptionBar(media: items[index]).id(items[index].src)
         }
         // A hardware keyboard: esc closes it (as VoiceOver's escape does), ← / → the previous / next image.
         .escapeDismisses([
@@ -294,6 +296,45 @@ struct ChatMediaViewer: View {
     private func step(_ delta: Int) {
         let ids = items.map(\.src)
         if let next = ShortcutCatalog.adjacent(ids, from: selection, by: delta) { withAnimation(Motion.standard) { selection = next } }
+    }
+}
+
+/// The image's file name and caption along the foot of the full-screen viewer, on a gradient. The caption clamps to 3
+/// lines; a tap expands it. Nothing when there is neither. Mirrors the Mac's `ViewerCaptionBar`.
+struct ViewerCaptionBar: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    let media: ChatMedia
+    @State private var expanded = false
+
+    var body: some View {
+        let title = media.fileName.trimmingCharacters(in: .whitespacesAndNewlines)
+        let caption = media.alt.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !title.isEmpty || !caption.isEmpty {
+            VStack(alignment: .leading, spacing: 4) {
+                if !title.isEmpty {
+                    Text(title).font(.subheadline.weight(.semibold)).lineLimit(1).truncationMode(.middle)
+                }
+                if !caption.isEmpty {
+                    let text = Text(caption).font(.footnote).foregroundStyle(.white.opacity(0.85))
+                        .lineLimit(expanded ? nil : 3)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .fixedSize(horizontal: false, vertical: true)
+                    if expanded { ScrollView { text }.frame(maxHeight: 200) } else { text }
+                }
+            }
+            .foregroundStyle(.white)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, 18).padding(.top, 24).padding(.bottom, 12)
+            .background(alignment: .bottom) {
+                LinearGradient(colors: [.clear, .black.opacity(0.75)], startPoint: .top, endPoint: .bottom)
+                    .ignoresSafeArea(edges: .bottom).allowsHitTesting(false)
+            }
+            .contentShape(Rectangle())
+            .onTapGesture { withAnimation(reduceMotion ? Motion.reduced : Motion.quick) { expanded.toggle() } }
+            .accessibilityElement(children: .combine)
+            .accessibilityHint(expanded ? "Double tap to fold" : "Double tap to read all")
+            .transition(.opacity)
+        }
     }
 }
 
@@ -343,6 +384,10 @@ private struct ZoomableImage: UIViewRepresentable {
         let tap = UITapGestureRecognizer(target: context.coordinator, action: #selector(Coordinator.doubleTap(_:)))
         tap.numberOfTapsRequired = 2
         s.addGestureRecognizer(tap)
+        // A tap on the black around the image closes the viewer; a tap on the image does nothing (a double tap zooms).
+        let single = UITapGestureRecognizer(target: context.coordinator, action: #selector(Coordinator.singleTap(_:)))
+        single.require(toFail: tap)
+        s.addGestureRecognizer(single)
         let pan = UIPanGestureRecognizer(target: context.coordinator, action: #selector(Coordinator.pan(_:)))
         pan.delegate = context.coordinator
         s.addGestureRecognizer(pan)
@@ -385,6 +430,16 @@ private struct ZoomableImage: UIViewRepresentable {
                 dismissal.ended(predictedEnd: t.y + g.velocity(in: nil).y * 0.25)
             default: break
             }
+        }
+        @MainActor @objc func singleTap(_ g: UITapGestureRecognizer) {
+            guard let iv = imageView, let image = iv.image, image.size.width > 0, image.size.height > 0 else { return }
+            let b = iv.bounds
+            // Where `.scaleAspectFit` draws the image inside the (screen-sized) image view, in the image view's own space,
+            // so it holds zoomed in too.
+            let k = min(b.width / image.size.width, b.height / image.size.height)
+            let drawn = CGRect(x: b.midX - image.size.width * k / 2, y: b.midY - image.size.height * k / 2,
+                               width: image.size.width * k, height: image.size.height * k)
+            if !drawn.contains(g.location(in: iv)) { dismissal?.tapOut() }
         }
         @objc func doubleTap(_ g: UITapGestureRecognizer) {
             guard let s = g.view as? UIScrollView else { return }

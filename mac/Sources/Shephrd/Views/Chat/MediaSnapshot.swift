@@ -8,6 +8,8 @@ import SwiftUI
 ///   an image the server stored (drawn from its copy, captioned with the original path) and one already gone (the small
 ///   "Image no longer available" line).
 /// - `media-viewer.png`: the full-size viewer on the first image.
+/// - `media-viewer-nocaption.png` (a bare path: file name only), `media-viewer-worst.png` (a very long file name and caption with
+///   emoji and RTL text), `media-viewer-tiny.png` and `media-viewer-tall.png` (a 24-pixel and a 400×3000 image, captioned).
 /// - `media-tool.png`: a tool result's image (a Read of a .png) inline after the work block that read it.
 @MainActor
 enum MediaSnapshot {
@@ -65,6 +67,23 @@ enum MediaSnapshot {
         for m in images { ChatMediaCache.shared.preload(m, maxPixel: 4096) }
         ok = write(ChatMediaViewer(state: ChatMediaViewerState(items: images, index: 0), close: {}, move: { _ in })
                     .frame(width: 1280, height: 800), store: store, to: url.appendingPathComponent("media-viewer.png"), width: 1280) && ok
+        let tiny = fixtures.appendingPathComponent("tiny.png").path
+        let tall = fixtures.appendingPathComponent("tall.png").path
+        let long = fixtures.appendingPathComponent("a-very-long-screenshot-file-name-that-goes-on-and-on-and-on-until-it-has-to-be-cut-in-the-middle-🎉-final-v3.png").path
+        drawMock(to: tiny, width: 24, height: 16, hue: 0.3, label: "")
+        drawMock(to: tall, width: 400, height: 3000, hue: 0.9, label: "Tall")
+        drawMock(to: long, width: 2880, height: 1800, hue: 0.45, label: "Worst case")
+        let worstAlt = String(repeating: "Overview redesign with the new header, the project counts and a much longer description than anyone should write. ", count: 4)
+            + "🎉🚀 مرحبا بالعالم، هذا وصف طويل للصورة بالعربية ועוד קצת עברית"
+        func viewer(_ m: ChatMedia, _ name: String) -> Bool {
+            ChatMediaCache.shared.preload(m, maxPixel: 4096)
+            return write(ChatMediaViewer(state: ChatMediaViewerState(items: [m], index: 0), close: {}, move: { _ in })
+                .frame(width: 1280, height: 800), store: store, to: url.appendingPathComponent(name), width: 1280)
+        }
+        ok = viewer(ChatMedia(src: mac, alt: "", kind: .image), "media-viewer-nocaption.png") && ok
+        ok = viewer(ChatMedia(src: long, alt: worstAlt, kind: .image), "media-viewer-worst.png") && ok
+        ok = viewer(ChatMedia(src: tiny, alt: "A 24-pixel image", kind: .image), "media-viewer-tiny.png") && ok
+        ok = viewer(ChatMedia(src: tall, alt: "A very tall screenshot", kind: .image), "media-viewer-tall.png") && ok
         // A tool result's image (a Read of a .png): the server stored it and put its URL on `ToolCall.images`; the
         // chat draws it inline right after the block of steps (`ChatItem.toolMedia`).
         let toolURL = "/api/media?path=" + (phone.addingPercentEncoding(withAllowedCharacters: .alphanumerics) ?? "")
