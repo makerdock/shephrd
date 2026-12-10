@@ -32,7 +32,7 @@ struct WorkspaceHeaderMenu: View {
 }
 
 /// A read-only viewer for what a Workspace's agents are told and can use: "Rules and instructions" (the repo's
-/// AGENTS.md / CLAUDE.md, the playbooks, the fixed Session brief) and "Skills" (the repo's own, and the ones taught in chat).
+/// AGENTS.md / CLAUDE.md, the playbooks, the fixed Session brief) and "Skills" (everything the Agent tools chip counts, and the ones taught in chat).
 struct AgentInfoSheet: View {
     @Environment(AppStore.self) private var store
     @Environment(\.dismiss) private var dismiss
@@ -185,7 +185,7 @@ struct SkillsViewer: View {
     private var listView: some View {
         let shown = AgentInstructionsLogic.filter(list.skills, query: query)
         return VStack(spacing: 0) {
-            TextField("Search \(Fmt.plural(list.skills.count, "skill"))", text: $query)
+            TextField("Search \(Fmt.plural(list.chipCount, "skill"))\(list.skills.count > list.chipCount ? " and \(list.skills.count - list.chipCount) taught" : "")", text: $query)
                 .textFieldStyle(.plain).font(Theme.font(13))
                 .padding(.horizontal, 12).frame(height: 32)
                 .background(RoundedRectangle(cornerRadius: 9, style: .continuous).strokeBorder(Theme.line))
@@ -238,7 +238,7 @@ struct SkillsViewer: View {
                             .textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
                         if content.truncated { Text("Shown up to 64 KB; the file is longer.").font(Theme.font(12)).foregroundStyle(Theme.textFaint) }
                     } else if failed {
-                        Text("Could not read this skill.").font(Theme.font(13)).foregroundStyle(Theme.text)
+                        Text(open?.source == .builtin ? "Built into the agent: there is no SKILL.md to show." : "Could not read this skill (its folder is outside the skills folder, or it moved).").font(Theme.font(13)).foregroundStyle(Theme.text)
                     } else {
                         ProgressView().controlSize(.small)
                     }
@@ -250,6 +250,8 @@ struct SkillsViewer: View {
 
     private func show(_ s: AgentSkillEntry) {
         withAnimation(Motion.quick) { open = s }
+        // A built-in skill has no file Shephrd can read.
+        if s.source == .builtin { failed = true; return }
         Task {
             do { content = try await store.api.agentSkillContent(workspaceId: workspaceId, source: s.source, name: s.name) } catch { failed = true }
         }

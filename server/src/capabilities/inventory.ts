@@ -64,6 +64,9 @@ interface FoundSkill {
   harness: CapabilityHarness;
   name: string;
   scope: CapabilityScope;
+  /** The skill's folder, and the skills folder it was found in. */
+  dir: string;
+  base: string;
 }
 
 interface Resolved {
@@ -128,7 +131,7 @@ class Reader {
       if (e.name.startsWith('.')) continue;
       if (!e.isDirectory() && !e.isSymbolicLink()) continue;
       if (!fs.existsSync(path.join(dir, e.name, 'SKILL.md'))) continue;
-      this.skills.push({ harness, name: prefix + e.name, scope });
+      this.skills.push({ harness, name: prefix + e.name, scope, dir: path.join(dir, e.name), base: dir });
     }
   }
 }
@@ -493,6 +496,30 @@ function build(o: Resolved, now: number): { inventory: CapabilityInventory; watc
     inventory: { mcps: mcpList, skills: skillList, errors: r.errors, builtAt: now },
     watched: [...r.watched].sort(),
   };
+}
+
+/** Where a Claude skill lives on disk: its folder and the skills folder that holds it (the bound for reading it). */
+export interface SkillFolder {
+  scope: CapabilityScope;
+  dir: string;
+  base: string;
+}
+
+/**
+ * The folder of each skill the inventory lists for Claude (the Workspace agent's harness), by name, from the same
+ * reader as `capabilityInventory`, so a name the Agent tools chip counts is found here when it is a folder at all.
+ */
+export function claudeSkillFolders(opts: InventoryOptions = {}): Map<string, SkillFolder> {
+  const o = resolve(opts);
+  const r = new Reader(o.home);
+  readClaude(r, o);
+  const out = new Map<string, SkillFolder>();
+  for (const f of r.skills) {
+    if (f.harness !== 'claude') continue;
+    const prev = out.get(f.name);
+    if (!prev || SCOPE_RANK[f.scope] < SCOPE_RANK[prev.scope]) out.set(f.name, { scope: f.scope, dir: f.dir, base: f.base });
+  }
+  return out;
 }
 
 /** Builds the inventory now, with no cache. */

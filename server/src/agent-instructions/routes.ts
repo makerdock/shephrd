@@ -7,6 +7,8 @@ import { agentInstructions, agentSkillContent, agentSkills } from './read.ts';
  * Read-only views of what a Workspace's agents are told and can use (docs/API.md "Agent instructions"), mounted on the API
  * router at `/api`: `GET /workspaces/:id/agent-instructions`, `…/agent-skills`, `…/agent-skills/:source/:name`. No writes.
  */
+const SOURCES = new Set<string>(['project', 'user', 'plugin', 'builtin', 'taught']);
+
 export function agentInstructionsRouter(fleet: Pick<Fleet, 'state'>) {
   const r = express.Router();
   const find = (id: string) => fleet.state.workspaces.find((w) => w.id === id);
@@ -21,11 +23,11 @@ export function agentInstructionsRouter(fleet: Pick<Fleet, 'state'>) {
     }
   });
 
-  r.get('/workspaces/:id/agent-skills', async (req, res) => {
+  r.get('/workspaces/:id/agent-skills', (req, res) => {
     const ws = find(req.params.id);
     if (!ws) return void res.status(404).json({ error: 'no such Workspace' });
     try {
-      res.json(await agentSkills(ws));
+      res.json(agentSkills(ws));
     } catch {
       res.status(500).json({ error: 'could not read this Workspace’s skills' });
     }
@@ -35,7 +37,7 @@ export function agentInstructionsRouter(fleet: Pick<Fleet, 'state'>) {
     const ws = find(req.params.id);
     if (!ws) return void res.status(404).json({ error: 'no such Workspace' });
     const source = req.params.source;
-    if (source !== 'project' && source !== 'taught') return void res.status(404).json({ error: 'no such skill' });
+    if (!SOURCES.has(source)) return void res.status(404).json({ error: 'no such skill' });
     const found = agentSkillContent(ws, source as AgentSkillSource, req.params.name);
     if (!found) return void res.status(404).json({ error: 'no such skill' });
     res.json(found);

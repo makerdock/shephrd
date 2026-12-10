@@ -36,11 +36,11 @@ enum AgentInfoSnapshot {
         AgentSkillEntry(name: "skill-\(n)", description: "What skill \(n) does, in one line.", source: n % 5 == 0 ? .taught : .project,
                         location: n % 5 == 0 ? "Taught · workspace" : ".claude/skills/skill-\(n)")
     }
-    static let normalSkills = AgentSkillList(workspaceId: "w", hasRepo: true, skills: (1...6).map(skill))
+    static let normalSkills = AgentSkillList(workspaceId: "w", hasRepo: true, skills: (1...6).map(skill), chipCount: 5)
     static let manySkills = AgentSkillList(
         workspaceId: "w", hasRepo: true,
-        skills: (1...200).map(skill) + [AgentSkillEntry(name: String(repeating: "never-ending-name-", count: 8), description: String(repeating: "A description that keeps going. ", count: 20), source: .project, location: ".claude/skills/" + String(repeating: "n", count: 60))])
-    static let noSkills = AgentSkillList(workspaceId: "w", hasRepo: false, skills: [])
+        skills: (1...200).map(skill) + [AgentSkillEntry(name: String(repeating: "never-ending-name-", count: 8), description: String(repeating: "A description that keeps going. ", count: 20), source: .project, location: ".claude/skills/" + String(repeating: "n", count: 60))], chipCount: 200 - 40 + 1)
+    static let noSkills = AgentSkillList(workspaceId: "w", hasRepo: false, skills: [], chipCount: 0)
 
     private static func framed<V: View>(_ v: V, _ store: AppStore) -> some View {
         v.frame(width: 780, height: 520).background(Theme.sheet).environment(store)

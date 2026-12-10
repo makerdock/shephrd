@@ -35,7 +35,7 @@ struct AgentInstructions: Codable, Hashable, Sendable {
 }
 
 enum AgentSkillSource: String, Codable, Hashable, Sendable {
-    case project, taught
+    case project, user, plugin, builtin, taught
 }
 
 struct AgentSkillEntry: Codable, Hashable, Sendable, Identifiable {
@@ -50,6 +50,8 @@ struct AgentSkillList: Codable, Hashable, Sendable {
     var workspaceId: String
     var hasRepo: Bool
     var skills: [AgentSkillEntry]
+    /// The Agent tools chip's skill count: the entries that are not taught.
+    var chipCount: Int
 }
 
 struct AgentSkillContent: Codable, Hashable, Sendable {
@@ -120,7 +122,15 @@ enum AgentInstructionsLogic {
         return skills.filter { [$0.name, $0.description, $0.location].contains { $0.lowercased().contains(q) } }
     }
 
-    static func sourceLabel(_ s: AgentSkillSource) -> String { s == .project ? "Project" : "Taught" }
+    static func sourceLabel(_ s: AgentSkillSource) -> String {
+        switch s {
+        case .project: return "Project"
+        case .user: return "Personal"
+        case .plugin: return "Plugin"
+        case .builtin: return "Built in"
+        case .taught: return "Taught"
+        }
+    }
 
     static func size(_ bytes: Int) -> String {
         bytes < 1024 ? "\(bytes) B" : String(format: "%.0f KB", Double(bytes) / 1024)

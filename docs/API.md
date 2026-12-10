@@ -2331,13 +2331,13 @@ The apps show "☁︎ Instabox · Workers ☁︎ ×2 · NoMac" (header) or "☁�
 
 ## Agent instructions
 
-Read-only views of what a Workspace's agents are told and can use, for the Mac header's ⋯ menu. Localhost only (the contents are repo files), never on the phone allowlist, no writes. Files come from the Workspace's checkout only: a regular file whose real path stays inside the real root, a symlink out is skipped, at most 40 files and 64 KB each (`truncated`).
+Read-only views of what a Workspace's agents are told and can use, for the Mac header's ⋯ menu. Localhost only (the contents are repo files), never on the phone allowlist, no writes. Instruction files come from the Workspace's checkout only: a regular file whose real path stays inside the real root, a symlink out is skipped, at most 40 files and 64 KB each (`truncated`).
 
 | Method | Path | Body | Returns |
 |---|---|---|---|
 | GET | `/api/workspaces/:id/agent-instructions` | | `AgentInstructions`: `files` (the repo's AGENTS.md / CLAUDE.md, root first, then nested by path), `filesCapped`, `playbook` (`global`, `workspace` or null, `effective`: what `read_playbook` returns), `brief` (the fixed Session prompt: feature, bug, plan, ops, answer, and the footer). A Workspace with no folder: `hasRepo: false`, no files. 404 for an unknown Workspace |
-| GET | `/api/workspaces/:id/agent-skills` | | `AgentSkillList`: the repo's own skills (`source: 'project'`) and the ones taught in chat (`'taught'`), each `{name, description, source, location}`, by name |
-| GET | `/api/workspaces/:id/agent-skills/:source/:name` | | `AgentSkillContent`: the SKILL.md (a taught skill's live version). 404 for an unknown source, name or Workspace |
+| GET | `/api/workspaces/:id/agent-skills` | | `AgentSkillList`: exactly the skills the Workspace agent's Agent tools chip counts (its live report, else the config as the policy left it; hidden ones are left out) with `source` `project` / `user` (`~/.claude/skills`, where registry skills are linked) / `plugin` / `builtin` (no folder to read), plus the ones taught in chat (`taught`), each `{name, description, source, location}`, by name. `chipCount` is the chip's number (the entries that are not `taught`) |
+| GET | `/api/workspaces/:id/agent-skills/:source/:name` | | `AgentSkillContent`: the SKILL.md (a taught skill's live version). Read only from the skill's own skills folder (repo `.claude/skills`, `~/.claude/skills`, a plugin's `skills/`), 64 KB, and only when its real path stays inside that folder. 404 for a builtin, an unknown source, name or Workspace |
 
 ## Taught skills
 

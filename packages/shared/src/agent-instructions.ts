@@ -46,7 +46,12 @@ export interface AgentInstructions {
   brief: BriefSection[];
 }
 
-export type AgentSkillSource = 'project' | 'taught';
+/**
+ * Where a skill comes from: the repo (`project`), the user's `~/.claude/skills` (`user`, which holds the registry
+ * skills Shephrd links in), an enabled plugin (`plugin`), one the agent has with no folder Shephrd can read
+ * (`builtin`), or one taught in chat (`taught`).
+ */
+export type AgentSkillSource = 'project' | 'user' | 'plugin' | 'builtin' | 'taught';
 
 /** One skill a Workspace's agents have: the repo's own, or one taught in chat. */
 export interface AgentSkillEntry {
@@ -61,7 +66,10 @@ export interface AgentSkillEntry {
 export interface AgentSkillList {
   workspaceId: string;
   hasRepo: boolean;
+  /** Every skill the Workspace agent has, as its Agent tools chip counts them, plus the taught ones. */
   skills: AgentSkillEntry[];
+  /** The chip's skill count: the entries that are not `taught`. */
+  chipCount: number;
 }
 
 /** `GET /api/workspaces/:id/agent-skills/:source/:name`: the skill's SKILL.md. */

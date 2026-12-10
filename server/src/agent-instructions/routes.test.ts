@@ -7,6 +7,8 @@ import path from 'node:path';
 import { after, before, describe, it } from 'node:test';
 import express from 'express';
 import type { AgentInstructions, AgentSkillContent, AgentSkillList, Workspace } from '@shephrd/shared';
+import { clearInventoryCache } from '../capabilities/inventory.ts';
+import { clearAgentCapabilities, setAgentCapabilities } from '../capabilities/status.ts';
 import { localOnly } from '../http/guard.ts';
 import { FILE_MAX, FILES_MAX } from './read.ts';
 import { agentInstructionsRouter } from './routes.ts';
@@ -16,6 +18,8 @@ assert.ok(process.env.SHEPHRD_DATA_DIR, 'run through `npm test` (SHEPHRD_DATA_DI
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'shephrd-agentinst-'));
 const root = path.join(tmp, 'repo');
 const outside = path.join(tmp, 'outside');
+const home = path.join(tmp, 'home');
+const realHome = process.env.HOME;
 const put = (rel: string, text: string, base = root) => {
   fs.mkdirSync(path.dirname(path.join(base, rel)), { recursive: true });
   fs.writeFileSync(path.join(base, rel), text);
@@ -35,10 +39,19 @@ describe('agent instructions routes', () => {
   let server: http.Server;
   let port: number;
   before(async () => {
+    process.env.HOME = home;
+    clearInventoryCache();
+    put('.claude/skills/mine/SKILL.md', '---\ndescription: Mine\n---\nuser body', home);
+    put('.claude/settings.json', JSON.stringify({ enabledPlugins: { 'pl@mk': true } }), home);
+    put('.claude/plugins/installed_plugins.json', JSON.stringify({ plugins: { 'pl@mk': [{ installPath: path.join(home, 'plug') }] } }), home);
+    put('plug/.claude-plugin/plugin.json', JSON.stringify({ name: 'pl' }), home);
+    put('plug/skills/thing/SKILL.md', '---\ndescription: Plugin thing\n---\nplug body', home);
+    fs.symlinkSync(outside, path.join(home, '.claude', 'skills', 'escape'));
     put('CLAUDE.md', '# Root\n' + 'x'.repeat(FILE_MAX + 10));
     put('server/AGENTS.md', '# Server');
     put('node_modules/pkg/CLAUDE.md', 'skipped');
     put('secret.md', 'top secret', outside);
+    put('SKILL.md', 'top secret skill', outside);
     fs.symlinkSync(path.join(outside, 'secret.md'), path.join(root, 'web-AGENTS.md'));
     fs.mkdirSync(path.join(root, 'linked'));
     fs.symlinkSync(path.join(outside, 'secret.md'), path.join(root, 'linked', 'AGENTS.md'));
@@ -54,6 +67,9 @@ describe('agent instructions routes', () => {
     port = (server.address() as AddressInfo).port;
   });
   after(() => {
+    if (realHome === undefined) delete process.env.HOME; else process.env.HOME = realHome;
+    clearInventoryCache();
+    clearAgentCapabilities('workspace-agent:w1');
     server.close();
     fs.rmSync(tmp, { recursive: true, force: true });
   });
@@ -81,14 +97,36 @@ describe('agent instructions routes', () => {
     assert.equal((await get(port, '/api/workspaces/nope/agent-instructions')).status, 404);
   });
 
-  it('lists project skills and serves a SKILL.md; no skill is 404', async () => {
+  it('lists exactly the skills the chip counts, labelled by source, plus the taught ones', async () => {
     const l = (await get(port, '/api/workspaces/w1/agent-skills')).body as AgentSkillList;
-    assert.deepEqual(l.skills.map((s) => [s.name, s.source, s.description]), [['one', 'project', 'First']]);
+    const by = Object.fromEntries(l.skills.map((s) => [s.name, s.source]));
+    assert.equal(by['one'], 'project');
+    assert.equal(by['mine'], 'user');
+    assert.equal(by['pl:thing'], 'plugin');
+    assert.equal(by['escape'], 'user'); // listed (the chip counts it), never read
+    assert.equal(l.skills.find((s) => s.name === 'one')!.description, 'First');
+    // The chip: the live report when there is one.
+    const live = (names: string[]) =>
+      setAgentCapabilities({ paneId: 'workspace-agent:w1', workspaceId: 'w1', harness: 'claude', mcps: [], pluginErrors: [], observedAt: 1, source: 'live',
+        skills: names.map((n, i) => ({ name: n, scope: 'user' as const, enabled: i !== 0 })) });
+    live(['hidden-one', 'one', 'mine', 'init', 'pl:thing']);
+    const l2 = (await get(port, '/api/workspaces/w1/agent-skills')).body as AgentSkillList;
+    assert.equal(l2.chipCount, 4); // the hidden one is not counted by the chip
+    assert.equal(l2.skills.filter((s) => s.source !== 'taught').length, l2.chipCount);
+    assert.equal(l2.skills.find((s) => s.name === 'init')!.source, 'builtin');
+    assert.equal(l2.skills.some((s) => s.name === 'hidden-one'), false);
+    clearAgentCapabilities('workspace-agent:w1');
+  });
+
+  it('serves a SKILL.md from its own skills folder only', async () => {
     const c = (await get(port, '/api/workspaces/w1/agent-skills/project/one')).body as AgentSkillContent;
     assert.match(c.content, /body/);
+    assert.match(((await get(port, '/api/workspaces/w1/agent-skills/user/mine')).body as AgentSkillContent).content, /user body/);
+    assert.match(((await get(port, '/api/workspaces/w1/agent-skills/plugin/pl:thing')).body as AgentSkillContent).content, /plug body/);
+    assert.equal((await get(port, '/api/workspaces/w1/agent-skills/user/escape')).status, 404);
     assert.equal((await get(port, '/api/workspaces/w1/agent-skills/project/nope')).status, 404);
     assert.equal((await get(port, '/api/workspaces/w1/agent-skills/project/..%2F..')).status, 404);
+    assert.equal((await get(port, '/api/workspaces/w1/agent-skills/project/mine')).status, 404);
     assert.equal((await get(port, '/api/workspaces/w1/agent-skills/other/one')).status, 404);
-    assert.deepEqual(((await get(port, '/api/workspaces/w2/agent-skills')).body as AgentSkillList).skills, []);
   });
 });

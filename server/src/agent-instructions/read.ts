@@ -1,17 +1,22 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import type {
+  AgentCapabilities,
   AgentInstructions,
   AgentSkillContent,
   AgentSkillEntry,
   AgentSkillList,
   AgentSkillSource,
   BriefSection,
+  CapabilityScope,
   InstructionFile,
   Workspace,
 } from '@shephrd/shared';
 import { readPlaybookView } from '../playbook/store.ts';
-import { DIRS, scanProjectSkills } from '../skills/project-scan.ts';
+import { capabilityInventory, claudeSkillFolders, type SkillFolder } from '../capabilities/inventory.ts';
+import { getPolicy, resolve as resolvePolicy } from '../capabilities/policy.ts';
+import { configuredCapabilities, getAgentCapabilities } from '../capabilities/status.ts';
+import { descriptionOf } from '../skills/project-scan.ts';
 import { liveOf, readSkill } from '../taught-skills/store.ts';
 import { taughtSkillList } from '../taught-skills/routes.ts';
 import { OUTCOME_BRIEF, outcomeFooter } from '../workspace-agent/outcomes.ts';
@@ -42,16 +47,16 @@ function realRootOf(ws: Workspace): string | null {
 const inside = (root: string, p: string) => p === root || p.startsWith(root + path.sep);
 
 /** Reads at most `FILE_MAX` bytes of a regular file inside `root`; null for anything else (a symlink out, a directory). */
-function readInside(root: string, abs: string): { content: string; bytes: number; truncated: boolean } | null {
+function readInside(root: string, abs: string, max = FILE_MAX): { content: string; bytes: number; truncated: boolean } | null {
   try {
     if (!inside(root, fs.realpathSync(abs))) return null;
     const st = fs.statSync(abs);
     if (!st.isFile()) return null;
     const fd = fs.openSync(abs, 'r');
     try {
-      const buf = Buffer.alloc(Math.min(st.size, FILE_MAX));
+      const buf = Buffer.alloc(Math.min(st.size, max));
       const n = fs.readSync(fd, buf, 0, buf.length, 0);
-      return { content: buf.subarray(0, n).toString('utf8'), bytes: st.size, truncated: st.size > FILE_MAX };
+      return { content: buf.subarray(0, n).toString('utf8'), bytes: st.size, truncated: st.size > max };
     } finally {
       fs.closeSync(fd);
     }
@@ -122,24 +127,64 @@ export function agentInstructions(ws: Workspace): AgentInstructions {
   };
 }
 
-export async function agentSkills(ws: Workspace): Promise<AgentSkillList> {
-  const root = realRootOf(ws);
-  const skills: AgentSkillEntry[] = [];
-  if (root) {
-    for (const s of (await scanProjectSkills(root)).skills) {
-      skills.push({ name: s.name, description: s.description, source: 'project', location: s.dirs[0]?.dir ? `${s.dirs[0].dir}/${s.name}` : s.name });
-    }
+/** What the Workspace agent has: its live report when it has made one, else what Shephrd resolves from config. Both feed the header chip. */
+export function workspaceAgentCapabilities(ws: Workspace): AgentCapabilities {
+  const pane = `workspace-agent:${ws.id}`;
+  const live = getAgentCapabilities(pane);
+  if (live) return live;
+  const inventory = capabilityInventory({ projectDirs: ws.root ? [ws.root] : [] });
+  return configuredCapabilities(pane, ws.id, 'claude', inventory, resolvePolicy(getPolicy(ws.id), inventory, 'workspace-agent'));
+}
+
+const SKILL_HEAD = 8 * 1024;
+
+/** Reads a skill's SKILL.md when its real folder stays inside its skills folder's real path; null otherwise. */
+function readSkillFile(folder: SkillFolder, max: number): { content: string; bytes: number; truncated: boolean } | null {
+  try {
+    const base = fs.realpathSync(folder.base);
+    const real = fs.realpathSync(folder.dir);
+    if (!inside(base, real)) return null;
+    const file = path.join(real, 'SKILL.md');
+    const got = readInside(base, file, max);
+    return got;
+  } catch {
+    return null;
   }
+}
+
+const sourceOf = (scope: CapabilityScope): AgentSkillSource => (scope === 'project' ? 'project' : scope === 'plugin' ? 'plugin' : 'user');
+
+/**
+ * Every skill the Workspace agent has, exactly the set its Agent tools chip counts (the enabled skills of
+ * `workspaceAgentCapabilities`), each labelled by where it comes from, plus the skills taught in chat. A skill with no
+ * folder Shephrd can read (one the SDK bundles) is `builtin`, listed without a SKILL.md.
+ */
+export function agentSkills(ws: Workspace): AgentSkillList {
+  const caps = workspaceAgentCapabilities(ws);
+  const folders = claudeSkillFolders({ projectDirs: ws.root ? [ws.root] : [] });
+  const skills: AgentSkillEntry[] = [];
+  for (const s of caps.skills) {
+    if (!s.enabled) continue;
+    const folder = folders.get(s.name);
+    if (!folder) {
+      skills.push({ name: s.name, description: '', source: s.name.includes(':') || s.scope === 'plugin' ? 'plugin' : 'builtin', location: s.name.includes(':') ? 'Plugin' : 'Built in' });
+      continue;
+    }
+    const head = readSkillFile(folder, SKILL_HEAD);
+    const where = folder.scope === 'plugin' ? `Plugin · ${s.name.split(':')[0]}` : folder.scope === 'project' ? `${path.relative(ws.root ?? '', folder.dir)}` : `~/.claude/skills/${path.basename(folder.dir)}`;
+    skills.push({ name: s.name, description: head ? descriptionOf(head.content) : '', source: sourceOf(folder.scope), location: where });
+  }
+  const chipCount = skills.length;
   for (const t of taughtSkillList(ws.id)) {
     skills.push({ name: t.name, description: t.description, source: 'taught', location: `Taught · ${t.scope}` });
   }
   skills.sort((a, b) => a.name.localeCompare(b.name) || a.source.localeCompare(b.source));
-  return { workspaceId: ws.id, hasRepo: root !== null, skills };
+  return { workspaceId: ws.id, hasRepo: realRootOf(ws) !== null, skills, chipCount };
 }
 
-const NAME_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
+const NAME_RE = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,255}$/;
 
-/** A skill's SKILL.md; null when there is no such skill (or the name is not one). */
+/** A skill's SKILL.md; null when there is no such skill, no folder to read it from, or the name is not one. */
 export function agentSkillContent(ws: Workspace, source: AgentSkillSource, name: string): AgentSkillContent | null {
   if (!NAME_RE.test(name)) return null;
   if (source === 'taught') {
@@ -149,11 +194,10 @@ export function agentSkillContent(ws: Workspace, source: AgentSkillSource, name:
     const text = `---\nname: ${found.name}\ndescription: ${live.description}\n---\n\n${live.body}`;
     return { name, source, location: `Taught · ${found.scope === '' ? 'owner' : 'workspace'}`, content: text.slice(0, FILE_MAX), truncated: text.length > FILE_MAX };
   }
-  const root = realRootOf(ws);
-  if (!root) return null;
-  for (const { dir } of DIRS) {
-    const got = readInside(root, path.join(root, dir, name, 'SKILL.md'));
-    if (got) return { name, source, location: `${dir}/${name}`, content: got.content, truncated: got.truncated };
-  }
-  return null;
+  // Only a skill the chip counts, and only inside its own skills folder.
+  const entry = agentSkills(ws).skills.find((e) => e.name === name && e.source === source);
+  const folder = claudeSkillFolders({ projectDirs: ws.root ? [ws.root] : [] }).get(name);
+  if (!entry || !folder) return null;
+  const got = readSkillFile(folder, FILE_MAX);
+  return got ? { name, source, location: entry.location, content: got.content, truncated: got.truncated } : null;
 }
