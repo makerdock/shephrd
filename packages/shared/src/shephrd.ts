@@ -944,6 +944,57 @@ export interface WorkspacePrs {
   prs: SessionPr[];
 }
 
+// ---- The Workspace's combined todo list -----------------------------------------------
+
+/** A PR as the todo list draws its chip: number, link and the state/checks that pick its colour and icon. */
+export interface TodoPr {
+  number: number;
+  url: string;
+  state: AttentionPr['state'];
+  checks: AttentionPr['checks'];
+}
+
+/** One open or done item of a Session's list, with the PR its title names (`#123` or a PR link) when the Workspace knows it. */
+export interface WorkspaceTodoItem {
+  id: string;
+  title: string;
+  status: 'pending' | 'in_progress' | 'done';
+  /** Subtasks carry their parent's id; they are listed right after it. */
+  parentId: string | null;
+  pr: TodoPr | null;
+}
+
+/** One live Session's todos: its open items (in progress first), a `done` fold and the PRs it raised. */
+export interface WorkspaceTodoGroup {
+  orchestratorId: string;
+  /** The Session's name (its title). */
+  name: string;
+  /** Open items: in progress, then pending, each oldest first. */
+  items: WorkspaceTodoItem[];
+  /** Finished items (declined ones are not listed), newest first, behind a "Done (N)" fold. */
+  done: WorkspaceTodoItem[];
+  /** The PRs the Session raised: open ones first, newest update first. */
+  prs: TodoPr[];
+}
+
+/** A Needs-you card as a todo row: the same card (`AttentionItem.id`), so answering it anywhere clears it here. */
+export interface WorkspaceTodoNeeds {
+  /** `AttentionItem.id`. */
+  id: string;
+  kind: AttentionItem['kind'];
+  title: string;
+  at: number;
+  orchestratorId: string | null;
+  pr: TodoPr | null;
+}
+
+/** `GET /api/workspaces/:id/todos`: Needs-you rows first, then every live Session with a list, newest Session first. */
+export interface WorkspaceTodos {
+  workspaceId: string;
+  needsYou: WorkspaceTodoNeeds[];
+  sessions: WorkspaceTodoGroup[];
+}
+
 // ---- Closed Sessions: closing is reversible ----------------------------------------------
 
 /**

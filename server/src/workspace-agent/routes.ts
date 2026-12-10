@@ -25,6 +25,7 @@ import { migrationHarness, migrationsFor } from './migration.ts';
 import { setAgentApprover } from '../composio/routes.ts';
 import { composio } from '../composio/service.ts';
 import { Attention, MergeError, prInfo } from './attention.ts';
+import { buildWorkspaceTodos } from './workspace-todos.ts';
 import { listRequests, memoriesOf, newRequest, recallAsync, remember, requestForSession, saveRequest } from './ledger.ts';
 import { learnOutcome, learnPlaybookChange } from '../memory/learn.ts';
 import { startConsolidation } from '../memory/consolidate.ts';
@@ -464,6 +465,21 @@ export function workspaceAgentRouter(fleet: Fleet, prompts: PromptParser) {
     if (!id) return;
     try {
       res.json(await attention.workspacePrs(id));
+    } catch (err) {
+      res.status(500).json({ error: (err as Error).message });
+    }
+  });
+
+  // The Workspace's combined todo list (workspace-todos.ts): every live Session's open todos grouped by Session, with the PR
+  // chips the Pull requests list already knows (cached `prInfo`: no GitHub poll of its own) and the open Needs-you cards
+  // as rows (the same `attention.list` cards). Read-only; also on the LAN.
+  r.get('/workspaces/:id/todos', async (req, res) => {
+    const id = feedOf(req, res);
+    if (!id) return;
+    try {
+      const prs = await attention.workspacePrs(id).then((p) => p.prs, () => []);
+      const orchestrators = fleet.state.workspaces.find((w) => w.id === id)?.orchestrators ?? [];
+      res.json(buildWorkspaceTodos(id, orchestrators, prs, attention.list(id)));
     } catch (err) {
       res.status(500).json({ error: (err as Error).message });
     }
