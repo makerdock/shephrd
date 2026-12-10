@@ -58,7 +58,7 @@ enum ShellStepsSnapshot {
         let view = content
             .padding(20)
             .frame(width: 720, alignment: .leading)
-            .background(dark ? Theme.canvas : Color.white)
+            .background(dark ? Theme.canvas : Theme.page)
             .environment(\.renderingSnapshot, true)
             .environment(\.colorScheme, dark ? .dark : .light)
         let r = ImageRenderer(content: view)

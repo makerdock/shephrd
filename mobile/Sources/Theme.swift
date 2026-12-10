@@ -10,12 +10,12 @@ import UIKit
 /// system's light or dark appearance.
 enum Theme {
     // Surfaces
-    static let bg = Color(light: 0xFFFFFF, dark: 0x090C0D)
+    static let bg = Color(light: 0xF7F9F9, dark: 0x090C0D)
     static let chrome = Color(light: 0xF0F3F3, dark: 0x101516)
-    static let surface1 = Color(light: 0xFFFFFF, dark: 0x101516)
+    static let surface1 = Color(light: 0xF7F9F9, dark: 0x101516)
     static let surface2 = Color(light: 0xF0F3F3, dark: 0x1B2324)
     static let surface3 = Color(light: 0xE2E8E8, dark: 0x252E2F)
-    static let sheet = Color(light: 0xFFFFFF, dark: 0x131A1B)
+    static let sheet = Color(light: 0xFAFBFB, dark: 0x131A1B)
     static let line = Color(light: 0x0A1112, dark: 0xF0F4F4, lightAlpha: 0.13, darkAlpha: 0.12)
 
     // Ink

@@ -273,6 +273,8 @@ final class AppStore {
     /// `--demo` only: the playbook files and history the demo actions edit (set by `DemoData.load`).
     @ObservationIgnored var demoPlaybook: DemoPlaybook?
     var subagentsFor: String?
+    /// Sessions whose real terminal this window has open (Take over), by pane id. The view replaces the chat while one is open.
+    var takeovers: [String: TakeoverSession] = [:]
     /// The Worker the Subagents sheet opens on (a todo or `shephrd://agent/<paneId>` link).
     var subagentSelection: String?
     /// A `shephrd://` URL that arrived before the first state.
@@ -800,6 +802,20 @@ final class AppStore {
     func chatPane(for o: Orchestrator) -> String {
         if let p = chatPaneByOrchestrator[o.id], o.agents.contains(where: { $0.paneId == p }) { return p }
         return o.leadPaneId
+    }
+
+    /// Opens the Session's real terminal in place of its chat, watching, and takes control at once.
+    func beginTakeover(paneId: String) {
+        guard !demo, takeovers[paneId] == nil else { return }
+        let session = TakeoverSession(paneId: paneId, transport: APITakeoverTransport(api: api))
+        takeovers[paneId] = session
+        Task { await session.take() }
+    }
+
+    /// Back to the chat: control is given back and the stream closed.
+    func endTakeover(paneId: String) {
+        takeovers[paneId]?.stop()
+        takeovers[paneId] = nil
     }
 
     /// Lead plus Workers that are working right now.

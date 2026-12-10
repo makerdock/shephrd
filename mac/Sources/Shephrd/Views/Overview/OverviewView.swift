@@ -269,8 +269,8 @@ struct OverviewNeedsYouSidebar: View {
             // (Aqua redesign: the title row is the huge total, `OverviewNeedsYouTotal`, in place of `NeedsYouBarHeader`.)
             OverviewNeedsYouTotal(count: waiting)
                 .padding(.horizontal, 16)
-                .padding(.top, 18)
-                .padding(.bottom, 20)
+                .padding(.top, OverviewNeedsYouTotal.topInset(waiting))
+                .padding(.bottom, OverviewNeedsYouTotal.bottomInset(waiting))
             if snapshot { content } else { ScrollView { content }.scrollIndicators(.automatic) }
         }
         .frame(maxHeight: .infinity, alignment: .top)
@@ -286,6 +286,11 @@ struct OverviewNeedsYouTotal: View {
     @Environment(LayoutPrefs.self) private var layout: LayoutPrefs?
     var count: Int
 
+    /// The column's insets around the title. The digit sits in a box pulled in at the bottom only, so it gets a
+    /// shorter top inset and a longer bottom one than the plain "Needs you".
+    static func topInset(_ count: Int) -> CGFloat { count > 0 ? 8 : 18 }
+    static func bottomInset(_ count: Int) -> CGFloat { count > 0 ? 36 : 20 }
+
     var body: some View {
         HStack(alignment: .bottom, spacing: 10) {
             if count > 0 {
@@ -296,7 +301,9 @@ struct OverviewNeedsYouTotal: View {
                     .fixedSize(horizontal: false, vertical: true)
                     .padding(.leading, -5)
                     // The glyphs' own line box is taller than the digits: pull the row in to the mock's 0.78 leading.
-                    .padding(.vertical, -18)
+                    // Only the bottom is pulled in (the top of the box sits above the digit's top, and a negative top
+                    // inset put the glyph over the column's edge, clipping it).
+                    .padding(.bottom, -36)
                     .contentTransition(.numericText())
                     .motion(Motion.standard, value: count)
                 Text(count == 1 ? "needs\nyou" : "need\nyou")

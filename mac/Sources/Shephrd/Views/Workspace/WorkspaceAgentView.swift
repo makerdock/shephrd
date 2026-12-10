@@ -150,18 +150,8 @@ struct WorkspaceRightColumn: View {
 
     var body: some View {
         let _ = RenderProbe.hit("needsYouBar")
-        // The bar's title row (`NeedsYouBarHeader`) is now the field's own header: the numeral, or the empty state.
-        ScrollViewReader { proxy in
-            ScrollView {
-                WorkspaceColumnContent(workspace: workspace)
-            }
-            .scrollIndicators(.never)
-            .onChange(of: store.focusNeedsYou) { withAnimation(Motion.standard) { proxy.scrollTo("needs-you", anchor: .top) } }
-            .onChange(of: store.needsYouFocus?.token, initial: true) {
-                guard store.needsYouFocus?.workspaceId == workspace.id else { return }
-                withAnimation(Motion.standard) { proxy.scrollTo("needs-you", anchor: .top) }
-            }
-        }
+        // One accordion per Workspace, so its open section (stored per Workspace) is read again on a switch.
+        WorkspaceAccordionColumn(workspace: workspace).id(workspace.id)
         .background(Theme.chrome)
         .task(id: workspace.id) { await store.loadAttention(workspaceId: workspace.id) }
     }
@@ -177,10 +167,46 @@ struct WorkspaceColumnContent: View {
         let system = store.systemCards.count
         let count = store.attentionItems(workspace.id).count + system
         let waiting = count > 0
-        let ink = NeedsInk(onField: waiting)
         VStack(alignment: .leading, spacing: 0) {
+            WorkspaceNeedsField(workspace: workspace, count: count, showsCollapse: true)
+            // Projects, Sessions and closed ones as one nested todo list, Archived below (TodoListView.swift).
+            // #177: no longer here; the tab strip and ⌘K reach the Sessions.
+            // Scheduled, Prod watch, Standup, Requests and the Playbook: the side drawer (WorkspaceDrawer.swift).
+            // Below the field, on paper (never inside the aqua): the Session PRs and the Artifacts.
+            VStack(alignment: .leading, spacing: 26) {
+                WorkspacePullRequestsSection(workspaceId: workspace.id)
+                WorkspaceArtifactsSection(workspace: workspace)
+            }
+            // On the column, not the section: the section draws nothing (so runs no task) until the first read is in.
+            .loadsWorkspacePullRequests(workspace.id)
+            .padding(.horizontal, 20)
+            .padding(.top, 26)
+            .padding(.bottom, 24)
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        // The column changing between the aqua field and the empty paper state, and the count's own change.
+        .motion(Motion.standard, value: waiting)
+        .motion(Motion.standard, value: count)
+    }
+}
+
+/// The aqua field (paper when nothing waits): the count numeral, This Mac's cards, the current card and the queue.
+/// Shared by the stacked column (`WorkspaceColumnContent`, the off-screen renders) and the accordion's Needs-you section.
+struct WorkspaceNeedsField: View {
+    @Environment(AppStore.self) private var store
+    var workspace: Workspace
+    var count: Int
+    var showsCollapse: Bool
+    /// Keyboard control (⌥← / ⌥→, Return): false while the field's section is folded; `reveal` unfolds it.
+    var revealed = true
+    var reveal: () -> Void = {}
+
+    var body: some View {
+        let system = store.systemCards.count
+        let waiting = count > 0
+        let ink = NeedsInk(onField: waiting)
             VStack(alignment: .leading, spacing: 0) {
-                NeedsYouFieldHeader(count: count)
+                NeedsYouFieldHeader(count: count, showsCollapse: showsCollapse)
                 // The load guard's cards (#181) concern every Workspace on this Mac: shown above this one's.
                 // (`SystemNeedsYouGroup` draws its heading in the page's inks; on the field the same group is
                 // drawn here with the field's.)
@@ -209,24 +235,7 @@ struct WorkspaceColumnContent: View {
             // Solid aqua while anything waits, paper when nothing does. It reaches up past the top so a pull
             // on the scroll view never shows a strip of the ground above it.
             .background((waiting ? Theme.field : Theme.page).padding(.top, -800))
-            // Projects, Sessions and closed ones as one nested todo list, Archived below (TodoListView.swift).
-            // #177: no longer here; the tab strip and ⌘K reach the Sessions.
-            // Scheduled, Prod watch, Standup, Requests and the Playbook: the side drawer (WorkspaceDrawer.swift).
-            // Below the field, on paper (never inside the aqua): the Session PRs and the Artifacts.
-            VStack(alignment: .leading, spacing: 26) {
-                WorkspacePullRequestsSection(workspaceId: workspace.id)
-                WorkspaceArtifactsSection(workspace: workspace)
-            }
-            // On the column, not the section: the section draws nothing (so runs no task) until the first read is in.
-            .loadsWorkspacePullRequests(workspace.id)
-            .padding(.horizontal, 20)
-            .padding(.top, 26)
-            .padding(.bottom, 24)
-            .frame(maxWidth: .infinity, alignment: .leading)
-        }
-        // The column changing between the aqua field and the empty paper state, and the count's own change.
-        .motion(Motion.standard, value: waiting)
-        .motion(Motion.standard, value: count)
+            .needsYouKeyboard(workspaceId: workspace.id, revealed: revealed, reveal: reveal)
     }
 }
 
@@ -236,6 +245,8 @@ struct NeedsYouFieldHeader: View {
     @Environment(LayoutPrefs.self) private var layout: LayoutPrefs?
     @Environment(\.onNeedsField) private var onField
     var count: Int
+    /// False in the accordion, where the section's own sticky header carries the collapse button.
+    var showsCollapse = true
 
     var body: some View {
         let ink = NeedsInk(onField: onField)
@@ -274,14 +285,14 @@ struct NeedsYouFieldHeader: View {
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             // The same action, shortcut and labels as `NeedsYouCollapseButton`, in the field's ink.
-            Button { layout?.toggleNeedsYou() } label: {
+            if showsCollapse { Button { layout?.toggleNeedsYou() } label: {
                 Image(systemName: "sidebar.right").font(.system(size: 12))
                     .frame(width: 28, height: 24)
             }
             .buttonStyle(FieldIconButtonStyle(ink: ink))
             .focusEffectDisabled()
             .help("Collapse Needs you (⌥⌘N)")
-            .accessibilityLabel("Collapse Needs you")
+            .accessibilityLabel("Collapse Needs you") }
         }
     }
 }

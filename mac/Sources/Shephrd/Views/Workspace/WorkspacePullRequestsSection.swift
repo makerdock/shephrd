@@ -42,6 +42,8 @@ struct WorkspacePullRequestsSection: View {
     @State private var expanded = false
     var workspaceId: String
     var orchestratorId: String? = nil
+    /// False inside the accordion, whose sticky header is the section's head.
+    var showsHead = true
     static let collapsedCount = 5
 
     var body: some View {
@@ -53,7 +55,7 @@ struct WorkspacePullRequestsSection: View {
         // The list is read by `loadsWorkspacePullRequests` on the column this sits in, not here: see `WorkspacePullRequestsLoader`.
         if Self.shows(loaded: all != nil, sessionColumn: orchestratorId != nil, count: list.count) {
             VStack(alignment: .leading, spacing: 0) {
-                HStack(alignment: .firstTextBaseline, spacing: 8) {
+                if showsHead { HStack(alignment: .firstTextBaseline, spacing: 8) {
                     // Aqua: the section head of the mock (20 pt bold, the count beside it), hairline rows under it.
                     Text("Pull requests").font(Theme.font(20, .bold)).tracking(-0.6).foregroundStyle(Theme.textStrong)
                     if !list.isEmpty {
@@ -66,7 +68,7 @@ struct WorkspacePullRequestsSection: View {
                             .contentTransition(.numericText())
                     }
                 }
-                .padding(.bottom, 12)
+                .padding(.bottom, 12) }
                 Rectangle().fill(Theme.line).frame(height: 1)
                 if list.isEmpty {
                     Text("No pull requests yet. PRs your Sessions open, and their state, land here.")
@@ -254,6 +256,20 @@ enum WorkspacePullRequestsSnapshot {
         // The whole right column: before (no list read yet) and after.
         drawColumn("6-column-before", ws, nil, store, out)
         drawColumn("7-column-after", ws, mixed, store, out)
+        // The exclusive accordion at a fixed height: Needs you open, PRs open (Needs you a compact strip), Artifacts
+        // open, then all closed.
+        drawAccordion("8-accordion-needs", ws, mixed, .needsYou, store, out)
+        drawAccordion("8-accordion-prs", ws, mixed, .prs, store, out)
+        drawAccordion("8-accordion-artifacts", ws, mixed, .artifacts, store, out)
+        drawAccordion("8-accordion-closed", ws, mixed, nil, store, out)
+        // Needs you half-way through folding into its strip (blur 3.5 pt, half opacity).
+        store.workspacePrs[ws.id] = mixed
+        shoot("8-accordion-folding", WorkspaceAccordionColumn(workspace: ws, open: .some(.needsYou), foldPreview: 0.5)
+            .frame(height: 820).background(Theme.chrome).padding(12), out, store)
+        // ⌥← / ⌥→ took the field: the current card's focus ring.
+        shoot("8-accordion-keyfocus", NeedsYouView(workspace: ws, titled: false, queue: true)
+            .environment(\.needsKeyFocus, true).environment(\.onNeedsField, true)
+            .padding(20).background(Theme.field).padding(12), out, store)
         exit(0)
     }
 
@@ -270,6 +286,11 @@ enum WorkspacePullRequestsSnapshot {
     private static func drawColumn(_ name: String, _ ws: Workspace, _ list: [SessionPr]?, _ store: AppStore, _ out: URL) {
         store.workspacePrs[ws.id] = list
         shoot(name, WorkspaceColumnSnapshot(workspace: ws).padding(12), out, store)
+    }
+
+    private static func drawAccordion(_ name: String, _ ws: Workspace, _ list: [SessionPr], _ open: WorkspaceAccordionSection?, _ store: AppStore, _ out: URL) {
+        store.workspacePrs[ws.id] = list
+        shoot(name, WorkspaceAccordionColumn(workspace: ws, open: .some(open)).frame(height: 820).background(Theme.chrome).padding(12), out, store)
     }
 
     private static func shoot<V: View>(_ name: String, _ content: V, _ out: URL, _ store: AppStore) {

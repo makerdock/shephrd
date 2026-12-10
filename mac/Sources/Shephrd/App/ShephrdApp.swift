@@ -36,6 +36,7 @@ import SwiftUI
 /// `--render-mac-mode <dir>` renders onboarding's "How should this Mac run Shephrd?" and Settings' mode row (fixtures), then exits.
 /// `--render-updates <dir>` renders Settings → Updates in each state (fixtures), then exits.
 /// `--render-terminal <dir>` renders a Workspace tab strip with a Terminal tab (a session, a running command, stopped, worst-case output, no token, shell ended) from fixtures, then exits.
+/// `--render-takeover <dir>` renders the Take over view (view only, in control, held by another window, worst-case screens, closed, failed) from fixtures, then exits.
 /// `--render-dev <dir>` renders the Developer Tools tabs (App logs, Requests, Server logs, a worst-case burst) and a failed-then-retried send (fixtures), then exits.
 /// `--render-settings <dir>` renders the whole Settings window (sidebar, title bar, page) for General, Supervisor, Prod watch (worst case: many Workspaces with long names), Artifact host, Orchestrator loading and Updates (fixtures), then exits.
 /// `--render-supervisor-settings <dir>` renders Settings → Supervisor (mode, caps, the phone's write switch) in two states (fixtures), then exits.
@@ -166,6 +167,7 @@ struct ShephrdApp: App {
         if let i = args.firstIndex(of: "--render-workspace-artifacts"), i + 1 < args.count { WorkspaceArtifactsSnapshot.renderAndExit(to: args[i + 1]) }
         if let i = args.firstIndex(of: "--render-updates"), i + 1 < args.count { UpdatesSnapshot.renderAndExit(to: args[i + 1]) }
         if let i = args.firstIndex(of: "--render-terminal"), i + 1 < args.count { TerminalSnapshot.renderAndExit(to: args[i + 1]) }
+        if let i = args.firstIndex(of: "--render-takeover"), i + 1 < args.count { TakeoverSnapshot.renderAndExit(to: args[i + 1]) }
         if let i = args.firstIndex(of: "--render-dev"), i + 1 < args.count { DevSnapshot.renderAndExit(to: args[i + 1]) }
         if let i = args.firstIndex(of: "--render-mismatch"), i + 1 < args.count { VersionMismatchSnapshot.renderAndExit(to: args[i + 1]) }
         if let i = args.firstIndex(of: "--render-agent-tools"), i + 1 < args.count { AgentToolsSnapshot.renderAndExit(to: args[i + 1]) }

@@ -35,13 +35,27 @@ final class ChatSubmitScrollTests: XCTestCase {
 
     /// Optional visual proof (`CHAT_SCROLL_SHOTS=/path` when running the focused test): the hosted chat after the echo.
     private func capture(_ host: NSView, name: String) {
-        guard let dir = ProcessInfo.processInfo.environment["CHAT_SCROLL_SHOTS"] else { return }
+        guard let dir = ProcessInfo.processInfo.environment["CHAT_SCROLL_SHOTS"] ?? ProcessInfo.processInfo.environment["NOMAC_OUT"] else { return }
         host.layoutSubtreeIfNeeded()
         guard let rep = host.bitmapImageRepForCachingDisplay(in: host.bounds) else { return }
         host.cacheDisplay(in: host.bounds, to: rep)
         guard let png = rep.representation(using: .png, properties: [:]) else { return }
         try? FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
         try? png.write(to: URL(fileURLWithPath: dir).appendingPathComponent(name))
+    }
+
+    /// Whether the hosted chat has drawn anything in its transcript area: a blank column is one colour throughout.
+    private func inkedRows(_ host: NSView) -> Int {
+        host.layoutSubtreeIfNeeded()
+        guard let rep = host.bitmapImageRepForCachingDisplay(in: host.bounds) else { return 0 }
+        host.cacheDisplay(in: host.bounds, to: rep)
+        let w = rep.pixelsWide, h = rep.pixelsHigh
+        var inked = 0
+        for y in stride(from: 0, to: h, by: 2) {
+            let base = rep.colorAt(x: 0, y: y)
+            for x in stride(from: 0, to: w, by: 4) where rep.colorAt(x: x, y: y) != base { inked += 1; break }
+        }
+        return inked
     }
 
     private func scrollView(in host: NSView) -> NSScrollView? {
@@ -57,25 +71,62 @@ final class ChatSubmitScrollTests: XCTestCase {
 
     func testSubmittingJustPastTheRenderWindowKeepsTheEnd() throws { try submitKeepsEnd(count: ChatWindow.initialSize + 10) }
 
-    private func submitKeepsEnd(count: Int) throws {
+    /// The Workspace agent's chat: sending flips its status to starting, so an activity row joins the end of the stack
+    /// along with the pending bubble, and the rows differ widely in height.
+    func testSubmittingToTheWorkspaceAgentKeepsTheEnd() throws { try submitKeepsEnd(count: 150, pane: "agent:wA", varied: true) }
+    func testSubmittingToTheWorkspaceAgentInAShortThreadKeepsTheEnd() throws { try submitKeepsEnd(count: 40, pane: "agent:wA", varied: true) }
+
+    /// Read up first (a hand scroll away from the end, then a send): the jump back down crosses rows the lazy stack has
+    /// only estimated.
+    func testSubmittingAfterScrollingUpFindsTheEnd() throws { try submitKeepsEnd(count: 150, pane: "agent:wA", varied: true, scrollUp: 4000) }
+    func testSubmittingAfterScrollingFarUpFindsTheEnd() throws { try submitKeepsEnd(count: 400, scrollUp: 12000) }
+
+    private func submitKeepsEnd(count: Int, pane: String = "submit-chat", varied: Bool = false, scrollUp: CGFloat = 0) throws {
         let store = AppStore(demo: true)
-        store.merge(transcript("submit-chat", count: count), into: "submit-chat")
+        if pane.hasPrefix("agent:") { DemoData.load(into: store) }
+        var msgs = transcript(pane, count: count)
+        if varied {
+            for i in msgs.indices where i % 5 == 0 { msgs[i].text = String(repeating: "line of a long report\n\n", count: 3 + i % 17) }
+        }
+        store.merge(msgs, into: pane)
         struct Host: View {
-            var body: some View { ChatView(paneId: "submit-chat", orchestrator: nil, placeholder: "Ask", hint: "") }
+            var pane: String
+            var body: some View { ChatView(paneId: pane, orchestrator: nil, placeholder: "Ask", hint: "") }
         }
         let size = NSSize(width: 820, height: 640)
-        let host = NSHostingView(rootView: Host().environment(store).frame(width: size.width, height: size.height))
+        let host = NSHostingView(rootView: Host(pane: pane).environment(store).frame(width: size.width, height: size.height))
         _ = TestWindow.make(host: host, size: size)
         settle(host, 1)
         let scroll = try XCTUnwrap(scrollView(in: host))
+        capture(host, name: "opened-\(count).png")
         XCTAssertLessThan(distanceFromEnd(scroll), 40, "the chat opens at its end")
 
-        store.send("please keep the chat at the bottom", to: "submit-chat", showIn: "submit-chat")
-        settle(host, 0.8)
-        XCTAssertLessThan(distanceFromEnd(scroll), 40, "after the optimistic send settles: \(distanceFromEnd(scroll))pt from the end")
+        if scrollUp > 0 {
+            let y = max(0, scroll.contentView.bounds.origin.y - scrollUp)
+            scroll.contentView.scroll(to: NSPoint(x: 0, y: y))
+            scroll.reflectScrolledClipView(scroll.contentView)
+            settle(host, 0.5)
+            capture(host, name: "scrolled-up-\(count).png")
+        }
+        let before = inkedRows(host)
+        store.send("please keep the chat at the bottom", to: pane, showIn: pane)
+        // Every 40 ms for 3 s: the column must never go blank, not just be drawn once it has settled (the bug was a blank
+        // column for a second or more after the send, until the next layout).
+        var blankSamples = 0
+        for step in 0..<75 {
+            settle(host, 0.04)
+            let ink = inkedRows(host)
+            if ink < before / 2 { blankSamples += 1 }
+            if ink < before / 2 { capture(host, name: "blank-\(pane.prefix(3))\(count)-\(Int(scrollUp))-\(step).png") }
+        }
+        // From the end, none. A jump down from thousands of points above may show the lazy stack's first frame before it
+        // has built the rows it lands on (a few samples), never the second-long blank the bug was.
+        XCTAssertLessThanOrEqual(blankSamples, scrollUp > 0 ? 3 : 0, "the transcript went blank for \(blankSamples) samples (40 ms each) after the send")
+        capture(host, name: "after-submit-\(pane.prefix(3))\(count)-\(Int(scrollUp)).png")
+        XCTAssertGreaterThan(distanceFromEnd(scroll), -40, "the offset is not past the end")
+        XCTAssertLessThan(distanceFromEnd(scroll), 40, "after the send settles: \(distanceFromEnd(scroll))pt from the end")
 
         settle(host, 1.0)
-        capture(host, name: "after-submit.png")
         XCTAssertLessThan(distanceFromEnd(scroll), 40, "after the demo echo settles: \(distanceFromEnd(scroll))pt from the end")
     }
 }

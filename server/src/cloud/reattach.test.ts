@@ -1,12 +1,14 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import { clearCloudLinkCards } from '../workspace-agent/attention.ts';
+import { db } from '../store/db.ts';
 import type { Orchestrator } from '@shephrd/shared';
 import type { PaneProcessInfo } from '../herdr/client.ts';
 import { InstaboxProvider } from './instabox.ts';
-import { cloudLinkCard, screenIsStale } from './link-card.ts';
+import { screenIsStale } from './link-card.ts';
 import { ATTACH_COMMAND } from './prework.ts';
 import { FakeProvider } from './provider.ts';
-import { DEFAULT_BACKOFF_MS, DEFAULT_MAX_ATTEMPTS, MirrorReattach, ReattachError, foreground, readDrop } from './reattach.ts';
+import { DEFAULT_BACKOFF_MS, type MirrorEscalation, MirrorReattach, ReattachError, foreground, readDrop } from './reattach.ts';
 import { attachLine, mirrorPanes } from './session.ts';
 
 // A dropped mirror tab, against a fake terminal and FakeProvider: no herdr, no box. The shapes (process info, the
@@ -30,7 +32,7 @@ const sshInfo = (): PaneProcessInfo => ({
 const vimInfo = (): PaneProcessInfo => ({ pane_id: PANE, shell_pid: SHELL_PID, foreground_process_group_id: 90001, foreground_processes: [{ pid: 90001, name: 'vim', argv0: 'vim', cmdline: 'vim notes.md' }] });
 
 /** A fake pane: a screen, a foreground, and a shell that "runs" what is typed when Enter arrives. */
-function harness(opts: { attachWorks?: boolean | (() => boolean); backoffMs?: number[]; maxAttempts?: number; panes?: () => { paneId: string; boxId: string }[] | null; slowRetryMs?: number; stuck?: boolean } = {}) {
+function harness(opts: { attachWorks?: boolean | (() => boolean); backoffMs?: number[]; escalateAfterMs?: number; panes?: () => { paneId: string; boxId: string }[] | null; stuck?: boolean } = {}) {
   const p = new FakeProvider();
   p.boxes.set(BOX, { id: BOX, name: 'shephrd-r1', state: 'running', meta: { shephrd: '1' } });
   const line = attachLine(p, BOX);
@@ -39,6 +41,7 @@ function harness(opts: { attachWorks?: boolean | (() => boolean); backoffMs?: nu
   const keys: string[][] = [];
   const changes: string[] = [];
   const attached: string[] = [];
+  const escalations: MirrorEscalation[] = [];
     let now = 1_000_000;
   const works = () => (typeof opts.attachWorks === 'function' ? opts.attachWorks() : (opts.attachWorks ?? true));
   const w = new MirrorReattach({
@@ -72,13 +75,13 @@ function harness(opts: { attachWorks?: boolean | (() => boolean); backoffMs?: nu
     panes: opts.panes ?? (() => [{ paneId: PANE, boxId: BOX }]),
     attachLine: (boxId) => attachLine(p, boxId),
     cancelGapMs: 0,
-    slowRetryMs: opts.slowRetryMs,
+    escalateAfterMs: opts.escalateAfterMs,
+    onEscalate: (e) => void escalations.push(e),
     openGraceMs: 60_000,
     onChange: (pane) => void changes.push(pane),
     onAttached: (pane) => void attached.push(pane),
     now: () => now,
     backoffMs: opts.backoffMs,
-    maxAttempts: opts.maxAttempts,
   });
   return {
     p,
@@ -88,6 +91,7 @@ function harness(opts: { attachWorks?: boolean | (() => boolean); backoffMs?: nu
     keys,
     changes,
     attached,
+    escalations,
     line,
     advance: (ms: number) => (now += ms),
     /** The ssh session ends again: back at the shell, with ssh's goodbye and a prompt. */
@@ -286,22 +290,36 @@ test('a pane with no prompt known anywhere reattaches at its first drop', async 
   assert.equal(h.w.link(PANE), null);
 });
 
-test('after the attempts are used up the pane is retried every slowRetryMs, and a paused box gives a fresh set', async () => {
-  const h = harness({ attachWorks: false, maxAttempts: 2, backoffMs: [1000], slowRetryMs: 600_000 });
-  for (let i = 0; i < 12; i++) await h.pass(31_000);
-  assert.equal(h.typed.length, 2);
-  assert.equal(h.w.link(PANE)?.state, 'detached');
-  // Ten minutes on, one more try without a click.
-  await h.pass(600_000);
-  await h.pass(31_000);
-  assert.equal(h.typed.length, 3);
-  // The box pauses and runs again: a fresh set of attempts.
+test('a failing attach is retried without end, escalated once per episode after 15 minutes, and a paused box starts a new episode', async () => {
+  const h = harness({ attachWorks: false, backoffMs: [1000, 60_000] });
+  for (let i = 0; i < 40; i++) await h.pass(31_000);
+  // Never given up and never `detached`: an attempt at every backoff step for as long as the box runs.
+  assert.equal(h.w.link(PANE)?.state, 'reconnecting');
+  assert.ok(h.typed.length > 10, `typed ${h.typed.length}`);
+  // 40 passes of 31 s are 20 minutes: one report, however long it goes on.
+  assert.equal(h.escalations.length, 1);
+  assert.equal(h.escalations[0]!.kind, 'stuck');
+  assert.match(h.escalations[0]!.detail, /Down for \d+ min/);
+  for (let i = 0; i < 40; i++) await h.pass(31_000);
+  assert.equal(h.escalations.length, 1);
   h.p.boxes.get(BOX)!.state = 'paused';
   await h.pass(31_000);
   assert.equal(h.w.attempts(PANE), 0);
   h.p.boxes.get(BOX)!.state = 'running';
+  for (let i = 0; i < 40; i++) await h.pass(31_000);
+  assert.equal(h.escalations.length, 2);
+});
+
+test('a drop that heals is never reported; a deleted box is reported once', async () => {
+  const h = harness();
+  for (let i = 0; i < 4; i++) await h.pass();
+  assert.equal(h.w.link(PANE), null);
+  assert.equal(h.escalations.length, 0);
+  h.p.boxes.delete(BOX);
+  h.drop();
   for (let i = 0; i < 6; i++) await h.pass(31_000);
-  assert.equal(h.typed.length, 5);
+  assert.equal(h.w.link(PANE)?.state, 'deleted');
+  assert.deepEqual(h.escalations.map((e) => e.kind), ['deleted']);
 });
 
 test('the box paused between the look and the keystrokes: nothing is typed', async () => {
@@ -364,35 +382,26 @@ test('the foreground changed between the look and the keystrokes: nothing is typ
   assert.deepEqual(h.typed, []);
 });
 
-test('attach keeps failing: the retries back off and stop at the cap, then Reconnect is offered', async () => {
+test('attach keeps failing: the retries back off to the last step and keep going, with no Reconnect needed', async () => {
   const h = harness({ attachWorks: false });
   const at: number[] = [];
   let t = 0;
-  // 20 minutes of 5 s passes (the slow retry, every 30 minutes, is for another test).
-  for (let i = 0; i < 240; i++) {
+  for (let i = 0; i < 480; i++) {
     const before = h.typed.length;
     await h.pass();
     t += 5000;
     if (h.typed.length > before) at.push(t);
   }
-  assert.equal(h.typed.length, DEFAULT_MAX_ATTEMPTS);
+  assert.ok(h.typed.length > DEFAULT_BACKOFF_MS.length + 2);
   assert.ok(h.typed.every((x) => x === h.line));
-  // Each gap is at least its backoff step: 15 s, 30 s, 60 s, 120 s, 300 s.
+  // Each gap is at least its backoff step: 15 s, 30 s, 60 s, 120 s, 300 s, then 300 s again.
   const gaps = at.slice(1).map((x, i) => x - at[i]!);
-  assert.deepEqual(gaps.length, DEFAULT_MAX_ATTEMPTS - 1);
-  gaps.forEach((g, i) => assert.ok(g >= DEFAULT_BACKOFF_MS[i]!, `gap ${i} was ${g} ms`));
-  const link = h.w.link(PANE)!;
-  assert.equal(link.state, 'detached');
-  assert.equal(link.canReconnect, true);
-  assert.match(link.detail, /failed 6 times/);
-  // Reconnect starts the count over.
-  await h.w.reconnect(PANE);
-  assert.equal(h.typed.length, DEFAULT_MAX_ATTEMPTS + 1);
-  assert.equal(h.w.attempts(PANE), 1);
+  gaps.forEach((g, i) => assert.ok(g >= DEFAULT_BACKOFF_MS[Math.min(i, DEFAULT_BACKOFF_MS.length - 1)]!, `gap ${i} was ${g} ms`));
+  assert.equal(h.w.link(PANE)?.state, 'reconnecting');
 });
 
-test('a box that keeps dropping is retried up to the cap; a tab that stays attached starts the count over', async () => {
-  const h = harness({ backoffMs: [5000], maxAttempts: 3 });
+test('a box that keeps dropping is retried on the slow backoff; a tab that stays attached starts the count over', async () => {
+  const h = harness({ backoffMs: [5000] });
   // Attach works, and the session drops again a few seconds later, every time.
   for (let i = 0; i < 40; i++) {
     await h.pass();
@@ -401,17 +410,13 @@ test('a box that keeps dropping is retried up to the cap; a tab that stays attac
       h.drop();
     }
   }
-  assert.equal(h.typed.length, 3);
-  assert.equal(h.w.link(PANE)?.state, 'detached');
-  // Reconnect, and this time it holds for ten minutes: the next drop gets the full number of attempts again.
-  await h.w.reconnect(PANE);
+  assert.ok(h.typed.length > 3);
+  assert.notEqual(h.w.link(PANE)?.state, 'detached');
+  // Now it holds for ten minutes: the count starts over.
+  for (let i = 0; i < 6 && foreground(h.term.info, BOX) !== 'attached'; i++) await h.pass();
   for (let i = 0; i < 130; i++) await h.pass();
   assert.equal(h.w.attempts(PANE), 0);
   assert.equal(h.w.link(PANE), null);
-  h.drop();
-  await h.pass();
-  await h.pass();
-  assert.equal(h.typed.length, 5);
 });
 
 test('reconnect on a pane that is not a mirror tab is refused', async () => {
@@ -444,24 +449,28 @@ test('mirrorPanes: every pane stamped as a cloud runner with a box, and no other
   assert.deepEqual(mirrorPanes(null), []);
 });
 
-test('the Session card: paused or deleted box and Reconnect, instead of "waiting for input"', () => {
-  const o = (state: 'reconnecting' | 'paused' | 'deleted' | 'detached', needsYou: boolean) =>
-    ({ id: 'w1:t9', name: 'Load guard', leadPaneId: PANE, needsYou, session: { requestId: 'req_1', cloud: { box: BOX, provider: 'instabox', link: { state, detail: `The box is ${state}.`, canReconnect: state === 'detached', since: 5 } } } }) as unknown as Orchestrator;
-  assert.equal(screenIsStale(o('reconnecting', true)), true);
+test('a dropped tab stops reading its screen for prompts, and has no card function of its own', async () => {
+  const o = (state: 'reconnecting' | 'paused' | 'deleted' | 'detached') =>
+    ({ id: 'w1:t9', name: 'Load guard', leadPaneId: PANE, session: { requestId: 'req_1', cloud: { box: BOX, provider: 'instabox', link: { state, detail: `The box is ${state}.`, canReconnect: state === 'detached', since: 5 } } } }) as unknown as Orchestrator;
+  for (const state of ['reconnecting', 'paused', 'deleted', 'detached'] as const) assert.equal(screenIsStale(o(state)), true);
   assert.equal(screenIsStale({ session: { cloud: { box: BOX, provider: 'instabox' } } } as unknown as Orchestrator), false);
-  // Being put back: no card.
-  assert.equal(cloudLinkCard('w1', o('reconnecting', true)), null);
-  // An idle Session's box pauses by design: a card only when it was waiting on you.
-  assert.equal(cloudLinkCard('w1', o('paused', false)), null);
-  const paused = cloudLinkCard('w1', o('paused', true))!;
-  assert.equal(paused.title, 'Load guard: Cloud box paused');
-  assert.equal(paused.summary, 'The box is paused.');
-  assert.deepEqual([paused.kind, paused.actions, paused.options], ['blocked', ['open'], []]);
-  assert.equal(cloudLinkCard('w1', o('deleted', false))!.title, 'Load guard: Cloud box deleted');
-  const detached = cloudLinkCard('w1', o('detached', false))!;
-  assert.deepEqual(detached.actions, ['answer', 'open']);
-  assert.deepEqual(detached.options.map((x) => x.label), ['Reconnect']);
-  assert.equal(detached.paneId, PANE);
+  // `detached` and `deleted` can no longer become a "Needs you" card: the module exports no way to build one.
+  assert.deepEqual(Object.keys(await import('./link-card.ts')), ['screenIsStale']);
+});
+
+test("an old build's stored cloud-link cards are cleared on upgrade; other cards stay", () => {
+  const tables = ['attention_done', 'attention_dismissed', 'attention_settled'];
+  const put = (t: string, id: string) =>
+    t === 'attention_dismissed' ? db.prepare(`INSERT OR REPLACE INTO ${t} (id, fingerprint, at) VALUES (?, 'x', 1)`).run(id) : db.prepare(`INSERT OR REPLACE INTO ${t} (id, workspace_id, json, at) VALUES (?, 'w1', '{}', 1)`).run(id);
+  for (const t of tables) {
+    put(t, 'cloud-link:w1:p3:detached');
+    put(t, 'approval:keep');
+  }
+  assert.equal(clearCloudLinkCards(), 3);
+  for (const t of tables) {
+    assert.deepEqual(db.prepare(`SELECT id FROM ${t} WHERE id IN ('cloud-link:w1:p3:detached', 'approval:keep')`).all().map((r) => ({ ...r })), [{ id: 'approval:keep' }]);
+    db.prepare(`DELETE FROM ${t} WHERE id = 'approval:keep'`).run();
+  }
 });
 
 // The 2026-12-05 drop (w1:p35): the SSH cert expired, the gateway cut the session, and the remote tmux's mouse mode was

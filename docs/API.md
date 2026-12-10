@@ -196,6 +196,21 @@ Who can read it: the localhost listener (the guard), and over the LAN only a **f
 
 **Safety model.** The routes sit inside `apiRouter`, so they have exactly the access every other route has and no auth of their own, no new port and no way around `http/guard.ts`: on the app's listener, a loopback Host, no foreign Origin and `X-Shephrd: 1` on writes (a missing header answers `403 {"error":"missing X-Shephrd header"}`); over the LAN, a paired device's token (401 without) and **only a full-scope device** (it already drives agents with bypassed permissions): they are not on `LAN_ALLOWLIST`, so a phone-scoped device gets 404. A full-scope write lands in the LAN audit log like any other (method and path, never the command). A shell runs as the server's user and sees its environment. Output is sent as it is, not through `redact.ts`: it is the owner's own shell, and hiding what a command printed would be wrong. Command history is the app's, in memory, never stored by the server; commands are not logged. Idle shells nobody watches are closed after an hour, and all of them when the server stops. Tests: `server/src/terminal/terminal.test.ts`; a live round trip: `SHEPHRD_PORT=4959 node server/scripts/e2e-terminal.ts` against a scratch server.
 
+## Take over (a Session's real terminal)
+
+Looking at, and typing into, the actual terminal of a Session: a local herdr pane, or Claude Code in tmux in a cloud Session's box. The Mac app's **Take over** button (Project header) swaps the chat for it. Types: `packages/shared/src/takeover.ts`.
+
+| Route | |
+|---|---|
+| `GET /agents/:paneId/takeover/stream?client=<id>` | Server-Sent Events of `TakeoverEvent`: `hello` (runner `local`/`cloud`, who writes), then `screen` (the whole visible terminal: `cols`, `rows`, `cursor`, `lines`) on every change (local ~250 ms, cloud ~700 ms poll, only while someone watches), `writer` on every change of who may type, `closed` when the terminal can't be read (box paused, pane gone, 4 failed reads). Any number of viewers; no lease needed. |
+| `POST /agents/:paneId/takeover` `{clientId, force?}` | 201 `{lease, writer}`: the one writer lease. 409 (`writer` names the holder) while another client holds it, unless `force`. `lease` is a secret that must come with every input. |
+| `POST /agents/:paneId/takeover/input` `{lease, data}` | `data` is base64 of 1–65,536 bytes, typed into the terminal in order. 409 nobody holds the lease, 403 wrong lease (it was taken, released or expired), 400 bad data. |
+| `POST /agents/:paneId/takeover/release` `{lease}` | Gives the lease back. Always 200 (releasing what you no longer hold is not an error). |
+
+**What is byte-exact and what is sanitized.** Input is bytes, exactly as typed. *Cloud*: `tmux send-keys -H <hex>` into the Session's pane in the box: every byte, including ESC sequences, control bytes and invalid UTF-8, untouched (the only text that reaches the box's shell is hex pairs). *Local*: herdr has no raw-bytes call, so the bytes are cut into runs: the keys herdr names (arrows, Enter, Esc, Tab, Shift+Tab, Ctrl+letter, Alt+letter, Backspace as `ctrl+h`) go as `pane.send_keys`, everything else as `pane.send_text`, in order, nothing dropped (a bracketed paste is one text, so its newlines are not Enter). Output is the opposite: herdr has no raw output stream either (`pane.read` is a snapshot), so the stream is the screen, as rows of text with SGR styling (colours, bold, dim, italic, underline, reverse) only. Every other escape sequence (cursor moves, OSC titles and hyperlinks, mode switches, DCS) and control byte is removed on the server (`takeover/screen.ts`) and ignored again by the app, rows are cut to 400 columns and 200 rows, so nothing in a frame can move the cursor or draw outside the grid. Not carried: mouse, scrollback above the screen, images, hyperlinks. The view follows the Session's terminal size; a resize from the app is not sent (herdr cannot resize a pane, and resizing the tmux window would reflow the mirror tab).
+
+**Safety model.** Routes sit inside `apiRouter` (localhost guard; over the LAN a full-scope device only: not on `LAN_ALLOWLIST`, so a phone gets 404; full-scope mutations are in the audit log without bodies). In addition a request carrying `X-Shephrd-Pane` (every agent's MCP and hook call) is refused with 403, so an agent can't drive another Session's terminal through here. The lease is one random secret per claim, compared in constant time; it lapses 15 s after its holder's stream is gone (when others still watch) and after 10 minutes without typing. Claims and releases are logged (pane id only), never keystrokes. Frames are not redacted, like the Terminal tab: they are the owner's own terminal.
+
 ## Harnesses
 
 A tab or Session runs one of four harnesses (`TabAgentKind`: `claude`, `codex`, `opencode`, `devin`), chosen by the app's
@@ -1535,9 +1550,10 @@ CloudLink { state: 'reconnecting' | 'paused' | 'deleted' | 'detached'; detail: s
   - It reads herdr's `pane.process_info`. The foreground process group being the pane's login shell alone is a drop;
     `ssh` / `instabox` in the foreground is attached; anything else means you are running something there.
   - For a dropped pane it asks Instabox for the box's state (a list, which never wakes a box), at most every 30 s. `paused` (paused or
-    stopped) and `deleted`: nothing is typed, and the Session's "Needs you" card says so (`cloud-link:<pane>:<state>`,
-    in place of the cards read off the tab's screen; a paused box makes a card only when the Session was waiting on
-    you). A message to the Session wakes a paused box, and the tab then reconnects by itself.
+    stopped) and `deleted`: nothing is typed. No "Needs you" card is raised for any link state (the cards read off the tab's
+    screen are still not shown while a link is set, but a prompt the agent's hooks captured keeps its card, so a paused
+    Session that was waiting on you shows the real question). A deleted box is reported once to the Workspace agent as
+    a `[report]`, which closes the Session (its work is on its pushed branch or PR). A message to the Session wakes a paused box, and the tab then reconnects by itself.
   - For a running box (`reconnecting`) it reads the pane's last lines. Only an ssh disconnect message followed by one
     line (the prompt, or text left on it), unchanged for 4 s, is typed into (or its own earlier attach line that failed,
     followed by the prompt it was typed at). The box's state is asked again right before typing. Then Ctrl+C is sent
@@ -1546,11 +1562,11 @@ CloudLink { state: 'reconnecting' | 'paused' | 'deleted' | 'detached'; detail: s
     If that can't be shown nothing is typed. Otherwise it types the same fixed attach line, and presses Enter only when
     the line reads exactly "<prompt> <attach line>" (else Ctrl+U clears it). The line is built from
     the box id alone; nothing from a request, a pane or a box goes into it.
-  - Retries wait 15 s, 30 s, 60 s, 2 min, 5 min; after 6 attempts in a row the link is `detached` and one more attempt
-    is made every 30 minutes without a click. The count starts over once the tab has stayed attached for 10 minutes, or
+  - Retries wait 15 s, 30 s, 60 s, 2 min, then 5 min, with no cap while the box runs. A tab that is still down after
+    15 minutes is reported once per episode to the Workspace agent (a `[report]`, never a card). The count starts over once the tab has stayed attached for 10 minutes, or
     when the box was seen paused and runs again.
-  - `detached`: you typed or ran something in the tab after the drop, something is running in it, or the retries ran
-    out. Shephrd leaves the tab alone and the card offers **Reconnect** (`POST /agents/:paneId/reconnect`, also what
+  - `detached`: you typed or ran something in the tab after the drop, or something is running in it.
+    Shephrd leaves the tab alone, with no card; **Reconnect** (`POST /agents/:paneId/reconnect`, also what
     `/agents/:paneId/prompt/answer` `{optionIndex: 0}` does for such a pane). Reconnect clears the prompt line (Ctrl+C)
     and types the attach line; it still refuses while something runs in the tab or the box is not running.
   - While a link is set, `/agents/:paneId/keys` and `/agents/:paneId/prompt/answer` type nothing into the pane (409).
@@ -2225,6 +2241,8 @@ full-scope devices only (minus `PUT /api/lan`, see "Device scopes"):
 link and the code. `--scope phone` (default) prints the `shephrd-mobile://pair` link, `--scope full` the `shephrd://pair`
 one; `--name` replaces the link's `name` (nothing else). `--json` prints `{link, code, expiresAt, scope}` instead.
 Exits 1 with what to do when the server isn't running or the LAN listener is off (409). Code: `scripts/pair.ts`.
+Without the `--` (`npm run pair --scope full`) npm keeps the flags as its own config; the script reads them back from
+`npm_config_*`, so that form gives a Mac code too.
 
 **Risks (POC).** Anyone holding a valid token can read every Workspace's state and transcripts and message the Workspace
 agent, which can start Sessions that run with bypassed permissions. It can squash-merge a PR that a Needs-you card

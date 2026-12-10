@@ -62,13 +62,22 @@ export class ComposioClient {
     const text = await res.text();
     if (!res.ok) {
       let msg = text.slice(0, 300);
+      let parsed = false;
       try {
         const j = JSON.parse(text) as { error?: { message?: string } | string; message?: string };
-        msg = (typeof j.error === 'string' ? j.error : j.error?.message) ?? j.message ?? msg;
+        const m = (typeof j.error === 'string' ? j.error : j.error?.message) ?? j.message;
+        if (m) {
+          msg = m;
+          parsed = true;
+        }
       } catch {
         // not JSON: keep the text
       }
-      throw new ComposioError(res.status, res.status === 401 || res.status === 403 ? 'Composio rejected the API key' : `Composio ${res.status}: ${msg}`);
+      if (res.status === 401 || res.status === 403) {
+        // Composio's own reason names a key-kind mismatch (user/org key sent as a project key); keep the generic line as the lead.
+        throw new ComposioError(res.status, parsed ? `Composio rejected the API key: ${msg.slice(0, 300)}` : 'Composio rejected the API key');
+      }
+      throw new ComposioError(res.status, `Composio ${res.status}: ${msg}`);
     }
     return (text ? JSON.parse(text) : {}) as T;
   }

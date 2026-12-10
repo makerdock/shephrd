@@ -138,13 +138,18 @@ extension View {
     ///
     /// `toEnd` scrolls to the bottom marker (`ScrollViewProxy.scrollTo(marker, anchor: .bottom)`, not animated): called
     /// while following whenever the content or the viewport changes height (`ScrollBottomState.pinsToEnd`).
-    func followsScrollBottom(_ state: Binding<ScrollBottomState>, toEnd: @escaping () -> Void) -> some View {
-        modifier(FollowsScrollBottom(state: state, toEnd: toEnd))
+    ///
+    /// `ownsEnd`: the caller jumps to the end itself (the Mac chat: its non-lazy tail block and sentinel), and while following
+    /// only the bottom anchor keeps the end in view: no pin from the scroll geometry, which fought the anchor over the offset
+    /// (measured: the offset flipping between the two).
+    func followsScrollBottom(_ state: Binding<ScrollBottomState>, ownsEnd: Bool = false, toEnd: @escaping () -> Void) -> some View {
+        modifier(FollowsScrollBottom(state: state, ownsEnd: ownsEnd, toEnd: toEnd))
     }
 }
 
 private struct FollowsScrollBottom: ViewModifier {
     @Binding var state: ScrollBottomState
+    var ownsEnd = false
     var toEnd: () -> Void
     @State private var pin = PinToEnd()
 
@@ -159,7 +164,7 @@ private struct FollowsScrollBottom: ViewModifier {
                 // Offset and extent in one reading, so a jump away can be told from content growing under it.
                 .onScrollGeometryChange(for: ScrollSpot.self) { ScrollSpot(offset: $0.contentOffset.y, extent: $0.contentSize.height - $0.containerSize.height) } action: { old, new in
                     state.scrolled(from: old.offset, to: new.offset)
-                    if state.jumped(from: old.offset, to: new.offset, extentDelta: new.extent - old.extent) || !state.following {
+                    if state.jumped(from: old.offset, to: new.offset, extentDelta: new.extent - old.extent) || !state.following || ownsEnd {
                         pin.cancel()
                         return
                     }

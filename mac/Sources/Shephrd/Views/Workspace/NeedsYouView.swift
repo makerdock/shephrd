@@ -157,6 +157,7 @@ struct NeedsYouCard: View {
     var detailsOpen = false
     /// The card sits on the aqua field (the right column): no hairline edge, the focus ring is ink.
     @Environment(\.onNeedsField) private var onField
+    @Environment(\.needsKeyFocus) private var keyFocus
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -221,6 +222,11 @@ struct NeedsYouCard: View {
         // A notification click landed on this card (`AppStore.needsYouFocus`): outlined for a moment.
         .overlay(RoundedRectangle(cornerRadius: Theme.radiusCard, style: .continuous).strokeBorder(onField ? Theme.onField : Theme.accent, lineWidth: 2).opacity(focused ? 1 : 0))
         .motion(Motion.standard, value: focused)
+        // Its field is under keyboard control (⌥← / ⌥→, `NeedsYouKeyboard.swift`): a focus ring 4 pt outside the card,
+        // so a strip of the ground shows between them and it reads on the aqua field and on paper, light and dark.
+        .overlay(RoundedRectangle(cornerRadius: Theme.radiusCard + 4, style: .continuous)
+            .strokeBorder(onField ? Theme.onField : Theme.accent, lineWidth: 2).padding(-4).opacity(keyFocus ? 1 : 0))
+        .motion(Motion.quick, value: keyFocus)
         .motion(Motion.standard, value: mergeArmed)
         // Its PR as GitHub has it now, each time the card comes into view and when the app comes to the front: a PR
         // merged elsewhere flips to "✓ Merged", a conflicting one to "Fix conflicts" (`GET /attention/pr-status`).
