@@ -55,6 +55,52 @@ final class ScrollFollowTests: XCTestCase {
         s.scrolled(from: 14_500, to: 14_960)
         s.markerTop = 672
         s.markerMoved()
+        XCTAssertFalse(s.following, "not while the hand is still on it")
+        s.phaseChanged(userScrolling: false)
+        XCTAssertTrue(s.following)
+    }
+
+    /// The jitter: a hand scroll down toward the end over rows of mixed heights. The lazy stack builds rows as they come
+    /// near, and each time moves the offset up (an extent change) or the marker. Following must not flip, and the size
+    /// anchor (which moves the content) must stay off until the hand lifts and the reader is at the end.
+    func testScrollingDownTowardTheEndNeverEngagesTheAnchorOrFlipsFollowing() {
+        var s = atEnd()
+        s.phaseChanged(userScrolling: true)
+        s.scrolled(from: 15_000, to: 14_000)       // up, by hand: paused
+        s.markerTop = 1_631
+        s.markerMoved()
+        XCTAssertFalse(s.following)
+        var offset: CGFloat = 14_000
+        var engaged = 0, flips = 0
+        for step in 0..<40 {
+            let wasFollowing = s.following
+            // A hand step down 25pt; every third frame the lazy stack re-estimates: the offset goes back up, the extent moves.
+            s.scrolled(from: offset, to: offset + 25)
+            offset += 25
+            if step % 3 == 0 {
+                let re: CGFloat = step % 2 == 0 ? 120 : -90
+                s.scrolled(from: offset, to: offset - 40, extentDelta: re)
+                offset -= 40
+            }
+            s.markerTop = 1_631 - CGFloat(step + 1) * 25    // 1631 → 631: the end, within the last 40 steps
+            s.markerMoved()
+            if s.anchorsToEnd { engaged += 1 }
+            if s.following != wasFollowing { flips += 1 }
+        }
+        s.markerTop = 640                            // at the end, hand still down
+        s.markerMoved()
+        XCTAssertEqual(engaged, 0, "the size anchor engaged mid-scroll")
+        XCTAssertEqual(flips, 0, "following flipped mid-scroll")
+        XCTAssertFalse(s.anchorsToEnd)
+        s.phaseChanged(userScrolling: false)
+        XCTAssertTrue(s.anchorsToEnd, "following resumes once the hand lifts at the end")
+    }
+
+    /// An offset move that comes with an extent change is the lazy stack's, even in the middle of a hand scroll.
+    func testAnOffsetMoveWithAnExtentChangeIsNotAScrollUp() {
+        var s = atEnd()
+        s.phaseChanged(userScrolling: true)
+        s.scrolled(from: 15_000, to: 14_700, extentDelta: 11_000)
         XCTAssertTrue(s.following)
     }
 
