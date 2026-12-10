@@ -403,6 +403,8 @@ export interface ToolCall {
   detail?: ToolDetail;
   /** Images the tool returned (a Read of a .png, a screenshot tool), stored server-side; at most 4. */
   images?: ToolImage[];
+  /** What a Workspace-agent Session tool (`spawn_session`, `send_to_session`, `close_session`, `reopen_session`) returned, trimmed: the chat row reads the Session it acted on, a queued spawn or the refusal from it. */
+  result?: string;
 }
 
 /** One image in a tool result. `url` is same-origin `/api/media?path=<stored copy>` (read-only; the LAN already serves it). */

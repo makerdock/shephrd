@@ -6,7 +6,7 @@ import { withReply } from './reply.ts';
 import { withNotice } from './notice.ts';
 import { isOpaqueReasoning, mayBeOpaqueReasoning } from './opaque.ts';
 import { toolDetail, trimOutput } from './tool-detail.ts';
-import { SESSION_TARGET_TOOLS, sessionTargetOf, toolHint } from './claude.ts';
+import { SESSION_RESULT_TOOLS, SESSION_TARGET_TOOLS, sessionResult, sessionTargetOf, toolHint } from './claude.ts';
 
 /**
  * The eve orchestrator's chat (server/src/workspace-agent/eve-backend.ts), read from eve's own session event stream
@@ -208,6 +208,7 @@ export class EveFold {
         hit.call.state = ok ? 'ok' : 'error';
         const out = ok ? outputText(d.output) : str((d.error as { message?: unknown } | undefined)?.message) || str(d.reason);
         if (hit.call.detail?.kind === 'shell') hit.call.detail.output = trimOutput(out);
+        if (SESSION_RESULT_TOOLS.test(hit.call.name)) hit.call.result = sessionResult(out);
         if (ok && SESSION_TARGET_TOOLS.test(hit.call.name)) {
           const target = sessionTargetOf(out);
           if (target) this.sessionTargets.set(str(d.callId), target);

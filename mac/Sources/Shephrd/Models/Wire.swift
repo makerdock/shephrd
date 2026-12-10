@@ -733,12 +733,14 @@ struct ToolCall: Decodable, Hashable, Sendable {
     var detail: ToolDetail?
     /// Images the tool returned (a Read of a .png, a screenshot tool): the server's stored copies.
     var images: [ToolImage]?
+    /// What a Session tool (`spawn_session`, `send_to_session`, `close_session`, `reopen_session`) returned, trimmed.
+    var result: String?
 
-    init(name: String, hint: String?, id: String? = nil, state: ToolState? = nil, detail: ToolDetail? = nil, images: [ToolImage]? = nil) {
-        self.name = name; self.hint = hint; self.id = id; self.state = state; self.detail = detail; self.images = images
+    init(name: String, hint: String?, id: String? = nil, state: ToolState? = nil, detail: ToolDetail? = nil, images: [ToolImage]? = nil, result: String? = nil) {
+        self.name = name; self.hint = hint; self.id = id; self.state = state; self.detail = detail; self.images = images; self.result = result
     }
 
-    private enum Keys: String, CodingKey { case name, hint, id, state, detail, images }
+    private enum Keys: String, CodingKey { case name, hint, id, state, detail, images, result }
 
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: Keys.self)
@@ -748,6 +750,7 @@ struct ToolCall: Decodable, Hashable, Sendable {
         state = (try? c.decodeIfPresent(ToolState.self, forKey: .state)) ?? nil
         detail = (try? c.decodeIfPresent(ToolDetail.self, forKey: .detail)) ?? nil
         images = (try? c.decodeIfPresent([ToolImage].self, forKey: .images)) ?? nil
+        result = (try? c.decodeIfPresent(String.self, forKey: .result)) ?? nil
     }
 
     /// The tool's images as chat media (the same tiles and viewer as a screenshot in a reply), captioned with the file a

@@ -39,7 +39,7 @@ enum ChatItem: Hashable, Identifiable {
     }
 
     /// The Workspace agent's Session tools that become chips; `list_sessions` / `recall` stay as muted rows in blocks.
-    static let sessionTools: Set<String> = ["spawn_session", "send_to_session", "read_session", "close_session"]
+    static let sessionTools: Set<String> = ["spawn_session", "send_to_session", "read_session", "close_session", "reopen_session"]
 
     static func shephrdTool(_ t: ToolCall) -> String? {
         t.name.hasPrefix("mcp__shephrd__") ? String(t.name.dropFirst("mcp__shephrd__".count)) : nil
