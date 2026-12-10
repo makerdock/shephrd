@@ -80,6 +80,8 @@ struct ProjectView: View {
             } detail: {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 0) {
+                        // Cards this Session raised, as the aqua bar sliding in from the right (nothing when none).
+                        SessionNeedsYouBar(workspaceId: orchestrator.workspaceId, orchestratorId: orchestrator.id)
                         // The Session's own living list first (its agent keeps it); the plan's waves below.
                         SessionTodosSection(todos: orchestrator.todos, showsEmpty: orchestrator.session != nil)
                         if let plan {
@@ -110,6 +112,7 @@ struct ProjectView: View {
                 }
                 .scrollIndicators(.never)
                 .background(Theme.canvas)
+                .task(id: orchestrator.workspaceId) { await store.loadAttention(workspaceId: orchestrator.workspaceId) }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         }
