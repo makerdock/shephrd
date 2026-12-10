@@ -9,6 +9,7 @@ import { nomacFooter } from './nomac.ts';
 const scripts = path.resolve(import.meta.dirname, '../../../mac/scripts');
 const runSh = path.join(scripts, 'nomac-run.sh');
 const leaseSh = path.join(scripts, 'nomac-lease.sh');
+const diskSh = path.join(scripts, 'nomac-disk.sh');
 
 /**
  * A fake NoMac account with ONE Mac that every "box" (repo dir) shares. `$FAKE` holds the account (the `mac` file exists while a
@@ -49,6 +50,8 @@ exit 0
 `,
     { mode: 0o755 },
   );
+  // The Mac's drive has room, whatever this machine's disk has.
+  fs.writeFileSync(path.join(bin, 'df'), '#!/bin/bash\necho H; echo "fake 1000000000 1000 999999000 1% /"\n', { mode: 0o755 });
   const env = { ...process.env, PATH: `${bin}:${process.env.PATH}`, FAKE: fake, NOMAC_POLL_SECS: '0.1', NOMAC_HEARTBEAT_SECS: '1', NOMAC_WAIT_SECS: '8', NOMAC_WS_ROOT: path.join(root, 'ws'), HOME: path.join(root, 'boxhome') };
   /** A box: a git repo (same name for every box, like /data/work/shephrd) on `branch`. */
   const box = (branch: string, files: Record<string, string> = {}) => {
@@ -58,6 +61,7 @@ exit 0
     fs.mkdirSync(path.join(repo, 'mac', 'scripts'), { recursive: true });
     fs.copyFileSync(path.join(scripts, 'nomac-prune.sh'), path.join(repo, 'mac', 'scripts', 'nomac-prune.sh'));
     fs.copyFileSync(leaseSh, path.join(repo, 'mac', 'scripts', 'nomac-lease.sh'));
+    fs.copyFileSync(diskSh, path.join(repo, 'mac', 'scripts', 'nomac-disk.sh'));
     for (const [f, c] of Object.entries({ 'a.txt': 'x', ...files })) fs.writeFileSync(path.join(repo, f), c);
     const args = (a: string[], extra: Record<string, string> = {}) => [{ cwd: repo, env: { ...env, ...extra }, encoding: 'utf8' as const }, ['bash', runSh, ...a]] as const;
     return {
@@ -283,5 +287,148 @@ describe('nomac-lease.sh (the lease book on the Mac)', () => {
     for (const d of ['shephrd-old', 'other-old']) fs.utimesSync(path.join(src, d), old, old);
     lease('acquire', 'a', 'shephrd-');
     assert.deepEqual(fs.readdirSync(src).sort(), ['other-old', 'shephrd-new']);
+  });
+});
+
+/**
+ * A fake Mac drive: `~/drive/src` holds `shephrd-<key>` workspaces, each with a `.build` of `mb` MB. A fake `df` reports the
+ * drive as 100 GB of which what is under `src` is used, so free space really rises when the script deletes.
+ */
+function drive() {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'nomac-disk-'));
+  const src = path.join(root, 'home', 'drive', 'src');
+  const leases = path.join(root, 'home', '.shephrd-nomac', 'leases');
+  const bin = path.join(root, 'bin');
+  fs.mkdirSync(src, { recursive: true });
+  fs.mkdirSync(leases, { recursive: true });
+  fs.mkdirSync(bin);
+  // Used space is the files' apparent size (not block-rounded, so exact on any filesystem) x1024, so a 1 MB file takes 1 "GB" of the 100 "GB" drive and the tests stay small.
+  fs.writeFileSync(path.join(bin, 'df'), `#!/bin/bash\nused=$(find "${src}" -type f -printf "%s\\n" | awk "{s+=\\$1} END {print int(s/1024)}")\nt=${100 * 1024 * 1024}\necho "Filesystem 1024-blocks Used Available Capacity Mounted"\necho "fake $t $used $((t - used * 1024)) 1% /"\n`, { mode: 0o755 });
+  const ws = (key: string, mb: number, ageHours = 0) => {
+    const d = path.join(src, `shephrd-${key}`);
+    fs.mkdirSync(path.join(d, 'mac', '.build'), { recursive: true });
+    fs.writeFileSync(path.join(d, 'mac', 'Package.swift'), 'x');
+    fs.writeFileSync(path.join(d, 'mac', '.build', 'obj'), Buffer.alloc(mb * 1024 * 1024));
+    const t = new Date(Date.now() - ageHours * 3600_000);
+    fs.utimesSync(d, t, t);
+    return d;
+  };
+  const lease = (key: string, ageMin = 0) => {
+    const f = path.join(leases, key);
+    fs.writeFileSync(f, 'x');
+    const t = new Date(Date.now() - ageMin * 60_000);
+    fs.utimesSync(f, t, t);
+  };
+  const run = (key: string, env: Record<string, string> = {}) =>
+    spawnSync('bash', [diskSh], {
+      encoding: 'utf8',
+      env: { ...process.env, PATH: `${bin}:${process.env.PATH}`, HOME: path.join(root, 'home'), NOMAC_KEY: key, NOMAC_PREFIX: 'shephrd-', NOMAC_MIN_FREE_PCT: '0', ...env },
+    });
+  const has = (key: string, f = '') => fs.existsSync(path.join(src, `shephrd-${key}`, f));
+  return { ws, lease, run, has };
+}
+
+describe('nomac-disk.sh: the Mac drive keeps room for a build (fake drive tree)', () => {
+  // The fake df counts every used byte x1024, so a 1 MB `.build` takes 1 "GB" of a 100 "GB" drive.
+  it('does nothing, and prints nothing, while there is room (df only)', () => {
+    const d = drive();
+    d.ws('old', 5, 100);
+    const r = d.run('cur', { NOMAC_MIN_FREE_GB: '10', NOMAC_STALE_HOURS: '100000' });
+    assert.equal(r.status, 0, r.stderr);
+    assert.equal(r.stderr, '');
+    assert.ok(d.has('old', 'mac/.build/obj'));
+  });
+
+  it('under the threshold: deletes other workspaces\' .build least recently used first, and stops once above it', () => {
+    const d = drive();
+    d.ws('newest', 20, 1);
+    d.ws('middle', 20, 3);
+    d.ws('oldest', 20, 5);
+    d.ws('cur', 20, 0);
+    // 80 "GB" used, 20 free; need 50 free: removing `oldest` (40) is not enough? 20+20=40 <50, `middle` too: 60.
+    const r = d.run('cur', { NOMAC_MIN_FREE_GB: '50', NOMAC_STALE_HOURS: '100000' });
+    assert.equal(r.status, 0, r.stderr);
+    assert.ok(!d.has('oldest', 'mac/.build'), 'LRU first');
+    assert.ok(!d.has('middle', 'mac/.build'));
+    assert.ok(d.has('newest', 'mac/.build/obj'), 'stopped once there was room');
+    assert.ok(d.has('oldest', 'mac/Package.swift'), 'sources of a kept workspace stay; only the cache goes');
+    assert.ok(d.has('cur', 'mac/.build/obj'), 'the current workspace is never touched');
+    assert.match(r.stderr, /^nomac-disk: freed 40\.0 GB \(0 old workspace\(s\), 2 build cache\(s\)\); 60\.0 GB free\n$/);
+  });
+
+  it('never touches a workspace with a live lease; a dead lease does not protect', () => {
+    const d = drive();
+    d.ws('held', 30, 9);
+    d.ws('dead', 30, 8);
+    d.ws('cur', 10, 0);
+    d.lease('held');
+    d.lease('dead', 30);
+    const r = d.run('cur', { NOMAC_MIN_FREE_GB: '50', NOMAC_STALE_HOURS: '100000' });
+    assert.equal(r.status, 0, r.stderr);
+    assert.ok(d.has('held', 'mac/.build/obj'));
+    assert.ok(!d.has('dead', 'mac/.build'));
+  });
+
+  it('drops whole workspaces untouched for over 24 h (no lease) even with room, and ones whose branch is gone from origin', () => {
+    const d = drive();
+    d.ws('stale', 1, 30);
+    d.ws('stale-leased', 1, 30);
+    d.lease('stale-leased');
+    d.ws('gone', 1, 2);
+    d.ws('gone-just-now', 1, 0.1);
+    d.ws('open', 1, 2);
+    d.ws('cur', 1, 0);
+    const r = d.run('cur', { NOMAC_MIN_FREE_GB: '1', NOMAC_LIVE: 'cur open' });
+    assert.equal(r.status, 0, r.stderr);
+    assert.ok(!d.has('stale'));
+    assert.ok(d.has('stale-leased'), 'a live lease beats age');
+    assert.ok(!d.has('gone'), 'branch deleted or merged on origin');
+    assert.ok(d.has('gone-just-now'), 'not before an hour of idleness: it may just not be pushed yet');
+    assert.ok(d.has('open'));
+    assert.ok(d.has('cur'));
+    assert.match(r.stderr, /2 old workspace\(s\)/);
+  });
+
+  it('fails fast with a clear message when only the current workspace and leased ones are left', () => {
+    const d = drive();
+    d.ws('held', 40, 9);
+    d.lease('held');
+    d.ws('cur', 40, 0);
+    const r = d.run('cur', { NOMAC_MIN_FREE_GB: '50', NOMAC_STALE_HOURS: '100000' });
+    assert.equal(r.status, 75);
+    assert.match(r.stderr, /nomac-disk: only 20\.0 GB free .*need 50 GB/);
+    assert.ok(d.has('held', 'mac/.build/obj') && d.has('cur', 'mac/.build/obj'));
+  });
+
+  it('only <repo>- folders are considered (another repo\'s folder stays)', () => {
+    const d = drive();
+    d.ws('a', 30, 50);
+    const other = path.join(path.dirname(d.ws('b', 1)), 'otherrepo-x');
+    fs.mkdirSync(other);
+    fs.writeFileSync(path.join(other, 'f'), Buffer.alloc(60 * 1024 * 1024));
+    const r = d.run('cur', { NOMAC_MIN_FREE_GB: '90' });
+    assert.ok(!d.has('a'));
+    assert.ok(fs.existsSync(path.join(other, 'f')));
+    assert.equal(r.status, 75);
+  });
+});
+
+describe('nomac-run.sh frees the drive before it syncs', () => {
+  it('runs nomac-disk on the Mac with the Session key, and stops (releasing the lease) when there is no room', () => {
+    const w = world();
+    const a = w.box('fix/disk');
+    const ok = a.run(['echo hi']);
+    assert.equal(ok.status, 0, ok.stderr);
+    const exec = w.log().findIndex((l) => l.includes(' exec') && !l.includes('acquire'));
+    assert.ok(exec >= 0);
+    // A drive that is always full: df says 0 free.
+    const bin = path.join(w.root, 'bin');
+    fs.writeFileSync(path.join(bin, 'df'), '#!/bin/bash\necho H; echo "fake 1000000 1000000 0 100% /"\n', { mode: 0o755 });
+    const r = a.run(['--done', 'echo should-not-run > nomac-out/x']);
+    assert.equal(r.status, 75, r.stderr);
+    assert.match(r.stderr, /nomac-disk: only 0\.0 GB free/);
+    assert.match(r.stderr, /stopping/);
+    assert.ok(!fs.existsSync(path.join(a.repo, 'nomac-out', 'x')));
+    assert.match(r.stderr, /last lease released/);
   });
 });
