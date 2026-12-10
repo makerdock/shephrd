@@ -4,9 +4,11 @@ import XCTest
 /// A Session row in the Workspace agent's chat opens what its tool result names, and says why when it failed.
 @MainActor
 final class SessionRowTests: XCTestCase {
-    private func parse(_ tool: String, _ state: ToolState? = .ok, _ result: String?) -> SessionToolOutcome {
+    private func parse(_ tool: String, _ state: ToolState, _ result: String?) -> SessionToolOutcome {
         SessionToolOutcome.parse(tool: tool, state: state, result: result)
     }
+
+    private func parse(_ tool: String, _ result: String) -> SessionToolOutcome { parse(tool, .ok, result) }
 
     func testResultsReadAsOutcomes() {
         XCTAssertEqual(parse("spawn_session", .pending, nil), .pending)
