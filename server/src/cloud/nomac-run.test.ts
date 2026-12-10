@@ -302,8 +302,8 @@ function drive() {
   fs.mkdirSync(src, { recursive: true });
   fs.mkdirSync(leases, { recursive: true });
   fs.mkdirSync(bin);
-  // Used space counts x1024, so a 1 MB file takes 1 "GB" of the 100 "GB" drive and the tests stay small.
-  fs.writeFileSync(path.join(bin, 'df'), `#!/bin/bash\nused=$(du -sk "${src}" | cut -f1)\nt=${100 * 1024 * 1024}\necho "Filesystem 1024-blocks Used Available Capacity Mounted"\necho "fake $t $used $((t - used * 1024)) 1% /"\n`, { mode: 0o755 });
+  // Used space is the files' apparent size (not block-rounded, so exact on any filesystem) x1024, so a 1 MB file takes 1 "GB" of the 100 "GB" drive and the tests stay small.
+  fs.writeFileSync(path.join(bin, 'df'), `#!/bin/bash\nused=$(find "${src}" -type f -printf "%s\\n" | awk "{s+=\\$1} END {print int(s/1024)}")\nt=${100 * 1024 * 1024}\necho "Filesystem 1024-blocks Used Available Capacity Mounted"\necho "fake $t $used $((t - used * 1024)) 1% /"\n`, { mode: 0o755 });
   const ws = (key: string, mb: number, ageHours = 0) => {
     const d = path.join(src, `shephrd-${key}`);
     fs.mkdirSync(path.join(d, 'mac', '.build'), { recursive: true });
@@ -353,7 +353,7 @@ describe('nomac-disk.sh: the Mac drive keeps room for a build (fake drive tree)'
     assert.ok(d.has('newest', 'mac/.build/obj'), 'stopped once there was room');
     assert.ok(d.has('oldest', 'mac/Package.swift'), 'sources of a kept workspace stay; only the cache goes');
     assert.ok(d.has('cur', 'mac/.build/obj'), 'the current workspace is never touched');
-    assert.match(r.stderr, /^nomac-disk: freed 40\.0 GB \(0 old workspace\(s\), 2 build cache\(s\)\); 59\.9 GB free\n$/);
+    assert.match(r.stderr, /^nomac-disk: freed 40\.0 GB \(0 old workspace\(s\), 2 build cache\(s\)\); 60\.0 GB free\n$/);
   });
 
   it('never touches a workspace with a live lease; a dead lease does not protect', () => {
