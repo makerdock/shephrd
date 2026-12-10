@@ -159,6 +159,10 @@ final class AppStore {
     var systemLoad: SystemLoad?
     /// The sidebar load popover (what is heavy, what is queued): a queued Session row in the chat opens it.
     var showLoadDetails = false
+    /// Session records by id (`GET /session-records`), asked for by the chat's Session rows; see `SessionNames.swift`.
+    var sessionRecords: [String: SessionRecord] = [:]
+    /// Ids already asked for, so a row that scrolls in and out asks once.
+    var sessionRecordsAsked: Set<String> = []
     /// Pause all / Resume all is in flight.
     var loadActionBusy = false
     @ObservationIgnored var thermalObserver: NSObjectProtocol?

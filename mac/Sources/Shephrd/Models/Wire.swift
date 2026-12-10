@@ -1288,6 +1288,27 @@ struct SessionInfo: Codable, Hashable, Sendable {
     /// Why it runs where it does and who chose it (`shephrd_runner_reason` / `shephrd_runner_by`); nil on older Sessions.
     var runnerReason: String?
     var runnerBy: String?
+    /// Its name in 2–4 words ("Image viewer", `shephrd_short_name`); nil on Sessions from before short names.
+    var shortName: String?
+}
+
+/// What the server remembers of a Session by tab id after the tab closes (`GET /session-records`): the chat's Session
+/// rows name a closed Session from it, and show its PRs.
+struct SessionRecord: Codable, Hashable, Sendable {
+    struct PR: Codable, Hashable, Sendable { var url: String; var number: Int?; var title: String? }
+    var id: String
+    var workspaceId: String
+    var title: String
+    var shortName: String
+    var branch: String?
+    var requestId: String?
+    /// Set once closed: its `ClosedSession` id and when.
+    var closedId: String?
+    var closedAt: Double?
+    @DefaultEmpty var prs: [PR] = []
+    var openedAt: Double
+
+    struct Reply: Codable, Sendable { var records: [String: SessionRecord] }
 }
 
 /// A cloud Session's box (`SessionInfo.cloud`): the tab's pane runs `instabox ssh <box> -- tmux attach`.

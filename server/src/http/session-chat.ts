@@ -5,7 +5,8 @@ import { HerdrError } from '../herdr/client.ts';
 import { promptPane } from '../cloud/prompt.ts';
 import { addPost } from '../feed/store.ts';
 import { pageOf, pageQuery } from '../transcripts/page.ts';
-import { closedContent } from '../workspace-agent/archive.ts';
+import { closedContent, legacyRecord } from '../workspace-agent/archive.ts';
+import { recordsFor } from '../store/session-records.ts';
 import { markActed } from '../workspace-agent/phase.ts';
 import { replyToDecision } from '../workspace-agent/chat-ask.ts';
 import { UploadError, attachmentPaths, withAttachments } from '../uploads/uploads.ts';
@@ -89,6 +90,15 @@ export function sessionChatRouter(fleet: Fleet) {
       logSendFailure(`session ${o.id}`, (err as Error).message);
       fail(res, err);
     }
+  });
+
+  /**
+   * Names for the chat's Session rows: `?ids=w1:t64,cs_1a2b` (tab ids or closed-session ids) → `{records: {<id>: SessionRecord}}`.
+   * A Session closed before records existed is answered from its closed-session row; an unknown id is left out.
+   */
+  r.get('/session-records', (req, res) => {
+    const ids = String(req.query.ids ?? '').split(',').map((x) => x.trim()).filter(Boolean).slice(0, 100);
+    res.json({ records: recordsFor(ids, legacyRecord) });
   });
 
   /** A closed Session's transcript, read-only (`ChannelContent`, paged). 404 for an unknown id or no transcript on disk. */

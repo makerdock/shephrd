@@ -3,22 +3,24 @@ import SwiftUI
 // What the Workspace agent's thread shows beyond text and work blocks: its own Session tools as chips, and
 // Shephrd's automatic `[report]` turns as compact system rows, and fired `[reminder]` turns as tinted rows.
 
-/// `mcp__shephrd__spawn_session` → "Started session <title> · <branch>", `send_to_session` → "Sent to …", `reopen_session` →
-/// "Reopened …", `read_session` → "Read …", `close_session` → "Closed …". Once the result is in, the row opens what it
-/// acted on (`SessionToolOutcome`): the Session's tab, a closed one's history, or the queue for a held-back spawn. A
-/// refusal shows its message under the title instead, and leads nowhere.
+/// `mcp__shephrd__spawn_session` → "Started · Image viewer", `send_to_session` → "Sent to · Pager top right", `reopen_session`
+/// → "Reopened · …", `read_session` → "Read · …", `close_session` → "Closed · …": the verb and the Session's short name
+/// (`SessionNames`), one line, collapsed. The name opens what the call acted on (`SessionToolOutcome`): the Session's
+/// tab, a closed one's history, or the queue for a held-back spawn; the chevron beside it is a separate control that
+/// shows the full data (`SessionRowDetail`). A refusal shows its message under the line and leads nowhere.
 struct SessionChip: View {
     @Environment(AppStore.self) private var store
     var call: ToolCall
-    @State private var open = false
+    @State private var open: Bool
     @State private var hover: Bool
     @State private var errorOpen: Bool
 
-    /// `hovering` / `errorOpen`: start in that state (the `--render-session-rows` snapshot); the thread starts both off.
-    init(call: ToolCall, hovering: Bool = false, errorOpen: Bool = false) {
+    /// `hovering` / `errorOpen` / `expanded`: start in that state (the `--render-session-rows` snapshot); the thread starts all off.
+    init(call: ToolCall, hovering: Bool = false, errorOpen: Bool = false, expanded: Bool = false) {
         self.call = call
         _hover = State(initialValue: hovering)
         _errorOpen = State(initialValue: errorOpen)
+        _open = State(initialValue: expanded)
     }
 
     /// The error text is clamped to this many lines until it is expanded.
@@ -29,30 +31,30 @@ struct SessionChip: View {
         let input = Self.input(call)
         let outcome = SessionToolOutcome.parse(tool: tool, state: call.state, result: call.result)
         let action = store.sessionRowAction(outcome)
-        let tab: Orchestrator? = { if case .tab(let id)? = action { return store.workspace(of: id)?.orchestrators.first { $0.id == id } } else { return nil } }()
-        let title = name(tool: tool, input: input, tab: tab)
+        let ids = store.sessionIds(outcome: outcome, input: input)
+        let tab: Orchestrator? = ids.lazy.compactMap { id in self.store.workspace(of: id)?.orchestrators.first { $0.id == id } }.first
+        let name = store.sessionName(ids: ids, input: input, resultShortName: Self.resultField(call, "shortName"))
         VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 10) {
                 if let action {
-                    Button { store.perform(action) } label: { header(tool, outcome, input, title, tab) }
+                    Button { store.perform(action) } label: { header(tool, outcome, name) }
                         .buttonStyle(SessionRowButtonStyle())
                         .onHover { inside in
                             hover = inside
                             if inside { NSCursor.pointingHand.push() } else { NSCursor.pop() }
                         }
                         .help(Self.help(action))
-                        .accessibilityLabel(Self.accessibilityLabel(action, title: title))
+                        .accessibilityLabel(Self.accessibilityLabel(action, title: name))
                 } else {
-                    header(tool, outcome, input, title, tab)
+                    header(tool, outcome, name)
                 }
-                if detailText(tool: tool, input: input) != nil {
-                    Button { chatAnimate { open.toggle() } } label: {
-                        FoldChevron(open: open, size: 8)
-                            .frame(width: 16, height: 16).contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel(open ? "Hide what was sent" : "Show what was sent")
+                Button { chatAnimate { open.toggle() } } label: {
+                    FoldChevron(open: open, size: 8)
+                        .frame(width: 20, height: 20).contentShape(Rectangle())
                 }
+                .buttonStyle(.plain)
+                .help(open ? "Hide details" : "Show details")
+                .accessibilityLabel(open ? "Hide details of Session \(name)" : "Show details of Session \(name)")
                 if action != nil {
                     Image(systemName: "arrow.right").font(.system(size: 11, weight: .medium)).foregroundStyle(hover ? Theme.textStrong : Theme.text)
                         .frame(width: 16, height: 16)
@@ -60,39 +62,60 @@ struct SessionChip: View {
                         .accessibilityHidden(true)
                 }
             }
-            if case .failed(let message) = outcome {
+            if case .failed(let message) = outcome, !open {
                 errorText(message)
             }
-            if open, let d = detailText(tool: tool, input: input) {
-                Text(d).font(Theme.font(12.5)).foregroundStyle(Theme.text).textSelection(.enabled)
-                    .fixedSize(horizontal: false, vertical: true)
+            if open {
+                detailGrid(SessionRowDetail.items(tool: tool, input: input, result: call.result, outcome: outcome, record: store.sessionRecord(ids), tab: tab, name: name), outcome: outcome)
                     .motionTransition(Motion.item)
             }
         }
-        // Aqua redesign: the mocks' `.receipt` ("Sent to <title> <branch> →"): the sidebar's ground, radius 12, no
-        // border, no tool icon. A row that opens something darkens a step under the pointer.
+        // Aqua redesign: the mocks' `.receipt`: the sidebar's ground, radius 12, no border, no tool icon. A row that
+        // opens something darkens a step under the pointer.
         .padding(.horizontal, 14).padding(.vertical, 10)
         .frame(maxWidth: 660, alignment: .leading)
         .background(RoundedRectangle(cornerRadius: 12).fill(hover && action != nil ? Theme.raised : Theme.canvas))
         .motion(Motion.quick, value: hover)
         .motion(Motion.quick, value: action != nil)
+        // A Session that has left live state, or an old row: ask the server for its record (once per id).
+        .task(id: ids) { await store.loadSessionRecords(ids) }
     }
 
-    @ViewBuilder private func header(_ tool: String, _ outcome: SessionToolOutcome, _ input: [String: Any], _ title: String, _ tab: Orchestrator?) -> some View {
-        HStack(spacing: 10) {
+    @ViewBuilder private func header(_ tool: String, _ outcome: SessionToolOutcome, _ name: String) -> some View {
+        HStack(spacing: 6) {
             mark(outcome)
-            Text(verb(tool, outcome)).font(Theme.font(13)).foregroundStyle(Theme.text)
-            Text(title).font(Theme.font(13, .semibold)).foregroundStyle(Theme.textStrong).lineLimit(1)
-            if let branch = tab?.session?.branch ?? (input["branch"] as? String) {
-                // The mocks' receipt writes the branch as plain mono text, not a badge.
-                Text(branch).font(Theme.mono(12)).foregroundStyle(Theme.text).lineLimit(1).truncationMode(.middle)
-            }
+            Text(verb(tool, outcome)).font(Theme.font(13)).foregroundStyle(Theme.text).lineLimit(1).fixedSize()
+            Text("·").font(Theme.font(13)).foregroundStyle(Theme.text)
+            Text(name).font(Theme.font(13, .semibold)).foregroundStyle(Theme.textStrong).lineLimit(1).truncationMode(.tail)
             Spacer(minLength: 0)
         }
         .contentShape(Rectangle())
     }
 
-    /// The refusal, in plain words under the title: two lines, then "Show more"; selectable either way.
+    /// The full data under the line: label and value, the long ones selectable; the PRs are links.
+    @ViewBuilder private func detailGrid(_ items: [SessionRowDetail], outcome: SessionToolOutcome) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            ForEach(items) { item in
+                HStack(alignment: .firstTextBaseline, spacing: 10) {
+                    Text(item.label).font(Theme.font(12, .medium)).foregroundStyle(Theme.textFaint)
+                        .frame(width: 64, alignment: .leading)
+                    if let url = item.url.flatMap(URL.init(string:)) {
+                        Link(item.value, destination: url).font(Theme.mono(12)).lineLimit(1).truncationMode(.middle)
+                    } else {
+                        Text(item.value)
+                            .font(item.mono ? Theme.mono(12) : Theme.font(12.5))
+                            .foregroundStyle(item.isError ? Theme.destructive : Theme.text)
+                            .textSelection(.enabled)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    Spacer(minLength: 0)
+                }
+            }
+        }
+        .padding(.leading, 2)
+    }
+
+    /// The refusal, in plain words under the line: two lines, then "Show more"; selectable either way.
     @ViewBuilder private func errorText(_ message: String) -> some View {
         VStack(alignment: .leading, spacing: 4) {
             Text(message).font(Theme.font(12.5)).foregroundStyle(Theme.destructive)
@@ -139,14 +162,16 @@ struct SessionChip: View {
     }
 
     private func verb(_ tool: String, _ outcome: SessionToolOutcome) -> String {
+        Self.verb(tool, outcome: outcome, pending: call.state == .pending)
+    }
+
+    static func verb(_ tool: String, outcome: SessionToolOutcome, pending: Bool) -> String {
         let failed: Bool = { if case .failed = outcome { return true } else { return false } }()
         switch tool {
         case "spawn_session":
-            // The Workspace agent's feature/bug call: "Started bug session", "Starting feature session".
-            let kind = (Self.input(call)["kind"] as? String).map { "\($0) " } ?? ""
-            if failed { return "Couldn't start \(kind)session" }
-            if outcome == .queued { return "Queued \(kind)session" }
-            return call.state == .pending ? "Starting \(kind)session" : "Started \(kind)session"
+            if failed { return "Couldn't start" }
+            if outcome == .queued { return "Queued" }
+            return pending ? "Starting" : "Started"
         case "send_to_session": return failed ? "Couldn't send to" : "Sent to"
         case "read_session": return failed ? "Couldn't read" : "Read"
         case "close_session": return failed ? "Couldn't close" : "Closed"
@@ -155,25 +180,55 @@ struct SessionChip: View {
         }
     }
 
-    private func name(tool: String, input: [String: Any], tab: Orchestrator?) -> String {
-        if let tab { return store.title(of: tab) }
-        if tool == "reopen_session", let id = input["id"] as? String, let c = store.closedSession(id) { return c.name }
-        return (input["title"] as? String) ?? (input["session"] as? String) ?? (input["id"] as? String) ?? call.hint ?? "session"
-    }
-
-    private func detailText(tool: String, input: [String: Any]) -> String? {
-        switch tool {
-        case "spawn_session": return (input["request"] as? String).map { "Request: \($0)" }.map { r in [r, input["prompt"] as? String].compactMap { $0 }.joined(separator: "\n\n") }
-        case "send_to_session": return input["prompt"] as? String
-        case "close_session": return input["reason"] as? String
-        default: return nil
-        }
+    /// A string field of the call's JSON result, nil when it is not JSON or has none.
+    static func resultField(_ call: ToolCall, _ key: String) -> String? {
+        guard let data = call.result?.data(using: .utf8), let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return nil }
+        return obj[key] as? String
     }
 
     static func input(_ call: ToolCall) -> [String: Any] {
         guard case .mcp(_, _, let raw)? = call.detail, let raw, let data = raw.data(using: .utf8),
               let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return [:] }
         return obj
+    }
+}
+
+/// One line of an expanded Session row: its label and value.
+struct SessionRowDetail: Identifiable, Equatable {
+    var label: String
+    var value: String
+    var mono = false
+    var isError = false
+    /// Set for a PR: the value is a link.
+    var url: String?
+    var id: String { label + value }
+
+    /// What the row shows when expanded, in order: the full prompt or message, title, branch, ids, the result or the
+    /// error, and the PRs. Anything the call, its result, the live tab or the server's record lacks is left out.
+    static func items(tool: String, input: [String: Any], result: String?, outcome: SessionToolOutcome, record: SessionRecord?, tab: Orchestrator?, name: String) -> [SessionRowDetail] {
+        func s(_ v: Any?) -> String? { (v as? String).map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.flatMap { $0.isEmpty ? nil : $0 } }
+        let obj: [String: Any] = result.flatMap { $0.data(using: .utf8) }.flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] } ?? [:]
+        var out: [SessionRowDetail] = []
+        switch tool {
+        case "spawn_session":
+            if let r = s(input["request"]) { out.append(.init(label: "Request", value: r)) }
+            if let p = s(input["prompt"]) { out.append(.init(label: "Prompt", value: p)) }
+        case "send_to_session": if let p = s(input["prompt"]) { out.append(.init(label: "Message", value: p)) }
+        case "close_session": if let p = s(input["reason"]) { out.append(.init(label: "Reason", value: p)) }
+        default: break
+        }
+        if let t = s(input["title"]) ?? s(record?.title) ?? tab.map({ $0.displayName }) { out.append(.init(label: "Title", value: t)) }
+        out.append(.init(label: "Name", value: name))
+        if let b = s(obj["branch"]) ?? s(input["branch"]) ?? s(tab?.session?.branch) ?? s(record?.branch) { out.append(.init(label: "Branch", value: b, mono: true)) }
+        if let id = s(obj["orchestratorId"]) ?? s(obj["sent"]) ?? s(obj["tabId"]) ?? s(record?.id) { out.append(.init(label: "Session", value: id, mono: true)) }
+        if let r = s(obj["requestId"]) ?? s(input["requestId"]) ?? s(tab?.session?.requestId) ?? s(record?.requestId) { out.append(.init(label: "Request id", value: r, mono: true)) }
+        switch outcome {
+        case .failed(let m): out.append(.init(label: "Error", value: m, isError: true))
+        case .pending: break
+        default: if let r = s(result) { out.append(.init(label: "Result", value: r, mono: true)) }
+        }
+        for pr in record?.prs ?? [] { out.append(.init(label: "PR", value: pr.number.map { "#\($0) \(pr.title ?? "")" }.map { $0.trimmingCharacters(in: .whitespaces) } ?? pr.url, url: pr.url)) }
+        return out
     }
 }
 

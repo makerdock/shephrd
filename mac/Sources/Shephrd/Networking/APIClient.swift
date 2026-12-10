@@ -235,6 +235,11 @@ struct APIClient: Sendable {
         }
     }
 
+    /// Names for the chat's Session rows: records by tab id or closed-session id (`GET /session-records`); unknown ids are absent.
+    func sessionRecords(ids: [String]) async throws -> [String: SessionRecord] {
+        try await send(SessionRecord.Reply.self, "GET", "session-records", query: [URLQueryItem(name: "ids", value: ids.joined(separator: ","))]).records
+    }
+
     static func pageQuery(limit: Int, before: String?) -> [URLQueryItem] {
         [URLQueryItem(name: "limit", value: String(limit))] + (before.map { [URLQueryItem(name: "before", value: $0)] } ?? [])
     }

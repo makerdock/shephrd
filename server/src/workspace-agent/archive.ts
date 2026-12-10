@@ -2,7 +2,7 @@ import { execFile } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import { promisify } from 'node:util';
-import type { ChannelContent, ClosedSession, ReopenResult, RequestRecord, SessionOutcome, WorkKind, Workspace } from '@shephrd/shared';
+import type { ChannelContent, ClosedSession, ReopenResult, RequestRecord, SessionOutcome, SessionRecord, WorkKind, Workspace } from '@shephrd/shared';
 import type { Fleet } from '../fleet.ts';
 import { createTab, getSnapshot, stampPane } from '../herdr/client.ts';
 import { BRANCH_TOKEN, KIND_TOKEN, PARENT_TOKEN, REQUEST_TOKEN } from '../herdr/model.ts';
@@ -26,6 +26,7 @@ import { withWorktrees } from '../worktrees/retire.ts';
 import { acceptOwnWorktreeTrust, briefFor, repoFolder, startWhenShellReady, worktreeDir } from './sessions.ts';
 import { deliverNote } from './outcomes.ts';
 import { carryTodos } from '../store/session-todos.ts';
+import { getRecord, recordOpened, shortenTitle } from '../store/session-records.ts';
 
 /**
  * Closed Projects and Sessions, so closing is reversible. `closeSession` records one before it closes anything;
@@ -85,6 +86,20 @@ export function closedTab(tabId: string): { closedId: string; reopenedAs: string
     .prepare(`SELECT id, reopened_as FROM closed_sessions WHERE json_extract(json, '$.orchestratorId') = ? ORDER BY closed_at DESC LIMIT 1`)
     .get(tabId) as { id: string; reopened_as: string | null } | undefined;
   return row ? { closedId: row.id, reopenedAs: row.reopened_as } : null;
+}
+
+/**
+ * A record for a Session closed before `session_records` existed, from its closed-session row (by `cs_…` id, or the tab
+ * id it had: its newest). Its name is the closed Session's, shortened; null when no such Session was ever closed.
+ */
+export function legacyRecord(id: string): SessionRecord | null {
+  const row = db
+    .prepare(`SELECT json FROM closed_sessions WHERE id = ? OR json_extract(json, '$.orchestratorId') = ? ORDER BY closed_at DESC LIMIT 1`)
+    .get(id, id) as { json: string } | undefined;
+  if (!row) return null;
+  const cs = parseJson<ClosedSession>(row.json);
+  const title = cs.name.replace(/^☁︎\s*/, '');
+  return { id: cs.orchestratorId ?? cs.id, workspaceId: cs.workspaceId, title, shortName: shortenTitle(title), branch: cs.branch, requestId: cs.requestId, closedId: cs.id, closedAt: cs.closedAt, prs: cs.prs.map((p) => ({ url: p.url, number: p.number, title: null })), openedAt: cs.closedAt };
 }
 
 /** How many archived closed ones each Workspace lists (done ones not yet archived are always listed, up to `OPEN_LIMIT`). */
@@ -361,6 +376,9 @@ async function finishReopen(
   db.prepare(`UPDATE closed_sessions SET reopened_at = ?, reopened_as = ? WHERE id = ?`).run(Date.now(), tab.tabId, cs.id);
   // Its todo list is keyed by tab id, and this is a new tab: the list comes with it (store/session-todos.ts).
   if (cs.orchestratorId) carryTodos(cs.orchestratorId, tab.tabId);
+  // Its name comes back too: the record of the closed tab, else one made from the closed Session's name.
+  const was = getRecord(cs.id);
+  recordOpened({ id: tab.tabId, workspaceId: cs.workspaceId, title: was?.title ?? cs.name, shortName: was?.shortName, branch: cs.branch, requestId: cs.requestId });
   if (req) {
     if (req.status === 'done') req.status = 'in-progress';
     req.sessions.push({ orchestratorId: tab.tabId, paneId: tab.paneId, label: cs.name });
