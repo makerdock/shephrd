@@ -20,6 +20,7 @@ enum SessionRowSnapshot {
         try? FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
         let store = AppStore(demo: true)
         store.connection = .demo
+        DemoData.load(into: store)
         let tab = store.workspaces.flatMap(\.orchestrators).first { $0.session != nil }?.id ?? store.workspaces.flatMap(\.orchestrators)[0].id
         let started = call("spawn_session", spawnInput, state: .ok, result: #"{"orchestratorId":"\#(tab)","branch":"feat/prompt-enrichment"}"#)
         func label(_ s: String) -> some View { Text(s).font(Theme.mono(11)).foregroundStyle(Theme.textFaint) }

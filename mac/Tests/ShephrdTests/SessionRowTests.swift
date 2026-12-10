@@ -4,6 +4,15 @@ import XCTest
 /// A Session row in the Workspace agent's chat opens what its tool result names, and says why when it failed.
 @MainActor
 final class SessionRowTests: XCTestCase {
+    private func demoStore() -> AppStore {
+        let suite = "dev.shephrd.tests.session-rows"
+        let defaults = UserDefaults(suiteName: suite)!
+        defaults.removePersistentDomain(forName: suite)
+        let store = AppStore(demo: true, prefs: defaults)
+        DemoData.load(into: store)
+        return store
+    }
+
     private func parse(_ tool: String, _ state: ToolState, _ result: String?) -> SessionToolOutcome {
         SessionToolOutcome.parse(tool: tool, state: state, result: result)
     }
@@ -28,7 +37,7 @@ final class SessionRowTests: XCTestCase {
     }
 
     func testClickSelectsTheSessionsTab() throws {
-        let store = AppStore(demo: true)
+        let store = demoStore()
         let ws = try XCTUnwrap(store.workspaces.first { $0.orchestrators.count > 1 })
         let target = ws.orchestrators[1].id
         store.selectedWorkspaceId = nil
@@ -40,15 +49,25 @@ final class SessionRowTests: XCTestCase {
     }
 
     func testNothingToOpenIsNotClickable() {
-        let store = AppStore(demo: true)
+        let store = demoStore()
         XCTAssertNil(store.sessionRowAction(.pending))
         XCTAssertNil(store.sessionRowAction(.failed("refused")))
         XCTAssertNil(store.sessionRowAction(.opens("w9:t99")))
         XCTAssertNil(store.sessionRowAction(.closed("cs_missing")))
     }
 
+    func testClosedSessionOpensItsHistory() throws {
+        let store = demoStore()
+        let closed = try XCTUnwrap(store.workspaces.flatMap(\.closedSessions).first)
+        XCTAssertEqual(store.sessionRowAction(.closed(closed.id)), .closed(closed.id))
+        // A Session that closed since its row was written: the same click lands on its history.
+        XCTAssertEqual(store.sessionRowAction(.opens(closed.orchestratorId)), .closed(closed.id))
+        store.perform(.closed(closed.id))
+        XCTAssertEqual(store.tabByWorkspace[closed.workspaceId], .closed(closed.id))
+    }
+
     func testQueuedRowShowsTheQueue() throws {
-        let store = AppStore(demo: true)
+        let store = demoStore()
         let action = try XCTUnwrap(store.sessionRowAction(.queued))
         XCTAssertFalse(store.showLoadDetails)
         store.perform(action)
