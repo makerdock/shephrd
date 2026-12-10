@@ -218,6 +218,8 @@ Since the feature/bug Sessions change: `WorkKind` (`feature` | `bug`) on `Sessio
 `AttentionPr` is also the PR status the app's chat PR cards and chips read (`GET /prs`). Optional fields added for them:
 `SessionPr` / `WorkspacePrs` (`GET /workspaces/:id/pull-requests`): the Pull requests list on the Mac's right column and the iPhone's Todo page — an `AttentionPr`-shaped PR (`state`, `checks`) with `ready` / `blocker`, the raising `session` and `worker`, `mergedAt`. Swift mirrors: `SessionPr`, `WorkspacePrs` in `Wire.swift`.
 
+`WorkspaceTodos` (`GET /workspaces/:id/todos`): the Workspace's combined todo list: `needsYou: WorkspaceTodoNeeds[]` (an open card as a row, `id` = `AttentionItem.id`) and `sessions: WorkspaceTodoGroup[]` (`items` / `done` as `WorkspaceTodoItem`, `prs` as `TodoPr`). Swift mirrors in `Wire.swift` (compiled into the iPhone app too).
+
 `head` (the branch it merges from), `checkCounts` (`{passing, failing, pending}`, null without checks; `checks` summarises
 it), and `updatedAt` (ms epoch). Mirrored in `mac/Sources/Shephrd/Models/Wire.swift`.
 
