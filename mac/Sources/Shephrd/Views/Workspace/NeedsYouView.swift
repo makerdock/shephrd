@@ -196,7 +196,10 @@ struct NeedsYouCard: View {
                 if let pr = item.pr { PRMiniCard(pr: pr) }
                 // What an agent did about this card's failed action, and what is left for you (RecoveryViews.swift).
                 if let r = item.recovery { RecoveryBlock(recovery: r) }
-                if let media = item.media, !media.isEmpty { CardMediaView(media: media) }
+                if let media = item.media, !media.isEmpty {
+                    CardMediaView(media: media)
+                        .environment(\.mediaSource, MediaSource(orchestratorId: item.orchestratorId, workspaceId: item.workspaceId, sentAt: item.at))
+                }
                 if let d = item.delivery { OutcomeDetail(delivery: d) }
                 if showsShortText {
                     CardDetailsDisclosure(item: item, open: detailsOpen)

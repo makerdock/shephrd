@@ -27,6 +27,7 @@ struct SentAttachmentRow: View {
 struct SentImageThumb: View {
     @Environment(AppStore.self) private var store
     @Environment(\.renderingSnapshot) private var snapshot
+    @Environment(\.mediaSource) private var source
     var media: ChatMedia
     var siblings: [ChatMedia]
     @State private var image: NSImage?
@@ -88,7 +89,7 @@ struct SentImageThumb: View {
 
     private func open() {
         let all = siblings.isEmpty ? [media] : siblings
-        store.mediaViewer = ChatMediaViewerState(items: all, index: all.firstIndex(of: media) ?? 0)
+        store.mediaViewer = ChatMediaViewerState(items: all, index: all.firstIndex(of: media) ?? 0, origin: store.mediaOrigin(source))
     }
 }
 

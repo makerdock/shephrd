@@ -234,3 +234,28 @@ final class ChatMediaViewerTests: XCTestCase {
         XCTAssertEqual(ChatMedia.card([a, b, a]).map(\.alt), ["A", "B"])
     }
 }
+
+/// The viewer's first line: where an image came from (`MediaOrigin`).
+final class MediaOriginTests: XCTestCase {
+    private let now = Date(timeIntervalSince1970: 1_800_000_000)
+    private func ms(_ ago: TimeInterval) -> Double { (now.timeIntervalSince1970 - ago) * 1000 }
+
+    func testSessionLineLeadsWithTheSessionAndItsStart() {
+        let o = MediaOrigin(session: "Fix login", workspace: "shephrd", startedAt: ms(7200), sentAt: ms(30))
+        XCTAssertEqual(o.title, "Fix login · shephrd")
+        XCTAssertEqual(o.whenText(now: now), "Started 2 hr. ago")
+        XCTAssertNotNil(o.whenHelp(now: now))
+    }
+
+    func testWorkspaceAgentChatShowsTheWorkspaceAndWhenItWasSent() {
+        let o = MediaOrigin(session: nil, workspace: "shephrd", startedAt: nil, sentAt: ms(300))
+        XCTAssertEqual(o.title, "shephrd")
+        XCTAssertEqual(o.whenText(now: now), "Sent 5 min. ago")
+    }
+
+    func testJustNowNameRepeatedAndEmpty() {
+        XCTAssertEqual(MediaOrigin(session: "x", workspace: nil, startedAt: ms(10)).whenText(now: now), "Started just now")
+        XCTAssertEqual(MediaOrigin(session: "shephrd", workspace: "shephrd").title, "shephrd", "a Session named like its Workspace says it once")
+        XCTAssertTrue(MediaOrigin(session: nil, workspace: " ").isEmpty)
+    }
+}

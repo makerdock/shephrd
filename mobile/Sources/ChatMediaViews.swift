@@ -269,6 +269,9 @@ struct VideoTile: View {
 /// Full screen: swipe between the message's images, pinch or double-tap to zoom, Done or a swipe down to close
 /// (`FullScreenViewer`; not while zoomed in).
 struct ChatMediaViewer: View {
+    @Environment(MobileStore.self) private var store
+    /// Set by the chat, the card or the sent attachments this was opened from (the cover inherits the environment).
+    @Environment(\.mediaSource) private var source
     let items: [ChatMedia]
     @State var selection: String
 
@@ -284,7 +287,7 @@ struct ChatMediaViewer: View {
             .tabViewStyle(.page(indexDisplayMode: items.count > 1 ? .automatic : .never))
             .ignoresSafeArea()
         } bottom: {
-            ViewerCaptionBar(media: items[index]).id(items[index].src)
+            ViewerCaptionBar(media: items[index], origin: store.mediaOrigin(source)).id(items[index].src)
         }
         // A hardware keyboard: esc closes it (as VoiceOver's escape does), ← / → the previous / next image.
         .escapeDismisses([
@@ -299,20 +302,36 @@ struct ChatMediaViewer: View {
     }
 }
 
-/// The image's file name and caption along the foot of the full-screen viewer, on a gradient. The caption clamps to 3
-/// lines; a tap expands it. Nothing when there is neither. Mirrors the Mac's `ViewerCaptionBar`.
+/// What the full-screen viewer says along its foot, on a gradient: first where the image came from (the Session in its
+/// Workspace and "Started 2 hr. ago"; with no Session, the Workspace and when it was sent), then the file name and the
+/// caption, clamped to 3 lines (a tap expands it). Nothing when there is none of it. Mirrors the Mac's `ViewerCaptionBar`.
 struct ViewerCaptionBar: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let media: ChatMedia
+    var origin: MediaOrigin? = nil
     @State private var expanded = false
+    @State private var showsExactTime = false
 
     var body: some View {
-        let title = media.fileName.trimmingCharacters(in: .whitespacesAndNewlines)
+        let name = media.fileName.trimmingCharacters(in: .whitespacesAndNewlines)
         let caption = media.alt.trimmingCharacters(in: .whitespacesAndNewlines)
-        if !title.isEmpty || !caption.isEmpty {
-            VStack(alignment: .leading, spacing: 4) {
-                if !title.isEmpty {
-                    Text(title).font(.subheadline.weight(.semibold)).lineLimit(1).truncationMode(.middle)
+        let title = origin?.title ?? "", whenText = origin?.whenText()
+        if !name.isEmpty || !caption.isEmpty || !title.isEmpty || whenText != nil {
+            VStack(alignment: .leading, spacing: 3) {
+                if !title.isEmpty || whenText != nil {
+                    HStack(spacing: 8) {
+                        if !title.isEmpty { Text(title).font(.subheadline.weight(.semibold)).lineLimit(1) }
+                        if let whenText {
+                            // A tap on it swaps in the exact time (no hover on a phone).
+                            Text(showsExactTime ? (origin?.whenHelp() ?? whenText) : whenText)
+                                .font(.footnote).foregroundStyle(.white.opacity(0.6))
+                                .lineLimit(1).fixedSize().layoutPriority(1)
+                                .onTapGesture { showsExactTime.toggle() }
+                        }
+                    }
+                }
+                if !name.isEmpty {
+                    Text(name).font(.caption.weight(.medium)).foregroundStyle(.white.opacity(0.9)).lineLimit(1).truncationMode(.middle)
                 }
                 if !caption.isEmpty {
                     let text = Text(caption).font(.footnote).foregroundStyle(.white.opacity(0.85))
@@ -335,6 +354,26 @@ struct ViewerCaptionBar: View {
             .accessibilityHint(expanded ? "Double tap to fold" : "Double tap to read all")
             .transition(.opacity)
         }
+    }
+}
+
+extension EnvironmentValues {
+    /// Where the media below sits (set by a chat, a card): the full-screen viewer opened from it says where it came from.
+    @Entry var mediaSource: MediaSource? = nil
+}
+
+extension MobileStore {
+    /// The viewer's first line for media at `source`: its Session (none for the Workspace agent) and Workspace, and when the
+    /// Session started, else when the image was sent.
+    func mediaOrigin(_ source: MediaSource?) -> MediaOrigin? {
+        guard let source else { return nil }
+        let o = source.orchestratorId.flatMap { id in workspaces.lazy.flatMap(\.orchestrators).first { $0.id == id } }
+        let wsId = source.workspaceId ?? o?.workspaceId
+        let workspace = wsId.flatMap { id in workspaces.first { $0.id == id } }?.displayName
+        let isSession = o.map { !$0.isWorkspaceAgent } ?? false
+        let origin = MediaOrigin(session: isSession ? o?.displayName : nil, workspace: workspace,
+                                 startedAt: isSession ? o?.startedAt : nil, sentAt: source.sentAt)
+        return origin.isEmpty ? nil : origin
     }
 }
 

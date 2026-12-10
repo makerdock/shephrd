@@ -185,6 +185,7 @@ struct InboxRow: View {
                 .fixedSize(horizontal: false, vertical: true)
             if let media = item.media, !media.isEmpty {
                 CardMediaView(media: media)
+                    .environment(\.mediaSource, MediaSource(orchestratorId: item.orchestratorId, workspaceId: item.workspaceId, sentAt: item.at))
             }
             if let prompt = item.prompt {
                 // A Session's AskUserQuestion or permission, answered here (PendingPromptCard.swift).

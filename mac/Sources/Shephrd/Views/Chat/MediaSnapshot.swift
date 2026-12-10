@@ -8,8 +8,9 @@ import SwiftUI
 ///   an image the server stored (drawn from its copy, captioned with the original path) and one already gone (the small
 ///   "Image no longer available" line).
 /// - `media-viewer.png`: the full-size viewer on the first image.
-/// - `media-viewer-nocaption.png` (a bare path: file name only), `media-viewer-worst.png` (a very long file name and caption with
-///   emoji and RTL text), `media-viewer-tiny.png` and `media-viewer-tall.png` (a 24-pixel and a 400×3000 image, captioned).
+/// - `media-viewer-origin-{dark,light}.png` (the Session, its Workspace and "Started 2 hr. ago" on the first line), `media-viewer-workspace-agent.png`
+///   (no Session: the Workspace and when it was sent), `media-viewer-nocaption.png`, `media-viewer-worst.png` (very long Session, Workspace
+///   and file names, a long caption with emoji and RTL text), `media-viewer-tiny.png` and `media-viewer-tall.png` (a 24-pixel and a 400×3000 image).
 /// - `media-tool.png`: a tool result's image (a Read of a .png) inline after the work block that read it.
 @MainActor
 enum MediaSnapshot {
@@ -75,15 +76,25 @@ enum MediaSnapshot {
         drawMock(to: long, width: 2880, height: 1800, hue: 0.45, label: "Worst case")
         let worstAlt = String(repeating: "Overview redesign with the new header, the project counts and a much longer description than anyone should write. ", count: 4)
             + "🎉🚀 مرحبا بالعالم، هذا وصف طويل للصورة بالعربية ועוד קצת עברית"
-        func viewer(_ m: ChatMedia, _ name: String) -> Bool {
+        func viewer(_ m: ChatMedia, _ name: String, origin: MediaOrigin? = nil, scheme: ColorScheme = ChatRenderAppearance.scheme) -> Bool {
             ChatMediaCache.shared.preload(m, maxPixel: 4096)
-            return write(ChatMediaViewer(state: ChatMediaViewerState(items: [m], index: 0), close: {}, move: { _ in })
+            return write(ChatMediaViewer(state: ChatMediaViewerState(items: [m], index: 0, origin: origin), close: {}, move: { _ in })
+                .environment(\.colorScheme, scheme)
                 .frame(width: 1280, height: 800), store: store, to: url.appendingPathComponent(name), width: 1280)
         }
-        ok = viewer(ChatMedia(src: mac, alt: "", kind: .image), "media-viewer-nocaption.png") && ok
-        ok = viewer(ChatMedia(src: long, alt: worstAlt, kind: .image), "media-viewer-worst.png") && ok
-        ok = viewer(ChatMedia(src: tiny, alt: "A 24-pixel image", kind: .image), "media-viewer-tiny.png") && ok
-        ok = viewer(ChatMedia(src: tall, alt: "A very tall screenshot", kind: .image), "media-viewer-tall.png") && ok
+        let hours = 3_600_000.0
+        let session = MediaOrigin(session: "Fix the login redirect loop", workspace: "shephrd", startedAt: now - 2 * hours, sentAt: now - 60_000)
+        let longSession = MediaOrigin(session: "Make the full-screen image viewer show the Project and when the Session started, even when the Session name is absurdly long and goes on",
+                                      workspace: "a-workspace-folder-with-a-very-long-name-too", startedAt: now - 26 * hours, sentAt: nil)
+        let agent = MediaOrigin(session: nil, workspace: "shephrd", startedAt: nil, sentAt: now - 5 * 60_000)
+        let alt = "Overview redesign, option A (Mac)"
+        ok = viewer(ChatMedia(src: mac, alt: alt, kind: .image), "media-viewer-origin-dark.png", origin: session, scheme: .dark) && ok
+        ok = viewer(ChatMedia(src: mac, alt: alt, kind: .image), "media-viewer-origin-light.png", origin: session, scheme: .light) && ok
+        ok = viewer(ChatMedia(src: mac, alt: alt, kind: .image), "media-viewer-workspace-agent.png", origin: agent) && ok
+        ok = viewer(ChatMedia(src: mac, alt: "", kind: .image), "media-viewer-nocaption.png", origin: session) && ok
+        ok = viewer(ChatMedia(src: long, alt: worstAlt, kind: .image), "media-viewer-worst.png", origin: longSession) && ok
+        ok = viewer(ChatMedia(src: tiny, alt: "A 24-pixel image", kind: .image), "media-viewer-tiny.png", origin: session) && ok
+        ok = viewer(ChatMedia(src: tall, alt: "A very tall screenshot", kind: .image), "media-viewer-tall.png", origin: session) && ok
         // A tool result's image (a Read of a .png): the server stored it and put its URL on `ToolCall.images`; the
         // chat draws it inline right after the block of steps (`ChatItem.toolMedia`).
         let toolURL = "/api/media?path=" + (phone.addingPercentEncoding(withAllowedCharacters: .alphanumerics) ?? "")

@@ -173,8 +173,9 @@ struct TranscriptRow: View {
             SystemChipView(chip: c)
         case .session(_, let call, _):
             SessionChip(call: call)
-        case .toolMedia(_, let media, _):
+        case .toolMedia(_, let media, let ts):
             MediaGroupView(items: media, siblings: media)
+                .transformEnvironment(\.mediaSource) { $0 = MediaSource(orchestratorId: orchestratorId ?? $0?.orchestratorId, workspaceId: workspaceId ?? $0?.workspaceId, sentAt: ts) }
         }
     }
 }
@@ -223,6 +224,7 @@ struct MessageView: View, Equatable {
 
     var body: some View {
         content
+            .transformEnvironment(\.mediaSource) { $0 = MediaSource(orchestratorId: orchestratorId ?? $0?.orchestratorId, workspaceId: workspaceId ?? $0?.workspaceId, sentAt: message.ts) }
             .environment(\.replyAction, canReply ? reply : nil)
             .onHover { inside in if canReply { hover = inside } }
             .contextMenu {

@@ -88,7 +88,10 @@ struct AttentionCard: View {
                     if let r = item.recovery { RecoveryBlock(recovery: r) }
                     CardMergeRow(item: item, armed: mergeArmed)
                 }
-                if let media = item.media, !media.isEmpty { CardMediaView(media: media) }
+                if let media = item.media, !media.isEmpty {
+                    CardMediaView(media: media)
+                        .environment(\.mediaSource, MediaSource(orchestratorId: item.orchestratorId, workspaceId: item.workspaceId, sentAt: item.at))
+                }
                 if item.screenPrompt != nil {
                     // Its own body above; nothing more.
                 } else if item.isIdeaCard {

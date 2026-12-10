@@ -300,6 +300,8 @@ private struct ChatTranscriptRows: View, Equatable {
                       paneId: paneId,
                       live: working && item.id == lastWork && items.last?.id == item.id,
                       open: working && item.id == lastWork)
+            // The Workspace agent's own chat has no Session: its images say the Workspace and when they were sent.
+            .environment(\.mediaSource, agentWorkspaceId.map { MediaSource(workspaceId: $0) })
             // Aqua redesign: the newest row fades up once (`FreshRow`: its own fade, not a transition. Animating the
             // stack on a new row animated its height too, and the scroll to the end ran against the old height: the
             // chat stopped a row short of its newest message, ChatSubmitScrollTests).

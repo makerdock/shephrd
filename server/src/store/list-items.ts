@@ -21,31 +21,38 @@ db.exec(`
     orchestrator_id TEXT PRIMARY KEY,
     workspace_id TEXT NOT NULL,
     completed_at INTEGER,
-    archived_at INTEGER
+    archived_at INTEGER,
+    started_at INTEGER
   );
   CREATE INDEX IF NOT EXISTS list_items_ws ON list_items (workspace_id);
 `);
+// A table from before `started_at`.
+if (!(db.prepare(`PRAGMA table_info(list_items)`).all() as { name: string }[]).some((c) => c.name === 'started_at')) {
+  db.exec(`ALTER TABLE list_items ADD COLUMN started_at INTEGER`);
+}
 
 export interface ItemTimes {
+  /** When the item was first seen: a Session's start as far as Shephrd knows (it is only seen once its tab exists). */
+  startedAt: number | null;
   completedAt: number | null;
   archivedAt: number | null;
 }
 
-const read = db.prepare(`SELECT completed_at, archived_at FROM list_items WHERE orchestrator_id = ?`);
-const ensure = db.prepare(`INSERT INTO list_items (orchestrator_id, workspace_id) VALUES (?, ?) ON CONFLICT (orchestrator_id) DO NOTHING`);
+const read = db.prepare(`SELECT started_at, completed_at, archived_at FROM list_items WHERE orchestrator_id = ?`);
+const ensure = db.prepare(`INSERT INTO list_items (orchestrator_id, workspace_id, started_at) VALUES (?, ?, ?) ON CONFLICT (orchestrator_id) DO NOTHING`);
 const setCompleted = db.prepare(`UPDATE list_items SET completed_at = ? WHERE orchestrator_id = ? AND completed_at IS NULL`);
 const unsetCompleted = db.prepare(`UPDATE list_items SET completed_at = NULL, archived_at = NULL WHERE orchestrator_id = ?`);
 const setArchived = db.prepare(`UPDATE list_items SET archived_at = ? WHERE orchestrator_id = ? AND archived_at IS NULL`);
 const unsetArchived = db.prepare(`UPDATE list_items SET archived_at = NULL WHERE orchestrator_id = ?`);
 
 export function itemTimes(orchestratorId: string): ItemTimes {
-  const row = read.get(orchestratorId) as { completed_at: number | null; archived_at: number | null } | undefined;
-  return { completedAt: row?.completed_at ?? null, archivedAt: row?.archived_at ?? null };
+  const row = read.get(orchestratorId) as { started_at: number | null; completed_at: number | null; archived_at: number | null } | undefined;
+  return { startedAt: row?.started_at ?? null, completedAt: row?.completed_at ?? null, archivedAt: row?.archived_at ?? null };
 }
 
 /** It became done. The first time wins: repeats keep the recorded `completedAt`. */
 export function markCompleted(orchestratorId: string, workspaceId: string, at = Date.now()): ItemTimes {
-  ensure.run(orchestratorId, workspaceId);
+  ensure.run(orchestratorId, workspaceId, Date.now());
   setCompleted.run(at, orchestratorId);
   return itemTimes(orchestratorId);
 }
@@ -58,7 +65,7 @@ export function reopenItem(orchestratorId: string): ItemTimes {
 
 /** Move it to the Archived section. Archiving twice keeps the first time. */
 export function archiveItem(orchestratorId: string, workspaceId: string, at = Date.now()): ItemTimes {
-  ensure.run(orchestratorId, workspaceId);
+  ensure.run(orchestratorId, workspaceId, Date.now());
   setArchived.run(at, orchestratorId);
   return itemTimes(orchestratorId);
 }
@@ -98,6 +105,8 @@ export function isActiveAgain(o: Pick<Orchestrator, 'phase' | 'needsYou'>): bool
 
 /** The list item a live Project shows: records or clears its completion, then returns its fields. */
 export function syncProjectItem(o: Orchestrator): Required<ListItemFields> {
+  // First sight is its start (kept on every later sync).
+  ensure.run(o.id, o.workspaceId, Date.now());
   let times = itemTimes(o.id);
   if (isProjectDone(o)) times = markCompleted(o.id, o.workspaceId);
   else if (times.completedAt !== null && isActiveAgain(o)) times = reopenItem(o.id);

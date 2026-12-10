@@ -7,6 +7,60 @@ import Foundation
 // Found: markdown images `![alt](src)`, bare absolute or `~/` paths, and http(s) URLs, ending in an image or video
 // extension. Never inside fenced code or inline code, never a plain markdown link `[x](y.png)` (that stays a link).
 
+/// Where an image came from, for the full-screen viewer's first line: the Session (nil for the Workspace agent's chat) in
+/// its Workspace, and when the Session started (`Orchestrator.startedAt`) or, with no Session or no start known, when the
+/// image was sent. Foundation only: the iPhone compiles this too.
+struct MediaOrigin: Hashable, Sendable {
+    /// The Session's name; nil in the Workspace agent's chat.
+    var session: String?
+    var workspace: String?
+    /// Milliseconds since 1970.
+    var startedAt: Double?
+    var sentAt: Double?
+
+    /// "Fix the login bug · shephrd": the Session and its Workspace (the Workspace alone for the Workspace agent).
+    var title: String {
+        let parts = [session, workspace].compactMap { $0?.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
+        var out: [String] = []
+        for p in parts where !out.contains(p) { out.append(p) }
+        return out.joined(separator: " · ")
+    }
+
+    /// The time the line is about: the Session's start, else the image's sending.
+    var when: (label: String, date: Date)? {
+        if let startedAt { return ("Started", Date(timeIntervalSince1970: startedAt / 1000)) }
+        if let sentAt { return ("Sent", Date(timeIntervalSince1970: sentAt / 1000)) }
+        return nil
+    }
+
+    /// "Started 2 hr. ago" (or "Started just now").
+    func whenText(now: Date = Date()) -> String? {
+        guard let w = when else { return nil }
+        if now.timeIntervalSince(w.date) < 60 { return "\(w.label) just now" }
+        let f = RelativeDateTimeFormatter()
+        f.unitsStyle = .abbreviated
+        return "\(w.label) \(f.localizedString(for: w.date, relativeTo: now))"
+    }
+
+    /// The exact time, for a tooltip: "Dec 9, 21:05" (with the year when it isn't this one).
+    func whenHelp(now: Date = Date()) -> String? {
+        guard let w = when else { return nil }
+        let sameYear = Calendar.current.isDate(w.date, equalTo: now, toGranularity: .year)
+        let style = Date.FormatStyle(date: .abbreviated, time: .shortened)
+        return sameYear ? w.date.formatted(Date.FormatStyle().month(.abbreviated).day().hour().minute()) : w.date.formatted(style)
+    }
+
+    var isEmpty: Bool { title.isEmpty && when == nil }
+}
+
+/// Where media sits, as ids only (cheap to carry in the environment, and nothing redraws when a name changes): the viewer
+/// turns it into a `MediaOrigin` when an image is opened. `sentAt` is the message's time, in milliseconds.
+struct MediaSource: Hashable, Sendable {
+    var orchestratorId: String?
+    var workspaceId: String?
+    var sentAt: Double?
+}
+
 enum ChatMediaKind: String, Hashable, Sendable { case image, video }
 
 struct ChatMedia: Hashable, Identifiable, Sendable {

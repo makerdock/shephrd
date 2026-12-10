@@ -118,9 +118,9 @@ test('archive and unarchive: archivedAt is set once, restore clears it and keeps
   const id = 'w1:arch';
   items.markCompleted(id, 'w1', 5000);
   const a = items.archiveItem(id, 'w1', 6000);
-  assert.deepEqual(a, { completedAt: 5000, archivedAt: 6000 });
+  assert.deepEqual({ ...a, startedAt: 0 }, { startedAt: 0, completedAt: 5000, archivedAt: 6000 });
   assert.equal(items.archiveItem(id, 'w1', 7000).archivedAt, 6000);
-  assert.deepEqual(items.unarchiveItem(id), { completedAt: 5000, archivedAt: null });
+  assert.deepEqual({ ...items.unarchiveItem(id), startedAt: 0 }, { startedAt: 0, completedAt: 5000, archivedAt: null });
   assert.equal(items.archiveItem(id, 'w1', 8000).archivedAt, 8000);
 });
 
@@ -153,6 +153,15 @@ test('a closed (auto-closed, delivered) Session stays in the list, done, until a
   items.unarchiveItem('w2:t1');
   [c] = listClosed('w2');
   assert.equal(c!.archivedAt, null);
+});
+
+test('a live Project gets startedAt at first sight and keeps it', async () => {
+  const o = orch({ id: 'w1:t77' });
+  const before = Date.now();
+  const first = items.syncProjectItem(o);
+  assert.ok(first.startedAt !== null && first.startedAt >= before);
+  await new Promise((r) => setTimeout(r, 5));
+  assert.equal(items.syncProjectItem(o).startedAt, first.startedAt);
 });
 
 test('done closed items are always listed; archived ones are capped by the limit', () => {

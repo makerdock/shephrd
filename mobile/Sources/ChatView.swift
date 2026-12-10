@@ -57,6 +57,16 @@ struct ChatView: View {
     @State private var settledLast: String?
 
     private var chat: ChatTarget { target ?? .workspaceAgent(workspaceId) }
+
+    /// Where this chat's images sit, for the full-screen viewer's first line: its Session, or the Workspace agent's Workspace.
+    private var mediaSource: MediaSource? {
+        if ChatTarget.isIdeaKey(workspaceId) || chat.isSupervisor { return nil }
+        switch chat {
+        case .session(let tabId): return MediaSource(orchestratorId: tabId, workspaceId: workspaceId)
+        case .workspaceAgent: return MediaSource(workspaceId: workspaceId)
+        default: return nil
+        }
+    }
     private var key: String { chat.key }
 
     /// A large paste uploads to `/api/workspaces/:id/uploads` (the idea routes take images only), and only where the
@@ -152,6 +162,7 @@ struct ChatView: View {
                             SystemChipRow(chip: c).id(c.id)
                         case .message(let m):
                             MessageView(message: m, workspaceId: target == nil ? workspaceId : nil, showsTime: timed.contains(m.id)) { ref in showReplied(ref, proxy: proxy) }
+                                .environment(\.mediaSource, mediaSource)
                                 // Aqua motion: a row fades in when it is inserted as the newest, never again (not per
                                 // streamed token, not on scrolling back to it). Your own echo replaces its pending
                                 // bubble, so it doesn't fade a second time.
@@ -667,6 +678,10 @@ struct MessageView: View {
     var onQuote: ((ReplyRef) -> Void)? = nil
 
     var body: some View {
+        content.transformEnvironment(\.mediaSource) { $0?.sentAt = message.ts }
+    }
+
+    @ViewBuilder private var content: some View {
         if let notice = ReportRow.notice(for: message) {
             // Shephrd's `[report]` / `[reminder]` turns fold to one row, from the server's parse (`ChatMessage.notice`),
             // as on the Mac: never your bubble with the raw text.

@@ -365,8 +365,10 @@ struct Orchestrator: Codable, Hashable, Identifiable, Sendable {
     var session: SessionInfo?
     /// Whose turn it is (server `workspace-agent/phase.ts`). Absent on older servers.
     var phase: SessionPhase?
-    /// Its todo-list item (`ListItemFields`, server `store/list-items.ts`): when it became done, when you archived it,
-    /// and done/total of its children. Absent on older servers.
+    /// Its todo-list item (`ListItemFields`, server `store/list-items.ts`): when it started (first seen; "Started 2h ago"
+    /// in the image viewer, `MediaOrigin`), when it became done, when you archived it, and done/total of its children.
+    /// Absent on older servers.
+    var startedAt: Double?
     var completedAt: Double?
     var archivedAt: Double?
     var progress: ItemProgress?

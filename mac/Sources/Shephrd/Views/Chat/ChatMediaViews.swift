@@ -228,6 +228,7 @@ struct MediaText: View {
 /// through all of them.
 struct MediaGroupView: View {
     @Environment(AppStore.self) private var store
+    @Environment(\.mediaSource) private var source
     var items: [ChatMedia]
     var siblings: [ChatMedia]
     var alignment: HorizontalAlignment = .leading
@@ -241,7 +242,7 @@ struct MediaGroupView: View {
                 case .image:
                     ChatMediaThumb(media: m, api: store.remoteAPI, maxSize: maxSize) {
                         let all = siblings.isEmpty ? [m] : siblings
-                        store.mediaViewer = ChatMediaViewerState(items: all, index: all.firstIndex(of: m) ?? 0)
+                        store.mediaViewer = ChatMediaViewerState(items: all, index: all.firstIndex(of: m) ?? 0, origin: store.mediaOrigin(source))
                     }
                 case .video:
                     InlineVideo(media: m, maxWidth: maxSize.width)
@@ -505,6 +506,8 @@ struct MutedPlayerView: NSViewRepresentable {
 struct ChatMediaViewerState: Equatable {
     var items: [ChatMedia]
     var index: Int
+    /// Where the images came from (the Session and when it started), for the bar's first line.
+    var origin: MediaOrigin? = nil
 
     var current: ChatMedia { items[min(max(index, 0), items.count - 1)] }
     func step(_ by: Int) -> ChatMediaViewerState {
@@ -555,10 +558,10 @@ struct ChatMediaViewer: View {
             Group {
                 if let image {
                     if snapshot {
-                        Image(nsImage: image).resizable().aspectRatio(contentMode: .fit).padding(.horizontal, 72).padding(.top, 64).padding(.bottom, ViewerCaptionBar.hasText(media) ? 120 : 64)
+                        Image(nsImage: image).resizable().aspectRatio(contentMode: .fit).padding(.horizontal, 72).padding(.top, 64).padding(.bottom, ViewerCaptionBar.hasText(media, origin: state.origin) ? 128 : 64)
                     } else {
                         ZoomableImage(image: image, command: zoom, onClose: close, onMove: move)
-                            .padding(.horizontal, 64).padding(.top, 56).padding(.bottom, ViewerCaptionBar.hasText(media) ? 96 : 24)
+                            .padding(.horizontal, 64).padding(.top, 56).padding(.bottom, ViewerCaptionBar.hasText(media, origin: state.origin) ? 104 : 24)
                     }
                 } else if !snapshot {
                     ProgressView().controlSize(.small).tint(ViewerInk.strong)
@@ -596,7 +599,7 @@ struct ChatMediaViewer: View {
             // Over the image's foot, never over a click that should close: only the bar's own text takes clicks.
             VStack {
                 Spacer()
-                ViewerCaptionBar(media: media).id(media.src)
+                ViewerCaptionBar(media: media, origin: state.origin).id(media.src)
             }
         }
         .motion(Motion.quick, value: image == nil)
@@ -612,25 +615,43 @@ struct ChatMediaViewer: View {
     }
 }
 
-/// The image's file name and its caption (the markdown alt text) along the foot of the viewer, on a gradient so it reads
-/// on any image. The caption clamps to 3 lines; a click expands it (and folds it back). Nothing when it has neither.
-/// A click on the bar never closes the viewer: it takes the click itself.
+/// What the viewer says about the image along its foot, on a gradient so it reads on any image: first where it came from
+/// (the Session in its Workspace, and "Started 2 hr. ago" with the exact time as the tooltip; with no Session, the
+/// Workspace and when it was sent), then the file name and the caption (the markdown alt text), clamped to 3 lines. A click
+/// expands the caption and folds it back. Nothing when there is none of it. A click on the bar never closes the viewer.
 struct ViewerCaptionBar: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     var media: ChatMedia
+    var origin: MediaOrigin? = nil
     @State private var expanded = false
 
-    /// The title is the file name; a path or URL with none (an empty name) shows no title.
-    static func title(_ m: ChatMedia) -> String { m.fileName.trimmingCharacters(in: .whitespacesAndNewlines) }
+    static func fileName(_ m: ChatMedia) -> String { m.fileName.trimmingCharacters(in: .whitespacesAndNewlines) }
     static func caption(_ m: ChatMedia) -> String { m.alt.trimmingCharacters(in: .whitespacesAndNewlines) }
-    static func hasText(_ m: ChatMedia) -> Bool { !title(m).isEmpty || !caption(m).isEmpty }
+    static func hasText(_ m: ChatMedia, origin: MediaOrigin? = nil) -> Bool {
+        !fileName(m).isEmpty || !caption(m).isEmpty || !(origin?.isEmpty ?? true)
+    }
 
     var body: some View {
-        let title = Self.title(media), caption = Self.caption(media)
-        if !title.isEmpty || !caption.isEmpty {
-            VStack(alignment: .leading, spacing: 4) {
-                if !title.isEmpty {
-                    Text(title).font(Theme.font(13, .semibold)).foregroundStyle(ViewerInk.strong)
+        let name = Self.fileName(media), caption = Self.caption(media)
+        let title = origin?.title ?? "", whenText = origin?.whenText()
+        if Self.hasText(media, origin: origin) {
+            VStack(alignment: .leading, spacing: 3) {
+                if !title.isEmpty || whenText != nil {
+                    HStack(spacing: 8) {
+                        if !title.isEmpty {
+                            Text(title).font(Theme.font(14, .semibold)).foregroundStyle(ViewerInk.strong)
+                                .lineLimit(1).truncationMode(.tail)
+                        }
+                        if let whenText {
+                            Text(whenText).font(Theme.font(13)).foregroundStyle(ViewerInk.muted)
+                                .lineLimit(1).fixedSize()
+                                .layoutPriority(1)
+                                .help(origin?.whenHelp() ?? "")
+                        }
+                    }
+                }
+                if !name.isEmpty {
+                    Text(name).font(Theme.font(12, .medium)).foregroundStyle(ViewerInk.strong.opacity(0.9))
                         .lineLimit(1).truncationMode(.middle)
                 }
                 if !caption.isEmpty {
@@ -652,10 +673,29 @@ struct ViewerCaptionBar: View {
             }
             .contentShape(Rectangle())
             .onTapGesture { withAnimation(reduceMotion ? Motion.reduced : Motion.quick) { expanded.toggle() } }
-            .help(expanded ? "Click to fold" : "Click to expand")
             .accessibilityElement(children: .combine)
             .transition(.opacity)
         }
+    }
+}
+
+extension EnvironmentValues {
+    /// Where the images below sit (set by a chat row, a Needs-you card): the viewer opened from them says where they came from.
+    @Entry var mediaSource: MediaSource? = nil
+}
+
+extension AppStore {
+    /// The viewer's first line for media at `source`: its Session (none for the Workspace agent) and Workspace, and when the
+    /// Session started, else when the image was sent. Nil with no source.
+    func mediaOrigin(_ source: MediaSource?) -> MediaOrigin? {
+        guard let source else { return nil }
+        let o = source.orchestratorId.flatMap { orchestrator($0) }
+        let wsId = source.workspaceId ?? o?.workspaceId
+        let workspace = wsId.flatMap { id in workspaces.first { $0.id == id } }?.displayName
+        let isSession = o.map { !$0.isWorkspaceAgent } ?? false
+        let origin = MediaOrigin(session: isSession ? o?.displayName : nil, workspace: workspace,
+                                 startedAt: isSession ? o?.startedAt : nil, sentAt: source.sentAt)
+        return origin.isEmpty ? nil : origin
     }
 }
 

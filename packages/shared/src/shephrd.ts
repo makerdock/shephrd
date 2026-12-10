@@ -141,6 +141,8 @@ export interface SessionTodo {
  * checked, until you archive it, even after its tab was closed automatically.
  */
 export interface ListItemFields {
+  /** When Shephrd first saw it (ms): "Started 2h ago" in the full-screen image viewer. Absent on older servers. */
+  startedAt?: number | null;
   /** When it became done (its plan reported `done`, its run was judged done, or it was closed). Recorded once; cleared if it starts working again. */
   completedAt?: number | null;
   /** When you archived it (it moves to the Archived section); null while it is in the list. */
