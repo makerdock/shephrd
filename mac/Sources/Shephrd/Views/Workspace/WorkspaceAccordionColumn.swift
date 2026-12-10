@@ -179,7 +179,7 @@ struct WorkspaceAccordionColumn: View {
         }
         .frame(maxWidth: .infinity, maxHeight: isOpen && foldPreview == nil ? .infinity : nil, alignment: .top)
         .environment(\.onNeedsField, onField)
-        .background((onField ? Theme.field : Color.clear))
+        .background(onField ? Theme.field : (kind == .needsYou && isOpen ? Theme.page : Color.clear))
         .overlay(alignment: .bottom) { if !onField { Rectangle().fill(Theme.line).frame(height: 1) } }
         .clipped()
         .motion(Motion.standard, value: onField)

@@ -274,6 +274,12 @@ enum WorkspacePullRequestsSnapshot {
             store.attention[ws.id] = real
             store.attentionCurrent[ws.id] = nil
         }
+        // All clear: the open section is one ground from its header to the PRs strip, at a tall and a short window.
+        store.attention[ws.id] = []
+        for (tag, h) in [("tall", CGFloat(900)), ("short", 480)] {
+            shoot("8-accordion-allclear-\(tag)", WorkspaceAccordionColumn(workspace: ws, open: .some(.needsYou)).frame(height: h).background(Theme.chrome).padding(12), out, store)
+        }
+        store.attention[ws.id] = real
         // Needs you half-way through folding into its strip (blur 3.5 pt, half opacity).
         store.workspacePrs[ws.id] = mixed
         shoot("8-accordion-folding", WorkspaceAccordionColumn(workspace: ws, open: .some(.needsYou), foldPreview: 0.5)
