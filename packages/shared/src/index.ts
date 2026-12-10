@@ -531,7 +531,9 @@ export interface TranscriptPage {
  * - `codex-not-found`: a Codex pane with no rollout file (`~/.codex/sessions/**`) for its session id or cwd yet;
  * - `devin-not-found`: a Devin pane with no session in Devin's `sessions.db` for its session id or cwd yet;
  * - `no-transcript-harness`: a harness Shephrd reads no transcript for (gemini, droid, a shell…);
- * - `not-an-agent`: herdr reports no agent on the pane.
+ * - `not-an-agent`: herdr reports no agent on the pane;
+ * - `cloud-pane`: a cloud Session's mirror pane (`shephrd_runner=cloud`): the agent runs on its box, so no local
+ *   transcript exists and the chat is its screen. Expected, not a miss (`fallbacks.expected` counts it).
  */
 export type FallbackReason =
   | 'no-session'
@@ -541,7 +543,8 @@ export type FallbackReason =
   | 'codex-not-found'
   | 'devin-not-found'
   | 'no-transcript-harness'
-  | 'not-an-agent';
+  | 'not-an-agent'
+  | 'cloud-pane';
 
 /** `GET /api/stats/transcripts`: how chats were read since the server started (`server/src/transcripts/stats.ts`). */
 export interface TranscriptStats {
@@ -551,7 +554,7 @@ export interface TranscriptStats {
   /** Screen reads (`pane.read`): reads sent to herdr, served from the cache, and joined to one already in flight. */
   screens: { reads: number; cacheHits: number; coalesced: number; bytes: number };
   /** Every fallback to a screen read, by reason, and per pane (with its reason and the session herdr bound). */
-  fallbacks: { total: number; byReason: Partial<Record<FallbackReason, number>>; byPane: { paneId: string; reason: FallbackReason; count: number; sessionId: string | null; cwd: string | null; lastAt: number }[] };
+  fallbacks: { total: number; /** Of `total`, the ones that are by design (`cloud-pane`). */ expected: number; byReason: Partial<Record<FallbackReason, number>>; byPane: { paneId: string; reason: FallbackReason; count: number; sessionId: string | null; cwd: string | null; lastAt: number }[] };
 }
 
 export type ChannelContent =
