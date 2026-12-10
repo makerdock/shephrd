@@ -22,6 +22,8 @@ export interface RunResult {
   timedOut: boolean;
   /** The binary isn't installed (ENOENT) or couldn't start. */
   spawnError: string | null;
+  /** The binary isn't on PATH (ENOENT). */
+  missing?: boolean;
   /** Bytes read past the in-memory limit and thrown away. */
   lost: number;
 }
@@ -40,6 +42,13 @@ export function cliEnv(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
   return { ...out, CI: '1', NO_COLOR: '1', FORCE_COLOR: '0', TERM: 'dumb', GH_PROMPT_DISABLED: '1', GH_NO_UPDATE_NOTIFIER: '1', VERCEL_TELEMETRY_DISABLED: '1', RAILWAY_NO_TELEMETRY: '1', DO_NOT_TRACK: '1' };
 }
 
+/** The login variables a CLI may be given by the server's own env or env file (`~/.shephrd/.env`): token auth, no interactive login. */
+export const AUTH_VARS: Record<string, readonly string[]> = {
+  railway: ['RAILWAY_TOKEN', 'RAILWAY_API_TOKEN'],
+  vercel: ['VERCEL_TOKEN', 'VERCEL_ORG_ID', 'VERCEL_PROJECT_ID'],
+  gh: [],
+};
+
 export const runCommand: Runner = (i) =>
   new Promise((resolve) => {
     let child: ReturnType<typeof spawn>;
@@ -55,6 +64,7 @@ export const runCommand: Runner = (i) =>
     let lost = 0;
     let timedOut = false;
     let spawnError: string | null = null;
+    let missing = false;
     const take = (chunks: Buffer[], n: number, c: Buffer) => {
       const room = MAX_COLLECT - n;
       if (room <= 0) return void (lost += c.length);
@@ -82,12 +92,13 @@ export const runCommand: Runner = (i) =>
       setTimeout(() => killGroup('SIGKILL'), KILL_GRACE_MS).unref();
     }, i.timeoutMs);
     child.on('error', (e) => {
-      spawnError = (e as NodeJS.ErrnoException).code === 'ENOENT' ? `${i.bin} is not installed on the Shephrd server` : e.message;
+      missing = (e as NodeJS.ErrnoException).code === 'ENOENT';
+      spawnError = missing ? `${i.bin} is not installed on the Shephrd server` : e.message;
     });
     child.on('close', (code) => {
       clearTimeout(timer);
       // A leftover child holding the pipes open would have kept 'close' from firing; make sure the group is gone.
       killGroup('SIGKILL');
-      resolve({ exitCode: timedOut ? null : code, stdout: Buffer.concat(out).toString('utf8'), stderr: Buffer.concat(err).toString('utf8'), timedOut, spawnError, lost });
+      resolve({ exitCode: timedOut ? null : code, stdout: Buffer.concat(out).toString('utf8'), stderr: Buffer.concat(err).toString('utf8'), timedOut, spawnError, missing, lost });
     });
   });

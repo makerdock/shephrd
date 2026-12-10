@@ -373,7 +373,42 @@ describe('HostCli with fake railway / vercel binaries on PATH', () => {
     const svc = new HostCli({ approve: never, env: { PATH: tmp('empty'), HOME: f.root }, audit: () => {} });
     const r = await svc.call(caller(f.root), { tool: 'railway', args: ['whoami'] });
     assert.equal(r.status, 502);
-    assert.match(String(r.body.error), /railway is not installed on the Shephrd server/);
+    assert.match(String(r.body.error), /railway CLI isn't installed on the Shephrd server; ask the Workspace agent to set it up/);
+    assert.match(String(r.body.error), /don't retry/);
+  });
+
+  test("token auth: RAILWAY_TOKEN from ~/.shephrd/.env reaches only that child, and is scrubbed from its output", async () => {
+    const f = fixture();
+    const envFile = path.join(f.root, 'shephrd.env');
+    fs.writeFileSync(envFile, 'RAILWAY_TOKEN=rw_filetoken_9876543210\nOTHER_SECRET_KEY=not-for-the-cli\n');
+    fs.writeFileSync(path.join(f.bin, 'railway'), '#!/bin/sh\necho "token=$RAILWAY_TOKEN other=$OTHER_SECRET_KEY"\n', { mode: 0o755 });
+    const { svc } = make(f, never, { env: { ...f.env, SHEPHRD_ENV_FILE: envFile } });
+    const r = await svc.call(caller(f.root), { tool: 'railway', args: ['whoami'] });
+    assert.equal(r.status, 200);
+    assert.equal(r.body.stdout, 'token=[redacted] other=\n');
+    assert.doesNotMatch(JSON.stringify(r.body), /rw_filetoken/);
+  });
+
+  test('VERCEL_ORG_ID + VERCEL_PROJECT_ID stand in for a project link', async () => {
+    const f = fixture();
+    const envFile = path.join(f.root, 'shephrd.env');
+    fs.writeFileSync(envFile, 'VERCEL_ORG_ID=team_1\nVERCEL_PROJECT_ID=prj_1\n');
+    const { svc } = make(f, never, { env: { ...f.env, SHEPHRD_ENV_FILE: envFile } });
+    assert.equal((await svc.call(caller(f.root), { tool: 'vercel', args: ['ls'] })).status, 200);
+  });
+
+  test('npx fallback (opt in): a missing CLI runs through npx --yes with a pinned major', async () => {
+    const f = fixture();
+    const empty = tmp('nobin');
+    const npxBin = tmp('npx');
+    fs.writeFileSync(path.join(npxBin, 'npx'), '#!/bin/sh\necho "npx $*"\n', { mode: 0o755 });
+    const env = { PATH: `${npxBin}:${empty}`, HOME: f.root } as NodeJS.ProcessEnv;
+    const off = new HostCli({ approve: never, env, audit: () => {} });
+    assert.equal((await off.call(caller(f.root), { tool: 'railway', args: ['whoami'] })).status, 502, 'off by default');
+    const on = new HostCli({ approve: never, env: { ...env, SHEPHRD_HOST_CLI_NPX: '1' }, audit: () => {} });
+    const r = await on.call(caller(f.root), { tool: 'railway', args: ['whoami'] });
+    assert.equal(r.status, 200);
+    assert.equal(r.body.stdout, 'npx --yes @railway/cli@5 whoami\n');
   });
 
   test('rate limit: per Session, sliding window, refused calls count', async () => {

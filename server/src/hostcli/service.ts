@@ -12,7 +12,8 @@ import path from 'node:path';
 import { type Runnable, decide } from './policy.ts';
 import { type AuditEntry, writeAudit } from './audit.ts';
 import { OUTPUT_CAP_BYTES, REPLY_BUDGET_BYTES, capText, clean, keyNames, scrub, secretValues } from './output.ts';
-import { type Runner, cliEnv, runCommand } from './run.ts';
+import { envValue } from '../secrets/env.ts';
+import { AUTH_VARS, type Runner, cliEnv, runCommand } from './run.ts';
 
 export interface HostCliCaller {
   /** The Session's name, as the card and the audit show it. */
@@ -55,6 +56,14 @@ export interface HostCliDeps {
   audit?: (e: AuditEntry) => void;
   rateMax?: number;
   rateWindowMs?: number;
+}
+
+/** `npx --yes` fallbacks for a CLI that isn't installed, pinned to a major (`SHEPHRD_HOST_CLI_NPX=1`; override with `SHEPHRD_HOST_CLI_RAILWAY_PKG` / `_VERCEL_PKG`). */
+export function npxPackage(tool: string, env: NodeJS.ProcessEnv): string | null {
+  if (env.SHEPHRD_HOST_CLI_NPX !== '1') return null;
+  if (tool === 'railway') return env.SHEPHRD_HOST_CLI_RAILWAY_PKG || '@railway/cli@5';
+  if (tool === 'vercel') return env.SHEPHRD_HOST_CLI_VERCEL_PKG || 'vercel@68';
+  return null;
 }
 
 /** The linked Vercel project's name (or id) in `<root>/.vercel/project.json`, null when the repo isn't linked. */
@@ -140,7 +149,8 @@ export class HostCli {
 
     let project = `${caller.workspaceName} (${root})`;
     if (d.needsVercelLink) {
-      const link = vercelLink(root);
+      const ids = envValue('VERCEL_ORG_ID', this.deps.env).value && envValue('VERCEL_PROJECT_ID', this.deps.env).value;
+      const link = vercelLink(root) ?? (ids ? { project: 'from VERCEL_PROJECT_ID' } : null);
       if (!link) return refuse(409, `The Vercel project isn't linked on the Shephrd server: ${path.join(root, '.vercel', 'project.json')} is missing. Someone has to run \`vercel link\` in ${root} on the server once; then this works.`, { verdict: d.verdict });
       project = `${caller.workspaceName}, Vercel project ${link.project} (${root})`;
     }
@@ -160,14 +170,30 @@ export class HostCli {
     if (this.running >= MAX_CONCURRENT) return refuse(429, 'The server is running other host_cli calls; try again in a moment.', { verdict: d.verdict, approvedBy });
     this.running++;
     let res: Awaited<ReturnType<Runner>>;
+    // Token auth: the server's own RAILWAY_TOKEN / VERCEL_TOKEN (process env, else ~/.shephrd/.env) go into this child's
+    // environment only. They are never echoed, and are scrubbed from its output below.
+    const authed: NodeJS.ProcessEnv = {};
+    for (const n of AUTH_VARS[d.tool] ?? []) {
+      const v = envValue(n, this.deps.env).value;
+      if (v) authed[n] = v;
+    }
+    const env = { ...cliEnv(this.deps.env), ...authed };
     try {
-      res = await this.deps.run({ bin: d.tool, argv: d.argv, cwd: root, timeoutMs: d.timeoutMs, env: cliEnv(this.deps.env) });
+      res = await this.deps.run({ bin: d.tool, argv: d.argv, cwd: root, timeoutMs: d.timeoutMs, env });
+      const pkg = res.missing ? npxPackage(d.tool, this.deps.env) : null;
+      if (pkg) res = await this.deps.run({ bin: 'npx', argv: ['--yes', pkg, ...d.argv], cwd: root, timeoutMs: d.timeoutMs + 90_000, env: { ...env, npm_config_yes: 'true' } });
     } finally {
       this.running--;
     }
-    if (res.spawnError) return refuse(502, res.spawnError, { verdict: d.verdict, approvedBy });
-
-    const literals = secretValues(this.deps.env);
+    if (res.missing) {
+      const npx = npxPackage(d.tool, this.deps.env);
+      return refuse(
+        502,
+        `The ${d.tool} CLI isn't installed on the Shephrd server${npx ? ' (and the npx fallback could not run it)' : ''}; ask the Workspace agent to set it up. Report this with report_to_workspace and carry on with other work: don't retry host_cli for ${d.tool}.`,
+        { verdict: d.verdict, approvedBy },
+      );
+    }
+    const literals = secretValues({ ...this.deps.env, ...authed });
     let stdout = scrub(clean(res.stdout), literals);
     const stderr = scrub(clean(res.stderr), literals);
     let note: string | undefined;

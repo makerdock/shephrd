@@ -28,9 +28,17 @@ box: host_cli {tool:'railway', args:['logs','--service','api','--lines','200']}
 
 The full command list and every status code are in `docs/API.md` ("Host CLI"); the code is `server/src/hostcli/`.
 
+## Setting up Railway/Vercel on the server
+
+The server must have the CLIs and a login for each. Nothing here ever reaches a box.
+
+1. Install: `npm i -g @railway/cli vercel` (gh is usually there already). Or, with no install, set `SHEPHRD_HOST_CLI_NPX=1` in the server's environment: a missing CLI then runs through `npx --yes` (pinned: `@railway/cli@5`, `vercel@68`; override with `SHEPHRD_HOST_CLI_RAILWAY_PKG` / `SHEPHRD_HOST_CLI_VERCEL_PKG`). It is off by default, and slower on first use. Without either, host_cli answers "the railway CLI isn't installed on the Shephrd server; ask the Workspace agent to set it up", and the Session reports that instead of retrying.
+2. Log in with a token, once, to the server: put these in `~/.shephrd/.env` (or the server's environment): `RAILWAY_TOKEN` (a project token, or `RAILWAY_API_TOKEN` for an account token), `VERCEL_TOKEN`, and, instead of running `vercel link`, `VERCEL_ORG_ID` + `VERCEL_PROJECT_ID`. A Workspace agent can collect them with `request_secret` (target `~/.shephrd/.env`). They are passed only to the CLI's child process, never echoed, and redacted from its output. Interactive `railway login` / `vercel login` on the server also work.
+3. Link the repo checkout once (`railway link`, `vercel link`), unless the ids above are set.
+
 ## Operating it (the server's owner)
 
-- The server must be logged in: `railway login`, `vercel login` (or `RAILWAY_TOKEN` / `VERCEL_TOKEN` in its environment) and `gh auth login`.
+- See "Setting up Railway/Vercel on the server" above for installs and tokens.
 - Link each Workspace's checkout once: `vercel link` and `railway link` in the repo root. A missing Vercel link is detected up front; a missing Railway link is detected from the CLI's own message.
 - The audit log is `~/.shephrd/host-cli-audit.jsonl` (`GET /api/host-cli/audit` shows the newest).
 - `vercel deploy` uploads the server's checkout of the repo, not the Session's branch; ship the branch first.
