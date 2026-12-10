@@ -280,6 +280,12 @@ const FIXTURES: Record<string, Fixture> = {
     kind: 'handler (open → poll → close)',
     note: 'No local twin: for a cloud caller the value only goes into the box. Answered through the SecretRequests API; documented shape `{saved, name, path}`.',
   },
+  host_cli: {
+    caller: 'project',
+    args: () => ({ tool: 'railway', args: ['login'] }),
+    expect: { error: /cloud Sessions|not available from a box/ },
+    note: 'A refused command, so nothing runs on either side (a local Session is told to run the CLI itself; the allowlist, approval and runner are in hostcli/hostcli.test.ts).',
+  },
   publish_artifact: {
     caller: 'project',
     args: () => ({ title: 'Parity page', path: boxFile('site/index.html', '<!doctype html><h1>Parity</h1>') }),
