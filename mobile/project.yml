@@ -146,6 +146,9 @@ targets:
       # the Mac's test target).
       - path: ../mac/Sources/Shephrd/Models/ComposerSend.swift
         group: Shared
+      # Unsent text per chat, kept across tab switches and relaunches (Foundation only; tested in the Mac's test target).
+      - path: ../mac/Sources/Shephrd/Models/ComposerDrafts.swift
+        group: Shared
       # The files a sent message names (upload paths → thumbnails and chips); Foundation only, tested in the Mac's test target.
       - path: ../mac/Sources/Shephrd/Models/SentAttachments.swift
         group: Shared

@@ -279,6 +279,8 @@ struct ChatView: View {
             // Gone with text still in it: not "typing" any more for the home's ⌘-arrows.
             .onDisappear { store.setComposer(key, workspaceId: workspaceId, hasText: false) }
             .task(id: key) {
+                // This chat's unsent text (kept across tab switches and relaunches, `ComposerDrafts`).
+                draft = ComposerDrafts.shared.text(key)
                 settledLast = nil
                 bottom.follow()
                 await store.loadChat(chat)
@@ -443,6 +445,7 @@ struct ChatView: View {
                         // Mac (`ComposerSend.returnSends`); a newline typed mid-text or pasted stays.
                         .onChange(of: draft) { old, new in
                             store.setComposer(key, workspaceId: workspaceId, hasText: !new.isEmpty)
+                            ComposerDrafts.shared.set(new, for: key)
                             if keyNewline {
                                 keyNewline = false
                             } else if ComposerSend.returnSends(old: old, new: new) {
