@@ -34,7 +34,7 @@ struct SessionChip: View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 10) {
                 if let action {
-                    Button { store.perform(action) } label: { header(tool: tool, input: input, title: title, tab: tab, clickable: true) }
+                    Button { store.perform(action) } label: { header(tool, outcome, input, title, tab) }
                         .buttonStyle(SessionRowButtonStyle())
                         .onHover { inside in
                             hover = inside
@@ -43,7 +43,7 @@ struct SessionChip: View {
                         .help(Self.help(action))
                         .accessibilityLabel(Self.accessibilityLabel(action, title: title))
                 } else {
-                    header(tool: tool, input: input, title: title, tab: tab, clickable: false)
+                    header(tool, outcome, input, title, tab)
                 }
                 if detailText(tool: tool, input: input) != nil {
                     Button { chatAnimate { open.toggle() } } label: {
@@ -78,10 +78,10 @@ struct SessionChip: View {
         .motion(Motion.quick, value: action != nil)
     }
 
-    @ViewBuilder private func header(tool: String, input: [String: Any], title: String, tab: Orchestrator?, clickable: Bool) -> some View {
+    @ViewBuilder private func header(_ tool: String, _ outcome: SessionToolOutcome, _ input: [String: Any], _ title: String, _ tab: Orchestrator?) -> some View {
         HStack(spacing: 10) {
-            mark
-            Text(verb(tool)).font(Theme.font(13)).foregroundStyle(Theme.text)
+            mark(outcome)
+            Text(verb(tool, outcome)).font(Theme.font(13)).foregroundStyle(Theme.text)
             Text(title).font(Theme.font(13, .semibold)).foregroundStyle(Theme.textStrong).lineLimit(1)
             if let branch = tab?.session?.branch ?? (input["branch"] as? String) {
                 // The mocks' receipt writes the branch as plain mono text, not a badge.
@@ -130,24 +130,27 @@ struct SessionChip: View {
         }
     }
 
-    @ViewBuilder private var mark: some View {
+    @ViewBuilder private func mark(_ outcome: SessionToolOutcome) -> some View {
         if call.state == .pending {
             Spinner(size: 10, color: Theme.text)
-        } else if case .failed = SessionToolOutcome.parse(tool: ChatItem.shephrdTool(call) ?? call.name, state: call.state, result: call.result) {
+        } else if case .failed = outcome {
             Image(systemName: "exclamationmark.triangle.fill").font(.system(size: 10)).foregroundStyle(Theme.destructive)
         }
     }
 
-    private func verb(_ tool: String) -> String {
+    private func verb(_ tool: String, _ outcome: SessionToolOutcome) -> String {
+        let failed: Bool = { if case .failed = outcome { return true } else { return false } }()
         switch tool {
         case "spawn_session":
             // The Workspace agent's feature/bug call: "Started bug session", "Starting feature session".
             let kind = (Self.input(call)["kind"] as? String).map { "\($0) " } ?? ""
+            if failed { return "Couldn't start \(kind)session" }
+            if outcome == .queued { return "Queued \(kind)session" }
             return call.state == .pending ? "Starting \(kind)session" : "Started \(kind)session"
-        case "send_to_session": return "Sent to"
-        case "read_session": return "Read"
-        case "close_session": return "Closed"
-        case "reopen_session": return "Reopened"
+        case "send_to_session": return failed ? "Couldn't send to" : "Sent to"
+        case "read_session": return failed ? "Couldn't read" : "Read"
+        case "close_session": return failed ? "Couldn't close" : "Closed"
+        case "reopen_session": return failed ? "Couldn't reopen" : "Reopened"
         default: return tool
         }
     }
