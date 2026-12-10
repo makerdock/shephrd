@@ -354,8 +354,7 @@ extension AppStore {
 
     func pageAttention(_ workspaceId: String, by delta: Int) {
         let items = attentionItems(workspaceId)
-        guard !items.isEmpty else { return }
-        let i = (currentAttentionIndex(workspaceId) + delta + items.count) % items.count
+        guard let i = NeedsKeyboard.step(from: currentAttentionIndex(workspaceId), by: delta, count: items.count) else { return }
         attentionCurrent[workspaceId] = items[i].id
     }
 

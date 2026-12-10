@@ -150,7 +150,8 @@ struct WorkspaceRightColumn: View {
 
     var body: some View {
         let _ = RenderProbe.hit("needsYouBar")
-        WorkspaceAccordionColumn(workspace: workspace)
+        // One accordion per Workspace, so its open section (stored per Workspace) is read again on a switch.
+        WorkspaceAccordionColumn(workspace: workspace).id(workspace.id)
         .background(Theme.chrome)
         .task(id: workspace.id) { await store.loadAttention(workspaceId: workspace.id) }
     }
@@ -196,6 +197,9 @@ struct WorkspaceNeedsField: View {
     var workspace: Workspace
     var count: Int
     var showsCollapse: Bool
+    /// Keyboard control (⌥← / ⌥→, Return): false while the field's section is folded; `reveal` unfolds it.
+    var revealed = true
+    var reveal: () -> Void = {}
 
     var body: some View {
         let system = store.systemCards.count
@@ -231,6 +235,7 @@ struct WorkspaceNeedsField: View {
             // Solid aqua while anything waits, paper when nothing does. It reaches up past the top so a pull
             // on the scroll view never shows a strip of the ground above it.
             .background((waiting ? Theme.field : Theme.page).padding(.top, -800))
+            .needsYouKeyboard(workspaceId: workspace.id, revealed: revealed, reveal: reveal)
     }
 }
 

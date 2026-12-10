@@ -1,9 +1,12 @@
 import SwiftUI
 
-/// The Workspace agent tab's right column as an accordion: "Needs you", "PRs" and "Artifacts", each a sticky header over
-/// a content area that scrolls inside its own bounded region. The column fills its height and the open sections share it
-/// equally; a closed one is just its header. Needs you opens by default while anything waits (and again when something
-/// new arrives after it was empty). Looks are unchanged: the aqua field only while something waits, paper elsewhere.
+/// The Workspace agent tab's right column as an exclusive accordion: "Needs you" (the aqua field), "PRs" and
+/// "Artifacts". Only one section is open at a time: opening one closes the others, and clicking the open header closes
+/// it. Each section is a sticky header over a content area that scrolls inside its own bounded region; the open one
+/// takes the column's remaining height, a closed one is a compact header strip (Needs you stays an aqua strip with its
+/// count while anything waits). The open section is remembered per Workspace; with no stored choice it is Needs you
+/// while anything waits, else PRs. A card arriving after an empty queue, or a notification / `focusNeedsYou`, opens
+/// Needs you without changing the stored choice.
 enum WorkspaceAccordionSection: String, CaseIterable {
     case needsYou, prs, artifacts
 
@@ -15,25 +18,49 @@ enum WorkspaceAccordionSection: String, CaseIterable {
         }
     }
 
-    /// The sections open when the column first appears: Needs you only while anything waits.
-    static func initiallyOpen(waiting: Bool) -> Set<WorkspaceAccordionSection> {
-        waiting ? Set(allCases) : [.prs, .artifacts]
+    /// The section open when nothing is stored for the Workspace.
+    static func defaultOpen(waiting: Bool) -> WorkspaceAccordionSection { waiting ? .needsYou : .prs }
+
+    /// UserDefaults key of the open section for one Workspace; the value is a raw value, or "" for all closed.
+    static func storageKey(_ workspaceId: String) -> String { "layout.workspace.accordion.\(workspaceId)" }
+
+    /// The stored choice: nil when nothing is stored, `.some(nil)` when the user closed every section.
+    static func stored(_ workspaceId: String, defaults: UserDefaults = .standard) -> WorkspaceAccordionSection?? {
+        guard let raw = defaults.string(forKey: storageKey(workspaceId)) else { return nil }
+        return .some(WorkspaceAccordionSection(rawValue: raw))
+    }
+
+    static func store(_ section: WorkspaceAccordionSection?, for workspaceId: String, defaults: UserDefaults = .standard) {
+        defaults.set(section?.rawValue ?? "", forKey: storageKey(workspaceId))
     }
 }
 
 struct WorkspaceAccordionColumn: View {
     @Environment(AppStore.self) private var store
     @Environment(LayoutPrefs.self) private var layout: LayoutPrefs?
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     var workspace: Workspace
-    @State private var open: Set<WorkspaceAccordionSection>
+    /// Fixed by the off-screen renders: no default is applied and nothing is stored.
+    private let pinned: Bool
+    @State private var open: WorkspaceAccordionSection?
+    @State private var settled = false
+    /// Off-screen renders only: draws Needs you part-way through its fold (0 open, 1 closed) at a fixed height.
+    private let foldPreview: Double?
+    private static let foldPreviewHeight: CGFloat = 300
 
-    init(workspace: Workspace, open: Set<WorkspaceAccordionSection>? = nil) {
+    init(workspace: Workspace, open: WorkspaceAccordionSection?? = nil, foldPreview: Double? = nil) {
         self.workspace = workspace
-        // Nothing is known of the queue before the environment exists: `onAppear` settles the default.
-        _open = State(initialValue: open ?? [.prs, .artifacts])
+        self.foldPreview = foldPreview
+        pinned = open != nil
+        let initial: WorkspaceAccordionSection?
+        if let open { initial = open } else if let stored = WorkspaceAccordionSection.stored(workspace.id) { initial = stored } else { initial = nil }
+        _open = State(initialValue: initial)
+        _settled = State(initialValue: pinned)
     }
 
     private var count: Int { store.attentionItems(workspace.id).count + store.systemCards.count }
+    /// Height and content between states: the shared ease-out, or a short fade with Reduce Motion on.
+    private var curve: Animation { reduceMotion ? Motion.reduced : Motion.standard }
 
     var body: some View {
         let waiting = count > 0
@@ -41,17 +68,16 @@ struct WorkspaceAccordionColumn: View {
             section(.needsYou, onField: waiting, count: count) {
                 ScrollViewReader { proxy in
                     ScrollView {
-                        WorkspaceNeedsField(workspace: workspace, count: count, showsCollapse: false)
+                        WorkspaceNeedsField(workspace: workspace, count: count, showsCollapse: false, revealed: open == .needsYou,
+                                            reveal: { withAnimation(curve) { open = .needsYou } })
                     }
                     .scrollIndicators(.never)
-                    .onChange(of: store.needsYouFocus?.token, initial: true) {
+                    .onAppear { if store.needsYouFocus?.workspaceId == workspace.id { proxy.scrollTo("needs-you", anchor: .top) } }
+                    .onChange(of: store.needsYouFocus?.token) {
                         guard store.needsYouFocus?.workspaceId == workspace.id else { return }
-                        withAnimation(Motion.standard) { _ = open.insert(.needsYou) }
-                        withAnimation(Motion.standard) { proxy.scrollTo("needs-you", anchor: .top) }
+                        withAnimation(curve) { proxy.scrollTo("needs-you", anchor: .top) }
                     }
-                    .onChange(of: store.focusNeedsYou) {
-                        withAnimation(Motion.standard) { _ = open.insert(.needsYou); proxy.scrollTo("needs-you", anchor: .top) }
-                    }
+                    .onChange(of: store.focusNeedsYou) { withAnimation(curve) { proxy.scrollTo("needs-you", anchor: .top) } }
                 }
             }
             section(.prs, count: store.workspacePrs[workspace.id]?.count) {
@@ -66,27 +92,41 @@ struct WorkspaceAccordionColumn: View {
                 }
                 .scrollIndicators(.never)
             }
+            // All closed: the headers sit at the top, the rest of the column is empty.
+            if open == nil { Spacer(minLength: 0) }
         }
         // On the column, not the section: the section draws nothing (so runs no task) until the first read is in.
         .loadsWorkspacePullRequests(workspace.id)
-        .onAppear { if waiting { open.insert(.needsYou) } }
+        .onAppear {
+            guard !settled else { return }
+            settled = true
+            if WorkspaceAccordionSection.stored(workspace.id) == nil { open = .defaultOpen(waiting: waiting) }
+        }
         // Something arrived after an empty queue: open Needs you so it is seen.
         .onChange(of: waiting) { _, now in
-            if now { withAnimation(Motion.standard) { _ = open.insert(.needsYou) } }
+            if now && !pinned { withAnimation(curve) { open = .needsYou } }
         }
+        // A notification or the menu asked for Needs you.
+        .onChange(of: store.needsYouFocus?.token, initial: true) {
+            guard !pinned, store.needsYouFocus?.workspaceId == workspace.id else { return }
+            withAnimation(curve) { open = .needsYou }
+        }
+        .onChange(of: store.focusNeedsYou) { if !pinned { withAnimation(curve) { open = .needsYou } } }
+    }
+
+    private func toggle(_ kind: WorkspaceAccordionSection) {
+        let next: WorkspaceAccordionSection? = open == kind ? nil : kind
+        withAnimation(curve) { open = next }
+        if !pinned { WorkspaceAccordionSection.store(next, for: workspace.id) }
     }
 
     @ViewBuilder
     private func section<Content: View>(_ kind: WorkspaceAccordionSection, onField: Bool = false, count: Int?, @ViewBuilder content: () -> Content) -> some View {
-        let isOpen = open.contains(kind)
+        let isOpen = open == kind
         let ink = NeedsInk(onField: onField)
         VStack(spacing: 0) {
             HStack(spacing: 8) {
-                Button {
-                    withAnimation(Motion.standard) {
-                        if isOpen { open.remove(kind) } else { open.insert(kind) }
-                    }
-                } label: {
+                Button { toggle(kind) } label: {
                     HStack(alignment: .firstTextBaseline, spacing: 8) {
                         Image(systemName: "chevron.right").font(.system(size: 11, weight: .semibold))
                             .rotationEffect(.degrees(isOpen ? 90 : 0)).frame(width: 12)
@@ -115,17 +155,49 @@ struct WorkspaceAccordionColumn: View {
                     .accessibilityLabel("Collapse Needs you")
                 }
             }
-            .padding(.horizontal, 20).padding(.vertical, 12)
-            if isOpen {
+            // Closed, the header is a compact strip.
+            .padding(.horizontal, 20).padding(.vertical, isOpen ? 12 : 8)
+            if kind == .needsYou {
+                // Needs you stays mounted and folds as state (height, blur, opacity), not as a transition, so a quick
+                // re-toggle retargets mid-flight instead of restarting. The header (and its count) never blurs.
+                let fold = foldPreview ?? (isOpen ? 0 : 1)
+                content()
+                    .frame(maxHeight: foldPreview != nil ? Self.foldPreviewHeight : (isOpen ? .infinity : 0))
+                    .modifier(NeedsFold(fold: fold, blurs: !reduceMotion))
+                    .allowsHitTesting(isOpen)
+                    .accessibilityHidden(!isOpen)
+            } else if isOpen {
+                // Opacity only: the clipped frame growing from the header carries the motion.
                 content().frame(maxHeight: .infinity)
                     .transition(.opacity)
             }
         }
-        .frame(maxWidth: .infinity, maxHeight: isOpen ? .infinity : nil, alignment: .top)
+        .frame(maxWidth: .infinity, maxHeight: isOpen && foldPreview == nil ? .infinity : nil, alignment: .top)
         .environment(\.onNeedsField, onField)
         .background((onField ? Theme.field : Color.clear))
         .overlay(alignment: .bottom) { if !onField { Rectangle().fill(Theme.line).frame(height: 1) } }
         .clipped()
         .motion(Motion.standard, value: onField)
+    }
+}
+
+/// The Needs-you cards folding into the aqua strip: at `fold` 1 they are blurred by `NeedsFold.radius` and transparent,
+/// at 0 sharp and opaque. Animatable, so a toggle mid-fold reverses from where it is. With `blurs` false (Reduce Motion)
+/// it is opacity only.
+struct NeedsFold: ViewModifier, Animatable {
+    /// Small on purpose: enough to read as "going away", not a smear.
+    static let radius: CGFloat = 7
+    var fold: Double
+    var blurs: Bool
+
+    var animatableData: Double {
+        get { fold }
+        set { fold = newValue }
+    }
+
+    func body(content: Content) -> some View {
+        content
+            .blur(radius: blurs ? Self.radius * fold : 0)
+            .opacity(1 - fold)
     }
 }
