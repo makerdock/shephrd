@@ -25,6 +25,43 @@ final class NeedsYouKeyboardTests: XCTestCase {
         XCTAssertNil(NeedsKeyboard.step(from: 0, by: 1, count: 0))
     }
 
+    // MARK: Settling on the current card (by id)
+
+    private let abc = ["a", "b", "c", "d"]
+
+    func testACardArrivingBeforeTheCurrentOneKeepsIt() {
+        XCTAssertEqual(NeedsKeyboard.settle(current: "c", before: abc, after: ["new"] + abc), "c")
+    }
+
+    func testACardArrivingAfterTheCurrentOneKeepsIt() {
+        XCTAssertEqual(NeedsKeyboard.settle(current: "b", before: abc, after: abc + ["new"]), "b")
+    }
+
+    func testNothingPinnedKeepsTheFirstOneFirst() {
+        XCTAssertEqual(NeedsKeyboard.settle(current: nil, before: abc, after: ["new"] + abc), "a")
+        XCTAssertEqual(NeedsKeyboard.settle(current: nil, before: [], after: ["x", "y"]), "x")
+    }
+
+    func testAnotherCardGoingKeepsTheCurrentOne() {
+        XCTAssertEqual(NeedsKeyboard.settle(current: "c", before: abc, after: ["a", "c", "d"]), "c")
+        XCTAssertEqual(NeedsKeyboard.settle(current: "c", before: abc, after: ["a", "b", "c"]), "c")
+    }
+
+    func testTheCurrentOneGoingMovesToTheNextThenThePrevious() {
+        XCTAssertEqual(NeedsKeyboard.settle(current: "b", before: abc, after: ["a", "c", "d"]), "c")
+        XCTAssertEqual(NeedsKeyboard.settle(current: "d", before: abc, after: ["a", "b", "c"]), "c")
+        XCTAssertEqual(NeedsKeyboard.settle(current: "a", before: abc, after: ["b", "c", "d"]), "b")
+    }
+
+    func testTheNextSurvivingCardWinsWhenSeveralGo() {
+        XCTAssertEqual(NeedsKeyboard.settle(current: "b", before: abc, after: ["a", "d"]), "d")
+        XCTAssertEqual(NeedsKeyboard.settle(current: "c", before: abc, after: ["a", "b"]), "b")
+    }
+
+    func testNoCardsLeftIsNil() {
+        XCTAssertNil(NeedsKeyboard.settle(current: "a", before: ["a"], after: []))
+    }
+
     // MARK: Focus guard
 
     private func act(_ key: UInt16, _ mods: NSEvent.ModifierFlags = [], text: Bool = false, engaged: Bool = false, key window: Bool = true) -> NeedsKeyboard.Action? {

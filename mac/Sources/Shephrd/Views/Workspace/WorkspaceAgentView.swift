@@ -206,7 +206,7 @@ struct WorkspaceNeedsField: View {
         let waiting = count > 0
         let ink = NeedsInk(onField: waiting)
             VStack(alignment: .leading, spacing: 0) {
-                NeedsYouFieldHeader(count: count, showsCollapse: showsCollapse)
+                NeedsYouFieldHeader(count: count, workspaceId: workspace.id, showsCollapse: showsCollapse)
                 // The load guard's cards (#181) concern every Workspace on this Mac: shown above this one's.
                 // (`SystemNeedsYouGroup` draws its heading in the page's inks; on the field the same group is
                 // drawn here with the field's.)
@@ -245,7 +245,8 @@ struct NeedsYouFieldHeader: View {
     @Environment(LayoutPrefs.self) private var layout: LayoutPrefs?
     @Environment(\.onNeedsField) private var onField
     var count: Int
-    /// False in the accordion, where the section's own sticky header carries the collapse button.
+    var workspaceId: String
+    /// False in the accordion, where the section's own sticky header carries the collapse button and the pager.
     var showsCollapse = true
 
     var body: some View {
@@ -284,21 +285,27 @@ struct NeedsYouFieldHeader: View {
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
-            // The same action, shortcut and labels as `NeedsYouCollapseButton`, in the field's ink.
-            if showsCollapse { Button { layout?.toggleNeedsYou() } label: {
-                Image(systemName: "sidebar.right").font(.system(size: 12))
-                    .frame(width: 28, height: 24)
+            // The pager and the collapse button share the top row, centred on each other: the same action, shortcut and
+            // labels as `NeedsYouCollapseButton`.
+            if showsCollapse {
+                HStack(spacing: 8) {
+                    NeedsYouPager(workspaceId: workspaceId, ink: ink)
+                    Button { layout?.toggleNeedsYou() } label: {
+                        Image(systemName: "sidebar.right").font(.system(size: 12))
+                            .frame(width: 28, height: 24)
+                    }
+                    .buttonStyle(FieldIconButtonStyle(ink: ink))
+                    .focusEffectDisabled()
+                    .help("Collapse Needs you (⌥⌘N)")
+                    .accessibilityLabel("Collapse Needs you")
+                }
             }
-            .buttonStyle(FieldIconButtonStyle(ink: ink))
-            .focusEffectDisabled()
-            .help("Collapse Needs you (⌥⌘N)")
-            .accessibilityLabel("Collapse Needs you") }
         }
     }
 }
 
 /// A small icon button on the field or on paper: `NeedsInk`'s muted tone, a soft capsule ground on hover.
-private struct FieldIconButtonStyle: ButtonStyle {
+struct FieldIconButtonStyle: ButtonStyle {
     var ink: NeedsInk
 
     func makeBody(configuration: Configuration) -> some View {

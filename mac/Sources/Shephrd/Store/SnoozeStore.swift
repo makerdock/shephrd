@@ -35,15 +35,11 @@ extension AppStore {
     /// Snooze a card until `until`: gone from the stack at once (the server's next list confirms it), listed as snoozed.
     func snooze(_ item: AttentionItem, until: Date) {
         let ms = until.timeIntervalSince1970 * 1000
-        let items = attentionItems(item.workspaceId)
-        if let i = items.firstIndex(of: item), items.count > 1 {
-            attentionCurrent[item.workspaceId] = items[(i + 1) % items.count].id
-        }
         var snoozed = item
         snoozed.snooze = AttentionSnooze(until: ms, at: Date().timeIntervalSince1970 * 1000)
         let before = attentionSnoozed[item.workspaceId] ?? []
         attentionSnoozed[item.workspaceId] = (before.filter { $0.id != item.id } + [snoozed]).sorted { ($0.snooze?.until ?? 0) < ($1.snooze?.until ?? 0) }
-        dismissedAttention.insert(item.id)
+        settlingAttention(item.workspaceId) { dismissedAttention.insert(item.id) }
         if demo {
             attention[item.workspaceId]?.removeAll { $0.id == item.id }
             toast = "Snoozed until \(SnoozePreset.label(ms)) (demo)"

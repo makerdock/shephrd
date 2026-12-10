@@ -36,6 +36,18 @@ enum NeedsKeyboard {
         return ((start + delta) % count + count) % count
     }
 
+    /// The card id to show after the list went from `before` to `after` (ids in order). The one on screen stays put
+    /// whatever arrives or leaves around it; with none pinned yet the one that was first stays first. Only when it is
+    /// itself gone does the next card take over, else the previous one. Nil when no cards are left.
+    static func settle(current: String?, before: [String], after: [String]) -> String? {
+        guard let first = after.first else { return nil }
+        guard let current else { return before.first.flatMap { after.contains($0) ? $0 : nil } ?? first }
+        if after.contains(current) { return current }
+        guard let at = before.firstIndex(of: current) else { return first }
+        let kept = Set(after)
+        return before[(at + 1)...].first(where: kept.contains) ?? before[..<at].last(where: kept.contains) ?? first
+    }
+
     /// The first responder takes typed text: AppKit text views (every SwiftUI text field's field editor, the composer)
     /// and the terminal takeover's key view.
     @MainActor static func isTextFocused(_ window: NSWindow?) -> Bool {
