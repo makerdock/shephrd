@@ -5,7 +5,7 @@ import { after, before, beforeEach, describe, it } from 'node:test';
 import express from 'express';
 import { claimClientId, releaseClientId, resetClientIds, clientIdOf } from '../http/client-ids.ts';
 import { redactJsonBodies } from '../http/redact-out.ts';
-import { logSendFailure, requestLog } from './request-log.ts';
+import { flushClientAborts, logSendFailure, requestLog } from './request-log.ts';
 import { devLogRouter } from './routes.ts';
 import { installConsoleCapture, read, record, resetRing, withRequestId } from './ring.ts';
 
@@ -50,6 +50,8 @@ describe('request log and the log route', () => {
     app.use(devLogRouter());
     app.post('/fail', (_req, res) => void res.status(503).json({ error: `agent down, key ${SECRET}` }));
     app.get('/api/composio/mcp', (_req, res) => void res.status(405).json({ error: 'POST only' }));
+    app.get('/api/media/x', (_req, _res) => {});
+    app.post('/api/hang', (_req, _res) => {});
     app.get('/ok', (_req, res) => void res.json({ ok: true }));
     server = http.createServer(app);
     await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
@@ -70,6 +72,26 @@ describe('request log and the log route', () => {
     assert.ok(!lines[0]!.text.includes('private message'), 'no body');
     assert.ok(!lines[0]!.text.includes(SECRET));
     assert.equal(read().entries.length, 1);
+  });
+
+  it('a GET the client cancels is a debug line and one summed-up info line, not an error; an aborted POST stays a warning', async () => {
+    for (const [method, path] of [['GET', '/api/media/x'], ['GET', '/api/media/x'], ['POST', '/api/hang']] as const) {
+      const ac = new AbortController();
+      const p = fetch(`http://127.0.0.1:${port}${path}`, { method, signal: ac.signal }).catch(() => {});
+      await new Promise((r) => setTimeout(r, 40));
+      ac.abort();
+      await p;
+    }
+    await new Promise((r) => setTimeout(r, 60));
+    const e = read().entries;
+    const gets = e.filter((x) => x.text.includes('GET /api/media/x'));
+    assert.equal(gets.length, 2);
+    assert.ok(gets.every((x) => x.level === 'debug'));
+    assert.equal(e.find((x) => x.text.includes('POST /api/hang'))?.level, 'warn');
+    assert.ok(!e.some((x) => x.level === 'error'));
+    assert.equal(flushClientAborts(), '[http] 2 client aborts (the app cancelled the request), mostly /api/media 2');
+    assert.equal(read().entries.at(-1)?.level, 'info');
+    assert.equal(flushClientAborts(), null);
   });
 
   it('an MCP client probing GET /api/composio/mcp (405) is a debug line, not a warning', async () => {

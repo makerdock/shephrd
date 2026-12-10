@@ -450,7 +450,8 @@ extension AppStore {
     func refreshCardPr(_ item: AttentionItem, force: Bool = false) async {
         guard !demo, item.pr != nil else { return }
         let now = Date()
-        if !force, let at = prStatusAskedAt[item.id], now.timeIntervalSince(at) < 5 { return }
+        // A forced read still joins one asked in the last second (the card's .task and the app coming to the front fire together).
+        if let at = prStatusAskedAt[item.id], now.timeIntervalSince(at) < (force ? 1 : 5) { return }
         prStatusAskedAt[item.id] = now
         guard let fresh = try? await api.attentionPrStatus(id: item.id) else { return }
         replaceAttentionItem(fresh)
