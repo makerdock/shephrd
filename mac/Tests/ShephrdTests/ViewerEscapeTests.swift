@@ -81,31 +81,32 @@ final class ViewerEscapeTests: XCTestCase {
         wait(0.5)
         XCTAssertNil(store.mediaViewer, "Esc through the real monitor, composer focused")
 
+        // The harness itself: a real click on the viewer's own ×, top right, closes it (else clicks don't reach SwiftUI here).
+        ready()
+        click(NSPoint(x: 766, y: 570))
+        let harnessClicks = store.mediaViewer == nil
+        XCTAssertTrue(harnessClicks, "a real click on × closes it")
+
         ready()
         click(NSPoint(x: 20, y: 300))
-        XCTAssertNil(store.mediaViewer, "a click in the window's margin closes it")
+        XCTAssertNil(store.mediaViewer, "a click in the window's margin closes it (harness clicks work: \(harnessClicks))")
 
-        ready()
-        click(NSPoint(x: 150, y: 300))
-        XCTAssertNil(store.mediaViewer, "a click in the scroll view's empty area beside the image closes it")
-
-        // The scroll view's own handler, called directly: what a click in its empty area does, whatever the app's activation.
+        // Where the image really is, in window coordinates: the scroll view's empty area is anywhere else inside it.
         ready()
         let scroll = try XCTUnwrap(all(ViewerScrollView.self, in: w).first)
-        XCTAssertTrue(scroll.isBackground(NSPoint(x: 150, y: 300)), "beside the 100 pt image is background")
-        XCTAssertFalse(scroll.isBackground(NSPoint(x: 400, y: 300)), "the image is not")
-        var closed = 0
-        scroll.onClose = { closed += 1 }
-        for (p, count) in [(NSPoint(x: 150, y: 300), 1), (NSPoint(x: 400, y: 300), 1)] {
-            scroll.mouseDown(with: NSEvent.mouseEvent(with: .leftMouseDown, location: p, modifierFlags: [], timestamp: 0,
-                windowNumber: w.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1)!)
-            XCTAssertEqual(closed, count)
-        }
+        let doc = try XCTUnwrap(scroll.documentView)
+        let imageRect = doc.convert(doc.bounds, to: nil)
+        let onImage = NSPoint(x: imageRect.midX, y: imageRect.midY)
+        let beside = NSPoint(x: imageRect.maxX + 40, y: imageRect.midY)
+        XCTAssertTrue(scroll.convert(scroll.bounds, to: nil).contains(beside), "beside it is still inside the scroll view")
+        XCTAssertTrue(scroll.isBackground(beside), "beside the image is background")
+        XCTAssertFalse(scroll.isBackground(onImage), "the image is not (image at \(imageRect))")
+        click(beside)
+        XCTAssertNil(store.mediaViewer, "a real click in the scroll view's empty area beside the image closes it")
 
         ready()
-        click(NSPoint(x: 400, y: 300))
+        click(NSPoint(x: onImage.x, y: onImage.y))
         XCTAssertNotNil(store.mediaViewer, "a click on the image does not")
-
         click(NSPoint(x: 400, y: 30))
         XCTAssertNotNil(store.mediaViewer, "a click on the caption bar does not")
     }
