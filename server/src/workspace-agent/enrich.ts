@@ -92,27 +92,32 @@ const canUseTool = async (name: string, input: Record<string, unknown>) => {
   return { behavior: 'deny' as const, message: 'Enrichment is read-only: Read, Grep, Glob, git log/show/diff and gh pr list/view only.' };
 };
 
+/**
+ * The SDK options of the pass. Auth is the machine's Claude Code login, exactly as `askHaiku`, the Workspace agent and
+ * the supervisor have it: `headlessEnv()` is `process.env` minus the herdr pane identity, and no API key is set or required.
+ */
+export function enrichQueryOptions(a: { system: string; cwd: string; model: string; abortController: AbortController }) {
+  return {
+    model: a.model,
+    cwd: a.cwd,
+    maxTurns: ENRICH_MAX_TURNS,
+    tools: ['Read', 'Grep', 'Glob', 'Bash'],
+    permissionMode: 'dontAsk' as const,
+    canUseTool,
+    systemPrompt: a.system,
+    persistSession: false,
+    settingSources: [],
+    env: headlessEnv(),
+    spawnClaudeCodeProcess: spawnHeadless,
+    abortController: a.abortController,
+  };
+}
+
 export const sdkRunner: EnrichRunner = async ({ system, user, cwd, model, signal }) => {
   const ac = new AbortController();
   if (signal.aborted) ac.abort();
   else signal.addEventListener('abort', () => ac.abort(), { once: true });
-  const q = query({
-    prompt: user,
-    options: {
-      model,
-      cwd,
-      maxTurns: ENRICH_MAX_TURNS,
-      tools: ['Read', 'Grep', 'Glob', 'Bash'],
-      permissionMode: 'dontAsk',
-      canUseTool,
-      systemPrompt: system,
-      persistSession: false,
-      settingSources: [],
-      env: headlessEnv(),
-      spawnClaudeCodeProcess: spawnHeadless,
-      abortController: ac,
-    },
-  });
+  const q = query({ prompt: user, options: enrichQueryOptions({ system, cwd, model, abortController: ac }) });
   let out = '';
   for await (const m of q) if (m.type === 'result' && m.subtype === 'success') out = m.result;
   return out;

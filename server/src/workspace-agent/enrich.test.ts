@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { DEFAULT_ENRICH_SETTINGS, ENRICH_HEADING, ENRICH_MAX_CHARS, cleanAddendum, enrichPrompt, parseEnrichSettings, withEnrichment, type EnrichInput, type EnrichRunner } from './enrich.ts';
+import { DEFAULT_ENRICH_SETTINGS, ENRICH_HEADING, ENRICH_MAX_CHARS, cleanAddendum, enrichPrompt, enrichQueryOptions, parseEnrichSettings, withEnrichment, type EnrichInput, type EnrichRunner } from './enrich.ts';
 
 const input: EnrichInput = { prompt: 'Move the pager.\n  Keep   spacing!\n', kind: 'feature', outcome: 'pr', workspaceName: 'shephrd', cwd: '/tmp' };
 const quiet = { log: () => {} };
@@ -61,4 +61,17 @@ test('settings parse keeps valid fields only', () => {
   assert.deepEqual(parseEnrichSettings({ enabled: false, model: ' m ', timeoutSeconds: 90, junk: 1 }), { enabled: false, model: 'm', timeoutSeconds: 90 });
   assert.deepEqual(parseEnrichSettings({ timeoutSeconds: 1 }), {});
   assert.equal(parseEnrichSettings([]), null);
+});
+
+test('the SDK pass uses the machine login: no API key, herdr identity stripped, read-only tools, bounded turns', async () => {
+  process.env.HERDR_PANE_ID = 'p1';
+  const o = enrichQueryOptions({ system: 's', cwd: '/tmp', model: 'm', abortController: new AbortController() });
+  assert.equal('apiKey' in o, false);
+  assert.equal(o.env.HERDR_PANE_ID, undefined);
+  assert.deepEqual(o.tools, ['Read', 'Grep', 'Glob', 'Bash']);
+  assert.equal(o.maxTurns, 8);
+  assert.equal(o.persistSession, false);
+  assert.equal((await o.canUseTool('Bash', { command: 'git log -3' })).behavior, 'allow');
+  for (const command of ['git push origin HEAD', 'git fetch', 'rm -rf x', 'echo hi > f', 'gh pr merge 1']) assert.equal((await o.canUseTool('Bash', { command })).behavior, 'deny', command);
+  assert.equal((await o.canUseTool('Edit', {})).behavior, 'deny');
 });
