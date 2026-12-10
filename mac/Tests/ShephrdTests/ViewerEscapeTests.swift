@@ -60,9 +60,12 @@ final class ViewerEscapeTests: XCTestCase {
         func ready() {
             open()
             wait { self.all(ViewerScrollView.self, in: w).first?.documentView?.frame.width ?? 0 > 0 }
+            // The loaded image takes key focus for ← → (a main-queue hop after it lands); the composer is focused after it.
+            wait(0.3)
             if let field = all(NSTextField.self, in: w).first(where: \.isEditable) { w.makeFirstResponder(field) }
             wait(0.2)
         }
+        NSApp.activate(ignoringOtherApps: true)
         func click(_ p: NSPoint) {
             for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
                 let e = NSEvent.mouseEvent(with: type, location: p, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
@@ -85,6 +88,19 @@ final class ViewerEscapeTests: XCTestCase {
         ready()
         click(NSPoint(x: 150, y: 300))
         XCTAssertNil(store.mediaViewer, "a click in the scroll view's empty area beside the image closes it")
+
+        // The scroll view's own handler, called directly: what a click in its empty area does, whatever the app's activation.
+        ready()
+        let scroll = try XCTUnwrap(all(ViewerScrollView.self, in: w).first)
+        XCTAssertTrue(scroll.isBackground(NSPoint(x: 150, y: 300)), "beside the 100 pt image is background")
+        XCTAssertFalse(scroll.isBackground(NSPoint(x: 400, y: 300)), "the image is not")
+        var closed = 0
+        scroll.onClose = { closed += 1 }
+        for (p, count) in [(NSPoint(x: 150, y: 300), 1), (NSPoint(x: 400, y: 300), 1)] {
+            scroll.mouseDown(with: NSEvent.mouseEvent(with: .leftMouseDown, location: p, modifierFlags: [], timestamp: 0,
+                windowNumber: w.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1)!)
+            XCTAssertEqual(closed, count)
+        }
 
         ready()
         click(NSPoint(x: 400, y: 300))
