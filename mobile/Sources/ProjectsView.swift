@@ -419,6 +419,7 @@ struct ProjectPage: View {
     /// Opens this project's Standup sheet (the header's Standup button).
     var showStandup: () -> Void = {}
     @AppStorage private var mode: ProjectMode
+    @State private var logoTaps = 0
 
     init(workspaceId: String, showAll: Binding<Bool>, showStandup: @escaping () -> Void = {}, showInbox: @escaping () -> Void = {}) {
         self.workspaceId = workspaceId
@@ -469,7 +470,12 @@ struct ProjectPage: View {
             // One centred block: the project's name over "● Live · Agent working" (amber only when it waits on you).
             // Aqua: in Todo the page opens with the name set large (`WorkspaceView`'s `PageTitle`), so the bar's block
             // fades out there rather than say it twice.
+            // Tapping it opens the Needs-you sheet (empty or not: its own "Nothing needs you" state).
             ToolbarItem(placement: .principal) {
+                Button {
+                    logoTaps += 1
+                    showInbox()
+                } label: {
                 VStack(spacing: 1) {
                     HStack(spacing: 5) {
                         Text(store.workspace(workspaceId)?.displayName ?? "").font(.headline).foregroundStyle(Theme.text).lineLimit(1)
@@ -489,6 +495,12 @@ struct ProjectPage: View {
                 .motion(Motion.quick, value: mode)
                 .accessibilityElement(children: .combine)
                 .accessibilityHidden(mode == .todo)
+                }
+                .buttonStyle(PressFadeButtonStyle())
+                // Todo draws the name large on the page and hides this block: it must not catch taps there.
+                .allowsHitTesting(mode != .todo)
+                .accessibilityLabel("Show Needs you")
+                .sensoryFeedback(.impact(weight: .light), trigger: logoTaps)
             }
             // A call with this Workspace's agent (CallIntents.swift).
             ToolbarItem(placement: .topBarTrailing) { CallWorkspaceButton(workspaceId: workspaceId) }
