@@ -268,6 +268,9 @@ private struct ChatTranscriptRows: View, Equatable {
     /// The newest row the transcript has already shown (Aqua motion): a row that becomes the newest after it fades in
     /// once (`FreshRow`). Nil until the chat has opened, so opening a chat animates nothing.
     @State private var settledLast: String?
+    /// Runs the one pin to the end off the layout pass (`PinToEnd`), and the scroll view's proxy it scrolls with.
+    @State private var pin = PinToEnd()
+    @State private var scrollProxy: ScrollViewProxy?
 
     private var items: [ChatItem] { builtItems.items(for: window.slice(messages)) }
 
@@ -288,18 +291,55 @@ private struct ChatTranscriptRows: View, Equatable {
     private var agent: Agent? { orchestrator?.agents.first { $0.paneId == paneId } }
     private var agentWorkspaceId: String? { AppStore.workspaceId(ofAgentPane: paneId) }
 
-    /// The ↓ button and your own sends: onto the bottom marker now, and again after the new rows have been measured. The
-    /// marker is data in the lazy stack, so the imperative jump can realize it even after it was thrown away. One
-    /// `scrollTo` per jump: no `scrollPosition(id:)` binding is held, because SwiftUI re-resolves a held id against the
-    /// whole `ForEach` (builds every row's ID, string-compares) on every layout pass: the ~1 s main-thread hangs.
-    private func jumpToBottom(_ proxy: ScrollViewProxy) {
+    /// What `scrollTo` jumps to: the 1pt sentinel at the very end (`marksScrollBottom` reads it too). No `scrollPosition(id:)`
+    /// binding is held: SwiftUI re-resolves a held id against the whole `ForEach` on every layout pass (the ~1 s hangs).
+    private static let endId = "chat-bottom"
+
+    private func row(_ item: ChatItem, items: [ChatItem], lastWork: String?, working: Bool) -> some View {
+        TranscriptRow(item: item, orchestratorId: orchestrator?.id, workspaceId: orchestrator?.workspaceId,
+                      paneId: paneId,
+                      live: working && item.id == lastWork && items.last?.id == item.id,
+                      open: working && item.id == lastWork)
+            // Aqua redesign: the newest row fades up once (`FreshRow`: its own fade, not a transition. Animating the
+            // stack on a new row animated its height too, and the scroll to the end ran against the old height: the
+            // chat stopped a row short of its newest message, ChatSubmitScrollTests).
+            .freshRow(settledLast != nil && item.id == items.last?.id && item.id != settledLast)
+    }
+
+    /// The ↓ button and your own sends: follow, and jump to the end once the new rows are laid out.
+    private func jumpToBottom() {
+        // Already following: the bottom anchor has it, and a scroll of our own on top of it only moves it off the end.
+        let following = bottom.following
         bottom.follow()
+        if !following { landAtEnd() }
+    }
+
+    /// The sentinel is not where the end puts it: below the bottom edge, or above the content's own bottom padding (past the
+    /// end, which a shrinking lazy estimate does and shows blank).
+    private var offEnd: Bool {
+        !bottom.markerBuilt || bottom.markerTop > bottom.height + 1 || bottom.markerTop < bottom.height - style.verticalPadding - 4
+    }
+
+    /// Opening, or a jump from above: land on the end, and again after layout settles while the sentinel is off it (rows
+    /// measured since moved it).
+    private func landAtEnd() {
+        pin.request { toEnd() }
         Task { @MainActor in
-            await Task.yield()
-            proxy.scrollTo("chat-bottom", anchor: .bottom)
-            try? await Task.sleep(for: .milliseconds(250))
-            proxy.scrollTo("chat-bottom", anchor: .bottom)
+            for _ in 0..<3 {
+                try? await Task.sleep(for: .milliseconds(300))
+                guard bottom.following, !bottom.userScrolling, offEnd else { return }
+                pin.request { toEnd() }
+            }
         }
+    }
+
+    /// A jump to the end (the ↓ button, a send, opening): onto the sentinel after the tail block, a turn after layout
+    /// (`PinToEnd`). Staying at the end as content grows is the scroll view's bottom anchor (`followsScrollBottom`), not a
+    /// pin: nothing else moves the offset, so nothing fights it. The tail block is not lazy, so the sentinel is real,
+    /// not the lazy stack's estimate of the rows above it.
+    private func toEnd() {
+        guard bottom.following, !bottom.userScrolling, let proxy = scrollProxy else { return }
+        proxy.scrollTo(Self.endId, anchor: .bottom)
     }
 
     var body: some View {
@@ -312,7 +352,18 @@ private struct ChatTranscriptRows: View, Equatable {
             ScrollView {
                 // Lazy, rows straight in the stack (no wrapper view around them): only the rows on screen are built
                 // and laid out. The Workspace agent's thread runs to hundreds of reports, tool cards and UI blocks.
-                LazyVStack(alignment: .leading, spacing: style.rowSpacing) {
+                let items = self.items
+                let lastWork = items.last { if case .work = $0 { return true } else { return false } }?.id
+                let split = max(0, items.count - ChatWindow.tailRows)
+                let hasHead = split > 0 || window.hiddenCount(of: messages.count) > 0 || store.hasOlder(paneId) || messages.isEmpty
+                // The end of the thread is not lazy. The lazy stack guesses the height of rows it has not built, so its
+                // end is a guess too (measured: 40,000pt against 27,000 real): after a send the offset followed the guess,
+                // no row was built under the viewport, and the column stayed blank until a scroll by hand
+                // (ChatSubmitScrollTests). The newest rows, what follows them and the bottom marker are a block next to the
+                // lazy stack, not a child of it (one child as tall as the block would inflate the stack's average row
+                // height): wherever the end lands it is built and measured. Only the rows above it are lazy.
+                VStack(alignment: .leading, spacing: 0) {
+                    LazyVStack(alignment: .leading, spacing: style.rowSpacing) {
                     if window.hiddenCount(of: messages.count) > 0 {
                         EarlierInWindowRow(hidden: window.hiddenCount(of: messages.count)) {
                             // Only once you've scrolled up: the row can be built while the chat is still landing on
@@ -327,43 +378,31 @@ private struct ChatTranscriptRows: View, Equatable {
                     } else if messages.isEmpty {
                         NoTranscriptView(paneId: paneId, agent: agent, cloudLink: orchestrator?.session?.cloud?.link)
                     }
-                    let items = self.items
-                    let lastWork = items.last { if case .work = $0 { return true } else { return false } }?.id
-                    ForEach(items) { item in
-                        TranscriptRow(item: item, orchestratorId: orchestrator?.id, workspaceId: orchestrator?.workspaceId,
-                                      paneId: paneId,
-                                      live: working && item.id == lastWork && items.last?.id == item.id,
-                                      open: working && item.id == lastWork)
-                            // Aqua redesign: a row that is inserted fades up (`ChatMotion.row`). The transition only
-                            // runs inside the one animated transaction below (the newest row's id changing); a
-                            // streaming token, a scroll, or a row the lazy stack builds while scrolling is not one.
-                            // (Later: the fade is the row's own, `FreshRow`, not a transition. Animating the stack
-                            // on a new row animated its height too, and the scroll to the end ran against the old
-                            // height: the chat stopped a row short of its newest message, ChatSubmitScrollTests.)
-                            .freshRow(settledLast != nil && item.id == items.last?.id && item.id != settledLast)
+                    ForEach(items[..<split]) { item in row(item, items: items, lastWork: lastWork, working: working) }
                     }
-                    if let ws = agentWorkspaceId, let wsAgent {
-                        AgentActivityRow(workspaceId: ws, state: wsAgent)
-                    }
-                    if let ws = agentWorkspaceId, let approval {
-                        AgentApprovalCard(workspaceId: ws, approval: approval)
-                            .motionTransition(Motion.item)
-                    }
-                    ForEach(trailingCards, id: \.self) { card in ChatCardView(card: card).motionTransition(Motion.item) }
-                    // A prompt the plugin's hooks hold open answers without the screen; else the screen-read card.
-                    if let pending = store.pendingPrompt(paneId: paneId) {
-                        PendingPromptBlock(prompt: pending, agentName: orchestrator.map { $0.isWorkspaceAgent ? "The Workspace agent" : $0.displayName } ?? "The agent")
-                            .motionTransition(Motion.item)
-                    } else if blocked {
-                        PromptCard(paneId: paneId, agentName: orchestrator.map { $0.isWorkspaceAgent ? "The Workspace agent" : $0.displayName } ?? "The agent")
-                            .motionTransition(Motion.item)
-                    }
-                    // Data in a `ForEach`, even though it is one fixed row: `scrollTo` can realize the
-                    // marker while it is still unbuilt by the lazy stack. A stray view after the message rows cannot be.
-                    ForEach(["chat-bottom"], id: \.self) { id in
-                        Color.clear.frame(height: 1).id(id)
+                    VStack(alignment: .leading, spacing: style.rowSpacing) {
+                        ForEach(items[split...]) { item in row(item, items: items, lastWork: lastWork, working: working) }
+                        if let ws = agentWorkspaceId, let wsAgent {
+                            AgentActivityRow(workspaceId: ws, state: wsAgent)
+                        }
+                        if let ws = agentWorkspaceId, let approval {
+                            AgentApprovalCard(workspaceId: ws, approval: approval)
+                                .motionTransition(Motion.item)
+                        }
+                        ForEach(trailingCards, id: \.self) { card in ChatCardView(card: card).motionTransition(Motion.item) }
+                        // A prompt the plugin's hooks hold open answers without the screen; else the screen-read card.
+                        if let pending = store.pendingPrompt(paneId: paneId) {
+                            PendingPromptBlock(prompt: pending, agentName: orchestrator.map { $0.isWorkspaceAgent ? "The Workspace agent" : $0.displayName } ?? "The agent")
+                                .motionTransition(Motion.item)
+                        } else if blocked {
+                            PromptCard(paneId: paneId, agentName: orchestrator.map { $0.isWorkspaceAgent ? "The Workspace agent" : $0.displayName } ?? "The agent")
+                                .motionTransition(Motion.item)
+                        }
+                        // The bottom marker (`ScrollBottomState`), built with the block.
+                        Color.clear.frame(height: 1).id(Self.endId)
                             .marksScrollBottom($bottom)
                     }
+                    .padding(.top, hasHead ? style.rowSpacing : 0)
                 }
                 .padding(.top, style.verticalPadding)
                 .frame(maxWidth: maxWidth, alignment: .leading)
@@ -387,13 +426,13 @@ private struct ChatTranscriptRows: View, Equatable {
             .measuresScrollViewport($bottom)
             // While following, a streaming reply growing the content keeps the end in view; scrolled up, nothing
             // moves (ScrollBottom.swift).
-            .followsScrollBottom($bottom) { proxy.scrollTo("chat-bottom", anchor: .bottom) }
+            .followsScrollBottom($bottom, ownsEnd: true) {}
             // A mouse wheel over the chat is a scroll by hand even when the scroll view reports no phase for it.
             .reportsWheelScrolls($bottom)
             // Keep scrolled text inside the chat: without this it draws up over the header line and down behind the composer.
             .clipped()
             // Open at the newest message, and follow new ones and a new question.
-            .onAppear { proxy.scrollTo("chat-bottom", anchor: .bottom) }
+            .onAppear { scrollProxy = proxy; landAtEnd() }
             // Opened: rows that arrive from now on fade in (`settledLast`). After the body that inserted the newest
             // row, it has started its fade; later rows are compared to it.
             .onAppear { DispatchQueue.main.async { settledLast = items.last?.id ?? "" } }
@@ -406,17 +445,17 @@ private struct ChatTranscriptRows: View, Equatable {
                 // Your own: not a turn Shephrd wrote (a report, reminder, compaction summary: SystemChips.swift),
                 // which is a `user` line too but must not pull you down.
                 if let last = messages.last, last.role == .user, last.folded == nil {
-                    jumpToBottom(proxy)
+                    jumpToBottom()
                 } else if bottom.following, bottom.atBottom(slack: 120) {
                     // Following: the end stays in view.
-                    jumpToBottom(proxy)
+                    jumpToBottom()
                 }
             }
             // Scrolled up: a round ↓ at the bottom right of the transcript with the count of new messages.
             .overlay(alignment: .bottomTrailing) {
                 if !bottom.following {
                     JumpToBottomButton(newCount: countWhenLeft.map { n in messages.dropFirst(n).filter { $0.role != .user }.count } ?? 0) {
-                        jumpToBottom(proxy)
+                        jumpToBottom()
                     }
                     .padding(.trailing, 16 + scrollGutter).padding(.bottom, 14)
                 }
@@ -432,8 +471,8 @@ private struct ChatTranscriptRows: View, Equatable {
                 DispatchQueue.main.async { proxy.scrollTo(old, anchor: .top) }
             }
             // A new question at the end: shown when you're following; scrolled up, the ↓ button takes you there.
-            .onChange(of: blocked) { if bottom.following { jumpToBottom(proxy) } }
-            .onChange(of: approval?.id) { if bottom.following { jumpToBottom(proxy) } }
+            .onChange(of: blocked) { if bottom.following { jumpToBottom() } }
+            .onChange(of: approval?.id) { if bottom.following { jumpToBottom() } }
             // A chat card's "Show in chat": scroll to its message (ChatCardViews.swift).
             .onChange(of: store.chatFocus[paneId]) { _, focus in
                 guard let focus, let id = revealFocus(focus) else { return }
