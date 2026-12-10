@@ -640,7 +640,7 @@ struct ViewerCaptionBar: View {
                     HStack(spacing: 8) {
                         if !title.isEmpty {
                             Text(title).font(Theme.font(14, .semibold)).foregroundStyle(ViewerInk.strong)
-                                .lineLimit(1).truncationMode(.tail)
+                                .lineLimit(1).truncationMode(.tail).help(title)
                         }
                         if let whenText {
                             Text(whenText).font(Theme.font(13)).foregroundStyle(ViewerInk.muted)
