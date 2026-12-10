@@ -36,6 +36,12 @@ What one call does:
    and synced from there (`nomac sync . --overwrite --delete`), so on the Mac the folder is `~/drive/src/<repo>-<key>` and no
    Session's build sees another's files (`nomac-prune.sh` still removes anything under `mac/` and `mobile/` the worktree
    does not have). Workspaces untouched for 3 days are deleted. A Session's first build there is cold; later runs reuse its `.build`.
+   **The drive is kept healthy before every sync** by `mac/scripts/nomac-disk.sh`: workspace folders of branches that are gone
+   from origin or merged (after an hour idle), or untouched for 24 h, are deleted unless they hold a live lease; then, if the
+   drive has under 15 GB or 15% free, the `.build` / DerivedData of the other workspaces go, least recently used first, until it
+   has more. This Session's folder and any live lease are never touched. It logs one `nomac-disk: freed …` line, and if the
+   drive is still too full it exits 75 (`nomac-disk: only N GB free …`) instead of letting the build die. Tunable with
+   `NOMAC_MIN_FREE_GB`, `NOMAC_MIN_FREE_PCT`, `NOMAC_STALE_HOURS`.
 4. **Runs the command, then pulls** `nomac-out/` (even when the command failed), then, with `--done`, **releases the lease**.
    The release that finds no other live lease runs `nomac stop`; any other release leaves the Mac up. While it is being stopped,
    other Sessions wait for it to be gone and start a fresh one, rather than lose a run.
@@ -76,7 +82,7 @@ picks the job up again. A first build takes a few minutes. `nomac run -- bash -l
 afterwards) is for a CI system, not for Sessions: it starts a second Mac.
 
 The helper needs no Mac to test: `server/src/cloud/nomac-run.test.ts` runs two Sessions against a fake NoMac account
-(overlap, last release stops, crashed holder, starting Mac, separate folders) and `nomac-clean.test.ts` the prune script.
+(overlap, last release stops, crashed holder, starting Mac, separate folders) and `nomac-clean.test.ts` the prune script. The drive rules (threshold, LRU, lease and current-folder protection) are tested against a fake drive tree and `df` in the same file.
 
 ## GitHub's macOS runner
 

@@ -102,6 +102,16 @@ release() {
   emit release "$mac"
 }
 
+# Keep the Mac's drive healthy before the sync needs room (nomac-disk.sh). NOMAC_LIVE = the sanitized names of origin's branches
+# not merged into main; a Mac workspace of any other branch is dropped. Empty (offline) = that rule is skipped.
+heads=$(git -C "$repo" ls-remote --heads origin 2>/dev/null | sed 's|.*refs/heads/||')
+merged=$(git -C "$repo" branch -r --merged origin/main 2>/dev/null | sed 's|^ *origin/||')
+live=""
+[ -n "$heads" ] && live="$key $(printf '%s\n' "$heads" | grep -vxF -e main -e "$key" -f <(printf '%s\n' "$merged") | tr -c 'A-Za-z0-9._\n' '-' | cut -c1-60 | tr '\n' ' ')"
+{ printf "export NOMAC_KEY='%s' NOMAC_PREFIX='%s' NOMAC_LIVE='%s'\n" "$key" "$prefix" "$live"; cat "$repo/mac/scripts/nomac-disk.sh"; } | nomac exec --wait 120 -- bash -s
+rc=$?
+if [ $rc -ne 0 ]; then say "the Mac's drive has no room (nomac-disk above), stopping"; release; exit $rc; fi
+
 nomac sync . --overwrite --delete || { code=$?; release; exit $code; }
 # A fresh, empty out dir, so a pull holds only this run's files; the heartbeat keeps the lease alive while the command runs.
 beat="while sleep $heartbeat; do touch \"\$HOME/.shephrd-nomac/leases/$key\" 2>/dev/null; done >/dev/null 2>&1 & hb=\$!; trap 'pkill -P \$hb 2>/dev/null; kill \$hb 2>/dev/null' EXIT"
