@@ -41,7 +41,7 @@ struct SessionNeedsYouBar: View {
                     pager("chevron.right", "Next") { page(items, index, 1) }
                 }
             }
-            NeedsYouCard(item: item, index: index, count: items.count, titled: false, paging: false)
+            NeedsYouCard(item: item, index: index, count: items.count, titled: false, paging: false, showsPager: false)
                 .id(item.id)
                 .motionTransition(Motion.item)
         }
@@ -54,7 +54,7 @@ struct SessionNeedsYouBar: View {
     private func pager(_ symbol: String, _ help: String, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Image(systemName: symbol).font(.system(size: 11, weight: .bold)).foregroundStyle(NeedsInk(onField: true).strong)
-                .frame(width: 22, height: 22).contentShape(Rectangle())
+                .frame(width: 24, height: 24).contentShape(Rectangle())
         }
         .buttonStyle(.plain).help(help).accessibilityLabel(help)
     }

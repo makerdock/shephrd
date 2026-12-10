@@ -262,6 +262,18 @@ enum WorkspacePullRequestsSnapshot {
         drawAccordion("8-accordion-prs", ws, mixed, .prs, store, out)
         drawAccordion("8-accordion-artifacts", ws, mixed, .artifacts, store, out)
         drawAccordion("8-accordion-closed", ws, mixed, nil, store, out)
+        // The pager in Needs you's top row at its worst: one card (no pager), 99 / 120, and a narrow column.
+        let real = store.attention[ws.id] ?? []
+        if let first = real.first {
+            store.attention[ws.id] = [first]
+            drawAccordion("8-accordion-needs-1of1", ws, mixed, .needsYou, store, out)
+            store.attention[ws.id] = (0..<120).map { i in var c = first; c.id = "\(first.id).\(i)"; return c }
+            store.attentionCurrent[ws.id] = "\(first.id).98"
+            drawAccordion("8-accordion-needs-99of120", ws, mixed, .needsYou, store, out)
+            shoot("8-accordion-needs-narrow", WorkspaceAccordionColumn(workspace: ws, open: .some(.needsYou)).frame(height: 820).background(Theme.chrome).padding(12), out, store, width: 280)
+            store.attention[ws.id] = real
+            store.attentionCurrent[ws.id] = nil
+        }
         // Needs you half-way through folding into its strip (blur 3.5 pt, half opacity).
         store.workspacePrs[ws.id] = mixed
         shoot("8-accordion-folding", WorkspaceAccordionColumn(workspace: ws, open: .some(.needsYou), foldPreview: 0.5)
@@ -293,7 +305,7 @@ enum WorkspacePullRequestsSnapshot {
         shoot(name, WorkspaceAccordionColumn(workspace: ws, open: .some(open)).frame(height: 820).background(Theme.chrome).padding(12), out, store)
     }
 
-    private static func shoot<V: View>(_ name: String, _ content: V, _ out: URL, _ store: AppStore) {
+    private static func shoot<V: View>(_ name: String, _ content: V, _ out: URL, _ store: AppStore, width: CGFloat = width) {
         let view = content
             .frame(width: width, alignment: .topLeading)
             .environment(store).environment(\.renderingSnapshot, true)

@@ -128,7 +128,7 @@ struct NeedsYouView: View {
             let index = min(store.currentAttentionIndex(workspaceId), items.count - 1)
             // A ZStack, so the card leaving and the one arriving cross over in place instead of stacking for a moment.
             ZStack(alignment: .topLeading) {
-                NeedsYouCard(item: items[index], index: index, count: items.count, titled: titled)
+                NeedsYouCard(item: items[index], index: index, count: items.count, titled: titled, showsPager: !queue)
                     .id(items[index].id)
                     .motionTransition(Motion.item)
             }
@@ -151,6 +151,8 @@ struct NeedsYouCard: View {
     var outcomeNoting: OutcomeDecisionKind? = nil
     /// ↑/↓ page the feed (`pageAttention`). Off where the card isn't one page of its feed: the idea page's own cards.
     var paging = true
+    /// The "‹ 1 / 11 ›" in the footer: off in the queue layout, where the field's top row carries it (`NeedsYouPager`).
+    var showsPager = true
     /// `--render-idea-cards`: an idea card's note field open, with this draft.
     var ideaNote: String? = nil
     /// `--render-card-fixtures`: start with Details open, for the snapshot.
@@ -303,7 +305,7 @@ struct NeedsYouCard: View {
 
     /// "‹ 1 / 11 ›": the card's place in its feed, with the chevrons where it pages (`paging`). In the footer.
     @ViewBuilder private var pager: some View {
-        if count > 1 {
+        if count > 1 && showsPager {
             HStack(spacing: 2) {
                 if paging { iconButton("chevron.left", "Previous") { withAnimation(Motion.standard) { store.pageAttention(item.workspaceId, by: -1) } } }
                 Text("\(index + 1) / \(count)").font(Theme.mono(11.5)).foregroundStyle(Theme.textFaint).monospacedDigit()
@@ -457,7 +459,7 @@ struct NeedsYouCard: View {
 
     /// The pager on a row of its own, at the trailing edge (nothing when the card is alone in its feed).
     @ViewBuilder private var pagerRow: some View {
-        if count > 1 { HStack(spacing: 0) { Spacer(minLength: 0); pager } }
+        if count > 1 && showsPager { HStack(spacing: 0) { Spacer(minLength: 0); pager } }
     }
 
     /// Show in chat, or the small Open icon (only when it goes somewhere: a live tab or a closed one's transcript).

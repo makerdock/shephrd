@@ -124,6 +124,7 @@ struct WorkspaceAccordionColumn: View {
     private func section<Content: View>(_ kind: WorkspaceAccordionSection, onField: Bool = false, count: Int?, @ViewBuilder content: () -> Content) -> some View {
         let isOpen = open == kind
         let ink = NeedsInk(onField: onField)
+        let pages = kind == .needsYou && store.attentionItems(workspace.id).count > 1
         VStack(spacing: 0) {
             HStack(spacing: 8) {
                 Button { toggle(kind) } label: {
@@ -132,9 +133,11 @@ struct WorkspaceAccordionColumn: View {
                             .rotationEffect(.degrees(isOpen ? 90 : 0)).frame(width: 12)
                             .foregroundStyle(ink.muted)
                         Text(kind.title).font(Theme.font(20, .bold)).tracking(-0.6).foregroundStyle(ink.strong)
-                        if let count, count > 0 {
+                            .lineLimit(1).minimumScaleFactor(0.85)
+                        // The pager's "7 / 8" and the numeral below already say how many: no second count beside it.
+                        if let count, count > 0, !(kind == .needsYou && isOpen && pages) {
                             Text("\(count)").font(Theme.font(13, .medium)).foregroundStyle(ink.muted).monospacedDigit()
-                                .contentTransition(.numericText())
+                                .contentTransition(.numericText()).lineLimit(1).fixedSize()
                         }
                         Spacer(minLength: 0)
                     }
@@ -145,6 +148,8 @@ struct WorkspaceAccordionColumn: View {
                 .accessibilityValue(isOpen ? "expanded" : "collapsed")
                 .accessibilityAddTraits(.isHeader)
                 if kind == .needsYou {
+                    // "‹ 7 / 8 ›" while the section is open (a folded strip keeps only its count), left of the toggle.
+                    if isOpen { NeedsYouPager(workspaceId: workspace.id, ink: ink) }
                     // The whole column's collapse (⌥⌘N / the layout toggle) stays on the first header.
                     Button { layout?.toggleNeedsYou() } label: {
                         Image(systemName: "sidebar.right").font(.system(size: 12)).frame(width: 28, height: 24)
