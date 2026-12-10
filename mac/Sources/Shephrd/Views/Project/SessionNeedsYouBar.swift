@@ -8,7 +8,8 @@ struct SessionNeedsYouBar: View {
     @Environment(AppStore.self) private var store
     var workspaceId: String
     var orchestratorId: String
-    /// The card shown, by id (the pager); the first when nil or gone.
+    /// The card shown, by id (the pager); the first when nil. Kept through arrivals and departures by
+    /// `NeedsKeyboard.settle`, the same rule as the Workspace column.
     @State private var currentId: String?
 
     var body: some View {
@@ -23,6 +24,9 @@ struct SessionNeedsYouBar: View {
         }
         .motion(Motion.page, value: items.isEmpty)
         .motion(Motion.standard, value: items.map(\.id))
+        .onChange(of: items.map(\.id)) { old, new in
+            currentId = NeedsKeyboard.settle(current: currentId, before: old, after: new)
+        }
     }
 
     private func field(_ items: [AttentionItem], index: Int) -> some View {
