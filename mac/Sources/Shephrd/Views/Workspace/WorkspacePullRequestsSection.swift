@@ -257,11 +257,10 @@ enum WorkspacePullRequestsSnapshot {
         drawColumn("6-column-before", ws, nil, store, out)
         drawColumn("7-column-after", ws, mixed, store, out)
         // The exclusive accordion at a fixed height: Needs you open, PRs open (Needs you a compact strip), Artifacts
-        // open, then all closed.
+        // open.
         drawAccordion("8-accordion-needs", ws, mixed, .needsYou, store, out)
         drawAccordion("8-accordion-prs", ws, mixed, .prs, store, out)
         drawAccordion("8-accordion-artifacts", ws, mixed, .artifacts, store, out)
-        drawAccordion("8-accordion-closed", ws, mixed, nil, store, out)
         // The pager in Needs you's top row at its worst: one card (no pager), 99 / 120, and a narrow column.
         let real = store.attention[ws.id] ?? []
         if let first = real.first {
@@ -270,7 +269,7 @@ enum WorkspacePullRequestsSnapshot {
             store.attention[ws.id] = (0..<120).map { i in var c = first; c.id = "\(first.id).\(i)"; return c }
             store.attentionCurrent[ws.id] = "\(first.id).98"
             drawAccordion("8-accordion-needs-99of120", ws, mixed, .needsYou, store, out)
-            shoot("8-accordion-needs-narrow", WorkspaceAccordionColumn(workspace: ws, open: .some(.needsYou)).frame(height: 820).background(Theme.chrome).padding(12), out, store, width: 280)
+            shoot("8-accordion-needs-narrow", WorkspaceAccordionColumn(workspace: ws, open: .needsYou).frame(height: 820).background(Theme.chrome).padding(12), out, store, width: 280)
             store.attention[ws.id] = real
             store.attentionCurrent[ws.id] = nil
         }
@@ -281,12 +280,12 @@ enum WorkspacePullRequestsSnapshot {
         // All clear: the open section is one ground from its header to the PRs strip, at a tall and a short window.
         store.attention[ws.id] = []
         for (tag, h) in [("tall", CGFloat(900)), ("short", 480)] {
-            shoot("8-accordion-allclear-\(tag)", WorkspaceAccordionColumn(workspace: ws, open: .some(.needsYou)).frame(height: h).background(Theme.chrome).padding(12), out, store)
+            shoot("8-accordion-allclear-\(tag)", WorkspaceAccordionColumn(workspace: ws, open: .needsYou).frame(height: h).background(Theme.chrome).padding(12), out, store)
         }
         store.attention[ws.id] = real
         // Needs you half-way through folding into its strip (blur 3.5 pt, half opacity).
         store.workspacePrs[ws.id] = mixed
-        shoot("8-accordion-folding", WorkspaceAccordionColumn(workspace: ws, open: .some(.needsYou), foldPreview: 0.5)
+        shoot("8-accordion-folding", WorkspaceAccordionColumn(workspace: ws, open: .needsYou, foldPreview: 0.5)
             .frame(height: 820).background(Theme.chrome).padding(12), out, store)
         // ⌥← / ⌥→ took the field: the current card's focus ring.
         shoot("8-accordion-keyfocus", NeedsYouView(workspace: ws, titled: false, queue: true)
@@ -310,9 +309,9 @@ enum WorkspacePullRequestsSnapshot {
         shoot(name, WorkspaceColumnSnapshot(workspace: ws).padding(12), out, store)
     }
 
-    private static func drawAccordion(_ name: String, _ ws: Workspace, _ list: [SessionPr], _ open: WorkspaceAccordionSection?, _ store: AppStore, _ out: URL) {
+    private static func drawAccordion(_ name: String, _ ws: Workspace, _ list: [SessionPr], _ open: WorkspaceAccordionSection, _ store: AppStore, _ out: URL) {
         store.workspacePrs[ws.id] = list
-        shoot(name, WorkspaceAccordionColumn(workspace: ws, open: .some(open)).frame(height: 820).background(Theme.chrome).padding(12), out, store)
+        shoot(name, WorkspaceAccordionColumn(workspace: ws, open: open).frame(height: 820).background(Theme.chrome).padding(12), out, store)
     }
 
     private static func shoot<V: View>(_ name: String, _ content: V, _ out: URL, _ store: AppStore, width: CGFloat = width) {
