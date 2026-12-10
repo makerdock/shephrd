@@ -9,6 +9,8 @@ struct ChatWindow: Equatable {
     static let step = 60
     /// Messages kept above a jump target, so it doesn't land on the window's first row.
     static let margin = 12
+    /// The newest rows built eagerly, not by the lazy stack, so the end of the chat is never a guess (`ChatTranscriptRows`).
+    static let tailRows = 16
 
     var size = ChatWindow.initialSize
 
