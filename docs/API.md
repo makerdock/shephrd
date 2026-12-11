@@ -1728,9 +1728,13 @@ installed: it is always this checkout's `origin/main`. The Mac app is not update
   is uncommitted. A failed `npm ci` puts the old commit back. A checkout pulled by hand just gets the restart.
 - **Every connected app is told** on `GET /events` with `ServerLifecycleEvent`, `{type: 'server-lifecycle', phase, step}`:
   `updating` with each step (`Checking`, `Downloading`, `Installing dependencies`), `restarting` just before the process
-  exits (the update's last step, or a `SIGTERM` / `SIGINT`: the server writes the event and leaves 250 ms later), and
+  exits (the update's last step, or a `SIGTERM` / `SIGINT`: the server writes the event and starts leaving 250 ms later), and
   `ready` when an update ended without a restart (it failed). Nothing replays it: an app that connects mid-update reads
   `running` from `GET /update`. The Mac shows it as a banner ("Updating …", "… is restarting") in place of "unreachable".
+- **The server ends its own children before it exits** (`server/src/shutdown.ts`, both ways out): its Claude turns and
+  their MCP servers, eve, acpx, host-cli runs, setup and cloud CLIs, and the Terminal tabs' shells get `SIGTERM`, and
+  `SIGKILL` after 2 s. So it is gone in under 3 s and the supervisor has no child to wait for. It answers nothing in that
+  time. herdr and the agents under it are never signalled.
 
 ## App releases
 

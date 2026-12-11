@@ -2,6 +2,7 @@ import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { ownChild } from '../shutdown.ts';
 
 /** Running a setup CLI: no shell, no token in argv, and a PATH that covers where Shephrd and Homebrew put tools. */
 
@@ -46,7 +47,7 @@ export interface RunResult {
 /** Never rejects: a command that can't start is code 127. */
 export function run(cmd: string, args: string[], opts: { timeoutMs?: number; strip?: string[]; cwd?: string; signal?: AbortSignal } = {}): Promise<RunResult> {
   return new Promise((resolve) => {
-    const child = spawn(cmd, args, { stdio: ['ignore', 'pipe', 'pipe'], env: setupEnv(opts.strip), cwd: opts.cwd ?? os.homedir() });
+    const child = ownChild(spawn(cmd, args, { stdio: ['ignore', 'pipe', 'pipe'], env: setupEnv(opts.strip), cwd: opts.cwd ?? os.homedir() }));
     let stdout = '';
     let stderr = '';
     let timedOut = false;

@@ -5,6 +5,7 @@ import type { ServerLifecycleEvent, UpdateChange, UpdateStatus, UpdateTarget } f
 import { config } from '../config.ts';
 import { redact } from '../redact.ts';
 import { type RunResult, findBin, run } from '../setup/exec.ts';
+import { shutdown } from '../shutdown.ts';
 import { git as gitRun, lastLine } from '../workspaces/sync.ts';
 
 /**
@@ -66,7 +67,8 @@ export class Updates {
       supervised: () => isSupervised(),
       // `--include=dev`: the server runs with NODE_ENV=production, and the checkout's lint needs them.
       npm: (root) => run(findBin('npm') ?? 'npm', ['ci', '--include=dev', '--no-audit', '--no-fund', '--loglevel=error'], { cwd: root, timeoutMs: NPM_MS }),
-      restart: () => void setTimeout(() => process.exit(0), 500),
+      // `applyServer` has already sent `restarting`.
+      restart: () => shutdown('update'),
       now: Date.now,
       ...deps,
     };

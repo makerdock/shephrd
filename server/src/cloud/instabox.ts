@@ -18,6 +18,7 @@ import { config } from '../config.ts';
 import type { Box, BoxProvider, BoxState, CreateBoxOptions, ExecResult } from './provider.ts';
 import { redact } from './secrets.ts';
 import { keyValue, loginFileText } from '../secrets/registry.ts';
+import { ownChild } from '../shutdown.ts';
 
 /** Where Shephrd installs the CLI when the machine has none: its own npm prefix, off the user's PATH. */
 const toolsDir = () => path.join(config.dataDir, 'tools', 'instabox');
@@ -80,13 +81,13 @@ export interface CliResult {
 const cliEnv = () => ({ ...process.env, INSTABOX_NO_UPDATE_CHECK: '1', PATH: `${process.env.PATH ?? ''}:/opt/homebrew/bin:/usr/local/bin:${path.join(os.homedir(), '.local/bin')}` });
 
 /** A CLI process the caller reads as it runs (`login` prints a code, then waits for the user). */
-export const spawnCli = (args: string[]) => spawn(requireCli(), args, { stdio: ['ignore', 'pipe', 'pipe'], env: cliEnv() });
+export const spawnCli = (args: string[]) => ownChild(spawn(requireCli(), args, { stdio: ['ignore', 'pipe', 'pipe'], env: cliEnv() }));
 
 /** Run the CLI with argv (no shell) and optional stdin. Times out by killing it. */
 export function runCli(args: string[], opts: { stdin?: string; timeoutMs?: number } = {}): Promise<CliResult> {
   return new Promise((resolve, reject) => {
     const bin = requireCli();
-    const child = spawn(bin, args, { stdio: ['pipe', 'pipe', 'pipe'], env: cliEnv() });
+    const child = ownChild(spawn(bin, args, { stdio: ['pipe', 'pipe', 'pipe'], env: cliEnv() }));
     let stdout = '';
     let stderr = '';
     child.stdout.setEncoding('utf8').on('data', (d) => (stdout += d));
