@@ -79,4 +79,95 @@ final class SessionRowTests: XCTestCase {
         XCTAssertFalse(SessionChip.errorIsLong("has 2 uncommitted files"))
         XCTAssertTrue(SessionChip.errorIsLong(SessionRowSnapshot.longError))
     }
+
+    // MARK: Names
+
+    private func record(_ id: String, _ short: String, closed: String? = nil) -> SessionRecord {
+        SessionRecord(id: id, workspaceId: "w1", title: "\(short) long title", shortName: short, branch: "feat/x", requestId: "req_1", closedId: closed, closedAt: closed == nil ? nil : 1, prs: [], openedAt: 0)
+    }
+
+    func testNameOfALiveSessionIsItsShortName() throws {
+        let store = demoStore()
+        var ws = try XCTUnwrap(store.workspaces.first { $0.orchestrators.contains { $0.session != nil } })
+        let i = try XCTUnwrap(ws.orchestrators.firstIndex { $0.session != nil })
+        ws.orchestrators[i].session?.shortName = "Pager top right"
+        store.workspaces = store.workspaces.map { $0.id == ws.id ? ws : $0 }
+        let id = ws.orchestrators[i].id
+        XCTAssertEqual(store.sessionName(ids: [id], input: ["title": "Feature: something else entirely"], resultShortName: nil), "Pager top right")
+    }
+
+    func testNameOfAClosedSessionComesFromItsRecord() {
+        let store = demoStore()
+        store.sessionRecords["w1:t64"] = record("w1:t64", "Image viewer", closed: "cs_iv")
+        store.sessionRecords["cs_iv"] = store.sessionRecords["w1:t64"]
+        // close_session's row: the tab id it was given, the closed id its result carries.
+        let ids = store.sessionIds(outcome: .closed("cs_iv"), input: ["session": "w1:t64", "reason": "merged"])
+        XCTAssertEqual(ids, ["cs_iv", "w1:t64"])
+        XCTAssertEqual(store.sessionName(ids: ids, input: ["session": "w1:t64"], resultShortName: nil), "Image viewer")
+        // Not the id: "Closed w1:t64" was the bug.
+        XCTAssertNotEqual(store.sessionName(ids: ids, input: [:], resultShortName: nil), "w1:t64")
+    }
+
+    func testNameOfAnUnknownSessionFallsBackToTheCallThenTheId() {
+        let store = demoStore()
+        // A legacy spawn row: no record, no live tab; the title it carried, shortened.
+        XCTAssertEqual(store.sessionName(ids: ["w9:t1"], input: ["title": "Feature: add a prompt-enrichment step to spawn_session"], resultShortName: nil), "Prompt-enrichment step")
+        XCTAssertEqual(store.sessionName(ids: ["w9:t1"], input: ["title": "Whatever"], resultShortName: "Image viewer"), "Image viewer")
+        XCTAssertEqual(store.sessionName(ids: ["w9:t1"], input: ["title": "Whatever", "shortName": "Pager top right"], resultShortName: nil), "Pager top right")
+        // Nothing but an id.
+        XCTAssertEqual(store.sessionName(ids: ["w9:t1"], input: [:], resultShortName: nil), "w9:t1")
+        XCTAssertEqual(store.sessionName(ids: [], input: [:], resultShortName: nil), "session")
+        // A name the agent typed, not an id.
+        XCTAssertEqual(store.sessionName(ids: [], input: ["session": "Share links staging"], resultShortName: nil), "Share links staging")
+    }
+
+    func testShorteningMatchesTheServer() {
+        XCTAssertEqual(SessionNames.shorten("Image viewer: caption, Esc, tap-out"), "Image viewer")
+        XCTAssertEqual(SessionNames.shorten("Draft persistence across app restarts and crashes"), "Draft persistence across app")
+        XCTAssertEqual(SessionNames.shorten("Share links staging"), "Share links staging")
+        XCTAssertTrue(SessionNames.isId("w1:t64"))
+        XCTAssertTrue(SessionNames.isId("cs_1a2b"))
+        XCTAssertFalse(SessionNames.isId("Share links"))
+    }
+
+    func testRowTagsAreVerbsNotPrompts() {
+        XCTAssertEqual(SessionChip.verb("spawn_session", outcome: .opens("w1:t1"), pending: false), "Started")
+        XCTAssertEqual(SessionChip.verb("spawn_session", outcome: .pending, pending: true), "Starting")
+        XCTAssertEqual(SessionChip.verb("spawn_session", outcome: .queued, pending: false), "Queued")
+        XCTAssertEqual(SessionChip.verb("send_to_session", outcome: .opens("w1:t1"), pending: false), "Sent to")
+        XCTAssertEqual(SessionChip.verb("reopen_session", outcome: .opens("w1:t1"), pending: false), "Reopened")
+        XCTAssertEqual(SessionChip.verb("close_session", outcome: .closed("cs_1"), pending: false), "Closed")
+        XCTAssertEqual(SessionChip.verb("close_session", outcome: .failed("no"), pending: false), "Couldn't close")
+    }
+
+    // MARK: Expanded data
+
+    func testExpandedRowCarriesTheFullData() {
+        var rec = record("w1:t64", "Image viewer", closed: "cs_iv")
+        rec.prs = [.init(url: "https://github.com/o/r/pull/440", number: 440, title: "feat: viewer")]
+        let input: [String: Any] = ["title": "Image viewer: caption", "prompt": "The whole prompt.\n\nSecond paragraph.", "request": "Add a viewer", "requestId": "req_1"]
+        let items = SessionRowDetail.items(tool: "spawn_session", input: input, result: #"{"orchestratorId":"w1:t64","branch":"feat/iv","requestId":"req_1"}"#, outcome: .opens("w1:t64"), record: rec, tab: nil, name: "Image viewer")
+        func value(_ l: String) -> String? { items.first { $0.label == l }?.value }
+        XCTAssertEqual(value("Prompt"), "The whole prompt.\n\nSecond paragraph.")
+        XCTAssertEqual(value("Request"), "Add a viewer")
+        XCTAssertEqual(value("Title"), "Image viewer: caption")
+        XCTAssertEqual(value("Branch"), "feat/iv")
+        XCTAssertEqual(value("Request id"), "req_1")
+        XCTAssertEqual(value("Session"), "w1:t64")
+        XCTAssertNotNil(value("Result"))
+        XCTAssertEqual(items.first { $0.label == "PR" }?.url, "https://github.com/o/r/pull/440")
+        let failed = SessionRowDetail.items(tool: "spawn_session", input: input, result: "boom", outcome: .failed("boom"), record: nil, tab: nil, name: "x")
+        XCTAssertEqual(failed.first { $0.label == "Error" }?.value, "boom")
+        XCTAssertNil(failed.first { $0.label == "Result" })
+    }
+
+    func testRowsAreCollapsedUntilTheChevronOpensThem() throws {
+        let store = demoStore()
+        let call = SessionRowSnapshot.call("send_to_session", #"{"session":"w1:t65","prompt":"A long message the user wants shown in full when the row is opened. It runs over a couple of lines so the row grows."}"#, state: .ok, result: #"{"sent":"w1:t65"}"#)
+        func height(_ expanded: Bool) throws -> CGFloat {
+            let r = ImageRenderer(content: SessionChip(call: call, expanded: expanded).environment(store).frame(width: 680))
+            return try XCTUnwrap(r.nsImage).size.height
+        }
+        XCTAssertLessThan(try height(false), try height(true))
+    }
 }

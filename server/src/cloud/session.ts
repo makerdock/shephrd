@@ -23,7 +23,7 @@ import path from 'node:path';
 import type { AgentStatus, CloudLink, Orchestrator, RunnerChosenBy, SessionOutcome, WorkKind, Workspace } from '@shephrd/shared';
 import { config } from '../config.ts';
 import { closeTab, createTab, getSnapshot, paneProcessInfo, readPane, reportAgent, sendKeys, sendText, stampPane } from '../herdr/client.ts';
-import { BOX_TOKEN, BRANCH_TOKEN, KIND_TOKEN, OUTCOME_TOKEN, PARENT_TOKEN, REQUEST_TOKEN, RUNNER_BY_TOKEN, RUNNER_REASON_TOKEN, RUNNER_TOKEN } from '../herdr/model.ts';
+import { BOX_TOKEN, BRANCH_TOKEN, KIND_TOKEN, OUTCOME_TOKEN, PARENT_TOKEN, REQUEST_TOKEN, RUNNER_BY_TOKEN, RUNNER_REASON_TOKEN, RUNNER_TOKEN, SHORT_NAME_TOKEN } from '../herdr/model.ts';
 import type { HerdrSnapshot } from '../herdr/types.ts';
 import { CloudBridge, type PaneAgentState } from './bridge.ts';
 import { type Loopback, httpLoopback } from './calls.ts';
@@ -125,6 +125,8 @@ let liveBoxes: (() => string[]) | null = null;
 export interface CloudSpawnInput {
   ws: Workspace;
   title: string;
+  /** Its short name (`shephrd_short_name`). */
+  shortName?: string;
   kind: WorkKind;
   /** What it ends in; stamped `shephrd_outcome`. Default `pr`. */
   outcome?: SessionOutcome;
@@ -247,6 +249,7 @@ export async function spawnCloud(input: CloudSpawnInput, rt: CloudRuntime = clou
       [KIND_TOKEN]: input.kind,
       [OUTCOME_TOKEN]: input.outcome ?? 'pr',
       [BRANCH_TOKEN]: input.branch,
+      ...(input.shortName ? { [SHORT_NAME_TOKEN]: input.shortName } : {}),
       ...(input.runnerReason ? { [RUNNER_REASON_TOKEN]: input.runnerReason.slice(0, 300) } : {}),
       ...(input.runnerBy ? { [RUNNER_BY_TOKEN]: input.runnerBy } : {}),
     },

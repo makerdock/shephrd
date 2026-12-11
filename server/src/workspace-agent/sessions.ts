@@ -1,3 +1,4 @@
+import { recordClosedAs, recordOpened, resolveShortName } from '../store/session-records.ts';
 import { TODO_WORKFLOW } from './todo-brief.ts';
 import { execFile } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
@@ -11,7 +12,7 @@ import type { Fleet } from '../fleet.ts';
 import { closePane, closeTab, createTab, deliverWhenReady, getSnapshot, readPane, removeWorktree, sendKeys, stampPane, startAgent } from '../herdr/client.ts';
 import { TOOL_LAUNCH_WAIT_MS, promptPane } from '../cloud/prompt.ts';
 import { locateOptions } from '../prompts/answer.ts';
-import { BRANCH_TOKEN, KIND_TOKEN, OUTCOME_TOKEN, PARENT_TOKEN, REQUEST_TOKEN, RUNNER_BY_TOKEN, RUNNER_REASON_TOKEN } from '../herdr/model.ts';
+import { BRANCH_TOKEN, KIND_TOKEN, OUTCOME_TOKEN, PARENT_TOKEN, REQUEST_TOKEN, RUNNER_BY_TOKEN, RUNNER_REASON_TOKEN, SHORT_NAME_TOKEN } from '../herdr/model.ts';
 import { DECISION_LINE, OUTCOME_BRIEF, deliverNote, outcomeFooter } from './outcomes.ts';
 import { visualProofBrief } from './visual-proof.ts';
 import { SECRET_LINE } from '../secrets/help.ts';
@@ -264,6 +265,8 @@ export function answerStartupPrompts(paneId: string, allowed: () => Promise<bool
 
 export interface Spawned {
   orchestratorId: string;
+  /** Its name in 2–4 words (`store/session-records.ts`). */
+  shortName: string;
   paneId: string;
   herdrWorkspaceId: string;
   /** Null when the repo has no commits and the Session runs in the primary checkout. */
@@ -332,7 +335,7 @@ async function enrichForSpawn(ws: Workspace, root: string, opts: { prompt: strin
 
 export async function spawnSession(
   ws: Workspace,
-  opts: { title: string; prompt: string; request: string; kind: WorkKind; outcome?: SessionOutcome; enrich?: boolean; requestId?: string; harness?: TabAgentKind; runner?: SessionRunner; runnerReason?: string; runnerBy?: RunnerChosenBy },
+  opts: { title: string; shortName?: string; prompt: string; request: string; kind: WorkKind; outcome?: SessionOutcome; enrich?: boolean; requestId?: string; harness?: TabAgentKind; runner?: SessionRunner; runnerReason?: string; runnerBy?: RunnerChosenBy },
 ): Promise<Spawned> {
   if (!ws.root) throw new Error(`${ws.name} has no folder`);
   const outcome = opts.outcome ?? 'pr';
@@ -360,7 +363,7 @@ export async function spawnSession(
   try {
     req = existing ?? newRequest(ws.id, opts.request, opts.prompt);
     tab = await createTab(ws.id, cwd, opts.title.slice(0, 48));
-    await stampPane(tab.paneId, { [PARENT_TOKEN]: ws.id, [REQUEST_TOKEN]: req.id, [KIND_TOKEN]: opts.kind, [OUTCOME_TOKEN]: outcome, ...(branch ? { [BRANCH_TOKEN]: branch } : {}), ...(opts.runnerReason ? { [RUNNER_REASON_TOKEN]: opts.runnerReason.slice(0, 300) } : {}), ...(opts.runnerBy ? { [RUNNER_BY_TOKEN]: opts.runnerBy } : {}) });
+    await stampPane(tab.paneId, { [PARENT_TOKEN]: ws.id, [REQUEST_TOKEN]: req.id, [KIND_TOKEN]: opts.kind, [OUTCOME_TOKEN]: outcome, [SHORT_NAME_TOKEN]: resolveShortName(opts.title, opts.shortName), ...(branch ? { [BRANCH_TOKEN]: branch } : {}), ...(opts.runnerReason ? { [RUNNER_REASON_TOKEN]: opts.runnerReason.slice(0, 300) } : {}), ...(opts.runnerBy ? { [RUNNER_BY_TOKEN]: opts.runnerBy } : {}) });
     // Related earlier work from long-term memory (memory/inject.ts), never the request itself; '' when nothing clears the bar.
     const memory = await sessionMemoryBlock(`${opts.request}\n${opts.prompt}`, ws.id, [req.id]).catch(() => '');
     const enriched = await enrichForSpawn(ws, root, opts, outcome, req);
@@ -401,13 +404,14 @@ export async function spawnSession(
   req.status = 'in-progress';
   req.sessions.push({ orchestratorId: tab.tabId, paneId: tab.paneId, label: opts.title });
   saveRequest(req);
+  recordOpened({ id: tab.tabId, workspaceId: ws.id, title: opts.title, shortName: opts.shortName, branch, requestId: req.id });
   remember({
     kind: 'note',
     ref: req.id,
     workspaceId: ws.id,
     text: `${opts.kind === 'bug' ? 'Bug' : 'Feature'} Session "${opts.title}" (outcome ${outcome}; ${branch ?? 'primary checkout, no commits yet'}, ${tab.tabId}) started for request ${req.id}: ${opts.request}`,
   });
-  return { orchestratorId: tab.tabId, paneId: tab.paneId, herdrWorkspaceId: ws.id, branch, path: cwd, requestId: req.id, kind: opts.kind, outcome, worktree: !!branch, runner: 'local', warning: setupWarning(kind) };
+  return { orchestratorId: tab.tabId, shortName: resolveShortName(opts.title, opts.shortName), paneId: tab.paneId, herdrWorkspaceId: ws.id, branch, path: cwd, requestId: req.id, kind: opts.kind, outcome, worktree: !!branch, runner: 'local', warning: setupWarning(kind) };
 }
 
 /**
@@ -415,7 +419,7 @@ export async function spawnSession(
  * and Claude Code live in a sandbox box and the tab mirrors it over SSH. Needs a GitHub `origin` (the box clones it) and
  * Claude Code (no other harness runs in the box yet). Caps refuse with a 429 `CloudError`; nothing is left behind.
  */
-async function spawnCloudSession(ws: Workspace, opts: { title: string; prompt: string; request: string; kind: WorkKind; outcome?: SessionOutcome; enrich?: boolean; requestId?: string; harness?: TabAgentKind; runnerReason?: string; runnerBy?: RunnerChosenBy }): Promise<Spawned> {
+async function spawnCloudSession(ws: Workspace, opts: { title: string; shortName?: string; prompt: string; request: string; kind: WorkKind; outcome?: SessionOutcome; enrich?: boolean; requestId?: string; harness?: TabAgentKind; runnerReason?: string; runnerBy?: RunnerChosenBy }): Promise<Spawned> {
   const root = ws.root!;
   const outcome = opts.outcome ?? 'pr';
   if (opts.harness && opts.harness !== 'claude') throw new Error('A cloud Session runs Claude Code only; drop `harness` or use runner: local.');
@@ -431,7 +435,7 @@ async function spawnCloudSession(ws: Workspace, opts: { title: string; prompt: s
   const memory = await sessionMemoryBlock(`${opts.request}\n${opts.prompt}`, ws.id, [req.id]).catch(() => '');
   const enriched = await enrichForSpawn(ws, root, opts, outcome, req);
   try {
-    out = await spawnCloud({ ws, title: opts.title, kind: opts.kind, outcome, branch, base, repo, requestId: req.id, runnerReason: opts.runnerReason, runnerBy: opts.runnerBy, brief: `${briefFor(opts.kind, outcome)}\n\n${enriched}${memory}${CLOUD_FOOTER}${deliverNote(outcome)}${outcome === 'plan' || outcome === 'answer' ? CLOUD_DOC_NOTE : ''}` });
+    out = await spawnCloud({ ws, title: opts.title, shortName: resolveShortName(opts.title, opts.shortName), kind: opts.kind, outcome, branch, base, repo, requestId: req.id, runnerReason: opts.runnerReason, runnerBy: opts.runnerBy, brief: `${briefFor(opts.kind, outcome)}\n\n${enriched}${memory}${CLOUD_FOOTER}${deliverNote(outcome)}${outcome === 'plan' || outcome === 'answer' ? CLOUD_DOC_NOTE : ''}` });
   } catch (err) {
     if (!existing) {
       req.status = 'cancelled';
@@ -445,6 +449,7 @@ async function spawnCloudSession(ws: Workspace, opts: { title: string; prompt: s
   req.status = 'in-progress';
   req.sessions.push({ orchestratorId: out.tabId, paneId: out.paneId, label: opts.title });
   saveRequest(req);
+  recordOpened({ id: out.tabId, workspaceId: ws.id, title: opts.title, shortName: opts.shortName, branch, requestId: req.id });
   remember({
     kind: 'note',
     ref: req.id,
@@ -452,7 +457,7 @@ async function spawnCloudSession(ws: Workspace, opts: { title: string; prompt: s
     text: `${opts.kind === 'bug' ? 'Bug' : 'Feature'} cloud Session "${opts.title}" (${branch}, box ${out.box}, ${out.tabId}) started for request ${req.id}: ${opts.request}`,
   });
   armSession({ paneId: out.paneId, workspaceId: ws.id, orchestratorId: out.tabId, harness: 'claude', branch });
-  return { orchestratorId: out.tabId, paneId: out.paneId, herdrWorkspaceId: ws.id, branch, path: '', requestId: req.id, kind: opts.kind, outcome, worktree: false, runner: 'cloud', box: out.box, warning: out.warning };
+  return { orchestratorId: out.tabId, shortName: resolveShortName(opts.title, opts.shortName), paneId: out.paneId, herdrWorkspaceId: ws.id, branch, path: '', requestId: req.id, kind: opts.kind, outcome, worktree: false, runner: 'cloud', box: out.box, warning: out.warning };
 }
 
 /** A cloud box has no `publish_artifact`: its plan or long report goes inline in the delivery. */
@@ -600,6 +605,7 @@ async function closeNow(
     reason: opts.reason,
     auto: !!opts.auto,
   });
+  recordClosedAs({ id: o.id, workspaceId: o.workspaceId, title: o.name, shortName: o.session?.shortName, branch: o.session?.branch ?? branch ?? null, requestId: o.session?.requestId ?? null, closedId, closedAt: Date.now(), prs: (opts.prs ?? []).map((p) => ({ url: p.url, number: p.number, title: null })) });
   let removedWorktree = false;
   if (o.session && !o.session.inTab) {
     // An older Session: its own herdr worktree workspace.

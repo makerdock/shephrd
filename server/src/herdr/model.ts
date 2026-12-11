@@ -276,6 +276,8 @@ export const RUNNER_NOTE_TOKEN = 'shephrd_runner_note';
 /** Why a Session/Worker runs where it does (one line) and who decided (`RunnerChosenBy`); `cloud/default-runner.ts`. */
 export const RUNNER_REASON_TOKEN = 'shephrd_runner_reason';
 export const RUNNER_BY_TOKEN = 'shephrd_runner_by';
+/** A Session's name in 2–4 words (`store/session-records.ts`). */
+export const SHORT_NAME_TOKEN = 'shephrd_short_name';
 
 /**
  * Ideas (server/src/ideas/): the hidden `Ideas` herdr workspace is marked by `shephrd_role=ideas` on its panes, and each
@@ -319,7 +321,7 @@ function tabSession(workspaceId: string, lead: HerdrAgent, pane: HerdrPane | und
   const t = { ...(pane?.tokens ?? {}), ...(lead.tokens ?? {}) } as Record<string, string | undefined>;
   if (t[PARENT_TOKEN] !== workspaceId) return null;
   const cloud = t[RUNNER_TOKEN] === 'cloud' && t[BOX_TOKEN] ? { box: t[BOX_TOKEN], provider: 'instabox' as const } : undefined;
-  return { herdrWorkspaceId: workspaceId, branch: t[BRANCH_TOKEN] || null, path: lead.cwd ?? pane?.cwd ?? '', requestId: t[REQUEST_TOKEN] ?? null, inTab: true, kind: workKind(t[KIND_TOKEN]), outcome: outcomeStamp(t[OUTCOME_TOKEN]), ...(cloud ? { cloud } : {}), ...(t[RUNNER_REASON_TOKEN] ? { runnerReason: t[RUNNER_REASON_TOKEN].slice(0, 300) } : {}), ...(chosenByStamp(t[RUNNER_BY_TOKEN]) ? { runnerBy: chosenByStamp(t[RUNNER_BY_TOKEN])! } : {}) };
+  return { herdrWorkspaceId: workspaceId, branch: t[BRANCH_TOKEN] || null, path: lead.cwd ?? pane?.cwd ?? '', requestId: t[REQUEST_TOKEN] ?? null, inTab: true, kind: workKind(t[KIND_TOKEN]), outcome: outcomeStamp(t[OUTCOME_TOKEN]), ...(t[SHORT_NAME_TOKEN] ? { shortName: t[SHORT_NAME_TOKEN].slice(0, 40) } : {}), ...(cloud ? { cloud } : {}), ...(t[RUNNER_REASON_TOKEN] ? { runnerReason: t[RUNNER_REASON_TOKEN].slice(0, 300) } : {}), ...(chosenByStamp(t[RUNNER_BY_TOKEN]) ? { runnerBy: chosenByStamp(t[RUNNER_BY_TOKEN])! } : {}) };
 }
 
 /**

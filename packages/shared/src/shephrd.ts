@@ -505,6 +505,28 @@ export interface SessionInfo {
   /** Why it runs where it does (`shephrd_runner_reason` stamp) and who decided (`shephrd_runner_by`); absent on Sessions from before M7. */
   runnerReason?: string | null;
   runnerBy?: RunnerChosenBy | null;
+  /** Its name in 2–4 words ("Image viewer"), as the Workspace agent gave it or Shephrd shortened the title (`shephrd_short_name` stamp); absent on Sessions from before short names. */
+  shortName?: string | null;
+}
+
+/**
+ * What Shephrd remembers of a Session by tab id after the tab closes (`GET /api/session-records`, server/src/store/
+ * session-records.ts): the chat's Session rows name it from this once it has left live state.
+ */
+export interface SessionRecord {
+  /** The tab id it had (`w1:t64`). */
+  id: string;
+  workspaceId: string;
+  title: string;
+  /** 2–4 words. */
+  shortName: string;
+  branch: string | null;
+  requestId: string | null;
+  /** Set once closed: its `ClosedSession` id (`cs_…`), when, and the PRs it ended with. */
+  closedId: string | null;
+  closedAt: number | null;
+  prs: { url: string; number: number | null; title: string | null }[];
+  openedAt: number;
 }
 
 /** Where a Session runs: `local` (a git worktree on this Mac, the default) or `cloud` (its own sandbox box). */
