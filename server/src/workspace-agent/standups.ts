@@ -22,7 +22,7 @@ import { refWorkspace, scopePrs } from './scope.ts';
  *   never more than once per `MIN_GAP_MS` per Workspace. A failed or unreadable answer stores the facts-only card
  *   (`factsOnly`, `source: 'facts'`) under the same fingerprint, so a broken model is retried at the next refresh, not
  *   on every request.
- * - A request waits up to `budgetMs` (8 s) for its regeneration, then answers with what's there (the stale words, or
+ * - A request waits up to `budgetMs` (8 s; `STALE_BUDGET_MS`, 1.5 s, when stale words exist to answer with) for its regeneration, then answers with what's there (the stale words, or
  *   the facts-only card for a new one). When it finishes, the Workspace's card goes out as the SSE `standups` event.
  * - Live fields (needs you, agents, PRs, last active) always come from the current facts, never the cache.
  * - Scoped: a Workspace's card is built only from its own agents (a fact whose ref is another Workspace's is
@@ -49,6 +49,8 @@ export const WINDOW_MS = 24 * 60 * MINUTE;
 export const REFRESH_MS = 30 * MINUTE;
 /** Never regenerate one Workspace's standup more often than this, however fast its facts change. */
 export const MIN_GAP_MS = 2 * MINUTE;
+/** A request that already has stale words to answer with waits this long for the rewrite; the SSE `standups` event delivers it (the Mac cancels slower requests, which showed as ~4.6 s aborts). */
+export const STALE_BUDGET_MS = 1500;
 /** Model calls at once, across Workspaces. */
 const MAX_PARALLEL = 3;
 /** Lines per section, in the model's words and in the facts-only card. */
@@ -541,7 +543,7 @@ export class Standups {
     // Every client (the Mac and the phone) gets the new words once they're written, not only the one that asked.
     void pending.then(() => this.deps.emit?.(workspaceId, this.cardFor(w, foreign)));
     let timer: NodeJS.Timeout | undefined;
-    await Promise.race([pending, new Promise<void>((r) => (timer = setTimeout(r, opts.budgetMs ?? 8000)))]);
+    await Promise.race([pending, new Promise<void>((r) => (timer = setTimeout(r, opts.budgetMs ?? (row ? STALE_BUDGET_MS : 8000))))]);
     clearTimeout(timer);
     return { standup: this.cardFor(w, foreign), modelCalls: 1 };
   }
