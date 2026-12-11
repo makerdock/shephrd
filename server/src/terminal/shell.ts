@@ -4,6 +4,7 @@ import { EventEmitter } from 'node:events';
 import fs from 'node:fs';
 import os from 'node:os';
 import type { TerminalEvent, TerminalInfo } from '@shephrd/shared';
+import { ownChild } from '../shutdown.ts';
 
 /** Scrollback the server keeps per shell, for a reconnect. */
 const KEEP_CHARS = 1_000_000;
@@ -83,11 +84,11 @@ export class Shell extends EventEmitter<{ event: [TerminalEvent] }> {
   }
 
   private start() {
-    const child = spawn(this.shell, ['--noprofile', '--norc'], {
+    const child = ownChild(spawn(this.shell, ['--noprofile', '--norc'], {
       cwd: this.cwd,
       env: { ...process.env, TERM: 'dumb', PAGER: 'cat', GIT_PAGER: 'cat', NO_COLOR: '1', PS1: '' },
       stdio: ['pipe', 'pipe', 'pipe'],
-    });
+    }));
     this.child = child;
     this.decoder = new TextDecoder('utf-8');
     this.pending = '';
