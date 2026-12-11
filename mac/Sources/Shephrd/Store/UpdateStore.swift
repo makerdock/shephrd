@@ -61,6 +61,8 @@ extension AppStore {
         lifecycleExpiry = nil
         guard let lifecycle, lifecycle.phase != "ready" else {
             if serverLifecycle != nil { serverLifecycle = nil }
+            // The update is over: a `running` read in the middle of it would keep the banner up until the hourly load.
+            if lifecycle != nil, serverUpdate?.running != nil { serverUpdate?.running = nil }
             return
         }
         serverLifecycle = lifecycle

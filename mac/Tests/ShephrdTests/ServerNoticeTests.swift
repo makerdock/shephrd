@@ -33,6 +33,18 @@ final class ServerNoticeTests: XCTestCase {
         XCTAssertNil(ServerNotice.of(offline: false, online: false, lifecycle: nil, requested: true, running: nil))
     }
 
+    /// A window that read `UpdateStatus.running` mid-update, then hears the update failed: the read is stale, and nothing
+    /// fetches it again until the hourly load.
+    @MainActor func testReadyTakesTheNoticeDownEvenAfterReadingARunningUpdate() throws {
+        let json = #"{"server":{"commit":null,"state":"available","changes":[],"behind":1,"canApply":true,"blocked":null},"latest":null,"checkedAt":null,"running":{"target":"server","step":"Installing dependencies"},"error":null}"#
+        let store = AppStore(demo: true)
+        store.connection = .online
+        store.serverUpdate = try JSONDecoder().decode(UpdateStatus.self, from: Data(json.utf8))
+        XCTAssertEqual(store.serverNotice, .updating(step: "Installing dependencies"))
+        store.applyLifecycle(ServerLifecycle(phase: "ready", step: nil))
+        XCTAssertNil(store.serverNotice)
+    }
+
     func testLogLinesCopyAsTheScreenShowsThem() {
         let at = Date(timeIntervalSince1970: 0)
         let time = DevText.time.string(from: at)
