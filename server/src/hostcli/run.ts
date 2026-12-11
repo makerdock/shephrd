@@ -5,6 +5,7 @@
  * is bounded (the whole process group is killed), and at most `MAX_COLLECT` bytes per stream are kept.
  */
 import { spawn } from 'node:child_process';
+import { ownChild } from '../shutdown.ts';
 
 export interface RunInput {
   bin: string;
@@ -53,7 +54,7 @@ export const runCommand: Runner = (i) =>
   new Promise((resolve) => {
     let child: ReturnType<typeof spawn>;
     try {
-      child = spawn(i.bin, i.argv, { cwd: i.cwd, env: i.env, stdio: ['ignore', 'pipe', 'pipe'], shell: false, detached: true });
+      child = ownChild(spawn(i.bin, i.argv, { cwd: i.cwd, env: i.env, stdio: ['ignore', 'pipe', 'pipe'], shell: false, detached: true }));
     } catch (err) {
       return resolve({ exitCode: null, stdout: '', stderr: '', timedOut: false, spawnError: (err as Error).message, lost: 0 });
     }

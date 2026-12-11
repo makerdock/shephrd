@@ -37,6 +37,7 @@ import { startWorktreeSweep } from './worktrees/live.ts';
 import { registryOf } from './skills/routes.ts';
 import { SkillsService } from './skills/service.ts';
 import { createUpdates, startUpdateTimer } from './skills/updates.ts';
+import { shutdown } from './shutdown.ts';
 import { updates } from './update/service.ts';
 import { listenProblem } from './listen-problem.ts';
 
@@ -169,14 +170,8 @@ listener.on('error', (err: NodeJS.ErrnoException) => {
 // says "updating" / "restarting" and not "unreachable".
 updates.onLifecycle = (ev) => fleet.emit('event', ev);
 // A stop signal (systemctl restart, launchctl kickstart, Ctrl-C): tell the apps, then leave once the frame is written.
-// Without a handler Node exits at once and the apps only see the stream drop.
-let leaving = false;
+// Without a handler Node exits at once and the apps only see the stream drop. The update's restart leaves the same way:
+// `shutdown` (shutdown.ts) also ends the children this server started, so the supervisor never waits for one.
 for (const signal of ['SIGTERM', 'SIGINT'] as const) {
-  process.on(signal, () => {
-    if (leaving) return;
-    leaving = true;
-    console.log(`[shephrd] ${signal}: stopping`);
-    fleet.emit('event', { type: 'server-lifecycle', phase: 'restarting', step: null });
-    setTimeout(() => process.exit(0), 250);
-  });
+  process.on(signal, () => shutdown(signal, () => fleet.emit('event', { type: 'server-lifecycle', phase: 'restarting', step: null })));
 }

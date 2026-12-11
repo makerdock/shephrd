@@ -5,6 +5,7 @@ import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
 import { createRequire } from 'node:module';
 import { Client } from 'eve/client';
 import { config } from '../config.ts';
+import { ownChild } from '../shutdown.ts';
 import { eveModelSettings, type EveModelSettings } from './settings.ts';
 
 /**
@@ -185,11 +186,11 @@ export class EveRuntime {
     this.secret = randomBytes(32).toString('base64url');
     fs.mkdirSync(config.dataDir, { recursive: true });
     const log = fs.openSync(path.join(config.dataDir, 'eve.log'), 'a', 0o600);
-    const child = spawn(process.execPath, [eveBin(), 'start', '--host', '127.0.0.1', '--port', String(this.port)], {
+    const child = ownChild(spawn(process.execPath, [eveBin(), 'start', '--host', '127.0.0.1', '--port', String(this.port)], {
       cwd: EVE_DIR,
       env: eveEnv(settings, this.secret),
       stdio: ['ignore', log, log],
-    });
+    }));
     fs.closeSync(log);
     this.child = child;
     if (child.pid) fs.writeFileSync(this.pidFile(), String(child.pid), { mode: 0o600 });
@@ -211,7 +212,7 @@ export class EveRuntime {
   private run(args: string[], what: string): Promise<void> {
     return new Promise((resolve, reject) => {
       const log = fs.openSync(path.join(config.dataDir, 'eve.log'), 'a', 0o600);
-      const p = spawn(process.execPath, [eveBin(), ...args], { cwd: EVE_DIR, env: eveEnv(eveModelSettings(), 'build'), stdio: ['ignore', log, log] });
+      const p = ownChild(spawn(process.execPath, [eveBin(), ...args], { cwd: EVE_DIR, env: eveEnv(eveModelSettings(), 'build'), stdio: ['ignore', log, log] }));
       fs.closeSync(log);
       p.once('error', reject);
       p.once('exit', (code) => (code === 0 ? resolve() : reject(new Error(`eve ${what} failed (exit ${code}); see ${path.join(config.dataDir, 'eve.log')}`))));
