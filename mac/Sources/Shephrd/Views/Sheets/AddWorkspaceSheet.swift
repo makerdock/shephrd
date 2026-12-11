@@ -67,7 +67,13 @@ struct AddWorkspaceSheet: View {
                 .motionTransition(Motion.item)
             }
 
-            if let error = flow.error { SettingsNotice(text: error) }
+            if let error = flow.error {
+                SettingsNotice(text: error)
+                if let source = flow.duplicateSource {
+                    // One Workspace per repo: the server refused; this is the explicit override.
+                    Button("Open anyway") { open(source, allowDuplicateRepo: true) }.disabled(flow.busy != nil)
+                }
+            }
 
             HStack {
                 Spacer()
@@ -172,9 +178,9 @@ struct AddWorkspaceSheet: View {
         }
     }
 
-    private func open(_ root: String) {
+    private func open(_ root: String, allowDuplicateRepo: Bool = false) {
         Task {
-            if await flow.open(root, store: store) != nil { dismiss() }
+            if await flow.open(root, store: store, allowDuplicateRepo: allowDuplicateRepo) != nil { dismiss() }
         }
     }
 
@@ -193,6 +199,12 @@ struct AddWorkspaceSheet: View {
 
     static func tilde(_ path: String, home: String) -> String {
         path.hasPrefix(home + "/") ? "~" + path.dropFirst(home.count) : path
+    }
+
+    /// Whether the server refused because another Workspace already has this repo (409 `duplicate_repo`).
+    static func isDuplicateRepo(_ error: Error) -> Bool {
+        guard case APIClient.APIError.http(409, let body) = error, let data = body.data(using: .utf8) else { return false }
+        return (try? JSONDecoder().decode(DuplicateRepoError.self, from: data))?.code == "duplicate_repo"
     }
 
     /// The server's `{error}` when there is one ("No folder at …"), not "HTTP 404: {…}".

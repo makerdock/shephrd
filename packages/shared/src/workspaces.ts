@@ -20,9 +20,24 @@ export interface KnownWorkspaces {
 }
 
 /** `POST /api/workspaces`. Exactly one source: existing root (absolute or ~/…), or a network clone. */
-export type OpenWorkspaceRequest =
+export type OpenWorkspaceRequest = (
   | { root: string; repoUrl?: never; parentDir?: never }
-  | { root?: never; repoUrl: string; parentDir: string };
+  | { root?: never; repoUrl: string; parentDir: string }
+) & {
+  /**
+   * One Workspace per git repo: a root (or origin remote) another live Workspace already has is refused with 409
+   * `duplicate_repo`. true is the explicit "Open anyway".
+   */
+  allowDuplicateRepo?: boolean;
+};
+
+/** The body of a 409 `duplicate_repo` refusal: `error` is the message to show, `workspaceId` the Workspace that has the repo. */
+export interface DuplicateRepoError {
+  error: string;
+  code: 'duplicate_repo';
+  workspaceId: string;
+  existing: { name: string; root: string };
+}
 
 export interface OpenWorkspaceResult {
   workspaceId: string;

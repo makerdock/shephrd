@@ -5,6 +5,7 @@ import { execFile, type ExecFileOptions } from 'node:child_process';
 import { promisify } from 'node:util';
 import type { DatabaseSync } from 'node:sqlite';
 import type { KnownWorkspace, OpenWorkspaceResult } from '@shephrd/shared';
+import { duplicateMessage, expandHome, findDuplicateRepo, type LiveWorkspace } from './repo-identity.ts';
 
 /**
  * Opening a Workspace for a repo on this Mac (`POST /api/workspaces`) and the repos it could reopen
@@ -16,6 +17,9 @@ import type { KnownWorkspace, OpenWorkspaceResult } from '@shephrd/shared';
 export class RootError extends Error {
   status: number;
   workspaceId?: string;
+  /** `duplicate_repo`: another live Workspace is on this repo (`workspaceId` is that one). */
+  code?: 'duplicate_repo';
+  existing?: { name: string; root: string };
   constructor(status: number, message: string, workspaceId?: string) {
     super(message);
     this.status = status;
@@ -175,7 +179,7 @@ export function ghForCaller(device: { scope?: string } | undefined, gh: () => st
 /** Both HTTP request forms finish in Fleet.openWorkspace, preserving discovery and the workspace.created hook. */
 export async function openWorkspaceRequest(
   body: unknown,
-  open: (root: unknown) => Promise<OpenWorkspaceResult>,
+  open: (root: unknown, opts?: { allowDuplicateRepo?: boolean }) => Promise<OpenWorkspaceResult>,
   clone: typeof cloneRepo = cloneRepo,
   /**
    * Resolves the absolute path of `gh` (null when it isn't installed). Null, the default, means this caller's clone
@@ -184,16 +188,20 @@ export async function openWorkspaceRequest(
   gh: (() => string | null) | null = null,
 ): Promise<OpenWorkspaceResult> {
   const request = body && typeof body === 'object' && !Array.isArray(body) ? body as Record<string, unknown> : null;
+  const opts = { allowDuplicateRepo: request?.allowDuplicateRepo === true };
   if (request && ('repoUrl' in request || 'parentDir' in request)) {
     if ('root' in request) throw new RootError(400, 'Send root or repoUrl and parentDir, not both.');
     // A private repo only clones with the GitHub login: give github.com HTTPS URLs `gh` as their credential helper.
     const github = gh !== null && isGithubHttps(checkRepoUrl(request.repoUrl).url);
     const root = await clone(request.repoUrl, request.parentDir, undefined, undefined,
       github ? { gh: gh() ?? undefined, explain: githubCloneError } : {});
-    try { return await open(root); }
-    catch { throw new RootError(502, `Cloned to ${root}, but could not open the Workspace. Open that folder by path to retry.`); }
+    try { return await open(root, opts); }
+    catch (err) {
+      // The repo is already a Workspace: say which, instead of hiding it behind the clone's message.
+      if (err instanceof RootError && err.code === 'duplicate_repo') throw err;
+      throw new RootError(502, `Cloned to ${root}, but could not open the Workspace. Open that folder by path to retry.`); }
   }
-  return open(request?.root);
+  return open(request?.root, opts);
 }
 
 export interface RootCheckOptions {
@@ -208,6 +216,21 @@ function real(p: string): string | null {
   } catch {
     return null;
   }
+}
+
+/**
+ * Refuses a second Workspace on a repo that has one (same git root, or same origin remote: another clone, or a subfolder).
+ * Run on a path before it is opened; `allowDuplicateRepo` is the user's explicit "Open anyway". Only live Workspaces count,
+ * and nothing is changed. Throws `RootError` 409 `duplicate_repo` with the existing Workspace's id, name and path.
+ */
+export async function checkDuplicateRepo(input: unknown, live: LiveWorkspace[], allow = false): Promise<void> {
+  if (allow || typeof input !== 'string' || !input.trim() || input.includes('\0')) return;
+  const dup = await findDuplicateRepo(expandHome(input), live);
+  if (!dup) return;
+  const err = new RootError(409, duplicateMessage(dup), dup.workspace.id);
+  err.code = 'duplicate_repo';
+  err.existing = { name: dup.workspace.name, root: dup.workspace.root ?? '' };
+  throw err;
 }
 
 /** The checked real path for `input`, or a `RootError` (400 bad input, 403 outside home, 404 missing, 409 open). */

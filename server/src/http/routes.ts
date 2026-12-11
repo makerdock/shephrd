@@ -155,9 +155,9 @@ export function apiRouter(fleet: Fleet, skills: Pick<SkillsRouterOptions, 'servi
     try {
       // The gh login is for the Mac and full-scope devices only: a phone-scope device's URL clone stays anonymous.
       const gh = ghForCaller(res.locals.device as { scope?: string } | undefined, () => which('gh'));
-      res.json(await openWorkspaceRequest(req.body, (root) => fleet.openWorkspace(root), undefined, gh));
+      res.json(await openWorkspaceRequest(req.body, (root, opts) => fleet.openWorkspace(root, opts), undefined, gh));
     } catch (err) {
-      if (err instanceof RootError) return void res.status(err.status).json({ error: err.message, workspaceId: err.workspaceId });
+      if (err instanceof RootError) return void res.status(err.status).json({ error: err.message, workspaceId: err.workspaceId, code: err.code, existing: err.existing });
       fail(res, err);
     }
   });

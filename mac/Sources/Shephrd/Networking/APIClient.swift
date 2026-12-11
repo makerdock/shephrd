@@ -562,13 +562,13 @@ struct APIClient: Sendable {
     func knownWorkspaces() async throws -> KnownWorkspaces { try await send(KnownWorkspaces.self, "GET", "workspaces/known") }
 
     /// `POST /workspaces`: opens a Workspace on an existing git repo under home. Errors carry the server's `{error}`.
-    func openWorkspace(root: String) async throws -> OpenWorkspaceResult {
-        try await send(OpenWorkspaceResult.self, "POST", "workspaces", body: OpenWorkspaceRequest(root: root), timeout: APIClient.slowTimeout)
+    func openWorkspace(root: String, allowDuplicateRepo: Bool? = nil) async throws -> OpenWorkspaceResult {
+        try await send(OpenWorkspaceResult.self, "POST", "workspaces", body: OpenWorkspaceRequest(root: root, allowDuplicateRepo: allowDuplicateRepo), timeout: APIClient.slowTimeout)
     }
 
-    func cloneWorkspace(repoUrl: String, parentDir: String) async throws -> OpenWorkspaceResult {
+    func cloneWorkspace(repoUrl: String, parentDir: String, allowDuplicateRepo: Bool? = nil) async throws -> OpenWorkspaceResult {
         try await send(OpenWorkspaceResult.self, "POST", "workspaces",
-                       body: OpenWorkspaceRequest(repoUrl: repoUrl, parentDir: parentDir), timeout: 360)
+                       body: OpenWorkspaceRequest(repoUrl: repoUrl, parentDir: parentDir, allowDuplicateRepo: allowDuplicateRepo), timeout: 360)
     }
 
     // MARK: Add a Workspace from GitHub (docs/API.md "GitHub"). Errors carry the server's plain-English `{error}`.
