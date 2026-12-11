@@ -21,13 +21,17 @@ struct NeedsYouView: View {
     var titled = true
     /// The other cards as a queue under the current one, and the "N more · Cleared N" footer (the right column).
     var queue = false
+    /// The collapsed "Cleared N" row under the stack; the Overview shows one for every Workspace instead.
+    var showsCleared = true
     /// The queue shows every card, not only the first `queueShown`.
     @State private var showAllQueue = false
     /// The footer's "Cleared N" list is open.
     @State private var clearedOpen = false
     static let queueShown = 4
 
-    init(workspace: Workspace, titled: Bool = true, queue: Bool = false) { workspaceId = workspace.id; self.titled = titled; self.queue = queue }
+    init(workspace: Workspace, titled: Bool = true, queue: Bool = false, showsCleared: Bool = true) {
+        workspaceId = workspace.id; self.titled = titled; self.queue = queue; self.showsCleared = showsCleared
+    }
 
     /// The paged card for a feed that isn't a Workspace's: `IdeaCards.scope`, `SystemCards.scope`, `Supervisor.id`.
     init(scope: String) { workspaceId = scope }
@@ -45,7 +49,7 @@ struct NeedsYouView: View {
             if workspaceId != IdeaCards.scope && workspaceId != Supervisor.id { SnoozedRow(workspaceId: workspaceId) }
             // Cards that cleared themselves (ClearedViews.swift): merged PRs, ended requests. History, nothing to do.
             // In the queue layout the footer's "Cleared N" opens them instead.
-            if workspaceId != IdeaCards.scope && workspaceId != Supervisor.id && !queue { ClearedRow(workspaceId: workspaceId) }
+            if workspaceId != IdeaCards.scope && workspaceId != Supervisor.id && !queue && showsCleared { ClearedRow(workspaceId: workspaceId) }
         }
         // The current card changing (pager, answered, dismissed, a new one arriving) and queue rows entering or leaving.
         .motion(Motion.standard, value: items.map(\.id))

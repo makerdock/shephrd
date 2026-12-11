@@ -121,7 +121,7 @@ struct InboxView: View {
             .motion(value: total == 0)
         }
         .background(Theme.sheet)
-        .navigationTitle(workspaceId.flatMap { store.workspace($0)?.displayName }.map { "Needs you · \($0)" } ?? "Needs you")
+        .navigationTitle(workspaceId.flatMap { store.workspace($0)?.displayName }.map { "Inbox · \($0)" } ?? "Inbox")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             if closable { ToolbarItem(placement: .topBarTrailing) { Button("Done") { dismiss() }.tint(Theme.accent) } }
@@ -294,7 +294,7 @@ struct NeedsYouStrip: View {
             .motion(Motion.quick, value: count)
         }
         .buttonStyle(.plain)
-        .accessibilityLabel("Needs you, \(count). Show them")
+        .accessibilityLabel("Inbox, \(count). Show them")
     }
 }
 
