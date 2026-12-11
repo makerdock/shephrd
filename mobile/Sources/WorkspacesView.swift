@@ -21,7 +21,14 @@ struct WorkspacesView: View {
 
     var body: some View {
         List {
-            if let error = store.error {
+            if let notice = store.serverNotice {
+                Section {
+                    ServerNoticeBanner(notice: notice, server: store.connection?.displayName ?? "the server", compact: true)
+                        .listRowInsets(EdgeInsets()).listRowBackground(Color.clear)
+                }
+            }
+            // While it restarts every request fails: the notice says why.
+            if let error = store.error, store.serverNotice != .restarting {
                 Section { Label(error, systemImage: "wifi.exclamationmark").foregroundStyle(HomeTone.warning).font(.footnote) }
             }
             let shown = filtered
@@ -73,10 +80,11 @@ struct WorkspacesView: View {
         // Rows slide to their new place as the query narrows the list or a refresh reorders it.
         .motion(value: filtered.map(\.id))
         .motion(value: store.error)
+        .motion(value: store.serverNotice)
         .navigationTitle("All projects")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
-            ToolbarItem(placement: .topBarLeading) { LiveBadge(live: store.live) }
+            ToolbarItem(placement: .topBarLeading) { LiveBadge(live: store.live, notice: store.serverNotice) }
             ToolbarItem(placement: .topBarTrailing) { Button("Done") { dismiss() } }
         }
         .refreshable {
@@ -174,10 +182,21 @@ private struct WorkspaceRow: View {
 
 struct LiveBadge: View {
     let live: Bool
+    /// The server is updating or restarting (`MobileStore.serverNotice`): said here in place of Live / Offline.
+    let notice: ServerNotice?
+
+    private var label: String {
+        switch notice {
+        case .updating: return "Updating"
+        case .restarting: return "Restarting"
+        case nil: return live ? "Live" : "Offline"
+        }
+    }
+
     var body: some View {
         HStack(spacing: 4) {
             Circle().fill(live ? Theme.done : Theme.idle).frame(width: 6, height: 6)
-            Text(live ? "Live" : "Offline").font(.caption).foregroundStyle(Theme.text2)
+            Text(label).font(.caption).foregroundStyle(Theme.text2)
         }
         .fixedSize()
     }
