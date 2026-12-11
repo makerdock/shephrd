@@ -1115,6 +1115,37 @@ export interface AttentionItem {
   originWorkspaceId?: string | null;
 }
 
+/** What the user does on a Needs-you card, for the widget's one-word label (`GET /api/attention/summary`). */
+export type AttentionVerb = 'answer' | 'review' | 'merge' | 'read';
+
+/** One waiting card, cut down to what a widget shows: no summary, media, secret or prompt text. */
+export interface AttentionSummaryItem {
+  id: string;
+  workspaceId: string;
+  workspaceName: string;
+  kind: AttentionItem['kind'];
+  verb: AttentionVerb;
+  /** Redacted, one line, at most 80 characters. */
+  title: string;
+  at: number;
+  /** Set when one tap can settle it without opening the app (an answer card's "Got it"). */
+  quick?: { decision: 'acknowledge' };
+}
+
+/**
+ * Everything waiting on the user across Workspaces, in one answer (`GET /api/attention/summary`, server
+ * workspace-agent/summary.ts): every Workspace's Needs-you list plus the idea and Supervisor cards, so `total` is the
+ * app's badge. `items` is newest first, at most 12; `workspaces` has one row per scope with
+ * something waiting, newest first, and its counts add up to `total`.
+ */
+export interface AttentionSummary {
+  /** Epoch ms the answer was built. Not part of the ETag. */
+  generatedAt: number;
+  total: number;
+  workspaces: { id: string; name: string; count: number; newestAt: number }[];
+  items: AttentionSummaryItem[];
+}
+
 /** Why a card's action failed (server merge-gate.ts `mergeFailureCode`, plus `foreign-repo`). */
 export type AttentionFailureCode =
   | 'foreign-repo' | 'conflicts' | 'checks-failing' | 'behind' | 'draft' | 'branch-rules' | 'refused'

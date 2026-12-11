@@ -175,7 +175,7 @@ The file is the fleet run's shared contract: change it only together with its Sw
 
 Shephrd's own wire types, re-exported from `index.ts` (`export type *`): `AgentLevel`, `ProjectPlan` / `Wave` / `Todo` /
 `PullRequest`, `Meeting` / `NewMeetingRequest` / `MeetingKind`, `Alignment` / `AlignmentQuestion`, `OrbState`, `WorkerContent`,
-and `ShephrdEvent` (`plan`, `meetings`, `alignment`), which is part of `ServerEvent`. `Orchestrator` gained `level` and `plan`;
+and `ShephrdEvent` (`plan`, `meetings`, `alignment`), which is part of `ServerEvent`. `AttentionSummary` / `AttentionSummaryItem` / `AttentionVerb` are the widgets' one-request Needs-you (`GET /api/attention/summary`); Swift mirror `mac/…/Models/AttentionSummary.swift` (Foundation only). `Orchestrator` gained `level` and `plan`;
 `Workspace` gained `workspaceAgentId`; `TabAgentKind` gained `opencode`. The Mac app mirrors these as Codable structs
 (`mac/`, see STRUCTURE_MAC.md), so change both sides together. The routes are in `docs/API.md`.
 

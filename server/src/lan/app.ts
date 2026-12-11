@@ -67,6 +67,7 @@ const subtree = (method: 'GET', path: string): AllowedRoute => ({
  * token, endpoint URL or Instabox sign-in.
  * Start, read, use, resume (after a dropped socket) and end a voice call with a Workspace's agent (`/calls`, `/calls/:id`,
  * `/calls/:id/tool`, `/calls/:id/resume`, `/calls/:id/end`).
+ * Read the cross-Workspace Needs-you summary the widgets show (`/attention/summary`: counts and short redacted titles).
  * Squash-merge a card's PR after an explicit confirm on the phone (`/attention/merge`: that card's PR only, gated like
  * the Mac's). Re-read a card's PR when it comes into view (`/attention/pr-status`), ask its Session to fix
  * conflicts or checks (`/attention/fix`, reopening a closed one), and dismiss a merged or closed PR's card or an
@@ -123,6 +124,8 @@ export const LAN_ALLOWLIST: readonly AllowedRoute[] = [
   route('POST', '/api/github/clone'),
   route('GET', '/api/github/clone/:id'),
   route('GET', '/api/workspaces/:id/attention'),
+  // Everything waiting across Workspaces in one answer (the widgets): redacted titles only, ETag → 304. Read-only.
+  route('GET', '/api/attention/summary'),
   // The Pull requests list of one Workspace (what its Sessions raised, open or merged), read-only.
   route('GET', '/api/workspaces/:id/pull-requests'),
   // A delivered plan/ops/answer card's decision (approve / request changes, done / retry, got it): recorded on its
