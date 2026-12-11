@@ -43,8 +43,14 @@ struct ScrollBottomState {
     /// chat is right at its end with nobody scrolling it (the keyboard's scroll to the end, a jump to it).
     mutating func markerMoved() {
         if !tracksIntent { following = atBottom(slack: Self.followSlack); return }
-        if !following && (movedDown && atBottom(slack: Self.followSlack) || !userScrolling && atBottom(slack: 1)) { following = true }
+        // Never while a hand is on it: following turns the size anchor on, which moves the content under the reader's
+        // scroll. It resumes when the gesture ends (`phaseChanged`).
+        if !following && !userScrolling && (movedDown && atBottom(slack: Self.followSlack) || atBottom(slack: 1)) { following = true }
     }
+
+    /// Whether the size anchor holds the end in view: following, and nobody scrolling. A scroll by hand always wins; the
+    /// anchor engaging mid-gesture (following resumed near the end) moved the content against the reader's own scroll.
+    var anchorsToEnd: Bool { following && !userScrolling }
 
     /// The reader scrolled by hand: up pauses following at once, down may resume it near the end.
     mutating func userScrolled(up: Bool) {
@@ -71,11 +77,13 @@ struct ScrollBottomState {
     }
 
     /// The scroll offset moved from `old` to `new`. It counts as the reader's only while they're scrolling
-    /// (`userScrolling`): the lazy stack moves it on its own as it re-estimates rows.
-    mutating func scrolled(from old: CGFloat, to new: CGFloat) {
+    /// (`userScrolling`) and the scrollable extent held still: while the reader scrolls down, the lazy stack builds rows and
+    /// re-estimates the ones it hasn't, which moves the offset up as the extent changes. That is not a scroll up (it
+    /// paused following and flipped it on and off near the end).
+    mutating func scrolled(from old: CGFloat, to new: CGFloat, extentDelta: CGFloat = 0) {
         tracksIntent = true
         let dy = new - old
-        if userScrolling, abs(dy) > 0.5 { userScrolled(up: dy < 0) }
+        if userScrolling, abs(dy) > 0.5, abs(extentDelta) <= 0.5 { userScrolled(up: dy < 0) }
     }
 
     /// The offset moved from `old` to `new` while the scrollable extent (content less viewport) changed by `extentDelta`,
@@ -156,14 +164,14 @@ private struct FollowsScrollBottom: ViewModifier {
     func body(content: Content) -> some View {
         if #available(iOS 18, macOS 15, *) {
             content
-                .defaultScrollAnchor(state.following ? .bottom : nil, for: .sizeChanges)
+                .defaultScrollAnchor(state.anchorsToEnd ? .bottom : nil, for: .sizeChanges)
                 .onScrollPhaseChange { _, phase in
                     state.phaseChanged(userScrolling: phase == .interacting || phase == .decelerating || phase == .tracking)
                     if state.userScrolling { pin.cancel() }
                 }
                 // Offset and extent in one reading, so a jump away can be told from content growing under it.
                 .onScrollGeometryChange(for: ScrollSpot.self) { ScrollSpot(offset: $0.contentOffset.y, extent: $0.contentSize.height - $0.containerSize.height) } action: { old, new in
-                    state.scrolled(from: old.offset, to: new.offset)
+                    state.scrolled(from: old.offset, to: new.offset, extentDelta: new.extent - old.extent)
                     if state.jumped(from: old.offset, to: new.offset, extentDelta: new.extent - old.extent) || !state.following || ownsEnd {
                         pin.cancel()
                         return
