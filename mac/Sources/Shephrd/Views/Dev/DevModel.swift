@@ -1,3 +1,4 @@
+import AppKit
 import Foundation
 import Observation
 
@@ -91,4 +92,28 @@ final class ServerLogTail {
     }
 
     func clear() { entries.removeAll() }
+}
+
+/// The log as plain text, for the tabs' "Copy all" and a row's "Copy line": one line per row, in the order shown, the
+/// same columns as the screen (time, level or method, text), so a paste reads like the window.
+enum DevText {
+    static let time: DateFormatter = {
+        let f = DateFormatter()
+        f.dateFormat = "HH:mm:ss.SSS"
+        return f
+    }()
+
+    static func line(at: Date, level: DevLogLevel, text: String, requestId: String? = nil) -> String {
+        "\(time.string(from: at)) \(level.tag) \(text)" + (requestId.map { " (request \($0))" } ?? "")
+    }
+
+    static func line(_ r: DevTrace.Request) -> String {
+        let took = r.isStream ? "stream" : "\(Int(r.ms)) ms"
+        return "\(time.string(from: r.at)) \(r.method) \(r.path) \(r.status.map(String.init) ?? "no answer") \(took) \(r.id)" + (r.error.map { " — \($0)" } ?? "")
+    }
+
+    @MainActor static func copy(_ lines: [String]) {
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(lines.joined(separator: "\n"), forType: .string)
+    }
 }

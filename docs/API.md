@@ -1726,6 +1726,11 @@ installed: it is always this checkout's `origin/main`. The Mac app is not update
   ancestor or squashed). A branch build is `custom` and is never replaced.
 - **The server is only updated** when launchd or systemd started it, its checkout is detached or on `main`, and nothing in it
   is uncommitted. A failed `npm ci` puts the old commit back. A checkout pulled by hand just gets the restart.
+- **Every connected app is told** on `GET /events` with `ServerLifecycleEvent`, `{type: 'server-lifecycle', phase, step}`:
+  `updating` with each step (`Checking`, `Downloading`, `Installing dependencies`), `restarting` just before the process
+  exits (the update's last step, or a `SIGTERM` / `SIGINT`: the server writes the event and leaves 250 ms later), and
+  `ready` when an update ended without a restart (it failed). Nothing replays it: an app that connects mid-update reads
+  `running` from `GET /update`. The Mac shows it as a banner ("Updating …", "… is restarting") in place of "unreachable".
 
 ## App releases
 

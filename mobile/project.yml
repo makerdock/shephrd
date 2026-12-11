@@ -38,6 +38,9 @@ targets:
       - path: Sources
       - path: ../mac/Sources/Shephrd/Models/Wire.swift
         group: Shared
+      # The server's updates, and `ServerLifecycle` / `ServerNotice`, which `ServerEvent` in Wire.swift needs (Foundation only).
+      - path: ../mac/Sources/Shephrd/Models/Updates.swift
+        group: Shared
       - path: ../mac/Sources/Shephrd/Models/MediaDecode.swift
         group: Shared
       - path: ../mac/Sources/Shephrd/Models/CloudLinkNotice.swift

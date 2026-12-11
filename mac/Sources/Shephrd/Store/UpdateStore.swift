@@ -53,6 +53,39 @@ extension AppStore {
         if serverGeneration == generation { serverUpdateProblem = "The server didn't come back on the new version. Check its log." }
     }
 
+    /// The server's own word on the stream (`server-lifecycle`): kept for the banner (`serverNotice`). `ready` and nil take
+    /// it down. A `restarting` that is never followed by a reconnect expires after `lifecycleGrace`, so a server that
+    /// didn't come back shows as unreachable again, with its Re-pair button.
+    func applyLifecycle(_ lifecycle: ServerLifecycle?) {
+        lifecycleExpiry?.cancel()
+        lifecycleExpiry = nil
+        guard let lifecycle, lifecycle.phase != "ready" else {
+            if serverLifecycle != nil { serverLifecycle = nil }
+            // The update is over: a `running` read in the middle of it would keep the banner up until the hourly load.
+            if lifecycle != nil, serverUpdate?.running != nil { serverUpdate?.running = nil }
+            return
+        }
+        serverLifecycle = lifecycle
+        DevTrace.log(.info, lifecycle.phase == "restarting" ? "\(serverName) says it is restarting" : "\(serverName) is updating: \(lifecycle.step ?? "…")")
+        guard lifecycle.phase == "restarting" else { return }
+        lifecycleExpiry = Task { [weak self] in
+            try? await Task.sleep(for: Self.lifecycleGrace)
+            guard !Task.isCancelled, let self, self.serverLifecycle == lifecycle else { return }
+            self.serverLifecycle = nil
+        }
+    }
+
+    /// How long "restarting" is believed without the server coming back. A restart is seconds; a stuck stop was 95 s.
+    static let lifecycleGrace: Duration = .seconds(180)
+
+    /// The banner while the server is busy with itself, nil otherwise (`ServerNotice.of`).
+    var serverNotice: ServerNotice? {
+        var offline = false
+        if case .offline = connection { offline = true }
+        return ServerNotice.of(offline: offline, online: connection == .online, lifecycle: serverLifecycle,
+                               requested: serverUpdating, running: serverUpdate?.running?.step)
+    }
+
     /// An update is waiting: this window's server, or the app itself.
     var updateWaiting: Bool { serverUpdate?.server.canApply == true || AppUpdate.shared.available }
 }
