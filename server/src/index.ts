@@ -36,6 +36,7 @@ import { sweepUploads } from './handoff/store.ts';
 import { startWorktreeSweep } from './worktrees/live.ts';
 import { scratch, startScratchCleanup } from './scratch/live.ts';
 import { migrationsFor } from './workspace-agent/migration.ts';
+import { startAutoUpdate } from './update/auto-live.ts';
 import { registryOf } from './skills/routes.ts';
 import { SkillsService } from './skills/service.ts';
 import { createUpdates, startUpdateTimer } from './skills/updates.ts';
@@ -61,6 +62,8 @@ startLoadGuard(fleet);
 registerLaunchers(fleet);
 // Session worktrees whose work is over (worktrees/): removed on start and hourly; unsure ones go on a Needs-you card.
 startWorktreeSweep(fleet);
+// Self-update and housekeeping (update/auto.ts): only while the idle gate says nothing is happening; settings in <dataDir>/auto-update.json.
+startAutoUpdate(fleet);
 // Files Sessions handed over (handoff/): kept 14 days, swept on start and every 6 hours.
 sweepUploads();
 // Temp folders of Claude Code sessions that ended outside Shephrd (scratch/): first 2 min after start, then with the uploads.
