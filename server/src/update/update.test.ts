@@ -101,6 +101,36 @@ test('a failed install puts the old commit back and does not restart', async () 
   }
 });
 
+test('every app is told: the steps as updating, then restarting; a failure takes the notice down', async () => {
+  const r = repos();
+  const { svc, calls } = make(r);
+  const seen: string[] = [];
+  svc.onLifecycle = (ev) => void seen.push(`${ev.phase}:${ev.step}`);
+  await svc.check();
+  r.commit('package-lock.json', '2');
+  r.push();
+  await svc.applyServer();
+  await tick(() => calls.restart === 1);
+  assert.deepEqual(seen, ['updating:Checking', 'updating:Downloading', 'updating:Installing dependencies', 'restarting:Restarting']);
+
+  const f = repos();
+  const failing = make(f, { npm: async () => ({ ...ok, code: 1, stderr: 'ERESOLVE' }) });
+  const said: string[] = [];
+  // A listener that throws never stops the update.
+  failing.svc.onLifecycle = (ev) => {
+    said.push(ev.phase);
+    throw new Error('listener');
+  };
+  await failing.svc.check();
+  f.commit('package-lock.json', '2');
+  f.push();
+  await failing.svc.applyServer();
+  let s = await failing.svc.status();
+  for (let i = 0; i < 200 && s.running; i++) s = (await new Promise((x) => setTimeout(x, 10)), await failing.svc.status());
+  assert.equal(said.at(-1), 'ready');
+  assert.equal(failing.calls.restart, 0);
+});
+
 test('never over local work: uncommitted changes, another branch, commits of its own, no supervisor', async () => {
   const refused = async (prep: (root: string) => void, over: Partial<UpdateDeps>, why: RegExp) => {
     const r = repos();

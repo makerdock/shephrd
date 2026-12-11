@@ -37,6 +37,8 @@ import { startWorktreeSweep } from './worktrees/live.ts';
 import { registryOf } from './skills/routes.ts';
 import { SkillsService } from './skills/service.ts';
 import { createUpdates, startUpdateTimer } from './skills/updates.ts';
+import { updates } from './update/service.ts';
+import { listenProblem } from './listen-problem.ts';
 
 // Tools Shephrd installs land in ~/.local/bin (setup/): everything this process spawns must find them there.
 process.env.PATH = setupPath();
@@ -146,7 +148,7 @@ if (fs.existsSync(path.join(config.webDist, 'index.html'))) {
   );
 }
 
-app.listen(config.port, config.host, () => {
+const listener = app.listen(config.port, config.host, () => {
   console.log(`[shephrd] listening on http://localhost:${config.port}  (herdr socket: ${config.herdrSocket})`);
   void lan.init();
   void publicHost.init().catch((err) => console.error('[shephrd] public host:', (err as Error).message));
@@ -154,3 +156,27 @@ app.listen(config.port, config.host, () => {
   // The first launch of a new Claude CLI binary is slow; pay it now, not on the first unnamed idea (ideas/naming.ts).
   void warmCheapModel().then((ms) => ms !== null && console.log(`[shephrd] cheap model warmed in ${ms} ms`));
 });
+
+// Another process holds the port (a second server, or the old one still going away): say so in one line and leave,
+// instead of an unhandled 'error' and its stack. The supervisor tries again (`Restart=always`, launchd's KeepAlive).
+listener.on('error', (err: NodeJS.ErrnoException) => {
+  console.error(`[shephrd] ${listenProblem(err, config.port, config.host)}`);
+  process.exit(1);
+});
+
+// ---- Going away ------------------------------------------------------------------------------------------------------
+// An update's steps and its restart reach every connected app as `server-lifecycle` events (update/service.ts), so the app
+// says "updating" / "restarting" and not "unreachable".
+updates.onLifecycle = (ev) => fleet.emit('event', ev);
+// A stop signal (systemctl restart, launchctl kickstart, Ctrl-C): tell the apps, then leave once the frame is written.
+// Without a handler Node exits at once and the apps only see the stream drop.
+let leaving = false;
+for (const signal of ['SIGTERM', 'SIGINT'] as const) {
+  process.on(signal, () => {
+    if (leaving) return;
+    leaving = true;
+    console.log(`[shephrd] ${signal}: stopping`);
+    fleet.emit('event', { type: 'server-lifecycle', phase: 'restarting', step: null });
+    setTimeout(() => process.exit(0), 250);
+  });
+}

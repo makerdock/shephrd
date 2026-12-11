@@ -69,6 +69,8 @@ Environment=SHEPHRD_PORT=$PORT
 Environment=PATH=$(dirname "$NODE_BIN"):%h/.local/bin:%h/.opencode/bin:/usr/local/bin:/usr/bin:/bin
 ${optional_env}Restart=always
 RestartSec=3
+# The server leaves within a second of SIGTERM; a child that ignores it is killed after 15 s, not the default 90.
+TimeoutStopSec=15
 
 [Install]
 WantedBy=default.target

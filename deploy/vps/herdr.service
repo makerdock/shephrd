@@ -4,6 +4,9 @@
 [Unit]
 Description=herdr headless server (agent panes for Shephrd)
 After=network-online.target
+# A herdr that keeps failing gives up after 5 starts in a minute, where it used to retry every 3 s for good.
+StartLimitIntervalSec=60
+StartLimitBurst=5
 
 [Service]
 Type=simple
@@ -11,6 +14,10 @@ Type=simple
 EnvironmentFile=-%h/.config/shephrd/env
 Environment=PATH=%h/.local/bin:/usr/local/bin:/usr/bin:/bin
 WorkingDirectory=%h
+# A herdr server that already answers (Shephrd started it, or someone did by hand) is not ours to start again: the
+# start is skipped, not failed, so nothing restarts it. Without this the unit looped on "herdr server is already
+# running" (161,000 restarts on the core box by 2026-12-11).
+ExecCondition=/bin/sh -c '! %h/.local/bin/herdr status server 2>/dev/null | grep -q "^status: running"'
 ExecStart=%h/.local/bin/herdr server
 ExecStop=%h/.local/bin/herdr server stop
 Restart=always

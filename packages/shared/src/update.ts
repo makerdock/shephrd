@@ -28,6 +28,21 @@ export interface UpdateTarget {
   blocked: string | null;
 }
 
+/**
+ * Sent on `GET /api/events` so every connected app can say why the server is about to be away, instead of "unreachable":
+ *
+ * - `updating`: an update is being applied; `step` is `UpdateStatus.running.step`.
+ * - `restarting`: this process exits now and its supervisor starts it again (the update's last step, or a stop signal).
+ * - `ready`: an update ended without a restart (it failed, or there was nothing to move): drop the notice.
+ *
+ * Nothing replays it: an app that connects later reads `GET /api/update` (`running`).
+ */
+export interface ServerLifecycleEvent {
+  type: 'server-lifecycle';
+  phase: 'updating' | 'restarting' | 'ready';
+  step: string | null;
+}
+
 /** `GET /api/update?app=<commit>`, and the answer of every write. */
 export interface UpdateStatus {
   server: UpdateTarget;
