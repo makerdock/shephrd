@@ -4,7 +4,7 @@ import { withChatMedia } from '../media/chat-media.ts';
 import { withRich } from '../rich-ui/attach.ts';
 import { withReply } from './reply.ts';
 import { withNotice } from './notice.ts';
-import { isOpaqueReasoning, mayBeOpaqueReasoning } from './opaque.ts';
+import { isOpaqueReasoning, mayBeOpaqueReasoning, readableReasoning } from './opaque.ts';
 import { toolDetail, trimOutput } from './tool-detail.ts';
 import { SESSION_RESULT_TOOLS, SESSION_TARGET_TOOLS, sessionResult, sessionTargetOf, toolHint } from './claude.ts';
 
@@ -108,10 +108,11 @@ export class EveFold {
   /** A text part's kind, from its announcing delta; reasoning parts are skipped. */
   private readonly partKinds = new Map<string, string>();
   /**
-   * Streamed reasoning not shown yet, by part id: text that may still turn out to be an opaque payload (`opaque.ts`). It
-   * becomes a message once it reads as prose, or is judged whole when the part completes.
+   * Reasoning as it streamed, by part id, until the part completes: text that may still turn out to be an opaque payload
+   * (`opaque.ts`). It becomes a message once it reads as prose, or is judged whole when the part completes. The message
+   * shows only the readable part of it.
    */
-  private readonly heldReasoning = new Map<string, string>();
+  private readonly streamedReasoning = new Map<string, string>();
   private readonly calls = new Map<string, { msg: ChatMessage; call: ToolCall }>();
 
   /** Apply one event; the messages it added or changed. */
@@ -254,41 +255,43 @@ export class EveFold {
    * A reasoning part as a message of its own (`reasoning`, text empty): it grows while streaming and is dropped when blank
    * or opaque (an encrypted payload, see `opaque.ts`). Nothing opaque is ever sent: a streamed part is held back (no
    * message) until its text reads as prose, and the opaque verdict is taken only on a completed part's whole value. The
-   * poll sends what is in `messages`, so a message taken out of it could never be corrected in the apps.
+   * poll sends what is in `messages`, so a message taken out of it could never be corrected in the apps. A part can also
+   * turn into a payload after its first words, so what is shown is always `readableReasoning` of the text so far.
    */
   private reasoning(partId: string, text: string | null, done: boolean, ts: number): ChatMessage[] {
     const id = `eve:${partId}`;
     const existing = this.messages.find((m) => m.id === id);
-    if (existing) {
-      // Already shown, so its stream read as prose.
-      if (!done) {
-        existing.reasoning = (existing.reasoning ?? '') + (text ?? '');
+    const streamed = this.streamedReasoning.get(partId) ?? existing?.reasoning ?? '';
+    if (!done) {
+      const body = streamed + (text ?? '');
+      this.streamedReasoning.set(partId, body);
+      // Once shown, its stream read as prose: only a payload that follows is still left out.
+      if (!existing && mayBeOpaqueReasoning(body)) return [];
+      const shown = readableReasoning(body, true);
+      if (!shown.trim()) return [];
+      if (existing) {
+        if (existing.streaming && existing.reasoning === shown) return [];
+        existing.reasoning = shown;
         existing.streaming = true;
         return [existing];
       }
+      return [this.push({ id, role: 'assistant', text: '', reasoning: shown, ts, streaming: true })];
+    }
+    this.streamedReasoning.delete(partId);
+    const body = text ?? streamed;
+    const shown = isOpaqueReasoning(body) ? '' : readableReasoning(body);
+    if (existing) {
       delete existing.streaming;
       // A completed value that is a payload (a retry that differs from the stream) does not replace the prose shown.
-      if (text !== null && !isOpaqueReasoning(text)) existing.reasoning = text;
+      if (shown.trim() || !body.trim()) existing.reasoning = shown;
       if (!(existing.reasoning ?? '').trim()) {
         this.messages = this.messages.filter((m) => m !== existing);
         return [];
       }
       return [existing];
     }
-    const held = this.heldReasoning.get(partId) ?? '';
-    if (!done) {
-      const body = held + (text ?? '');
-      if (mayBeOpaqueReasoning(body)) {
-        this.heldReasoning.set(partId, body);
-        return [];
-      }
-      this.heldReasoning.delete(partId);
-      return [this.push({ id, role: 'assistant', text: '', reasoning: body, ts, streaming: true })];
-    }
-    this.heldReasoning.delete(partId);
-    const body = text ?? held;
-    if (!body.trim() || isOpaqueReasoning(body)) return [];
-    return [this.push({ id, role: 'assistant', text: '', reasoning: body, ts })];
+    if (!shown.trim()) return [];
+    return [this.push({ id, role: 'assistant', text: '', reasoning: shown, ts })];
   }
 
   private push(m: ChatMessage): ChatMessage {
