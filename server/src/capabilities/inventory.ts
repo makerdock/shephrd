@@ -64,6 +64,14 @@ interface FoundSkill {
   harness: CapabilityHarness;
   name: string;
   scope: CapabilityScope;
+  /** The skill's folder (holds `SKILL.md`). Server-side only: never part of the wire inventory. */
+  dir: string;
+}
+
+/** Where a Claude skill's folder is, by name: what the eve orchestrator loads a body from. Never sent to a client. */
+export interface SkillFolder {
+  scope: CapabilityScope;
+  dir: string;
 }
 
 interface Resolved {
@@ -128,7 +136,7 @@ class Reader {
       if (e.name.startsWith('.')) continue;
       if (!e.isDirectory() && !e.isSymbolicLink()) continue;
       if (!fs.existsSync(path.join(dir, e.name, 'SKILL.md'))) continue;
-      this.skills.push({ harness, name: prefix + e.name, scope });
+      this.skills.push({ harness, name: prefix + e.name, scope, dir: path.join(dir, e.name) });
     }
   }
 }
@@ -449,7 +457,7 @@ function resolve(opts: InventoryOptions): Resolved {
   };
 }
 
-function build(o: Resolved, now: number): { inventory: CapabilityInventory; watched: string[] } {
+function build(o: Resolved, now: number): { inventory: CapabilityInventory; watched: string[]; folders: Map<string, SkillFolder> } {
   const r = new Reader(o.home);
   readClaude(r, o);
   readCodex(r, o);
@@ -489,9 +497,18 @@ function build(o: Resolved, now: number): { inventory: CapabilityInventory; watc
     .sort(([a], [b]) => a.localeCompare(b))
     .map(([name, harnesses]) => ({ name, harnesses }));
 
+  // Claude's skills, the nearest scope winning as in the list above.
+  const folders = new Map<string, SkillFolder>();
+  for (const s of r.skills) {
+    if (s.harness !== 'claude') continue;
+    const prev = folders.get(s.name);
+    if (!prev || SCOPE_RANK[s.scope] < SCOPE_RANK[prev.scope]) folders.set(s.name, { scope: s.scope, dir: s.dir });
+  }
+
   return {
     inventory: { mcps: mcpList, skills: skillList, errors: r.errors, builtAt: now },
     watched: [...r.watched].sort(),
+    folders,
   };
 }
 
@@ -512,20 +529,30 @@ function mtimes(paths: string[]): string {
     .join('\n');
 }
 
-const cache = new Map<string, { signature: string; watched: string[]; inventory: CapabilityInventory }>();
+const cache = new Map<string, { signature: string; watched: string[]; inventory: CapabilityInventory; folders: Map<string, SkillFolder> }>();
+
+function cached(opts: InventoryOptions) {
+  const o = resolve(opts);
+  const key = JSON.stringify(o);
+  const hit = cache.get(key);
+  if (hit && mtimes(hit.watched) === hit.signature) return hit;
+  const { inventory, watched, folders } = build(o, (opts.now ?? Date.now)());
+  const entry = { signature: mtimes(watched), watched, inventory, folders };
+  cache.set(key, entry);
+  return entry;
+}
 
 /**
  * The inventory, rebuilt only when a file or folder the last build read (or found missing) has a different mtime.
  * Adding a skill changes its parent folder's mtime; enabling a plugin changes `settings.json`'s.
  */
 export function capabilityInventory(opts: InventoryOptions = {}): CapabilityInventory {
-  const o = resolve(opts);
-  const key = JSON.stringify(o);
-  const hit = cache.get(key);
-  if (hit && mtimes(hit.watched) === hit.signature) return hit.inventory;
-  const { inventory, watched } = build(o, (opts.now ?? Date.now)());
-  cache.set(key, { signature: mtimes(watched), watched, inventory });
-  return inventory;
+  return cached(opts).inventory;
+}
+
+/** The same cached build's Claude skill folders (`skill-catalog.ts` reads a body from one). */
+export function capabilitySkillFolders(opts: InventoryOptions = {}): ReadonlyMap<string, SkillFolder> {
+  return cached(opts).folders;
 }
 
 /** Tests: forget every cached inventory. */

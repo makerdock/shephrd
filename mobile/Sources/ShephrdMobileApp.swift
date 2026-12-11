@@ -41,6 +41,9 @@ struct RootView: View {
         } else if ProcessInfo.processInfo.arguments.contains("-attachmentsFixture") {
             // `-attachmentsFixture [mixed|worst]`: the composer's attachment strip on made-up images and files (AttachmentsFixture.swift).
             AttachmentsFixtureScreen()
+        } else if ProcessInfo.processInfo.arguments.contains("-slashFixture") {
+            // `-slashFixture [typical|worst|none]`: the composer's `/` suggestion list on made-up skills (SlashFixture.swift).
+            SlashFixtureScreen()
         } else if ProcessInfo.processInfo.arguments.contains("-callFixture") {
             // `-callFixture`: the call screen on a scripted demo call (no key, no Mac); `-callFixture noKey` the no-key screen.
             CallFixtureScreen()

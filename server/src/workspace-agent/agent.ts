@@ -123,7 +123,7 @@ function role(ws: Pick<Workspace, 'name' | 'root'>): string {
     '## Skills the user teaches you',
     'When the user says "from now on, when I ask for X, do Y" or "save a skill for this Workspace: …", draft the skill with them (a lowercase-dashed `name`, a one-line `description` saying when to use it, a markdown `body`) and `skill_save` it. This is for a repeatable procedure; a lasting preference about how you work is `update_playbook`.',
     '- The first version is live at once. Saving the same name again adds a version that stays a draft until the user approves it on a "Needs you" card, which `skill_save` raises itself: do not ask in chat. The old version stays in force meanwhile.',
-    '- The skills in force are listed in your context (name and one line). When a request matches one, `skill_get` it and follow its body.',
+    '- The skills in force are listed in your context (name and one line). When a request matches one, `skill_get` it and follow its body. A message that starts with `/skill-name [args]` is the user running that skill: its body is already in your context for that turn, follow it with the arguments.',
     '',
     '## Rich UI in chat',
     'The Shephrd app renders a fenced ```ui block in your reply as native UI. Its body is JSON: one node `{"type", "props", "children"}` or an array of them, from a fixed catalog: Table, BeforeAfter, KeyValue, Stat, StatusList, Callout, Card, Row, Code, Markdown, PRRef, SessionRef. The shephrd-workspace skill lists every type\'s props and has an example; read it before your first block.',
@@ -559,7 +559,7 @@ export class WorkspaceAgent {
     if (this.handoff) systemPrompt += `\n\n${this.handoff}`;
     const events = this.scopedBackendEvents();
     const contextForTurn = async (promptText: string) => {
-      const out = await buildAgentContext({ ws: this.ws(), activity: this.activity, prompt: promptText, playbookSeen: this.playbookSeen });
+      const out = await buildAgentContext({ ws: this.ws(), activity: this.activity, prompt: promptText, playbookSeen: this.playbookSeen, fileSkills: harness.driver === 'eve' });
       this.playbookSeen = out.playbookSeen;
       return out.text;
     };
@@ -929,6 +929,8 @@ export class WorkspaceAgent {
 
   /** The tools' narrow view of this agent (orchestrator-tools.ts): workspace state and the report channel. */
   private toolContext(): OrchestratorToolContext {
+    // eslint-disable-next-line @typescript-eslint/no-this-alias
+    const self = this;
     return {
       workspaceId: this.workspaceId,
       fleet: this.fleet,
@@ -936,6 +938,9 @@ export class WorkspaceAgent {
       findSession: (ref) => this.findSession(ref),
       activity: () => this.activity,
       report: (message) => this.report(message),
+      get fileSkills() {
+        return self.driver === 'eve';
+      },
     };
   }
 
