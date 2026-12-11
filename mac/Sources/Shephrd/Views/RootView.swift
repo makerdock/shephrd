@@ -35,8 +35,10 @@ struct RootView: View {
         .motion(Motion.page, value: store.setupScreen)
     }
 
-    /// The banner under the header row: offline, or the server is up and herdr is not. Nil when all is well.
+    /// The banner under the header row: the server updating or restarting, offline, or the server is up and herdr is
+    /// not. Nil when all is well.
     private var bannerKey: String? {
+        if let notice = store.serverNotice { return notice == .restarting ? "restarting" : "updating" }
         if case .offline = store.connection { return "offline" }
         if store.connection == .online, let state = store.state, !state.herdrConnected { return "herdr" }
         return nil
@@ -74,7 +76,9 @@ struct RootView: View {
                     SideChatHeaderSlot()
                 }
                 // The banners slide in under the header and out again (`Motion.item`); the page below moves with them.
-                if case .offline(let reason) = store.connection { OfflineBanner(reason: reason).motionTransition(Motion.item) }
+                // The server said why it is away (or busy) before the offline banner gets to say "unreachable".
+                if let notice = store.serverNotice { ServerNoticeBanner(notice: notice, name: store.serverName).motionTransition(Motion.item) }
+                else if case .offline(let reason) = store.connection { OfflineBanner(reason: reason).motionTransition(Motion.item) }
                 else if store.connection == .online, let state = store.state, !state.herdrConnected {
                     HerdrBanner(start: state.herdrStart).motionTransition(Motion.item)
                 }
@@ -302,6 +306,33 @@ struct OfflineBanner: View {
         }
         .modifier(BannerStrip())
         .sheet(isPresented: $showRepair) { PairServerSheet(replacing: store.server) }
+    }
+}
+
+/// The server is updating itself or restarting (`ServerNotice`, from its `server-lifecycle` events and
+/// `UpdateStatus.running`): a spinner and what it is doing, in place of "unreachable" for an absence it announced.
+struct ServerNoticeBanner: View {
+    var notice: ServerNotice
+    var name: String
+
+    var body: some View {
+        HStack(spacing: 10) {
+            Spinner(size: 12)
+            switch notice {
+            case .updating(let step):
+                Text("Updating \(name)").font(Theme.font(13, .semibold)).foregroundStyle(Theme.textStrong)
+                Text("\(step.map { "\($0). " } ?? "")It restarts when this is done, and is away for a few seconds.")
+                    .font(Theme.font(13)).foregroundStyle(Theme.text).lineLimit(1).truncationMode(.tail)
+            case .restarting:
+                Text("\(name) is restarting").font(Theme.font(13, .semibold)).foregroundStyle(Theme.textStrong)
+                Text("It will be back in a few seconds. Reconnecting…").font(Theme.font(13)).foregroundStyle(Theme.text)
+                    .lineLimit(1).truncationMode(.tail)
+            }
+            Spacer()
+        }
+        .modifier(BannerStrip())
+        .motion(value: notice)
+        .accessibilityElement(children: .combine)
     }
 }
 

@@ -103,7 +103,8 @@ Server setup (docs/API.md "Server setup"), re-exported from `index.ts`: `SetupSt
 
 ## update.ts
 
-Updates (docs/API.md "Updates"), re-exported from `index.ts`: `UpdateStatus`, `UpdateTarget`, `UpdateState`, `UpdateChange`.
+Updates (docs/API.md "Updates"), re-exported from `index.ts`: `UpdateStatus`, `UpdateTarget`, `UpdateState`, `UpdateChange`,
+and `ServerLifecycleEvent` (the `server-lifecycle` member of `ServerEvent`: the server updating or about to restart).
 Swift mirror: `mac/…/Models/Updates.swift` (Mac only).
 
 ## instabox.ts

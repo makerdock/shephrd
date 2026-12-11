@@ -42,3 +42,30 @@ struct UpdateStatus: Codable, Hashable, Sendable {
     var running: Running?
     var error: String?
 }
+
+/// `ServerLifecycleEvent` (packages/shared/src/update.ts), the `server-lifecycle` event: the server says it is updating
+/// (`updating`, with the step), about to exit and be started again (`restarting`), or that an update ended without a
+/// restart (`ready`). Nothing replays it; a window that connects later reads `UpdateStatus.running`.
+struct ServerLifecycle: Equatable, Sendable {
+    var phase: String
+    var step: String?
+}
+
+/// What the banner under the header says while the server is busy with itself (`ServerNoticeBanner`, RootView.swift).
+enum ServerNotice: Equatable {
+    /// The server is up and applying an update; it restarts when the steps are done.
+    case updating(step: String?)
+    /// The server is away because it said it would be: it is being started again.
+    case restarting
+
+    /// - `offline`: the event stream is down. The server said it was leaving (`restarting`), was in the middle of an
+    ///   update, or this window asked for the update: it is restarting, not unreachable.
+    /// - Online: an update's steps, from the event or from `UpdateStatus.running` (a window that connected mid-update).
+    static func of(offline: Bool, online: Bool, lifecycle: ServerLifecycle?, requested: Bool, running: String?) -> ServerNotice? {
+        if offline { return lifecycle != nil || requested ? .restarting : nil }
+        guard online else { return nil }
+        if let lifecycle { return lifecycle.phase == "restarting" ? .restarting : .updating(step: lifecycle.step) }
+        if let running { return .updating(step: running) }
+        return nil
+    }
+}

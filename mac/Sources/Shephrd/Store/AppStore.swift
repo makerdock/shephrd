@@ -135,6 +135,11 @@ final class AppStore {
     var serverUpdating = false
     /// Why the last server update didn't work.
     var serverUpdateProblem: String?
+    /// What the server last said about itself on the stream (`server-lifecycle`): updating, or restarting. Nil when it
+    /// said nothing or is back (`applyLifecycle`, UpdateStore.swift).
+    var serverLifecycle: ServerLifecycle?
+    /// Takes a `restarting` notice down when the server never comes back (`applyLifecycle`).
+    @ObservationIgnored var lifecycleExpiry: Task<Void, Never>?
 
     // MARK: Version mismatch (`VersionMismatch.swift`)
     /// What the server works with; nil on one from before API levels.
@@ -416,6 +421,9 @@ final class AppStore {
             connection = .connecting
         case .open:
             connection = .online
+            // A server that answers again has restarted (or never left): its notice is over. An update still running
+            // shows from `serverUpdate.running`, which `loadCompat` reads below.
+            applyLifecycle(nil)
             // First: it decides whether the app shows at all (`SetupStore.swift`).
             Task { await loadSetup() }
             Task {
@@ -621,6 +629,8 @@ final class AppStore {
             if prodWatchState != state { prodWatchState = state }
         case .skills(let o):
             skillsOverview = o
+        case .serverLifecycle(let l):
+            applyLifecycle(l)
         case .unknown:
             break
         }
@@ -1352,6 +1362,7 @@ extension AppStore {
         serverUpdate = nil
         serverUpdating = false
         serverUpdateProblem = nil
+        applyLifecycle(nil)
         serverApi = nil
         missingRoutes = []
         mismatchDismissed = false
