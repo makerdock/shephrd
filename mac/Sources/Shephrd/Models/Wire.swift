@@ -378,10 +378,12 @@ struct Orchestrator: Codable, Hashable, Identifiable, Sendable {
     /// What its harness mark shows: `harness`, else the Lead's.
     var harnessId: String { Harness.id(harness, kind: lead?.harnessId) }
 
-    /// The tab label without a leading fleet tag: "[blocked] compute plan on Stripe" → "compute plan on Stripe".
+    /// The tab label without a leading fleet tag or the server's cloud prefix: "[blocked] compute plan on Stripe" →
+    /// "compute plan on Stripe", "☁︎ Todos" → "Todos". The runner mark (`ExecutionMark`, the tab's ☁︎ and its link
+    /// state) is the one cloud marker on screen; the stored `name` keeps its "☁︎ " so the herdr tab stays recognisable.
     var displayName: String {
-        guard let tag = labelTag else { return name }
-        let rest = name.dropFirst(tag.count + 2).trimmingCharacters(in: .whitespaces)
+        guard let tag = labelTag else { return name.withoutCloudMark }
+        let rest = name.dropFirst(tag.count + 2).trimmingCharacters(in: .whitespaces).withoutCloudMark
         return rest.isEmpty ? name : rest
     }
 
@@ -2940,5 +2942,14 @@ enum ServerEvent: Decodable, Sendable {
         case "skills": self = .skills(try c.decode(SkillsOverview.self, forKey: .skills))
         default: self = .unknown(type)
         }
+    }
+}
+
+extension String {
+    /// A Session name without the "☁︎ " the server puts on a cloud Session's tab (`cloud/session.ts`); the runner mark draws it.
+    var withoutCloudMark: String {
+        guard hasPrefix("☁︎") else { return self }
+        let rest = dropFirst("☁︎".count).trimmingCharacters(in: .whitespaces)
+        return rest.isEmpty ? self : rest
     }
 }
