@@ -26,32 +26,41 @@ enum MediaLayout {
     static let captionHeight: CGFloat = 16
     /// A video, or an image whose size isn't known up front (a remote URL): a fixed 16:9 box.
     static let unknownAspect: CGFloat = 9.0 / 16.0
-    /// A Needs-you card's single tile (`CardMediaView`): the same rule, capped to the card's lane.
-    static let cardMaxSide: CGFloat = 150
+    /// A Needs-you card's single tile (`CardMediaView`) fills the card's lane (`size(fill:)`), at most this tall so a
+    /// tall screenshot doesn't swallow the card. `cardLane` is the lane's width until the card has been measured.
+    static let cardMaxHeight: CGFloat = 280
+    static let cardLane: CGFloat = 340
     /// A Needs-you card with 2 or more images or videos (`CardMediaStrip`): one sideways row, every tile this tall.
     static let stripHeight: CGFloat = 220
     /// A strip tile's width follows its aspect, within these (a very tall or very wide screenshot is letterboxed). At
     /// most 300 so the next tile always peeks in at the card's edge, even after a 16:9 video.
     static let stripMinWidth: CGFloat = 90
     static let stripMaxWidth: CGFloat = 300
+    static let stripMaxHeight: CGFloat = 300
+
+    /// The strip's tile height in a card lane `lane` wide: the lane's 3/4, within `stripHeight`…`stripMaxHeight`.
+    static func stripHeight(lane: CGFloat) -> CGFloat { min(stripMaxHeight, max(stripHeight, (lane * 0.75).rounded())) }
+    /// The widest a tile gets at `height`: `stripMaxWidth`'s share of `stripHeight`, so a taller strip stays in proportion.
+    static func stripMaxWidth(for height: CGFloat) -> CGFloat { (height * stripMaxWidth / stripHeight).rounded() }
 
     /// A strip tile for an image of `pixels` (nil: unknown, or a video): `height` tall, the width from the aspect
     /// (16:9 when unknown), clamped to `stripMinWidth`…`stripMaxWidth` (letterboxed past it).
     static func stripSize(pixels: CGSize?, height: CGFloat = stripHeight) -> CGSize {
         guard let p = pixels, p.width > 0, p.height > 0 else {
-            return CGSize(width: min(stripMaxWidth, (height / unknownAspect).rounded()), height: height)
+            return CGSize(width: min(stripMaxWidth(for: height), (height / unknownAspect).rounded()), height: height)
         }
         let w = (height * p.width / p.height).rounded()
-        return CGSize(width: min(stripMaxWidth, max(stripMinWidth, w)), height: height)
+        return CGSize(width: min(stripMaxWidth(for: height), max(stripMinWidth, w)), height: height)
     }
 
     /// The tile for an image of `pixels` (nil: unknown): 2 pixels per point (screenshots are retina), at most
     /// `maxWidth` × `maxHeight`, aspect kept.
-    static func size(pixels: CGSize?, maxWidth: CGFloat = maxWidth, maxHeight: CGFloat = maxHeight) -> CGSize {
+    /// `fill`: scaled up to `maxWidth` instead of at most 2 pixels per point (a card's tile fills its lane).
+    static func size(pixels: CGSize?, maxWidth: CGFloat = maxWidth, maxHeight: CGFloat = maxHeight, fill: Bool = false) -> CGSize {
         guard let p = pixels, p.width > 0, p.height > 0 else {
             return CGSize(width: maxWidth, height: (maxWidth * unknownAspect).rounded())
         }
-        var w = min(maxWidth, max(48, p.width / 2))
+        var w = fill ? maxWidth : min(maxWidth, max(48, p.width / 2))
         var h = w * p.height / p.width
         if h > maxHeight { h = maxHeight; w = h * p.width / p.height }
         return CGSize(width: w.rounded(), height: h.rounded())
@@ -233,13 +242,15 @@ struct MediaGroupView: View {
     var alignment: HorizontalAlignment = .leading
     /// The largest tile: the chat lane's by default, a Needs-you card's in `CardMediaView`.
     var maxSize = CGSize(width: MediaLayout.maxWidth, height: MediaLayout.maxHeight)
+    /// Tiles scale up to `maxSize.width` (a Needs-you card's lane).
+    var fill = false
 
     var body: some View {
         FlowRow(spacing: 10) {
             ForEach(items) { m in
                 switch m.kind {
                 case .image:
-                    ChatMediaThumb(media: m, api: store.remoteAPI, maxSize: maxSize) {
+                    ChatMediaThumb(media: m, api: store.remoteAPI, maxSize: maxSize, fill: fill) {
                         let all = siblings.isEmpty ? [m] : siblings
                         store.mediaViewer = ChatMediaViewerState(items: all, index: all.firstIndex(of: m) ?? 0)
                     }
@@ -267,7 +278,7 @@ struct ChatMediaThumb: View {
     @State private var hover = false
 
     init(media: ChatMedia, api: APIClient? = nil, maxSize: CGSize = CGSize(width: MediaLayout.maxWidth, height: MediaLayout.maxHeight),
-         stripHeight: CGFloat? = nil, open: @escaping () -> Void) {
+         fill: Bool = false, stripHeight: CGFloat? = nil, open: @escaping () -> Void) {
         self.media = media
         self.api = api
         self.open = open
@@ -275,7 +286,7 @@ struct ChatMediaThumb: View {
         let pixels = ChatMediaCache.shared.pixelSize(media, api: api)
         self.maxSize = maxSize
         size = stripHeight.map { MediaLayout.stripSize(pixels: pixels, height: $0) }
-            ?? MediaLayout.size(pixels: pixels, maxWidth: maxSize.width, maxHeight: maxSize.height)
+            ?? MediaLayout.size(pixels: pixels, maxWidth: maxSize.width, maxHeight: maxSize.height, fill: fill)
         maxPixel = Self.maxPixel(for: size)
         let cached = ChatMediaCache.shared.cached(media, maxPixel: maxPixel, api: api)
         _image = State(initialValue: cached)

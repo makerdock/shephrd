@@ -19,6 +19,26 @@ final class CardMediaStripTests: XCTestCase {
         XCTAssertEqual(MediaLayout.stripSize(pixels: CGSize(width: 100, height: 4000)).width, MediaLayout.stripMinWidth)
     }
 
+    /// The strip grows with the card lane, within bounds, and its width cap grows with it.
+    func testStripHeightFollowsTheLane() {
+        XCTAssertEqual(MediaLayout.stripHeight(lane: 200), MediaLayout.stripHeight)
+        XCTAssertEqual(MediaLayout.stripHeight(lane: 340), 255)
+        XCTAssertEqual(MediaLayout.stripHeight(lane: 900), MediaLayout.stripMaxHeight)
+        XCTAssertEqual(MediaLayout.stripMaxWidth(for: MediaLayout.stripHeight), MediaLayout.stripMaxWidth)
+        XCTAssertEqual(MediaLayout.stripSize(pixels: nil, height: 255).width, MediaLayout.stripMaxWidth(for: 255))
+    }
+
+    /// A single card image fills the lane (small images too), aspect kept, capped in height.
+    func testSingleCardImageFillsTheLane() {
+        let lane = MediaLayout.cardLane, cap = MediaLayout.cardMaxHeight
+        XCTAssertEqual(MediaLayout.size(pixels: CGSize(width: 400, height: 200), maxWidth: lane, maxHeight: cap, fill: true),
+                       CGSize(width: lane, height: 170))
+        // Tall: the height cap wins and the width follows the aspect.
+        let tall = MediaLayout.size(pixels: CGSize(width: 1000, height: 4000), maxWidth: lane, maxHeight: cap, fill: true)
+        XCTAssertEqual(tall, CGSize(width: 70, height: cap))
+        XCTAssertEqual(MediaLayout.size(pixels: nil, maxWidth: lane, maxHeight: cap, fill: true), CGSize(width: lane, height: 191))
+    }
+
     /// A card lane (vertical) holding a strip of five phone screenshots, in a real window, fed synthetic trackpad
     /// scroll events over the strip: a sideways swipe moves only the strip, a vertical one only the lane.
     func testTrackpadScrollsTheStripNotThePage() throws {

@@ -35,9 +35,12 @@ enum CardMediaSnapshot {
         // ImageRenderer doesn't run `.task`: decode each thumbnail now, as the tile would (This Mac reads the file).
         let images = ChatMedia.card(media).filter { $0.kind == .image }
         for m in images {
-            ChatMediaCache.shared.preload(m, maxPixel: Int(MediaLayout.cardMaxSide * 2))
-            // The strip's tile (2 or more items, CardMediaStrip): its own decode size.
-            ChatMediaCache.shared.preload(m, maxPixel: ChatMediaThumb.maxPixel(for: MediaLayout.stripSize(pixels: ChatMediaCache.shared.pixelSize(m))))
+            // The single tile fills the lane, the strip's (2 or more items, CardMediaStrip) is as tall as the lane asks.
+            let pixels = ChatMediaCache.shared.pixelSize(m)
+            ChatMediaCache.shared.preload(m, maxPixel: ChatMediaThumb.maxPixel(for: MediaLayout.size(
+                pixels: pixels, maxWidth: MediaLayout.cardLane, maxHeight: MediaLayout.cardMaxHeight, fill: true)))
+            ChatMediaCache.shared.preload(m, maxPixel: ChatMediaThumb.maxPixel(for: MediaLayout.stripSize(
+                pixels: pixels, height: MediaLayout.stripHeight(lane: MediaLayout.cardLane))))
             ChatMediaCache.shared.preload(m, maxPixel: 4096)
         }
         var ok = write(NeedsYouCard(item: card, index: 0, count: 1), store: store, to: url.appendingPathComponent("card-media.png"), width: 380)
