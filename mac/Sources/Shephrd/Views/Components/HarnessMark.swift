@@ -2,7 +2,7 @@ import SwiftUI
 
 /// The small harness mark beside an agent's name: which harness (Claude Code, Codex, Devin, OpenCode, eve) a Session,
 /// Project, Worker or the Workspace agent runs on. A tinted rounded square with a stroked glyph: a spark for Claude Code,
-/// C for Codex, D for Devin, </> for OpenCode, e for eve, and a neutral >_ prompt for an unknown or unlisted harness
+/// C for Codex, D for Devin, </> for OpenCode, a solid triangle for eve, and a neutral >_ prompt for an unknown or unlisted harness
 /// (never a guessed logo). These are Shephrd's own glyphs, not the vendors' logos. The tooltip and accessibility label
 /// name the harness.
 ///
@@ -23,6 +23,10 @@ struct HarnessMark: View {
         ZStack {
             RoundedRectangle(cornerRadius: radius, style: .continuous).fill(tint.opacity(0.16))
             RoundedRectangle(cornerRadius: radius, style: .continuous).strokeBorder(tint.opacity(0.38), lineWidth: max(0.5, size / 26))
+            if HarnessGlyph.isFilled(known) {
+                // Solid, like a system glyph; the round-joined hairline softens its corners at 12-13 pt.
+                HarnessGlyph(harness: known).fill(tint)
+            }
             HarnessGlyph(harness: known)
                 .stroke(tint, style: StrokeStyle(lineWidth: size * HarnessGlyph.width(known) / 16, lineCap: .round, lineJoin: .round))
         }
@@ -76,9 +80,13 @@ struct HarnessGlyph: Shape {
         case .claude: return 1.84
         case .codex: return 1.7
         case .opencode: return 1.4
-        case .devin, .eve, nil: return 1.6
+        case .devin, nil: return 1.6
+        case .eve: return 1.0
         }
     }
+
+    /// Whether the glyph is a solid shape (filled as well as stroked): eve's triangle.
+    static func isFilled(_ h: Harness?) -> Bool { h == .eve }
 
     /// Points along a circle; degrees grow clockwise on screen (y down), as in render.mjs.
     static func arc(_ cx: CGFloat, _ cy: CGFloat, _ r: CGFloat, _ a0: CGFloat, _ a1: CGFloat, steps: Int = 28) -> [CGPoint] {
@@ -110,9 +118,9 @@ struct HarnessGlyph: Shape {
             // </>
             return [[p(5.2, 5), p(2.8, 8), p(5.2, 11)], [p(10.8, 5), p(13.2, 8), p(10.8, 11)], [p(9, 4.5), p(7, 11.5)]]
         case .eve:
-            // e: the bar, then round from the right through the top and left to its tail at the bottom right.
-            let round: [CGPoint] = Array(arc(8, 8.2, 3.7, 0, -315).dropFirst())
-            return [[p(4.3, 8.2), p(11.7, 8.2)] + round]
+            // ▲: a solid up-pointing triangle, drawn here (no vendor artwork). Nudged 0.2 down so it sits optically
+            // centred: a triangle's weight is in its base.
+            return [[p(8, 4.7), p(11.5, 11.7), p(4.5, 11.7), p(8, 4.7)]]
         case nil:
             // >_ : the neutral prompt.
             return [[p(4.5, 4.5), p(8, 8), p(4.5, 11.5)], [p(9, 11.5), p(12, 11.5)]]
