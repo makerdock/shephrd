@@ -135,7 +135,7 @@ struct AttentionCard: View {
     /// "Needs you  2/5" (the Mac card's header), the project when the deck mixes them, and ⋯.
     private var header: some View {
         HStack(spacing: 8) {
-            Text("Needs you").font(.subheadline.weight(.semibold)).foregroundStyle(Theme.text)
+            Text("Inbox").font(.subheadline.weight(.semibold)).foregroundStyle(Theme.text)
             Text("\(index + 1)/\(count)").font(.footnote.monospaced()).foregroundStyle(Theme.text3)
                 .contentTransition(.numericText())
             Spacer(minLength: 6)

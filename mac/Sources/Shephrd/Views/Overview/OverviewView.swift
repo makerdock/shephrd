@@ -243,7 +243,7 @@ struct OverviewNeedsYouSidebar: View {
                 IdeaNeedsYouGroup()
                 // The current card: the focused Workspace's paged card (↑/↓, every button), unchanged.
                 if let current {
-                    NeedsYouView(workspace: current.workspace)
+                    NeedsYouView(workspace: current.workspace, showsCleared: false)
                         .id(current.id)
                         .motionTransition(Motion.pageSwap)
                 }
@@ -256,6 +256,8 @@ struct OverviewNeedsYouSidebar: View {
                     }
                     .motionTransition(Motion.item)
                 }
+                // Cards that cleared themselves, across every Workspace (ClearedViews.swift).
+                ClearedRow(workspaceId: nil).environment(\.onNeedsField, true)
             }
         }
         .padding(.horizontal, 16)

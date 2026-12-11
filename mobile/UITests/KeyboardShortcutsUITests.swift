@@ -70,10 +70,10 @@ final class KeyboardShortcutsUITests: XCTestCase {
 
     func testNeedsYouAndSettings() {
         XCTAssertTrue(app.staticTexts["Overview"].waitForExistence(timeout: 10))
-        press("n", [.command, .option], until: app.navigationBars["Needs you"])
+        press("n", [.command, .option], until: app.navigationBars["Inbox"])
         shot("needs-you")
-        app.navigationBars["Needs you"].buttons["Done"].tap()
-        waitGone(app.navigationBars["Needs you"])
+        app.navigationBars["Inbox"].buttons["Done"].tap()
+        waitGone(app.navigationBars["Inbox"])
         press("f", .command, until: app.navigationBars["All projects"])
         sleep(1)
         shot("search-open")

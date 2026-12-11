@@ -94,7 +94,7 @@ struct NeedsYouBarHeader: View {
 
     var body: some View {
         HStack(spacing: 8) {
-            Text("Needs you").font(Theme.font(20, .bold)).tracking(-0.6).foregroundStyle(Theme.textStrong)
+            Text("Inbox").font(Theme.font(20, .bold)).tracking(-0.6).foregroundStyle(Theme.textStrong)
             if count > 0 { AttentionBadge(count: count).motionTransition(Motion.overlay) }
             Spacer()
             NeedsYouCollapseButton()
@@ -113,8 +113,8 @@ struct NeedsYouCollapseButton: View {
         }
         .buttonStyle(QuietButtonStyle(fill: Theme.ink2, foreground: Theme.text, horizontal: 7, vertical: 4))
         .focusEffectDisabled()
-        .help("Collapse Needs you (⌥⌘N)")
-        .accessibilityLabel("Collapse Needs you")
+        .help("Collapse Inbox (⌥⌘N)")
+        .accessibilityLabel("Collapse Inbox")
     }
 }
 
@@ -130,7 +130,7 @@ struct NeedsYouPill: View {
         // page that leads to what needs you. With nothing waiting it is a quiet outlined capsule on paper. No shadow.
         Button { layout?.showNeedsYou() } label: {
             HStack(spacing: 7) {
-                Text("Needs you").font(Theme.font(13, count > 0 ? .semibold : .medium))
+                Text("Inbox").font(Theme.font(13, count > 0 ? .semibold : .medium))
                     .foregroundStyle(count > 0 ? Theme.onField : Theme.text)
                 if count > 0 {
                     Text("\(count)").font(Theme.font(12, .bold)).monospacedDigit().foregroundStyle(Theme.onField)
@@ -149,8 +149,8 @@ struct NeedsYouPill: View {
         .onHover { hovering = $0 }
         .motion(Motion.quick, value: hovering)
         .motion(Motion.quick, value: count)
-        .help("Show Needs you (⌥⌘N)")
-        .accessibilityLabel(count > 0 ? "Show Needs you, \(count) waiting" : "Show Needs you")
+        .help("Show Inbox (⌥⌘N)")
+        .accessibilityLabel(count > 0 ? "Show Inbox, \(count) waiting" : "Show Needs you")
     }
 }
 

@@ -297,7 +297,7 @@ struct ShephrdCommands: Commands {
                 .shortcut(.toggleSideChat)
                 .disabled(layout == nil)
             // The pages' floating Needs-you bar (#177): collapses to its pill and back.
-            Button("Toggle Needs You") { layout?.toggleNeedsYou() }
+            Button("Toggle Inbox") { layout?.toggleNeedsYou() }
                 .shortcut(.needsYou)
                 .disabled(layout == nil)
             // The sidebar's Workspaces | Ideas tabs (`SidebarTabs`); a two-finger swipe on the sidebar does the same.

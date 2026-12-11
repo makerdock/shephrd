@@ -51,6 +51,12 @@ enum OverviewSnapshot {
         store.showOverview = true
         store.state?.workspaces += moreWorkspaces()
         for item in moreAttention() { store.attention[item.workspaceId, default: []].append(item) }
+        // Cards the server cleared by itself, two Workspaces: the Overview's one "Cleared N" row aggregates them.
+        for (i, ws) in store.workspaces.prefix(2).enumerated() {
+            store.attentionCleared[ws.id] = [AttentionCleared(
+                id: "cleared-\(i)", workspaceId: ws.id, kind: "pr", title: "Merge #\(150 + i)?", label: "Merged #\(150 + i) · auto-dismissed",
+                reason: "merged", prs: [], orchestratorId: nil, requestId: nil, at: now - Double(i + 1) * 3_600_000)]
+        }
         store.standups = Dictionary(standups().map { ($0.workspaceId, $0) }, uniquingKeysWith: { a, _ in a })
         store.slackSummary = SlackSummary.demo()
         // The sidebar's dragged width and hidden flag are user prefs: render with the defaults, never touching them.
