@@ -149,7 +149,7 @@ struct NeedsYouCard: View {
     @State var mergeArmed = false
     /// `--render-outcome-cards`: open the outcome card's note field (Request changes / Retry) for the snapshot.
     var outcomeNoting: OutcomeDecisionKind? = nil
-    /// ↑/↓ page the feed (`pageAttention`). Off where the card isn't one page of its feed: the idea page's own cards.
+    /// ←/→ and ↑/↓ (`NeedsYouKeyboard.swift`) and the chevrons page the feed (`pageAttention`). Off where the card isn't one page of its feed: the idea page's own cards.
     var paging = true
     /// The "‹ 1 / 11 ›" in the footer: off in the queue layout, where the field's top row carries it (`NeedsYouPager`).
     var showsPager = true
@@ -224,7 +224,7 @@ struct NeedsYouCard: View {
         // A notification click landed on this card (`AppStore.needsYouFocus`): outlined for a moment.
         .overlay(RoundedRectangle(cornerRadius: Theme.radiusCard, style: .continuous).strokeBorder(onField ? Theme.onField : Theme.accent, lineWidth: 2).opacity(focused ? 1 : 0))
         .motion(Motion.standard, value: focused)
-        // Its field is under keyboard control (⌥← / ⌥→, `NeedsYouKeyboard.swift`): a focus ring 4 pt outside the card,
+        // Its field is under keyboard control (←/→, ↑/↓ or ⌥ with them, `NeedsYouKeyboard.swift`): a focus ring 4 pt outside the card,
         // so a strip of the ground shows between them and it reads on the aqua field and on paper, light and dark.
         .overlay(RoundedRectangle(cornerRadius: Theme.radiusCard + 4, style: .continuous)
             .strokeBorder(onField ? Theme.onField : Theme.accent, lineWidth: 2).padding(-4).opacity(keyFocus ? 1 : 0))
@@ -307,11 +307,11 @@ struct NeedsYouCard: View {
     @ViewBuilder private var pager: some View {
         if count > 1 && showsPager {
             HStack(spacing: 2) {
-                if paging { iconButton("chevron.left", "Previous") { withAnimation(Motion.standard) { store.pageAttention(item.workspaceId, by: -1) } } }
+                if paging { iconButton("chevron.left", "Previous (← or ⌥←)") { withAnimation(Motion.standard) { store.pageAttention(item.workspaceId, by: -1) } } }
                 Text("\(index + 1) / \(count)").font(Theme.mono(11.5)).foregroundStyle(Theme.textFaint).monospacedDigit()
                     .contentTransition(.numericText())
                     .accessibilityLabel("\(index + 1) of \(count)")
-                if paging { iconButton("chevron.right", "Next") { withAnimation(Motion.standard) { store.pageAttention(item.workspaceId, by: 1) } } }
+                if paging { iconButton("chevron.right", "Next (→ or ⌥→)") { withAnimation(Motion.standard) { store.pageAttention(item.workspaceId, by: 1) } } }
             }
             .fixedSize()
         }

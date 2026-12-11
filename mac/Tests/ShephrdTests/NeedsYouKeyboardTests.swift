@@ -2,7 +2,7 @@ import AppKit
 import XCTest
 @testable import Shephrd
 
-/// Keyboard control of the Needs-you field: the paging index (wrap and clamp), the key guard (⌥← / ⌥→ never taken
+/// Keyboard control of the Needs-you field: the paging index (wrap and clamp), the key guard (arrows never taken
 /// from a focused text field or another window; Return / Esc only while the ring shows) and what Return chooses.
 final class NeedsYouKeyboardTests: XCTestCase {
     // MARK: Index
@@ -64,8 +64,25 @@ final class NeedsYouKeyboardTests: XCTestCase {
 
     // MARK: Focus guard
 
-    private func act(_ key: UInt16, _ mods: NSEvent.ModifierFlags = [], text: Bool = false, engaged: Bool = false, key window: Bool = true) -> NeedsKeyboard.Action? {
-        NeedsKeyboard.action(keyCode: key, modifiers: mods, textFocused: text, engaged: engaged, isKeyWindow: window)
+    private func act(_ key: UInt16, _ mods: NSEvent.ModifierFlags = [], focus: NeedsKeyboard.Focus = .idle, engaged: Bool = false, key window: Bool = true) -> NeedsKeyboard.Action? {
+        NeedsKeyboard.action(keyCode: key, modifiers: mods, focus: focus, engaged: engaged, isKeyWindow: window)
+    }
+
+    func testPlainArrowsPageWithNothingFocused() {
+        XCTAssertEqual(act(NeedsKeyboard.leftArrow), .previous)
+        XCTAssertEqual(act(NeedsKeyboard.upArrow), .previous)
+        XCTAssertEqual(act(NeedsKeyboard.rightArrow, [.function, .numericPad]), .next)
+        XCTAssertEqual(act(NeedsKeyboard.downArrow), .next)
+    }
+
+    func testAnEmptyComposerDoesNotBlockTheArrows() {
+        // The bug: the composer holds focus almost always, and every arrow was refused while it did.
+        for mods: NSEvent.ModifierFlags in [[], [.option]] {
+            XCTAssertEqual(act(NeedsKeyboard.leftArrow, mods, focus: .emptyComposer), .previous)
+            XCTAssertEqual(act(NeedsKeyboard.rightArrow, mods, focus: .emptyComposer), .next)
+            XCTAssertEqual(act(NeedsKeyboard.upArrow, mods, focus: .emptyComposer), .previous)
+            XCTAssertEqual(act(NeedsKeyboard.downArrow, mods, focus: .emptyComposer), .next)
+        }
     }
 
     func testOptionArrowsPage() {
@@ -74,20 +91,28 @@ final class NeedsYouKeyboardTests: XCTestCase {
         XCTAssertEqual(act(NeedsKeyboard.rightArrow, [.option]), .next)
     }
 
-    func testOptionArrowsAreLeftToATextField() {
-        XCTAssertNil(act(NeedsKeyboard.leftArrow, [.option], text: true))
-        XCTAssertNil(act(NeedsKeyboard.rightArrow, [.option], text: true, engaged: true))
-        XCTAssertNil(act(NeedsKeyboard.returnKey, text: true, engaged: true))
+    func testListsAndControlsKeepPlainArrows() {
+        XCTAssertNil(act(NeedsKeyboard.downArrow, focus: .control))
+        XCTAssertNil(act(NeedsKeyboard.leftArrow, focus: .control))
+        XCTAssertEqual(act(NeedsKeyboard.rightArrow, [.option], focus: .control), .next)
+    }
+
+    func testTextKeepsEveryArrow() {
+        for key in [NeedsKeyboard.leftArrow, NeedsKeyboard.rightArrow, NeedsKeyboard.upArrow, NeedsKeyboard.downArrow] {
+            XCTAssertNil(act(key, focus: .text))
+            XCTAssertNil(act(key, [.option], focus: .text, engaged: true))
+        }
+        XCTAssertNil(act(NeedsKeyboard.returnKey, focus: .text, engaged: true))
     }
 
     func testOnlyTheKeyWindowActs() {
         XCTAssertNil(act(NeedsKeyboard.rightArrow, [.option], key: false))
     }
 
-    func testOtherModifiersAndPlainArrowsPass() {
-        XCTAssertNil(act(NeedsKeyboard.rightArrow))
+    func testOtherModifiersPass() {
         XCTAssertNil(act(NeedsKeyboard.rightArrow, [.option, .shift]))
         XCTAssertNil(act(NeedsKeyboard.leftArrow, [.command]))
+        XCTAssertNil(act(NeedsKeyboard.leftArrow, [.shift]))
     }
 
     func testReturnAndEscOnlyWhileEngaged() {
@@ -99,19 +124,31 @@ final class NeedsYouKeyboardTests: XCTestCase {
         XCTAssertNil(act(NeedsKeyboard.returnKey, [.command], engaged: true))
     }
 
-    @MainActor func testTextViewsAndTheTerminalCountAsTextFocus() {
+    func testReturnAndEscStayTheComposersEvenWhenEmpty() {
+        XCTAssertNil(act(NeedsKeyboard.returnKey, focus: .emptyComposer, engaged: true))
+        XCTAssertNil(act(NeedsKeyboard.escape, focus: .emptyComposer, engaged: true))
+    }
+
+    @MainActor func testFocusKinds() {
         let window = NSWindow(contentRect: .init(x: 0, y: 0, width: 200, height: 200), styleMask: [.titled], backing: .buffered, defer: true)
         window.isReleasedWhenClosed = false
         defer { window.close() }
-        XCTAssertFalse(NeedsKeyboard.isTextFocused(window))
+        XCTAssertEqual(NeedsKeyboard.focus(window, composerFocused: false), .idle)
         let text = NSTextView(frame: .init(x: 0, y: 0, width: 100, height: 20))
         window.contentView?.addSubview(text)
         window.makeFirstResponder(text)
-        XCTAssertTrue(NeedsKeyboard.isTextFocused(window))
+        XCTAssertEqual(NeedsKeyboard.focus(window, composerFocused: false), .text, "another text field")
+        XCTAssertEqual(NeedsKeyboard.focus(window, composerFocused: true), .emptyComposer)
+        text.string = "hi"
+        XCTAssertEqual(NeedsKeyboard.focus(window, composerFocused: true), .text, "composer with text")
         let term = TerminalKeyCatcher.KeyView(frame: .init(x: 0, y: 0, width: 100, height: 20))
         window.contentView?.addSubview(term)
         window.makeFirstResponder(term)
-        XCTAssertTrue(NeedsKeyboard.isTextFocused(window))
+        XCTAssertEqual(NeedsKeyboard.focus(window, composerFocused: true), .text)
+        let table = NSTableView(frame: .init(x: 0, y: 0, width: 100, height: 20))
+        window.contentView?.addSubview(table)
+        window.makeFirstResponder(table)
+        XCTAssertEqual(NeedsKeyboard.focus(window, composerFocused: false), .control)
     }
 
     // MARK: Return's choice

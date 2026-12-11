@@ -1,29 +1,48 @@
 import AppKit
 import SwiftUI
 
-/// Keyboard control of a Needs-you field (`.needsYouKeyboard`): ⌥← / ⌥→ page its cards in the key window, the current
-/// card then shows a focus ring, and Return runs that card's primary choice (`CardPrimary`). Esc or a click drops the
-/// ring. Nothing happens while a text field or the terminal takeover has focus, so ⌥← / ⌥→ stay word jumps there.
+/// Keyboard control of a Needs-you field (`.needsYouKeyboard`): ←/→ and ↑/↓ (or ⌥ with them) page its cards in the key
+/// window, the current card then shows a focus ring, and Return runs that card's primary choice (`CardPrimary`). Esc or
+/// a click drops the ring. The composer holds focus nearly always, so an EMPTY composer does not block the arrows (it
+/// has nothing for them to move, as with the Navigate menu's ⌘-arrows); a composer with text, any other text field and
+/// the terminal takeover keep every arrow, so ⌥← / ⌥→ stay word jumps there.
 enum NeedsKeyboard {
     enum Action: Equatable { case previous, next, primary, disengage }
 
+    /// What has keyboard focus, as far as these keys care.
+    enum Focus: Equatable {
+        /// Nothing takes typed text and nothing is a list or control (the window's content).
+        case idle
+        /// The main composer, with nothing typed.
+        case emptyComposer
+        /// A list or control (sidebar table, button, pop-up) that uses plain arrows itself.
+        case control
+        /// Takes typed text: a text field, the composer with text, the terminal takeover.
+        case text
+    }
+
     static let leftArrow: UInt16 = 123
     static let rightArrow: UInt16 = 124
+    static let downArrow: UInt16 = 125
+    static let upArrow: UInt16 = 126
     static let returnKey: UInt16 = 36
     static let enterKey: UInt16 = 76
     static let escape: UInt16 = 53
 
-    /// What a key press does, or nil to leave it alone. `textFocused`: the first responder takes typed text (a text
-    /// field, the composer, the terminal takeover). `engaged`: the ring is showing (Return and Esc act only then).
-    static func action(keyCode: UInt16, modifiers: NSEvent.ModifierFlags, textFocused: Bool, engaged: Bool, isKeyWindow: Bool) -> Action? {
-        guard isKeyWindow, !textFocused else { return nil }
+    /// What a key press does, or nil to leave it alone. `engaged`: the ring is showing (Return and Esc act only then).
+    /// Plain arrows page from `.idle` and `.emptyComposer`; ⌥-arrows also from `.control`; Return and Esc never while
+    /// the composer has focus (Return sends, Esc is the composer's).
+    static func action(keyCode: UInt16, modifiers: NSEvent.ModifierFlags, focus: Focus, engaged: Bool, isKeyWindow: Bool) -> Action? {
+        guard isKeyWindow, focus != .text else { return nil }
         // Arrow keys carry .function / .numericPad; only the keys the user holds count.
         let held = modifiers.intersection(.deviceIndependentFlagsMask).subtracting([.function, .numericPad, .capsLock])
+        let arrowOK = held == .option || (held.isEmpty && (focus == .idle || focus == .emptyComposer))
         switch keyCode {
-        case leftArrow where held == .option: return .previous
-        case rightArrow where held == .option: return .next
-        case returnKey where held.isEmpty && engaged, enterKey where held.isEmpty && engaged: return .primary
-        case escape where held.isEmpty && engaged: return .disengage
+        case leftArrow where arrowOK, upArrow where arrowOK: return .previous
+        case rightArrow where arrowOK, downArrow where arrowOK: return .next
+        case returnKey where held.isEmpty && engaged && focus != .emptyComposer,
+             enterKey where held.isEmpty && engaged && focus != .emptyComposer: return .primary
+        case escape where held.isEmpty && engaged && focus != .emptyComposer: return .disengage
         default: return nil
         }
     }
@@ -48,11 +67,14 @@ enum NeedsKeyboard {
         return before[(at + 1)...].first(where: kept.contains) ?? before[..<at].last(where: kept.contains) ?? first
     }
 
-    /// The first responder takes typed text: AppKit text views (every SwiftUI text field's field editor, the composer)
-    /// and the terminal takeover's key view.
-    @MainActor static func isTextFocused(_ window: NSWindow?) -> Bool {
-        guard let r = window?.firstResponder else { return false }
-        return r is NSTextView || r is TerminalKeyCatcher.KeyView
+    /// The window's focus for `action`: the first responder as an AppKit text view (every SwiftUI text field's field
+    /// editor, the composer) or the terminal takeover's key view is `.text`, unless it is the main composer and empty.
+    /// `composerFocused` mirrors `AppStore.composerFocused`.
+    @MainActor static func focus(_ window: NSWindow?, composerFocused: Bool) -> Focus {
+        guard let r = window?.firstResponder else { return .idle }
+        if let editor = r as? NSTextView { return composerFocused && editor.string.isEmpty ? .emptyComposer : .text }
+        if r is TerminalKeyCatcher.KeyView { return .text }
+        return r is NSControl || r is NSTableView || r is NSOutlineView ? .control : .idle
     }
 }
 
@@ -115,7 +137,7 @@ extension EnvironmentValues {
 
 extension View {
     /// Keyboard control of a Needs-you field for `workspaceId` (see `NeedsKeyboard`). `revealed` false (its section is
-    /// folded): the first ⌥← / ⌥→ calls `reveal` and only shows the ring.
+    /// folded): the first arrow calls `reveal` and only shows the ring.
     func needsYouKeyboard(workspaceId: String, revealed: Bool = true, reveal: @escaping () -> Void = {}) -> some View {
         modifier(NeedsYouKeyboardModifier(workspaceId: workspaceId, revealed: revealed, reveal: reveal))
     }
@@ -132,7 +154,7 @@ private struct NeedsYouKeyboardModifier: ViewModifier {
     func body(content: Content) -> some View {
         content
             .environment(\.needsKeyFocus, engaged && revealed)
-            .background { if !snapshot { NeedsKeyCatcher(engaged: engaged, onAction: handle, onClick: { engaged = false }) } }
+            .background { if !snapshot { NeedsKeyCatcher(engaged: engaged, composerFocused: { store.composerFocused }, onAction: handle, onClick: { engaged = false }) } }
             .onChange(of: revealed) { _, now in if !now { engaged = false } }
     }
 
@@ -157,6 +179,7 @@ private struct NeedsYouKeyboardModifier: ViewModifier {
 /// A zero-size view that watches its window's key presses while it is in one.
 private struct NeedsKeyCatcher: NSViewRepresentable {
     var engaged: Bool
+    var composerFocused: () -> Bool
     var onAction: (NeedsKeyboard.Action) -> Bool
     var onClick: () -> Void
 
@@ -164,6 +187,7 @@ private struct NeedsKeyCatcher: NSViewRepresentable {
 
     func updateNSView(_ view: CatchView, context: Context) {
         view.engaged = engaged
+        view.composerFocused = composerFocused
         view.onAction = onAction
         view.onClick = onClick
     }
@@ -172,6 +196,7 @@ private struct NeedsKeyCatcher: NSViewRepresentable {
 
     final class CatchView: NSView {
         var engaged = false
+        var composerFocused: () -> Bool = { false }
         var onAction: ((NeedsKeyboard.Action) -> Bool)?
         var onClick: (() -> Void)?
         private var monitor: Any?
@@ -201,7 +226,7 @@ private struct NeedsKeyCatcher: NSViewRepresentable {
                 return event
             }
             guard let action = NeedsKeyboard.action(keyCode: event.keyCode, modifiers: event.modifierFlags,
-                                                    textFocused: NeedsKeyboard.isTextFocused(window), engaged: engaged,
+                                                    focus: NeedsKeyboard.focus(window, composerFocused: composerFocused()), engaged: engaged,
                                                     isKeyWindow: window.isKeyWindow),
                   onAction?(action) == true else { return event }
             return nil
