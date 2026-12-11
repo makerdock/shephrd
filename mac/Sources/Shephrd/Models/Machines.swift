@@ -225,6 +225,116 @@ struct MachineActionRequest: Codable, Hashable, Sendable {
     var force: Bool = false
 }
 
+/// `MachineCaps` (packages/shared/src/machines.ts): what a machine can do. Read-only; placement phase 0.
+struct MachineCaps: Codable, Hashable, Sendable {
+    struct Clis: Codable, Hashable, Sendable {
+        var gh: String = "absent"
+        var railway: String = "absent"
+        var vercel: String = "absent"
+
+        /// The CLIs logged in on this machine, in a fixed order.
+        var loggedIn: [String] {
+            [("gh", gh), ("railway", railway), ("vercel", vercel)].filter { $0.1 == "logged-in" }.map(\.0)
+        }
+    }
+
+    /// `macos`, `linux`, `ios`, `unknown`.
+    var os: String = "unknown"
+    var arch: String?
+    var tags: [String] = []
+    /// A Session's agent can run here: false for NoMac (a build target) and a phone.
+    var agentHost: Bool = false
+    var xcode: Bool = false
+    var simulator: Bool = false
+    var clis: Clis = Clis()
+    var nomacAccess: Bool = false
+    var gpu: Bool = false
+    var diskFreeGb: Double?
+    /// `own`, `provider`, `ephemeral`.
+    var trust: String = "own"
+
+    enum CodingKeys: String, CodingKey { case os, arch, tags, agentHost, xcode, simulator, clis, nomacAccess, gpu, diskFreeGb, trust }
+
+    init() {}
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        os = (try? c.decodeIfPresent(String.self, forKey: .os)) ?? "unknown"
+        arch = try? c.decodeIfPresent(String.self, forKey: .arch)
+        tags = (try? c.decodeIfPresent([String].self, forKey: .tags)) ?? []
+        agentHost = (try? c.decodeIfPresent(Bool.self, forKey: .agentHost)) ?? false
+        xcode = (try? c.decodeIfPresent(Bool.self, forKey: .xcode)) ?? false
+        simulator = (try? c.decodeIfPresent(Bool.self, forKey: .simulator)) ?? false
+        clis = (try? c.decodeIfPresent(Clis.self, forKey: .clis)) ?? Clis()
+        nomacAccess = (try? c.decodeIfPresent(Bool.self, forKey: .nomacAccess)) ?? false
+        gpu = (try? c.decodeIfPresent(Bool.self, forKey: .gpu)) ?? false
+        diskFreeGb = try? c.decodeIfPresent(Double.self, forKey: .diskFreeGb)
+        trust = (try? c.decodeIfPresent(String.self, forKey: .trust)) ?? "own"
+    }
+}
+
+struct MachineCapacity: Codable, Hashable, Sendable {
+    var slots: Int?
+    var used: Int?
+    /// `ok`, `busy`, `overloaded`.
+    var load: String = "ok"
+    var usdPerHour: Double?
+    var dailyBudgetLeftUsd: Double?
+
+    enum CodingKeys: String, CodingKey { case slots, used, load, usdPerHour, dailyBudgetLeftUsd }
+
+    init() {}
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        slots = try? c.decodeIfPresent(Int.self, forKey: .slots)
+        used = try? c.decodeIfPresent(Int.self, forKey: .used)
+        load = (try? c.decodeIfPresent(String.self, forKey: .load)) ?? "ok"
+        usdPerHour = try? c.decodeIfPresent(Double.self, forKey: .usdPerHour)
+        dailyBudgetLeftUsd = try? c.decodeIfPresent(Double.self, forKey: .dailyBudgetLeftUsd)
+    }
+}
+
+struct MachineHealth: Codable, Hashable, Sendable {
+    var reachable: Bool = true
+    /// Epoch ms; nil when unknown.
+    var lastSeen: Double?
+    /// `local`, `instabox`, `nomac`, `lan`.
+    var protocolName: String = "local"
+
+    enum CodingKeys: String, CodingKey { case reachable, lastSeen, protocolName = "protocol" }
+
+    init() {}
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        reachable = (try? c.decodeIfPresent(Bool.self, forKey: .reachable)) ?? true
+        lastSeen = try? c.decodeIfPresent(Double.self, forKey: .lastSeen)
+        protocolName = (try? c.decodeIfPresent(String.self, forKey: .protocolName)) ?? "local"
+    }
+}
+
+extension Machine {
+    /// The small chips for a row: "macOS arm64", "Xcode", "Simulator", "NoMac", logins, "slots 2/3", load when not ok, "$0.05/h".
+    var capChips: [String] {
+        guard let caps else { return [] }
+        var chips: [String] = []
+        let os = ["macos": "macOS", "linux": "Linux", "ios": "iOS"][caps.os]
+        if let os { chips.append([os, caps.arch].compactMap { $0 }.joined(separator: " ")) }
+        if caps.xcode { chips.append("Xcode") }
+        if caps.simulator { chips.append("Simulator") }
+        if caps.nomacAccess { chips.append("NoMac") }
+        chips.append(contentsOf: caps.clis.loggedIn)
+        if caps.gpu { chips.append("GPU") }
+        if let cap = capacity {
+            if let slots = cap.slots { chips.append("slots \(cap.used ?? 0)/\(slots)") }
+            if cap.load != "ok" { chips.append(cap.load) }
+            if let usd = cap.usdPerHour { chips.append("$" + String(format: "%.2f", usd) + "/h") }
+        }
+        return chips
+    }
+}
+
 struct Machine: Codable, Hashable, Sendable, Identifiable {
     var id: String
     var kind: MachineKind
@@ -241,9 +351,12 @@ struct Machine: Codable, Hashable, Sendable, Identifiable {
     var device: MachineDeviceInfo?
     var box: MachineBoxInfo?
     var nomac: MachineNomacInfo?
+    var caps: MachineCaps?
+    var capacity: MachineCapacity?
+    var health: MachineHealth?
 
     enum CodingKeys: String, CodingKey {
-        case id, kind, name, status, detail, cost, sessions, actions, owner, server, device, box, nomac
+        case id, kind, name, status, detail, cost, sessions, actions, owner, server, device, box, nomac, caps, capacity, health
     }
 
     init(id: String, kind: MachineKind, name: String, status: MachineStatus, detail: String = "") {
@@ -269,6 +382,9 @@ struct Machine: Codable, Hashable, Sendable, Identifiable {
         device = try? c.decodeIfPresent(MachineDeviceInfo.self, forKey: .device)
         box = try? c.decodeIfPresent(MachineBoxInfo.self, forKey: .box)
         nomac = try? c.decodeIfPresent(MachineNomacInfo.self, forKey: .nomac)
+        caps = try? c.decodeIfPresent(MachineCaps.self, forKey: .caps)
+        capacity = try? c.decodeIfPresent(MachineCapacity.self, forKey: .capacity)
+        health = try? c.decodeIfPresent(MachineHealth.self, forKey: .health)
     }
 }
 

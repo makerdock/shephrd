@@ -1,3 +1,4 @@
+import os from 'node:os';
 import express from 'express';
 import type { Fleet } from '../fleet.ts';
 import { readCaps } from '../cloud/caps.ts';
@@ -57,6 +58,11 @@ export function liveMachineDeps(fleet: Fleet): MachineDeps {
     nomac: realNomac,
     leaseCredential: hasLeaseCredential,
     nomacSpend: liveNomacSpend,
+    capsFacts: () => {
+      const slots = loadGuard.snapshot().slots;
+      const mac = process.platform === 'darwin';
+      return { server: { os: mac ? 'macos' : process.platform === 'linux' ? 'linux' : 'unknown', arch: os.arch(), slots: slots ? { limit: slots.limit, used: slots.used } : null, xcode: mac, simulator: mac } };
+    },
     now: Date.now,
   };
 }
