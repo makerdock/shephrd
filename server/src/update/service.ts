@@ -79,20 +79,42 @@ export class Updates {
     return { server, latest, checkedAt: this.checkedAt, running: this.running, error: this.error };
   }
 
+  /** An update is under way in this process. */
+  get isRunning(): boolean {
+    return this.running !== null;
+  }
+
   async check(): Promise<UpdateStatus> {
     await this.fetch();
     return this.status();
   }
 
-  /** Answers once it is under way; the server goes away when it is done. */
-  async applyServer(): Promise<UpdateStatus> {
+  /**
+   * Answers once it is under way; the server goes away when it is done. `opts.busy` is the idle gate (idle.ts): it is
+   * asked before anything moves and again right before the checkout does (the fetch in between is the race), and a
+   * busy answer refuses with 409 and changes nothing. `opts.after` runs once the new code and its dependencies are in
+   * place, before the restart (housekeeping); it can't fail the update.
+   */
+  async applyServer(opts: { busy?: () => string[]; after?: (to: string) => Promise<void> } = {}): Promise<UpdateStatus> {
+    const refuse = () => {
+      const why = opts.busy?.() ?? [];
+      if (why.length) throw new UpdateError(409, `Not updating while the server is busy: ${why.join('; ')}.`);
+    };
     await this.begin('server', async () => {
+      refuse();
       await this.fetch();
       const main = await this.rev(MAIN);
       const t = await this.server(main);
       if (!main || !t.canApply) throw new UpdateError(409, t.blocked ?? 'There is nothing to update.');
       return async () => {
+        // Something started in the meantime: leave everything as it is and let the next round try again.
+        const why = opts.busy?.() ?? [];
+        if (why.length) return void console.log(`[update] not updating after all, the server got busy: ${why.join('; ')}`);
         await this.move(main);
+        if (opts.after) {
+          this.step('Housekeeping');
+          await opts.after(main).catch((err: Error) => console.error('[update] housekeeping failed:', redact(err.message)));
+        }
         this.step('Restarting');
         this.deps.restart();
       };
