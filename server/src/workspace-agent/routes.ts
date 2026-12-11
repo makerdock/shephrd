@@ -25,6 +25,7 @@ import { migrationHarness, migrationsFor } from './migration.ts';
 import { setAgentApprover } from '../composio/routes.ts';
 import { composio } from '../composio/service.ts';
 import { Attention, MergeError, prInfo } from './attention.ts';
+import { serveSummary, trackIdeaCards } from './summary.ts';
 import { listRequests, memoriesOf, newRequest, recallAsync, remember, requestForSession, saveRequest } from './ledger.ts';
 import { learnOutcome, learnPlaybookChange } from '../memory/learn.ts';
 import { startConsolidation } from '../memory/consolidate.ts';
@@ -455,6 +456,17 @@ export function workspaceAgentRouter(fleet: Fleet, prompts: PromptParser) {
   r.get('/workspaces/:id/attention', (req, res) => {
     const id = feedOf(req, res);
     if (id) res.json(attention.list(id));
+  });
+
+  // Everything waiting across Workspaces in one answer, for the widgets (summary.ts): the same lists the app's badge adds
+  // up (every Workspace's Needs-you, the idea cards, the Supervisor's), cut to redacted titles. ETag → 304. Read-only; also on the LAN.
+  const ideaCardsNow = trackIdeaCards(fleet);
+  r.get('/attention/summary', (req, res) => {
+    serveSummary(req, res, {
+      workspaces: () => fleet.state.workspaces,
+      list: (scope) => attention.list(scope),
+      ideas: ideaCardsNow,
+    });
   });
 
   // The Pull requests list (attention.ts `workspacePrs`): what the Workspace's Sessions and Workers raised, open or merged,

@@ -170,6 +170,9 @@ targets:
       # unreachable) (Foundation only; tested in the Mac's test target as PairHealthTests).
       - path: ../mac/Sources/Shephrd/Models/PairHealth.swift
         group: Shared
+      # The widgets' Needs-you summary (`GET /api/attention/summary`), Foundation only; the phone and, in Phase 2, the widget extension compile it.
+      - path: ../mac/Sources/Shephrd/Models/AttentionSummary.swift
+        group: Shared
       # The Machines page's list (`MachineList`) and the probe's rows (`ServerProbe`: reachable / expired / revoked / certificate
       # changed / unreachable) (Foundation only; tested in the Mac's test target as MachinesDecodingTests and ServerProbeTests).
       - path: ../mac/Sources/Shephrd/Models/Machines.swift
