@@ -938,10 +938,44 @@ export interface SessionPr {
   updatedAt: number | null;
 }
 
+/**
+ * One live (open or draft) PR of the Workspace's repo that no Session here raised: the "Other open PRs" sub-section of the
+ * Pull requests section, and a row of the orchestrators' `pr_list` tool. Read with one cached `gh pr list` per repo.
+ */
+export interface RepoPr {
+  url: string;
+  number: number;
+  /** `owner/repo`. */
+  repo: string | null;
+  title: string;
+  author: string | null;
+  /** `open` or `draft` in the sidebar; `pr_list` may also return `merged` / `closed` (its `state` filter). */
+  state: AttentionPr['state'];
+  checks: AttentionPr['checks'];
+  /** `false` when it conflicts with its base, null when GitHub hasn't worked it out. */
+  mergeable: boolean | null;
+  /** GitHub's review decision: `APPROVED`, `CHANGES_REQUESTED`, `REVIEW_REQUIRED`, or null (no review required). */
+  reviewDecision: string | null;
+  /** Merge would go through (the same rule as `SessionPr.ready`). */
+  ready: boolean;
+  /** Why an open PR isn't ready, in a few words; null when `ready` or settled. */
+  blocker: string | null;
+  additions: number | null;
+  deletions: number | null;
+  /** The branch it merges from, so an orchestrator can match it to a Session's branch. */
+  head: string | null;
+  /** When it was opened, ms epoch. */
+  createdAt: number | null;
+  /** Last update on GitHub, ms epoch. */
+  updatedAt: number | null;
+}
+
 export interface WorkspacePrs {
   workspaceId: string;
   /** Open ones first (newest update first), then merged and closed. At most 40. */
   prs: SessionPr[];
+  /** Every other live PR in the repo, newest update first, never one that is also in `prs`. At most 60; empty when the repo is unknown or `gh` fails. */
+  repoPrs: RepoPr[];
 }
 
 // ---- Closed Sessions: closing is reversible ----------------------------------------------

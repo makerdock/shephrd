@@ -44,6 +44,8 @@ struct WorkspacePullRequestsSection: View {
     var orchestratorId: String? = nil
     /// False inside the accordion, whose sticky header is the section's head.
     var showsHead = true
+    /// Snapshots only: leave the repo sub-section out, so one drawn open can follow the list.
+    var hidesRepoGroup = false
     static let collapsedCount = 5
 
     var body: some View {
@@ -90,6 +92,10 @@ struct WorkspacePullRequestsSection: View {
                         }
                         .buttonStyle(.plain)
                     }
+                }
+                // Every other live PR of the repo, in its own collapsed sub-section: a Session's column shows only its own.
+                if orchestratorId == nil, !hidesRepoGroup, let others = store.workspaceRepoPrs[workspaceId], !others.isEmpty {
+                    RepoPrsGroup(prs: others)
                 }
             }
             // Rows entering and leaving (a PR opened, merged away) and the section itself arriving after the first read.
@@ -143,6 +149,122 @@ extension View {
     /// Keeps `store.workspacePrs[workspaceId]` fresh while this view is in view (`WorkspacePullRequestsLoader`).
     func loadsWorkspacePullRequests(_ workspaceId: String, active: Bool = true) -> some View {
         modifier(WorkspacePullRequestsLoader(workspaceId: workspaceId, active: active))
+    }
+}
+
+/// "Other open PRs": the live PRs of the repo that none of this Workspace's Sessions raised (`WorkspacePrs.repoPrs`, from the
+/// same read as the list above, so it refreshes with it). Collapsed until opened, so a busy repo never pushes the rest of the
+/// column down; open, it shows the first `collapsedCount` and "Show all".
+struct RepoPrsGroup: View {
+    var prs: [RepoPr]
+    @State private var open: Bool
+    @State private var all = false
+    @State private var hover = false
+    static let collapsedCount = 8
+
+    /// `startsOpen` is for the snapshots; the app starts it collapsed.
+    init(prs: [RepoPr], startsOpen: Bool = false) {
+        self.prs = prs
+        _open = State(initialValue: startsOpen)
+    }
+
+    var body: some View {
+        let shown = all ? prs : Array(prs.prefix(Self.collapsedCount))
+        VStack(alignment: .leading, spacing: 0) {
+            Button { withAnimation(Motion.standard) { open.toggle() } } label: {
+                HStack(spacing: 8) {
+                    Image(systemName: "chevron.right").font(.system(size: 10, weight: .semibold)).foregroundStyle(Theme.textFaint)
+                        .rotationEffect(.degrees(open ? 90 : 0))
+                    Text("Other open PRs").font(Theme.font(13.5, .semibold)).foregroundStyle(Theme.textStrong)
+                    Text("\(prs.count)").font(Theme.font(12.5, .medium)).foregroundStyle(Theme.text).monospacedDigit()
+                    Text("in this repo").font(Theme.font(12)).foregroundStyle(Theme.textFaint)
+                    Spacer(minLength: 0)
+                }
+                .padding(.vertical, 12).padding(.horizontal, 6).contentShape(Rectangle())
+            }
+            .buttonStyle(PrRowStyle(hover: hover))
+            .onHover { hover = $0 }
+            .accessibilityLabel("Other open pull requests, \(prs.count)")
+            .accessibilityHint(open ? "Collapses the list" : "Shows the list")
+            Rectangle().fill(Theme.line).frame(height: 1)
+            if open {
+                ForEach(shown) { pr in
+                    VStack(spacing: 0) {
+                        RepoPrRow(pr: pr)
+                        Rectangle().fill(Theme.line).frame(height: 1)
+                    }
+                    .motionTransition(Motion.item)
+                }
+                if prs.count > Self.collapsedCount {
+                    Button { withAnimation(Motion.standard) { all.toggle() } } label: {
+                        Text(all ? "Show fewer" : "Show all \(prs.count)")
+                            .font(Theme.font(12.5, .medium)).foregroundStyle(Theme.accent)
+                            .frame(maxWidth: .infinity, alignment: .leading).padding(.vertical, 10).contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+        }
+        .motion(Motion.standard, value: open)
+    }
+}
+
+/// One of the repo's other PRs: number, status word (ready, draft, conflicts, checks failing …), then author, checks, review and
+/// age. Opens the PR on GitHub, like a Session's own row.
+struct RepoPrRow: View {
+    var pr: RepoPr
+    @Environment(AppStore.self) private var store
+    @State private var hover = false
+
+    private var url: URL? { URL(string: pr.url) }
+    private var session: SessionPr { pr.asSessionPr }
+    /// "@ann · Checks passing · Approved · 3h ago": who, then what GitHub says, then how old (opened).
+    private var detail: String {
+        var parts: [String] = []
+        if let a = pr.author { parts.append("@\(a)") }
+        if let c = pr.checksText { parts.append(c) }
+        if let r = pr.reviewText { parts.append(r) }
+        if let at = pr.createdAt ?? pr.updatedAt { parts.append(Fmt.ago(at)) }
+        return parts.joined(separator: "  ·  ")
+    }
+
+    var body: some View {
+        Button { if let url { NSWorkspace.shared.open(url) } } label: {
+            HStack(alignment: .top, spacing: 10) {
+                Image(systemName: SessionPrStyle.symbol(session))
+                    .font(.system(size: 13, weight: .medium)).foregroundStyle(SessionPrStyle.color(session))
+                    .frame(width: 16).padding(.top, 2)
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(session.displayTitle).font(Theme.font(13.5, .semibold)).foregroundStyle(Theme.textStrong)
+                        .lineLimit(2).multilineTextAlignment(.leading).truncationMode(.tail)
+                    HStack(spacing: 0) {
+                        Text("#\(pr.number)").monospacedDigit().foregroundStyle(Theme.text)
+                        Text("  ·  ").foregroundStyle(Theme.textFaint)
+                        Text(session.statusText).foregroundStyle(SessionPrStyle.color(session)).fixedSize()
+                    }
+                    .font(Theme.font(12)).lineLimit(1)
+                    if !detail.isEmpty {
+                        Text(detail).font(Theme.font(12)).foregroundStyle(Theme.text).lineLimit(1).truncationMode(.tail)
+                    }
+                }
+                Spacer(minLength: 0)
+            }
+            .padding(.vertical, 11)
+            .padding(.horizontal, 6)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(PrRowStyle(hover: hover))
+        .onHover { hover = $0 }
+        .contextMenu {
+            Button { if let url { NSWorkspace.shared.open(url) } } label: { Label("Open on GitHub", systemImage: "arrow.up.right.square") }
+            Button { NSPasteboard.general.clearContents(); NSPasteboard.general.setString(pr.url, forType: .string); store.toast = "Copied PR link" } label: {
+                Label("Copy link", systemImage: "link")
+            }
+        }
+        .help("\(session.displayTitle)\n\(pr.repo ?? "")#\(pr.number) · \(session.statusText)")
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("\(session.displayTitle), number \(pr.number), \(session.statusText), \(detail)")
+        .accessibilityHint("Opens the pull request on GitHub")
     }
 }
 
@@ -206,7 +328,7 @@ struct SessionPrRow: View {
 }
 
 /// `--render-workspace-prs <dir>`: the section off screen from fixtures (mixed states, none, ten, worst-case text, one
-/// Session's column), then exits. Never an on-screen window.
+/// Session's column, the repo's other PRs collapsed and open), then exits. Never an on-screen window.
 @MainActor
 enum WorkspacePullRequestsSnapshot {
     static let width: CGFloat = 340
@@ -246,6 +368,27 @@ enum WorkspacePullRequestsSnapshot {
                       additions: nil, deletions: nil, session: .init(orchestratorId: nil, name: "", requestId: nil), worker: nil, mergedAt: nil, updatedAt: nil),
             pr(99999, "x", "merged", session: "S", ago: 60 * 24 * 400),
         ]
+        // The repo's other PRs: collapsed under the Session's own list (the default), opened, ten of them, worst-case text, and with none of the Session's own.
+        let others = [
+            repoPr(431, "feat: dark mode for the settings sheet", author: "ann", ready: true, review: "APPROVED", ago: 25),
+            repoPr(430, "fix: crash when a repo has no remote", author: "bob", checks: "failing", blocker: "checks failing", ago: 140),
+            repoPr(428, "chore: bump swift-markdown", author: "dependabot[bot]", checks: "pending", blocker: "checks running", ago: 300),
+            repoPr(425, "wip: new onboarding", state: "draft", author: "cy", checks: nil, ago: 60 * 26),
+            repoPr(421, "refactor: split the store", author: "dee", mergeable: false, blocker: "conflicts", ago: 60 * 24 * 3),
+            repoPr(417, "docs: nomac setup", author: "ann", checks: nil, blocker: "needs review", review: "REVIEW_REQUIRED", ago: 60 * 24 * 9),
+        ]
+        let manyOthers = (1...14).map { (i: Int) in repoPr(300 + i, "PR number \(i) from the rest of the team", author: ["ann", "bob", "cy"][i % 3], ready: i % 2 == 0, ago: Double(i) * 70) }
+        let worstOthers = [
+            repoPr(901, "feat: " + String(repeating: "a really very quite long pull request title that keeps going ", count: 4), author: String(repeating: "averylonggithubloginname", count: 3), ready: true, ago: 5),
+            repoPr(902, "Averyveryveryverylongunbrokenwordwithoutanyspacesatallinthetitleofapullrequest_" + String(repeating: "x", count: 60), author: nil, checks: "failing", blocker: "checks failing", ago: 5000),
+            repoPr(903, "日本語のタイトル：価格アラートの修正 🚀", author: "日本語", checks: nil, ago: 60 * 24 * 400),
+        ]
+        drawRepo("10-repo-collapsed", ws, mixed, others, open: false, store, out)
+        drawRepo("11-repo-open", ws, mixed, others, open: true, store, out)
+        drawRepo("12-repo-many", ws, mixed, manyOthers, open: true, store, out)
+        drawRepo("13-repo-worst", ws, mixed, worstOthers, open: true, store, out)
+        drawRepo("14-repo-only", ws, [], others, open: true, store, out)
+        store.workspaceRepoPrs[ws.id] = nil
         draw("1-mixed", ws, mixed, nil, store, out)
         draw("2-empty", ws, [], nil, store, out)
         draw("3-ten", ws, ten, nil, store, out)
@@ -293,6 +436,26 @@ enum WorkspacePullRequestsSnapshot {
             .environment(\.needsKeyFocus, true).environment(\.onNeedsField, true)
             .padding(20).background(Theme.field).padding(12), out, store)
         exit(0)
+    }
+
+    private static func repoPr(_ n: Int, _ title: String, state: String = "open", author: String?, checks: String? = "passing", ready: Bool = false, mergeable: Bool? = true,
+                               blocker: String? = nil, review: String? = nil, ago: Double = 30) -> RepoPr {
+        RepoPr(url: "https://github.com/acme/app/pull/\(n)", number: n, repo: "acme/app", title: title, author: author, state: state, checks: checks, mergeable: mergeable,
+               reviewDecision: review, ready: ready, blocker: blocker, additions: 12, deletions: 3, head: "b\(n)", createdAt: now - ago * 60_000, updatedAt: now - ago * 30_000)
+    }
+
+    /// The Session's own list with the repo's other PRs under it; `open` shows the sub-section expanded (a click in the app).
+    private static func drawRepo(_ name: String, _ ws: Workspace, _ own: [SessionPr], _ others: [RepoPr], open: Bool, _ store: AppStore, _ out: URL) {
+        store.workspacePrs[ws.id] = own
+        store.workspaceRepoPrs[ws.id] = others
+        if open {
+            shoot(name, VStack(alignment: .leading, spacing: 0) {
+                WorkspacePullRequestsSection(workspaceId: ws.id, orchestratorId: nil, showsHead: true, hidesRepoGroup: true)
+                RepoPrsGroup(prs: others, startsOpen: true)
+            }.padding(14), out, store)
+        } else {
+            shoot(name, WorkspacePullRequestsSection(workspaceId: ws.id).padding(14), out, store)
+        }
     }
 
     private static func draw(_ name: String, _ ws: Workspace, _ list: [SessionPr], _ orchestratorId: String?, _ store: AppStore, _ out: URL) {

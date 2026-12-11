@@ -1522,9 +1522,62 @@ struct SessionPr: Codable, Hashable, Identifiable, Sendable {
     }
 }
 
+/// A live PR of the Workspace's repo that no Session here raised (`RepoPr` in packages/shared): a row of the Pull requests
+/// section's "Other open PRs", and of the orchestrators' `pr_list`.
+struct RepoPr: Codable, Hashable, Identifiable, Sendable {
+    var url: String
+    var number: Int
+    var repo: String?
+    var title: String
+    var author: String?
+    /// `open` or `draft` here.
+    var state: String
+    /// `passing`, `failing`, `pending`, or nil when there are no checks.
+    var checks: String?
+    /// False when it conflicts with its base; nil when GitHub hasn't worked it out.
+    var mergeable: Bool?
+    /// `APPROVED`, `CHANGES_REQUESTED`, `REVIEW_REQUIRED`, or nil.
+    var reviewDecision: String?
+    var ready: Bool
+    var blocker: String?
+    var additions: Int?
+    var deletions: Int?
+    var head: String?
+    var createdAt: Double?
+    var updatedAt: Double?
+    var id: String { url }
+
+    /// The same row colour and status word as a Session's own PR (`SessionPr.tone` / `statusText`).
+    var asSessionPr: SessionPr {
+        SessionPr(url: url, number: number, repo: repo, title: title, state: state, checks: checks, ready: ready, blocker: blocker,
+                  additions: additions, deletions: deletions, session: .init(orchestratorId: nil, name: "", requestId: nil), worker: nil,
+                  mergedAt: nil, updatedAt: updatedAt)
+    }
+    /// "Checks passing", "Checks failing", "Checks running"; nil when there are none.
+    var checksText: String? {
+        switch checks {
+        case "passing": return "Checks passing"
+        case "failing": return "Checks failing"
+        case "pending": return "Checks running"
+        default: return nil
+        }
+    }
+    /// "Approved", "Changes requested", "Review required"; nil when no review is required.
+    var reviewText: String? {
+        switch reviewDecision {
+        case "APPROVED": return "Approved"
+        case "CHANGES_REQUESTED": return "Changes requested"
+        case "REVIEW_REQUIRED": return "Review required"
+        default: return nil
+        }
+    }
+}
+
 struct WorkspacePrs: Codable, Hashable, Sendable {
     var workspaceId: String
     var prs: [SessionPr]
+    /// Every other live PR in the repo, never one in `prs`.
+    var repoPrs: [RepoPr]
 }
 
 /// A closed Project or Session (`ClosedSession` in packages/shared). Closing is reversible.
