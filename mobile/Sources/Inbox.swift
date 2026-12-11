@@ -106,12 +106,6 @@ struct InboxView: View {
                     RecoveringSection(workspaceId: workspaceId, showsProject: workspaceId == nil)
                     // Snoozed cards, folded (SnoozeViews.swift).
                     SnoozedSection(workspaceId: workspaceId, showsProject: workspaceId == nil)
-                    ClearedSection(workspaceId: workspaceId, showsProject: workspaceId == nil)
-                    if !groups.isEmpty || !ideaCards.isEmpty || !supervisorCards.isEmpty {
-                        Text("Dismiss and answering a prompt stay on your Mac. Merge a PR, and decide plans, ops results and answers, here.")
-                            .font(.footnote).foregroundStyle(Theme.text3)
-                            .frame(maxWidth: .infinity)
-                    }
                 }
                 .padding(.horizontal, Theme.Space.margin)
             }
@@ -120,11 +114,23 @@ struct InboxView: View {
             .motion(value: groups.map(\.workspace.id))
             .motion(value: total == 0)
         }
-        .background(Theme.sheet)
+        // Aqua fills the whole page, behind the home indicator and the bounce too, so short content leaves no gap.
+        .background { (total > 0 ? Theme.needs : Theme.sheet).ignoresSafeArea() }
         .navigationTitle(workspaceId.flatMap { store.workspace($0)?.displayName }.map { "Needs you · \($0)" } ?? "Needs you")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             if closable { ToolbarItem(placement: .topBarTrailing) { Button("Done") { dismiss() }.tint(Theme.accent) } }
+            // Cards the server cleared by itself: a menu item, not a row on the page (ClearedViews.swift).
+            if !store.clearedItems(workspaceId).isEmpty {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Menu {
+                        NavigationLink("Cleared (\(store.clearedItems(workspaceId).count))") {
+                            ClearedList(workspaceId: workspaceId, showsProject: workspaceId == nil)
+                        }
+                    } label: { Image(systemName: "ellipsis.circle") }
+                    .accessibilityLabel("More")
+                }
+            }
         }
         // An idea card's Open idea pushes `OverviewRoute.idea`: the Overview's stack has the destination; this sheet's
         // own stack needs it too.
