@@ -71,9 +71,10 @@ export const MARKS = {
   eve: {
     name: 'eve',
     tint: '#9B6BDF',
-    width: 1.6,
-    // e: the bar, then round from the right through the top and left to its tail at the bottom right.
-    paths: [[[4.3, 8.2], [11.7, 8.2], ...arc(8, 8.2, 3.7, 0, -315).slice(1)]],
+    width: 1,
+    fill: true,
+    // ▲: a solid up-pointing triangle, nudged 0.2 down to sit optically centred (a triangle's weight is in its base).
+    paths: [[[8, 4.7], [11.5, 11.7], [4.5, 11.7], [8, 4.7]]],
   },
   unknown: {
     name: 'Unknown harness',
@@ -98,7 +99,7 @@ function svg(id) {
   return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" width="16" height="16" role="img" aria-label="${m.name}">
   <title>${m.name}</title>
   <rect x="0.3" y="0.3" width="15.4" height="15.4" rx="${r2(TILE_RADIUS - 0.3)}" fill="${tint}" fill-opacity="0.16" stroke="${tint}" stroke-opacity="0.38" stroke-width="0.6"/>
-  <path d="${d}" fill="none" stroke="${tint}" stroke-width="${m.width}" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="${d}" fill="${m.fill ? tint : 'none'}" stroke="${tint}" stroke-width="${m.width}" stroke-linecap="round" stroke-linejoin="round"/>
 </svg>
 `;
 }
@@ -183,7 +184,16 @@ export function drawMark(cv, id, ox, oy, size, text) {
   cv.paint(ox, oy, ox + size, oy + size, rgb, 0.38, (x, y) => inRoundRect(x, y, ox, oy, size, size, R) && !inRoundRect(x, y, ox + bw, oy + bw, size - 2 * bw, size - 2 * bw, Math.max(0, R - bw)));
   const segs = m.paths.flatMap((p) => p.slice(1).map((q, i) => [[ox + p[i][0] * k, oy + p[i][1] * k], [ox + q[0] * k, oy + q[1] * k]]));
   const half = (m.width * k) / 2;
-  cv.paint(ox, oy, ox + size, oy + size, rgb, 1, (x, y) => segs.some(([a, b]) => segDist(x, y, a, b) <= half));
+  const inPoly = (x, y, poly) => {
+    let c = false;
+    for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
+      const [xi, yi] = poly[i], [xj, yj] = poly[j];
+      if (yi > y !== yj > y && x < ((xj - xi) * (y - yi)) / (yj - yi) + xi) c = !c;
+    }
+    return c;
+  };
+  const polys = m.fill ? m.paths.map((p) => p.map(([x, y]) => [ox + x * k, oy + y * k])) : [];
+  cv.paint(ox, oy, ox + size, oy + size, rgb, 1, (x, y) => segs.some(([a, b]) => segDist(x, y, a, b) <= half) || polys.some((p) => inPoly(x, y, p)));
 }
 
 // A 5×7 bitmap font for the sheet's labels (uppercase only).
