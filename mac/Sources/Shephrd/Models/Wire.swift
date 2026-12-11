@@ -560,9 +560,20 @@ struct OpenWorkspaceRequest: Codable, Hashable, Sendable {
     var root: String?
     var repoUrl: String?
     var parentDir: String?
+    /// The "Open anyway" of a refused duplicate repo; omitted (nil) otherwise.
+    var allowDuplicateRepo: Bool?
 
-    init(root: String) { self.root = root }
-    init(repoUrl: String, parentDir: String) { self.repoUrl = repoUrl; self.parentDir = parentDir }
+    init(root: String, allowDuplicateRepo: Bool? = nil) { self.root = root; self.allowDuplicateRepo = allowDuplicateRepo }
+    init(repoUrl: String, parentDir: String, allowDuplicateRepo: Bool? = nil) {
+        self.repoUrl = repoUrl; self.parentDir = parentDir; self.allowDuplicateRepo = allowDuplicateRepo
+    }
+}
+
+/// The 409 body of a repo that already has a Workspace (`code == "duplicate_repo"`).
+struct DuplicateRepoError: Codable, Hashable, Sendable {
+    var error: String
+    var code: String
+    var workspaceId: String
 }
 
 struct OpenWorkspaceResult: Codable, Hashable, Sendable {

@@ -9,6 +9,8 @@ final class WorkspaceOpenFlow {
     var busy: String?
     var phase: String?
     var error: String?
+    /// Set while `error` is a refused duplicate repo: the sheet then offers "Open anyway" for this source.
+    var duplicateSource: String?
 
     static func isRepoURL(_ input: String) -> Bool {
         let value = input.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -30,13 +32,14 @@ final class WorkspaceOpenFlow {
     }
 
     @discardableResult
-    func open(_ source: String, store: AppStore, changed: (() -> Void)? = nil) async -> OpenWorkspaceResult? {
+    func open(_ source: String, store: AppStore, allowDuplicateRepo: Bool = false, changed: (() -> Void)? = nil) async -> OpenWorkspaceResult? {
         let source = source.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !source.isEmpty, busy == nil else { return nil }
         let clone = Self.isRepoURL(source)
         busy = source
         phase = clone ? "Cloning…" : "Opening…"
         error = nil
+        duplicateSource = nil
         changed?()
         defer { busy = nil; phase = nil }
         do {
@@ -46,9 +49,10 @@ final class WorkspaceOpenFlow {
                 guard let ws = store.workspaces.first else { return nil }
                 result = OpenWorkspaceResult(workspaceId: ws.id, root: ws.root ?? source)
             } else if clone {
-                result = try await store.api.cloneWorkspace(repoUrl: source, parentDir: parentDir.trimmingCharacters(in: .whitespacesAndNewlines))
+                result = try await store.api.cloneWorkspace(repoUrl: source, parentDir: parentDir.trimmingCharacters(in: .whitespacesAndNewlines),
+                                                         allowDuplicateRepo: allowDuplicateRepo ? true : nil)
             } else {
-                result = try await store.api.openWorkspace(root: source)
+                result = try await store.api.openWorkspace(root: source, allowDuplicateRepo: allowDuplicateRepo ? true : nil)
             }
             phase = "Opening…"
             changed?()
@@ -58,6 +62,7 @@ final class WorkspaceOpenFlow {
             return result
         } catch {
             self.error = AddWorkspaceSheet.message(error)
+            if AddWorkspaceSheet.isDuplicateRepo(error) { duplicateSource = source }
             return nil
         }
     }

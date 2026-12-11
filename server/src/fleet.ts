@@ -51,7 +51,7 @@ import { closeCheck } from './tabs/close-check.ts';
 import { WorkspaceProfiler, profilable } from './workspaces/profile.ts';
 import { LogoFetcher } from './workspaces/logos.ts';
 import { readRunnerPin } from './workspaces/runner-pin.ts';
-import { RootError, checkRoot, knownRoots } from './workspaces/open.ts';
+import { RootError, checkDuplicateRepo, checkRoot, knownRoots } from './workspaces/open.ts';
 import { db } from './store/db.ts';
 import { typedByUser } from './transcripts/notice.ts';
 import { executionOf } from './cloud/execution.ts';
@@ -563,8 +563,17 @@ export class Fleet extends EventEmitter implements CheckSource {
    * `POST /workspaces`: a herdr workspace on an existing repo under home (`checkRoot`), labelled with the folder name.
    * Waits for the next snapshot so the new Workspace is in `state` when this returns. Throws `RootError`.
    */
-  async openWorkspace(input: unknown): Promise<OpenWorkspaceResult> {
-    const root = checkRoot(input, { open: this.openRoots() });
+  async openWorkspace(input: unknown, opts: { allowDuplicateRepo?: boolean } = {}): Promise<OpenWorkspaceResult> {
+    const live = this.state.workspaces.map((ws) => ({ id: ws.id, name: ws.name, root: ws.root }));
+    let root: string;
+    try {
+      root = checkRoot(input, { open: this.openRoots() });
+    } catch (err) {
+      // A subfolder of a repo is "not a git repo" to checkRoot: name the Workspace that has the repo instead.
+      if (err instanceof RootError && err.status === 422) await checkDuplicateRepo(input, live, opts.allowDuplicateRepo);
+      throw err;
+    }
+    await checkDuplicateRepo(root, live, opts.allowDuplicateRepo);
     if (this.opening.has(root)) throw new RootError(409, 'That repo is already being opened.');
     this.opening.add(root);
     try {
