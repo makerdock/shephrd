@@ -49,7 +49,7 @@ struct ProjectsHome: View {
             if list.isEmpty {
                 NavigationStack {
                     VStack(spacing: 12) {
-                        if store.error != nil {
+                        if store.error != nil || store.serverNotice != nil {
                             // Why (expired, revoked, certificate changed, unreachable) and the fix (ServerRepair.swift).
                             ConnectionErrorView()
                         } else if store.state == nil {
@@ -61,7 +61,7 @@ struct ProjectsHome: View {
                     }
                     .padding()
                     .toolbar {
-                        ToolbarItem(placement: .topBarLeading) { LiveBadge(live: store.live) }
+                        ToolbarItem(placement: .topBarLeading) { LiveBadge(live: store.live, notice: store.serverNotice) }
                         ToolbarItem(placement: .topBarTrailing) { ConnectionMenu(showAll: nil) }
                     }
                 }
@@ -447,12 +447,13 @@ struct ProjectPage: View {
                 // and Artifacts only.
                 if needs > 0, mode != .todo { NeedsYouStrip(count: needs, action: showInbox).motionTransition(Motion.item) }
                 ModeSwitch(mode: $mode, badge: todoBadge, artifactCount: store.artifacts[workspaceId]?.count ?? 0)
-                if store.error != nil { ConnectionErrorView(compact: true).motionTransition(Motion.item) }
+                if store.error != nil || store.serverNotice != nil { ConnectionErrorView(compact: true).motionTransition(Motion.item) }
             }
             .padding(.horizontal, Theme.Space.margin).padding(.top, 2).padding(.bottom, 10)
             .background(Theme.bg)
             .motion(value: needs(mode))
             .motion(value: store.error != nil)
+            .motion(value: store.serverNotice)
         }
         .task(id: workspaceId) { await store.loadArtifacts(workspaceId) }
         .navigationTitle(store.workspace(workspaceId)?.displayName ?? "")
@@ -479,7 +480,7 @@ struct ProjectPage: View {
                         }
                     }
                     HStack(spacing: 4) {
-                        LiveBadge(live: store.live)
+                        LiveBadge(live: store.live, notice: store.serverNotice)
                         Text("·").foregroundStyle(Theme.text3)
                         AgentStatusText(status: (store.agents[workspaceId] ?? store.workspace(workspaceId)?.workspaceAgent)?.status ?? .off)
                     }

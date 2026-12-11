@@ -37,6 +37,12 @@ struct OverviewPage: View {
         let cards = store.allStandups
         VStack(spacing: 12) {
             header
+            // The server updating or restarting, above both segments (ServerNoticeBanner.swift).
+            if let notice = store.serverNotice {
+                ServerNoticeBanner(notice: notice, server: store.connection?.displayName ?? "The server")
+                    .padding(.horizontal, Theme.Space.margin)
+                    .motionTransition(Motion.item)
+            }
             OverviewSwitch(segment: $segment)
             // The two segments swap as pages (`Motion.pageSwap`); the switch animates the change.
             ZStack {
@@ -47,6 +53,7 @@ struct OverviewPage: View {
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         }
+        .motion(value: store.serverNotice)
         .padding(.top, 8)
         .background(Theme.bg)
         .overlay(alignment: .top) {
@@ -121,7 +128,7 @@ struct OverviewPage: View {
             VStack(alignment: .leading, spacing: 4) {
                 PageTitle("Overview")
                 HStack(spacing: 6) {
-                    LiveBadge(live: store.live)
+                    LiveBadge(live: store.live, notice: store.serverNotice)
                     // The active server's name (the Servers menu switches it).
                     if let server = store.connection?.displayName {
                         Text("·").foregroundStyle(Theme.text3)
