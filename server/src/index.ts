@@ -34,6 +34,7 @@ import { startLoadGuard } from './system/live.ts';
 import { registerLaunchers } from './system/launchers.ts';
 import { sweepUploads } from './handoff/store.ts';
 import { startWorktreeSweep } from './worktrees/live.ts';
+import { startAutoUpdate } from './update/auto-live.ts';
 import { registryOf } from './skills/routes.ts';
 import { SkillsService } from './skills/service.ts';
 import { createUpdates, startUpdateTimer } from './skills/updates.ts';
@@ -56,6 +57,8 @@ startLoadGuard(fleet);
 registerLaunchers(fleet);
 // Session worktrees whose work is over (worktrees/): removed on start and hourly; unsure ones go on a Needs-you card.
 startWorktreeSweep(fleet);
+// Self-update and housekeeping (update/auto.ts): only while the idle gate says nothing is happening; settings in <dataDir>/auto-update.json.
+startAutoUpdate(fleet);
 // Files Sessions handed over (handoff/): kept 14 days, swept on start and every 6 hours.
 sweepUploads();
 setInterval(() => sweepUploads(), 6 * 3600_000).unref();

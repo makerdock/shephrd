@@ -1727,6 +1727,35 @@ installed: it is always this checkout's `origin/main`. The Mac app is not update
 - **The server is only updated** when launchd or systemd started it, its checkout is detached or on `main`, and nothing in it
   is uncommitted. A failed `npm ci` puts the old commit back. A checkout pulled by hand just gets the restart.
 
+### Self-update and housekeeping
+
+The server updates itself while it is idle (`server/src/update/auto.ts`, `idle.ts`, `housekeeping.ts`). A timer asks the
+**idle gate** every `intervalMin` minutes; only when nothing has happened for `quietSec` does it fetch main, fast-forward the
+checkout, run `npm ci` when the lockfile changed, run housekeeping, and restart through launchd / systemd. A busy server does
+none of it and tries again next round; the gate is asked again right before the checkout moves (the fetch in between is the
+race), and a server that got busy then is left untouched. Everything `POST /update/server` refuses (dirty checkout, not on
+main, commits not in main, unsupervised) is refused here too; a failed `npm ci` puts the old commit back. It never merges,
+stashes, drops or forces.
+
+- **Idle** means none of: a herdr agent (Session, Project, Worker, local or cloud) `working` or `blocked`; a Workspace agent
+  working, starting, waiting, with a queued turn or an open approval; a routine/reminder run `fired` in the run log; a live
+  call; the load guard not `ok`, with launches queued, or paused by the user; herdr not read yet.
+- **Housekeeping** runs after the update and before the restart (and once a day on its own when nothing is pending), each step
+  only while still idle: `herdr update` (herdr's own upgrade path, never forced; a running herdr keeps its old version until
+  it restarts, and the server never restarts herdr), then the cleanup. The cleanup allowlist is: the old update worktree
+  `<dataDir>/update/app` (through `git worktree remove` without `--force`, so unsaved work stays), `shephrd-*` entries in
+  the OS temp dir older than `tmpKeepDays`, rotated `<dataDir>/logs/server.log.*` older than `logKeepDays`, and a live
+  `server.log` over `logMaxMb` (its last 5 MB go to `server.log.1`, then it is truncated). Never branches, other worktrees,
+  sessions, user files or anything in the primary checkout; symlinks are never followed.
+- **Logged** to the server log (`[auto-update]`) and to the action audit (`GET /supervisor/actions`, `who: "updater"`:
+  `update-start`, `herdr-update`, `cleanup`, `update-done`, `update-failed`). After the restart the first Workspace agent gets a
+  `[shephrd]` report that the server updated itself.
+- **Settings** in `<dataDir>/auto-update.json` (read every round; a missing or broken file keeps the defaults):
+  `enabled` (true), `intervalMin` (10), `quietSec` (120), `herdr` (true), `cleanup` (true), `tmpKeepDays` (3), `logKeepDays` (14),
+  `logMaxMb` (50). `SHEPHRD_AUTO_UPDATE=0` forces it off whatever the file says. On by default because the gate and the
+  checkout rules make it safe and the update is what the user wants; it does nothing on a server that launchd or systemd
+  didn't start.
+
 ## App releases
 
 The Mac app updates itself from GitHub Releases of `makerdock/shephrd` (`.github/workflows/mac-release.yml`, cut with

@@ -170,6 +170,14 @@ export class Calls {
     this.log(`[calls] ${c.session.id} ended (${reason}) after ${duration(endedAt - c.session.startedAt)} · ${c.tools} tool call${c.tools === 1 ? '' : 's'} · ${c.actions.length} action${c.actions.length === 1 ? '' : 's'} · workspace ${c.session.workspaceId} · ${c.session.model} · ~${usd(cost)}`);
   }
 
+  /** Calls still open (not ended, inside their cap and grace): the idle gate's signal. */
+  openCount(): number {
+    const now = this.now();
+    let n = 0;
+    for (const c of this.calls.values()) if (c.endedAt === null && now <= this.capAt(c) + GRACE_MS) n++;
+    return n;
+  }
+
   /** Drop calls kept past `KEEP_MS` after their cap; one nobody ended logs its usage line now. */
   prune() {
     const now = this.now();
