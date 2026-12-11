@@ -2350,6 +2350,16 @@ The apps show "☁︎ Instabox · Workers ☁︎ ×2 · NoMac" (header) or "☁�
 
 **Skills in boxes.** At start every box (Session or Worker) gets the built-ins plus each registry skill that is enabled, `cloud: true`, reviewed at its current hash and not in `DENIED_SKILLS` (`skills/cloud-spec.ts`; quarantined or unreviewed skills never sync). Installed into `~/.claude/skills/<name>` and `~/.agents/skills/<name>` with a `.shephrd-pin` marker. Boxes start with a fresh home, so this happens at every start. NoMac installs nothing: it is an exec target and `nomac sync` carries the committed worktree.
 
+## Agent instructions
+
+Read-only views of what a Workspace's agents are told and can use, for the Mac header's ⋯ menu. Localhost only (the contents are repo files), never on the phone allowlist, no writes. Instruction files come from the Workspace's checkout only: a regular file whose real path stays inside the real root, a symlink out is skipped, at most 40 files and 64 KB each (`truncated`).
+
+| Method | Path | Body | Returns |
+|---|---|---|---|
+| GET | `/api/workspaces/:id/agent-instructions` | | `AgentInstructions`: `files` (the repo's AGENTS.md / CLAUDE.md, root first, then nested by path), `filesCapped`, `playbook` (`global`, `workspace` or null, `effective`: what `read_playbook` returns), `brief` (the fixed Session prompt: feature, bug, plan, ops, answer, and the footer). A Workspace with no folder: `hasRepo: false`, no files. 404 for an unknown Workspace |
+| GET | `/api/workspaces/:id/agent-skills` | | `AgentSkillList`: exactly the skills the Workspace agent's Agent tools chip counts (its live report, else the config as the policy left it; hidden ones are left out) with `source` `project` / `user` (`~/.claude/skills`, where registry skills are linked) / `plugin` / `builtin` (no folder to read), plus the ones taught in chat (`taught`), each `{name, description, source, location}`, by name. `chipCount` is the chip's number (the entries that are not `taught`) |
+| GET | `/api/workspaces/:id/agent-skills/:source/:name` | | `AgentSkillContent`: the SKILL.md (a taught skill's live version). Read only from the skill's own skills folder (repo `.claude/skills`, `~/.claude/skills`, a plugin's `skills/`), 64 KB, and only when its real path stays inside that folder. 404 for a builtin, an unknown source, name or Workspace |
+
 ## Taught skills
 
 Skills the user taught the Workspace agent in chat (`skill_save`, `skill_list`, `skill_get`, `skill_publish`), versioned in `shephrd.db`. A skill's first version is live at once; later versions are drafts until approved on a "Needs you" card (Approve / Reject) or here. The approval card is the server's: the agent's `ask_decision` cannot update or supersede it, a newer draft or a re-raise supersedes the older card, and only a pick on the card itself (or its full reply, "Approve skill <name> v<n>") publishes.

@@ -25,6 +25,9 @@ struct WorkspaceHeader: View {
     /// The side drawer is open (owned by `WorkspaceAgentView`, which draws it); off-screen renders have none.
     @Binding var drawerOpen: Bool
     var prodWatch: ProdWatchModel? = nil
+    @AppStorage(DrawerSection.storageKey) private var drawerOpenRaw = DrawerSection.defaultOpen
+    /// The ⋯ menu's viewer (Rules and instructions, Skills); the Agent tools chip opens it on Skills.
+    @State private var infoPage: AgentInfoPage?
 
     init(workspace: Workspace, inVoice: Bool, detail: DetailColumn? = nil, total: CGFloat = 0,
          drawerOpen: Binding<Bool> = .constant(false), prodWatch: ProdWatchModel? = nil) {
@@ -43,12 +46,13 @@ struct WorkspaceHeader: View {
                 titleLine(titleMinWidth: nil, compact: false)
                 titleLine(titleMinWidth: 0, compact: true)
             }
-            WorkspaceHeaderMeta(workspace: workspace, inVoice: inVoice)
+            WorkspaceHeaderMeta(workspace: workspace, inVoice: inVoice, openSkills: { infoPage = .skills })
         }
         .padding(.horizontal, 40)
         .padding(.top, 30)
         .padding(.bottom, 16)
         // The drawer closing (Esc, a click outside, the chip) gives the composer its focus back.
+        .sheet(item: $infoPage) { page in AgentInfoSheet(workspace: workspace, page: page) }
         .onChange(of: drawerOpen) { if !drawerOpen { store.requestComposerFocus(force: true) } }
     }
 
@@ -68,9 +72,18 @@ struct WorkspaceHeader: View {
                 .padding(.leading, -3)
                 .frame(maxWidth: .infinity, alignment: .leading)
             WorkspaceHeaderActions(workspace: workspace, detail: detail, total: total, compact: compact,
-                                   drawerOpen: $drawerOpen, prodWatch: prodWatch)
+                                   drawerOpen: $drawerOpen, prodWatch: prodWatch,
+                                   openPage: { infoPage = $0 }, openSchedules: openSchedules)
                 .padding(.top, 10)
         }
+    }
+
+    /// ⋯ → Schedules: the drawer on its Scheduled card, the view the "N scheduled" chip opens.
+    private func openSchedules() {
+        var open = DrawerSection.parse(drawerOpenRaw)
+        open.insert(DrawerSection.scheduled.rawValue)
+        drawerOpenRaw = DrawerSection.raw(open)
+        withAnimation(DrawerMotion.slide) { drawerOpen = true }
     }
 
     /// The page title's size (the mock's `h1` is 72 px in a wider column).

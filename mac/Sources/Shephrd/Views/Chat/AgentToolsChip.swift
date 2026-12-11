@@ -38,13 +38,15 @@ struct AgentToolsChip: View {
     var paneId: String
     /// Only the icon (the header's narrow layout); the counts stay in the tooltip and the accessibility label.
     var compact = false
+    /// Replaces the popover: the Workspace header opens its Skills viewer instead.
+    var onOpen: (() -> Void)? = nil
     @State private var open = false
 
     var body: some View {
         Group {
             if let caps = store.agentCapabilities[paneId] {
                 let summary = AgentToolsSummary(caps)
-                Button { open.toggle() } label: {
+                Button { if let onOpen { onOpen() } else { open.toggle() } } label: {
                     HStack(spacing: 5) {
                         Image(systemName: "puzzlepiece.extension").font(.system(size: compact ? 13 : 11))
                         if !compact { AgentToolsChipText(summary: summary) }

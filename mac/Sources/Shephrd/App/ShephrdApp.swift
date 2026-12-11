@@ -174,6 +174,7 @@ struct ShephrdApp: App {
         if let i = args.firstIndex(of: "--render-agent-tools"), i + 1 < args.count { AgentToolsSnapshot.renderAndExit(to: args[i + 1]) }
         if let i = args.firstIndex(of: "--render-skills"), i + 1 < args.count { SkillsSnapshot.renderAndExit(to: args[i + 1]) }
         if let i = args.firstIndex(of: "--render-workspace-skills"), i + 1 < args.count { WorkspaceSkillsSnapshot.renderAndExit(to: args[i + 1]) }
+        if let i = args.firstIndex(of: "--render-agent-info"), i + 1 < args.count { AgentInfoSnapshot.renderAndExit(to: args[i + 1]) }
         if let i = args.firstIndex(of: "--render-add-workspace-github"), i + 1 < args.count { AddWorkspaceGitHubSnapshot.renderAndExit(to: args[i + 1]) }
         if let i = args.firstIndex(of: "--render-add-workspace"), i + 1 < args.count { AddWorkspaceSnapshot.renderAndExit(to: args[i + 1]) }
         if let i = args.firstIndex(of: "--render-clone-workspace"), i + 3 < args.count {

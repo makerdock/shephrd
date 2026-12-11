@@ -139,6 +139,10 @@ Workspace's checkout, per `.claude|.agents|.devin|.cognition/skills` dir with it
 `WorkspaceSkills` (`GET /api/workspaces/:id/skills`), `CatalogSkill` / `CatalogResult` / `CatalogDetail` (skills.sh), `SkillReview`, the
 requests `SkillImportRequest` / `SkillEnableRequest` / `SkillUpdateRequest` / `SkillCopyRequest`, `SkillCopyResult`, and `SkillsEvent`
 (SSE `skills`, in the `ServerEvent` union). Swift mirror: `mac/…/Models/Skills.swift` (compiled into both apps); change both together.
+
+## agent-instructions.ts
+
+The ⋯ menu's read-only views (docs/API.md "Agent instructions"): `AgentInstructions` (`files: InstructionFile[]`, `playbook`, `brief: BriefSection[]`), `AgentSkillList` / `AgentSkillEntry` / `AgentSkillContent`. Types only, re-exported from `index.ts`. Swift mirror: `mac/…/Models/AgentInstructions.swift`; change both together.
 Later tickets add optional fields only.
 
 Taught skills (docs/API.md "Taught skills"; the skills the user teaches the Workspace agent in chat, kept in `shephrd.db`):
