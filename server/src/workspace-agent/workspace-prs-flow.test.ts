@@ -26,6 +26,7 @@ const [cmd, sub, url] = process.argv.slice(2);
 const state = JSON.parse(fs.readFileSync(${JSON.stringify(stateFile)}, 'utf8'));
 fs.appendFileSync(${JSON.stringify(callsFile)}, cmd + ' ' + sub + ' ' + (url || '') + '\\n');
 if (cmd === 'pr' && sub === 'view' && state.prs[url]) process.stdout.write(JSON.stringify(state.prs[url]));
+else if (cmd === 'pr' && sub === 'list') process.stdout.write(JSON.stringify(state.list || []));
 else {
   process.stderr.write('not found');
   process.exit(1);
@@ -82,6 +83,8 @@ test('a PR is listed under the Session that raised it, not one that reviews or m
       [AUTHORED]: view(1), [CLOSED_AUTHOR]: view(2, { state: 'MERGED' }), [REVIEWERS_OWN]: view(3), [ONLY_MENTIONED]: view(4),
       [PLANNED]: view(5), [WORKERS]: view(6), [ELSEWHERE]: view(7),
     },
+    // The repo's live PRs (`gh pr list`): the Sessions' own two among them, and two nobody here raised.
+    list: [1, 5, 20, 21].map((n) => ({ ...view(n), url: url(n), isDraft: n === 21 })),
   }));
 
   // A Session that closed: its request keeps the PR it raised.
@@ -120,6 +123,8 @@ test('a PR is listed under the Session that raised it, not one that reviews or m
   const list = await attention.workspacePrs('wPrs');
   const by = new Map(list.prs.map((p) => [p.url, p]));
   assert.deepEqual([...by.keys()].sort(), [AUTHORED, CLOSED_AUTHOR, REVIEWERS_OWN, PLANNED, WORKERS].sort(), 'only PRs somebody here raised, in this repo');
+  // The other open PRs of the repo: never one a Session raised (#1, #5), drafts included.
+  assert.deepEqual(list.repoPrs.map((p) => [p.number, p.state, p.author]).sort(), [[20, 'open', 'a'], [21, 'draft', 'a']]);
   assert.equal(by.get(AUTHORED)?.session.orchestratorId, 't-author', 'the quieter author keeps its PR');
   assert.equal(by.get(AUTHORED)?.session.name, 'Price alerts');
   assert.deepEqual([by.get(CLOSED_AUTHOR)?.session.orchestratorId, by.get(CLOSED_AUTHOR)?.session.name, by.get(CLOSED_AUTHOR)?.session.requestId], [null, 'Billing migration', gone.id], 'a closed Session keeps its PR');

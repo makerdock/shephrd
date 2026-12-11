@@ -1,3 +1,4 @@
+import { listPrs, parsePrFilter } from './repo-prs.ts';
 import express, { type Request, type Response } from 'express';
 import { onKeyChange } from '../secrets/registry.ts';
 import { OUTCOME_DECISION_KINDS } from '@shephrd/shared';
@@ -1107,6 +1108,24 @@ export function workspaceAgentRouter(fleet: Fleet, prompts: PromptParser) {
       const pane = req.headers['x-shephrd-pane'];
       const caller = resolveCaller(fleet, typeof pane === 'string' ? pane : undefined);
       res.json(openCardSummaries(fleet, caller.workspace.id));
+    } catch (err) {
+      res.status(err instanceof ScopeError ? err.status : 500).json({ error: (err as Error).message });
+    }
+  });
+
+  // `pr_list`: every PR of the caller's Workspace repo (repo-prs.ts), filtered by state, author, checks, mergeable. Read-only; any level.
+  r.get('/mcp/prs', async (req, res) => {
+    try {
+      const pane = req.headers['x-shephrd-pane'];
+      const caller = resolveCaller(fleet, typeof pane === 'string' ? pane : undefined);
+      let filter;
+      try {
+        filter = parsePrFilter(req.query as Record<string, unknown>);
+      } catch (err) {
+        res.status(400).json({ error: (err as Error).message });
+        return;
+      }
+      res.json(await listPrs(caller.workspace.root ?? null, filter));
     } catch (err) {
       res.status(err instanceof ScopeError ? err.status : 500).json({ error: (err as Error).message });
     }
