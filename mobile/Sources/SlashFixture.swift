@@ -33,7 +33,7 @@ struct SlashFixtureScreen: View {
 
     var body: some View {
         let typed = mode == "worst" ? "/" : mode == "none" ? "/zzz" : "/re"
-        let result = SlashSuggest.results(for: SlashSuggest.query(in: typed) ?? "", in: list)
+        let result = SlashSuggest.results(for: SlashSuggest.query(in: typed) ?? "", in: list, limit: 5)
         VStack {
             Spacer()
             if !result.isEmpty { SlashSuggestionList(result: result) { _ in }.padding(.horizontal, 16).padding(.top, 6) }
