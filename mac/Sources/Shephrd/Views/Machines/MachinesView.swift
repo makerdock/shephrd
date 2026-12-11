@@ -198,6 +198,7 @@ struct MachinesView: View {
                 Text(row.name).font(Theme.font(14, .semibold)).tracking(-0.14).foregroundStyle(Theme.textStrong).lineLimit(1)
                 Text(Self.serverDetail(row, now: now)).font(Theme.font(12)).foregroundStyle(Theme.text)
                     .lineLimit(2).fixedSize(horizontal: false, vertical: true)
+                if isActive, let m = machines.activeList?.machines.first(where: { $0.kind == .server }) { MachineCapChips(machine: m) }
                 if let warning = Self.serverWarning(row) {
                     Text(warning).font(Theme.font(12)).foregroundStyle(Theme.warning)
                         .fixedSize(horizontal: false, vertical: true)
@@ -302,6 +303,7 @@ struct MachinesView: View {
                             Text(b.name).font(Theme.font(12)).foregroundStyle(Theme.text).lineLimit(1)
                         }
                         Text(Self.boxDetail(b)).font(Theme.font(12)).foregroundStyle(Theme.text)
+                        MachineCapChips(machine: b)
                         if let why = b.box?.ownerSessionId.flatMap({ store.orchestrator($0) })?.execution?.whyLine { Text(why).font(Theme.font(12)).foregroundStyle(Theme.textFaint) }
                     }
                     .contentShape(Rectangle())
@@ -454,6 +456,7 @@ struct MachinesView: View {
                             Text(parts.dropFirst().joined(separator: " · ")).font(Theme.font(12)).foregroundStyle(off ? Theme.warning : Theme.text)
                                 .fixedSize(horizontal: false, vertical: true)
                         }
+                        MachineCapChips(machine: mac)
                         if over { Text("At today's NoMac cap: new boxes don't get NoMac until tomorrow (UTC).").font(Theme.font(12)).foregroundStyle(Theme.warning).fixedSize(horizontal: false, vertical: true) }
                     }
                 } actions: {
@@ -578,6 +581,25 @@ struct MachinesRow<Detail: View, Actions: View>: View {
             detail
         } end: {
             actions
+        }
+    }
+}
+
+/// The capability chips under a row (`Machine.capChips`): os/arch, Xcode, Simulator, NoMac, logins, slots, load, $/h.
+struct MachineCapChips: View {
+    var machine: Machine
+
+    var body: some View {
+        let chips = machine.capChips
+        if !chips.isEmpty {
+            HStack(spacing: 4) {
+                ForEach(chips, id: \.self) { chip in
+                    FolioTag(chip, tone: chip == "busy" ? Theme.warning : chip == "overloaded" ? Theme.destructive : nil)
+                }
+            }
+            .padding(.top, 2)
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel("Capabilities: " + chips.joined(separator: ", "))
         }
     }
 }

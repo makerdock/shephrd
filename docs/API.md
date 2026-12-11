@@ -1562,6 +1562,20 @@ is on `LAN_ALLOWLIST`, so a paired phone gets 404 on every one**.
   boxes and local Workers keep theirs. The NoMac key itself is stored by Settings → NoMac (`nomac login`) and reaches
   boxes as an Instabox Secret, never an env var Shephrd writes.
 
+### Machine caps (placement phase 0)
+
+Each `Machine` (not `ssh`) also carries `caps`, `capacity` and `health`, derived by `server/src/machines/caps.ts` `capsOf`:
+`caps {os, arch, tags, agentHost, xcode, simulator, clis{gh,railway,vercel: 'logged-in'|'absent'}, nomacAccess, gpu,
+diskFreeGb, trust: 'own'|'provider'|'ephemeral'}`, `capacity {slots, used, load, usdPerHour, dailyBudgetLeftUsd}`,
+`health {reachable, lastSeen, protocol}`. The server is own hardware with its local-agent slots and load level (CLI logins
+read `absent` until host_cli logins are fed in); a box is Linux, ephemeral, Claude only, priced from the cloud spend
+module; NoMac is macOS with Xcode and Simulator, `nomacAccess`, and `agentHost: false` (a build target, never a Session
+host); a full-scope LAN Mac is own hardware (Xcode/Simulator only from what it reports). Nothing places on these yet.
+
+`spawn_session` (the Workspace agent's MCP tool) takes `needs?: Need[]` (`xcode`, `simulator`, `gh`, `railway`, `vercel`,
+`nomac`, `gpu`, `heavy`, `local-files`, `os:linux`). An unknown value is an error. It is appended to the Session's runner
+reason (`[needs: …; recorded, not used to place yet]`) and does not change `chooseRunner`.
+
 ## Cloud Sessions (`runner: 'cloud'`)
 
 One route of its own (`POST /agents/:paneId/reconnect`, below). A cloud Session is started by the Workspace agent's
