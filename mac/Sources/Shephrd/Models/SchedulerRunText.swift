@@ -75,6 +75,27 @@ enum SchedulerRunText {
     /// The note under a cut result.
     static let truncatedNote = "Cut at 4 KB"
 
+    /// A run as plain text, for "Copy line" and "Copy all": the row's columns in the order shown (status, start time,
+    /// duration, result). `open`: the row is expanded, so its full text and the muted note follow on their own lines, as
+    /// on screen.
+    static func line(_ run: SchedulerRun, open: Bool = false, now: Date = Date(), calendar: Calendar = .current) -> String {
+        let head = "\(status(run.status)) \(when(run.startedDate, now: now, calendar: calendar)) \(duration(run.durationMs))"
+        let short = summary(run)
+        guard open else { return short.isEmpty ? head : "\(head) \(short)" }
+        let full = run.text.flatMap { $0.isEmpty ? nil : $0 } ?? short
+        return [head, full, note(run)].filter { !$0.isEmpty }.joined(separator: "\n")
+    }
+
+    /// Every run listed, in order; `expanded` holds the ids of the open rows.
+    static func lines(_ runs: [SchedulerRun], expanded: Set<Int> = [], now: Date = Date(), calendar: Calendar = .current) -> [String] {
+        runs.map { line($0, open: expanded.contains($0.id), now: now, calendar: calendar) }
+    }
+
+    /// The muted line under an open row's text: what started the run, and whether the text was cut.
+    static func note(_ run: SchedulerRun) -> String {
+        [trigger(run.trigger), run.truncated ? truncatedNote : ""].filter { !$0.isEmpty }.joined(separator: " · ")
+    }
+
     /// Runs the server keeps per item.
     static let keptRuns = 50
 }

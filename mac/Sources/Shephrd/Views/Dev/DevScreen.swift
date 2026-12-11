@@ -171,43 +171,6 @@ private struct DevBar<Extra: View>: View {
     }
 }
 
-/// "Copy all": every line the tab shows now (after its filter and search, and past the newest `DevStyle.window` the list
-/// draws), as plain text (`DevText`). ⇧⌘C does the same. Says "Copied" for a moment.
-private struct DevCopyAll: View {
-    let count: Int
-    let lines: () -> [String]
-    @State private var copied = false
-
-    var body: some View {
-        Button(copied ? "Copied" : "Copy all") {
-            DevText.copy(lines())
-            copied = true
-            Task {
-                try? await Task.sleep(for: .seconds(1.4))
-                copied = false
-            }
-        }
-        .buttonStyle(FolioButtonStyle(kind: .ghost, height: 22))
-        .keyboardShortcut("c", modifiers: [.command, .shift])
-        .disabled(count == 0)
-        .help("Copy all \(count) \(count == 1 ? "line" : "lines") shown (⇧⌘C)")
-        .motion(Motion.quick, value: copied)
-    }
-}
-
-/// A row's right-click menu: that line, or everything shown.
-private struct DevCopyMenu: ViewModifier {
-    let line: () -> String
-    let all: () -> [String]
-
-    func body(content: Content) -> some View {
-        content.contextMenu {
-            Button("Copy line") { DevText.copy([line()]) }
-            Button("Copy all lines") { DevText.copy(all()) }
-        }
-    }
-}
-
 /// One log line: time, level, text (selectable, four lines until you click it).
 private struct DevLogRow: View {
     let at: String
@@ -290,7 +253,7 @@ struct AppLogsTab: View {
         VStack(spacing: 0) {
             DevBar(minimum: $minimum, query: $query, count: rows.count, total: trace.lines.count) {
                 Toggle("Follow", isOn: $follow).toggleStyle(.checkbox).font(Theme.font(11))
-                DevCopyAll(count: rows.count) { rows.map(Self.text) }
+                CopyAllButton(count: rows.count, shortcut: KeyboardShortcut("c", modifiers: [.command, .shift])) { rows.map(Self.text) }
                 Button("Clear") { trace.clear() }.buttonStyle(FolioButtonStyle(kind: .ghost, height: 22))
             }
             if rows.isEmpty {
@@ -298,7 +261,7 @@ struct AppLogsTab: View {
             } else {
                 DevFollow(rows: Array(rows.suffix(DevStyle.window)), follow: $follow) { l in
                     DevLogRow(at: DevStyle.time.string(from: l.at), level: l.level, text: l.text)
-                        .modifier(DevCopyMenu(line: { Self.text(l) }, all: { rows.map(Self.text) }))
+                        .modifier(CopyLineMenu(line: { Self.text(l) }, all: { rows.map(Self.text) }))
                 }
             }
         }
@@ -325,7 +288,7 @@ struct RequestsTab: View {
                     .overlay(Capsule().strokeBorder(Theme.line))
                 Toggle("Failures only (\(failures))", isOn: $failuresOnly).toggleStyle(.checkbox).font(Theme.font(11))
                 Toggle("Follow", isOn: $follow).toggleStyle(.checkbox).font(Theme.font(11))
-                DevCopyAll(count: rows.count) { rows.map(DevText.line) }
+                CopyAllButton(count: rows.count, shortcut: KeyboardShortcut("c", modifiers: [.command, .shift])) { rows.map(DevText.line) }
             }
             .padding(.horizontal, 12).padding(.vertical, 6)
             if rows.isEmpty {
@@ -333,7 +296,7 @@ struct RequestsTab: View {
             } else {
                 DevFollow(rows: Array(rows.suffix(DevStyle.window)), follow: $follow) { r in
                     DevRequestRow(request: r, onTrace: onTrace)
-                        .modifier(DevCopyMenu(line: { DevText.line(r) }, all: { rows.map(DevText.line) }))
+                        .modifier(CopyLineMenu(line: { DevText.line(r) }, all: { rows.map(DevText.line) }))
                 }
             }
         }
@@ -401,7 +364,7 @@ struct ServerLogsTab: View {
                     .motionTransition(Motion.item)
                 }
                 Toggle("Follow", isOn: $follow).toggleStyle(.checkbox).font(Theme.font(11))
-                DevCopyAll(count: rows.count) { rows.map(Self.text) }
+                CopyAllButton(count: rows.count, shortcut: KeyboardShortcut("c", modifiers: [.command, .shift])) { rows.map(Self.text) }
                 // Paused is the state that wants you back: the outlined capsule turns ink while it holds the log.
                 Button(tail.paused ? "Resume" : "Pause") { tail.paused.toggle() }
                     .buttonStyle(FolioButtonStyle(kind: tail.paused ? .ink : .outline, height: 22))
@@ -426,7 +389,7 @@ struct ServerLogsTab: View {
                 DevFollow(rows: Array(rows.suffix(DevStyle.window)), follow: $follow) { e in
                     DevLogRow(at: DevStyle.time.string(from: Date(timeIntervalSince1970: e.ts / 1000)), level: e.level, text: e.text,
                            requestId: e.requestId, onRequest: { focus = $0 })
-                        .modifier(DevCopyMenu(line: { Self.text(e) }, all: { rows.map(Self.text) }))
+                        .modifier(CopyLineMenu(line: { Self.text(e) }, all: { rows.map(Self.text) }))
                 }
             }
         }
