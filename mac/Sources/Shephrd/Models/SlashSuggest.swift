@@ -102,9 +102,15 @@ enum SlashSuggest {
     /// The popover's rows for `query`: commands and skills, best match first (ties by name), at most `limit` rows in all.
     static func results(for query: String, in list: ComposerSkills, limit: Int = SlashSuggest.limit) -> SlashResult {
         func ranked(_ items: [SlashItem]) -> [SlashItem] {
-            items.compactMap { item in rank(item.name, query: query).map { (item, $0) } }
-                .sorted { $0.1 != $1.1 ? $0.1 < $1.1 : $0.0.name.localizedCaseInsensitiveCompare($1.0.name) == .orderedAscending }
-                .map(\.0)
+            var scored: [(item: SlashItem, rank: Int)] = []
+            for item in items {
+                if let r = rank(item.name, query: query) { scored.append((item, r)) }
+            }
+            scored.sort { a, b in
+                if a.rank != b.rank { return a.rank < b.rank }
+                return a.item.name.localizedCaseInsensitiveCompare(b.item.name) == .orderedAscending
+            }
+            return scored.map(\.item)
         }
         let commands = ranked(list.commands.map { SlashItem(name: $0.name, description: $0.description, kind: .command) })
         let skills = ranked(list.skills.map { SlashItem(name: $0.name, description: $0.description, kind: .skill($0.source)) })
