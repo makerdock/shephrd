@@ -5,14 +5,14 @@ import XCTest
 /// request count.
 final class WorkspaceDrawerTests: XCTestCase {
     func testChipSaysCountsAndProdWatchMode() {
-        XCTAssertEqual(WorkspaceDrawerSummary.chip(scheduled: 3, prodWatch: .off, anomalies: 0), "3 scheduled · Prod watch off")
-        XCTAssertEqual(WorkspaceDrawerSummary.chip(scheduled: 0, prodWatch: .detectOnly, anomalies: 2), "Nothing scheduled · Prod watch detect-only")
-        XCTAssertEqual(WorkspaceDrawerSummary.chip(scheduled: 1, prodWatch: .on, anomalies: 4), "1 scheduled · Prod watch · 4 open")
-        XCTAssertEqual(WorkspaceDrawerSummary.chip(scheduled: 20, prodWatch: .on, anomalies: 0), "20 scheduled · Prod watch on")
+        XCTAssertEqual(WorkspaceDrawerSummary.chip(scheduled: 3, prodWatch: .off, anomalies: 0), "3 automations · Prod watch off")
+        XCTAssertEqual(WorkspaceDrawerSummary.chip(scheduled: 0, prodWatch: .detectOnly, anomalies: 2), "No automations · Prod watch detect-only")
+        XCTAssertEqual(WorkspaceDrawerSummary.chip(scheduled: 1, prodWatch: .on, anomalies: 4), "1 automation · Prod watch · 4 open")
+        XCTAssertEqual(WorkspaceDrawerSummary.chip(scheduled: 20, prodWatch: .on, anomalies: 0), "20 automations · Prod watch on")
     }
 
     func testChipOmitsProdWatchUntilItsModeIsKnown() {
-        XCTAssertEqual(WorkspaceDrawerSummary.chip(scheduled: 2, prodWatch: nil, anomalies: 0), "2 scheduled")
+        XCTAssertEqual(WorkspaceDrawerSummary.chip(scheduled: 2, prodWatch: nil, anomalies: 0), "2 automations")
     }
 
     func testOpenSectionsRoundTripInDrawerOrder() {

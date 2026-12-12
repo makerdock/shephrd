@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// A Workspace's Prod watch data sources on the Todo page, as a folded group like "Scheduled": a status chip per source
+/// A Workspace's Prod watch data sources on the Todo page, as a folded group like "Automations": a status chip per source
 /// (detected, connected, declined, error), from the SSE `prodwatch` event (`MobileStore.prodWatchState`). Read-only and it
 /// calls no route at all: `GET /prodwatch` and the datasources routes are Mac only (404 on the phone, `lan/lan.test.ts`),
 /// so connecting, declining and keys stay on the Mac. The connect cards themselves are ordinary Needs-you cards that this

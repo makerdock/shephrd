@@ -10,7 +10,7 @@ struct SchedulerLogTarget: Hashable {
     var detail: String
 }
 
-/// The run-log sidebar: the Workspace drawer's content swaps to it when a Scheduled row's Logs is clicked (Esc or the back
+/// The run-log sidebar: the Workspace drawer's content swaps to it when a Automations row's Logs is clicked (Esc or the back
 /// chevron returns to the list). Each run is a row (time, duration, status pill, one line of result); a click expands
 /// the full result or error. It re-reads when the item's newest run changes (`lastRunId`, live with the `state` event).
 struct SchedulerLogsPanel: View {
@@ -67,12 +67,12 @@ struct SchedulerLogsPanel: View {
                 Button(action: back) {
                     HStack(spacing: 5) {
                         Image(systemName: "chevron.left").font(.system(size: 10, weight: .semibold))
-                        Text("Scheduled").font(Theme.font(12.5, .medium))
+                        Text("Automations").font(Theme.font(12.5, .medium))
                     }
                 }
                 .buttonStyle(OutlineCapsuleButtonStyle(horizontal: 11))
-                .help("Back to Scheduled (Esc)")
-                .accessibilityLabel("Back to Scheduled")
+                .help("Back to Automations (Esc)")
+                .accessibilityLabel("Back to Automations")
                 Spacer(minLength: 4)
                 if let model, !model.runs.isEmpty {
                     CopyAllButton(count: model.runs.count) { SchedulerRunText.lines(model.runs, expanded: expanded) }

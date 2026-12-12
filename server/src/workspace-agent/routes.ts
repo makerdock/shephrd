@@ -717,7 +717,7 @@ export function workspaceAgentRouter(fleet: Fleet, prompts: PromptParser) {
     }
   });
 
-  // ---- Scheduled: reminders and routines (docs/API.md) ----------------------------------------
+  // ---- Automations: reminders and routines (docs/API.md) ----------------------------------------
   /** A reminder route's failure: 400 for a bad `when`, the cap or the floor; 500 otherwise. */
   const fail = (res: Response, err: unknown) => res.status(isBadRequest(err) ? 400 : 500).json({ error: (err as Error).message });
   /** Reply with a changed reminder (404 when unknown) and push the new state to the app. */

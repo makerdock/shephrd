@@ -270,7 +270,7 @@ export interface Workspace {
   /** Recently closed Projects and Sessions you can reopen, newest first. */
   closedSessions: ClosedSession[];
   /**
-   * Reminders and routines of this Workspace, for the app's "Scheduled" section. Always present (empty by default);
+   * Reminders and routines of this Workspace, for the app's "Automations" section. Always present (empty by default);
    * filled by Fleet through its `scheduled` hook, so it arrives live with every `state` event.
    */
   scheduled: ScheduledItems;

@@ -225,9 +225,9 @@ enum DemoData {
         return [lumen, contracts, levanto, simfleet]
     }
 
-    // MARK: Scheduled: reminders and routines
+    // MARK: Automations: reminders and routines
 
-    /// The lumen Workspace's Scheduled section: the built-in health check, one user reminder, one routine.
+    /// The lumen Workspace's Automations section: the built-in health check, one user reminder, one routine.
     static func scheduled() -> ScheduledItems {
         let hour = 3_600_000.0
         let health = Reminder(
