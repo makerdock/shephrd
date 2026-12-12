@@ -1316,7 +1316,7 @@ export interface SchedulerRunPage {
   nextBefore: number | null;
 }
 
-/** `GET /workspaces/:id/scheduled`: what the app's "Scheduled" section shows. */
+/** `GET /workspaces/:id/scheduled`: what the app's "Automations" section shows. */
 export interface ScheduledItems {
   /** Active reminders (the paused built-in included), soonest first; paused/null nextAt last. */
   reminders: Reminder[];

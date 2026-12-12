@@ -411,7 +411,7 @@ struct Workspace: Codable, Hashable, Identifiable, Sendable {
     var workspaceAgent: WorkspaceAgentState?
     /// Recently closed Projects and Sessions, newest first. Reopenable: same folder, same agent conversation.
     @DefaultEmpty var closedSessions: [ClosedSession] = []
-    /// Reminders and routines for the "Scheduled" section (absent on older servers).
+    /// Reminders and routines for the "Automations" section (absent on older servers).
     var scheduled: ScheduledItems?
     var profile: WorkspaceProfile?
     /// The project's logo, found once by the server's logo run (absent on older servers and for Workspaces with no repo).
@@ -1608,7 +1608,7 @@ struct CloseSessionResult: Codable, Hashable, Sendable {
     var preview: ClosePreview?
 }
 
-// MARK: - Scheduled: reminders and routines (shephrd.ts)
+// MARK: - Automations: reminders and routines (shephrd.ts)
 
 /// When a reminder fires (`ReminderSchedule`), discriminated by `kind`. Unknown kinds decode as `.unknown`.
 enum ReminderSchedule: Codable, Hashable, Sendable {
@@ -1808,7 +1808,7 @@ struct SchedulerRunPage: Codable, Hashable, Sendable {
     var nextBefore: Int?
 }
 
-/// `GET /workspaces/:id/scheduled`, and `Workspace.scheduled`: what the "Scheduled" section shows.
+/// `GET /workspaces/:id/scheduled`, and `Workspace.scheduled`: what the "Automations" section shows.
 struct ScheduledItems: Codable, Hashable, Sendable {
     /// Active reminders (the paused built-in included), soonest first; paused last.
     @DefaultEmpty var reminders: [Reminder] = []

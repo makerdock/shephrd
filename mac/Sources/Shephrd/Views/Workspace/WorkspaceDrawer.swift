@@ -1,8 +1,8 @@
 import SwiftUI
 
 // The Workspace page's side drawer: what used to crowd the right column and the header, re-homed. The column keeps
-// Needs you and Artifacts; Scheduled, Prod watch, Standup, Requests and the Playbook live here, each in its own
-// collapsible framed card. A chip in the top bar ("3 scheduled · Prod watch off") opens it; Esc or a click outside closes.
+// Needs you and Artifacts; Automations, Prod watch, Standup, Requests and the Playbook live here, each in its own
+// collapsible framed card. A chip in the top bar ("3 automations · Prod watch off") opens it; Esc or a click outside closes.
 
 /// Motion for the drawer: the slide uses an ease-out-quint-ish curve (fast start, long settle) so it feels like it
 /// answers the click; section opens are shorter. Reduce Motion drops both to a plain fade.
@@ -30,7 +30,7 @@ enum DrawerSection: String, CaseIterable, Identifiable {
 
     var title: String {
         switch self {
-        case .scheduled: return "Scheduled"
+        case .scheduled: return "Automations"
         case .prodwatch: return "Prod watch"
         case .standup: return "Standup"
         case .requests: return "Requests"
@@ -62,9 +62,9 @@ enum DrawerSection: String, CaseIterable, Identifiable {
 
 /// The chip's words and the sections' summaries. Pure, so `WorkspaceDrawerTests` pins them.
 enum WorkspaceDrawerSummary {
-    /// "3 scheduled · Prod watch off". Prod watch says nothing until its mode is known (nothing read yet).
+    /// "3 automations · Prod watch off". Prod watch says nothing until its mode is known (nothing read yet).
     static func chip(scheduled: Int, prodWatch: ProdWatchMode?, anomalies: Int) -> String {
-        var parts = [scheduled == 0 ? "Nothing scheduled" : "\(scheduled) scheduled"]
+        var parts = [scheduled == 0 ? "No automations" : "\(scheduled) automation\(scheduled == 1 ? "" : "s")"]
         switch prodWatch {
         case .off?: parts.append("Prod watch off")
         case .detectOnly?: parts.append("Prod watch detect-only")
@@ -85,7 +85,7 @@ enum WorkspaceDrawerSummary {
 /// The top bar's chip: a drawer glyph, the one-line summary, a chevron. Press scales it to 0.97 (a pressed button is
 /// a small thing pushed in, not dimmed); open, it takes the accent's tint. `compact` keeps the glyph only.
 ///
-/// Aqua redesign: an outlined capsule (30 pt tall, the mock's "2 scheduled" header action) with the summary in ink;
+/// Aqua redesign: an outlined capsule (30 pt tall, the mock's "2 automations" header action) with the summary in ink;
 /// open, it is selected, so it is ink with paper text (not the accent: aqua is only for what needs you).
 struct WorkspaceDrawerChip: View {
     @Environment(AppStore.self) private var store
@@ -117,7 +117,7 @@ struct WorkspaceDrawerChip: View {
             .motion(Motion.quick, value: open)
         }
         .buttonStyle(ChipPressStyle())
-        .help("\(summary): Scheduled, Prod watch, Standup, Requests, Playbook")
+        .help("\(summary): Automations, Prod watch, Standup, Requests, Playbook")
         .accessibilityLabel("Workspace drawer, \(summary)")
         .accessibilityAddTraits(open ? .isSelected : [])
     }
@@ -190,7 +190,7 @@ struct WorkspaceDrawer: View {
     var close: () -> Void
     /// Off-screen renders pin which sections are open.
     var openOverride: Set<String>? = nil
-    /// The run log shown in place of the sections (a Scheduled row's Logs); Esc or Back returns to them.
+    /// The run log shown in place of the sections (a Automations row's Logs); Esc or Back returns to them.
     @State private var logs: SchedulerLogTarget?
     /// Off-screen renders open straight on a log.
     var logsOverride: (target: SchedulerLogTarget, model: SchedulerLogModel, expanded: Set<Int>)? = nil

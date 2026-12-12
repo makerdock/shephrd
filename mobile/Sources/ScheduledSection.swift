@@ -22,7 +22,7 @@ struct ScheduledSection: View {
                 HStack(spacing: 12) {
                     // Aqua: a section's glyph is muted ink; colour is for status.
                     Image(systemName: "clock").foregroundStyle(Theme.text2)
-                    Text("Scheduled").font(.callout.weight(.medium)).foregroundStyle(Theme.text)
+                    Text("Automations").font(.callout.weight(.medium)).foregroundStyle(Theme.text)
                     Text("\(reminders.count + routines.count)").font(.callout).foregroundStyle(Theme.text3)
                         .contentTransition(.numericText())
                     Spacer()
@@ -205,7 +205,7 @@ private struct ScheduledRoutineRow: View {
     }
 }
 
-/// The Scheduled rows' words, ported from the Mac's `ScheduleText` (ScheduledList.swift; `phone`-prefixed so it can
+/// The Automations rows' words, ported from the Mac's `ScheduleText` (ScheduledList.swift; `phone`-prefixed so it can
 /// never collide if that file is compiled in later). Nothing here computes a fire time: the next run is always the
 /// server's `nextAt`.
 enum PhoneScheduleText {

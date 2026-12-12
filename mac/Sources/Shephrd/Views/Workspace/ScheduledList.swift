@@ -1,13 +1,13 @@
 import SwiftUI
 
-/// "Scheduled · Wakes the Workspace agent", collapsible: the Workspace's active reminders (the built-in Session health
+/// "Automations · Wakes the Workspace agent", collapsible: the Workspace's active reminders (the built-in Session health
 /// check included, paused or not) and routines, from `workspace.scheduled` (live with every `state` event; nil on an
 /// older server reads as empty). Hover a row for its actions: Snooze / Cancel, or for the health check Pause/Resume
 /// and its interval. The server's next `state` event refreshes the list after an action.
 struct ScheduledList: View {
     @Environment(AppStore.self) private var store
     var workspace: Workspace
-    /// Inside the side drawer (`DrawerSection`): the section header above says "Scheduled" and counts, so none here, and
+    /// Inside the side drawer (`DrawerSection`): the section header above says "Automations" and counts, so none here, and
     /// a long list shows its first `Self.shownCount` rows until "Show all".
     var embedded = false
     /// Opens a row's run log (the drawer swaps its content for `SchedulerLogsPanel`); nil hides the Logs affordance.
@@ -34,7 +34,7 @@ struct ScheduledList: View {
                 HStack(alignment: .firstTextBaseline, spacing: 8) {
                     Image(systemName: collapsed && !snapshot ? "chevron.right" : "chevron.down").font(.system(size: 9, weight: .semibold))
                         .foregroundStyle(Theme.textFaint).frame(width: 10)
-                    Text("Scheduled").font(Theme.font(15, .semibold)).foregroundStyle(Theme.textStrong)
+                    Text("Automations").font(Theme.font(15, .semibold)).foregroundStyle(Theme.textStrong)
                     Text("\(reminders.count + routines.count)").font(Theme.font(13)).foregroundStyle(Theme.text)
                     Spacer()
                     Text("Wakes the Workspace agent").font(Theme.font(12.5)).foregroundStyle(Theme.text)
@@ -54,7 +54,7 @@ struct ScheduledList: View {
                     Rectangle().fill(Theme.line).frame(height: 1)
                 }
                 if reminders.isEmpty && routines.isEmpty {
-                    Text("Nothing scheduled").font(Theme.font(12.5)).foregroundStyle(Theme.textFaint).padding(.vertical, 16)
+                    Text("No automations").font(Theme.font(12.5)).foregroundStyle(Theme.textFaint).padding(.vertical, 16)
                 }
             }
         }
@@ -77,7 +77,7 @@ struct ScheduledList: View {
                 if r.id != shownRoutines.last?.id { Rectangle().fill(Theme.line).frame(height: 1) }
             }
             if total == 0 && finishedCount == 0 {
-                Text("Nothing scheduled. Ask the Workspace agent to remind you of something.")
+                Text("No automations yet. Ask the Workspace agent to remind you of something.")
                     .font(Theme.font(12.5)).foregroundStyle(Theme.textFaint)
                     .fixedSize(horizontal: false, vertical: true).padding(.vertical, 14)
             } else if total > Self.shownCount {
@@ -367,7 +367,7 @@ private struct ScheduledIcon: View {
     }
 }
 
-/// Words for the Scheduled rows. Nothing here computes a fire time: the next run is always the server's `nextAt`.
+/// Words for the Automations rows. Nothing here computes a fire time: the next run is always the server's `nextAt`.
 enum ScheduleText {
     struct Snooze { var label: String; var value: String; var phrase: String }
     /// The Snooze menu; `value` is the `for` the server reads.
