@@ -1,6 +1,6 @@
 import SwiftUI
 
-enum SettingsTab: Hashable { case general, setup, updates, phone, apps, instabox, keys, agentTools, skills, supervisor, prodwatch, orchestrator, move, artifactHost }
+enum SettingsTab: Hashable { case general, setup, updates, phone, apps, instabox, keys, agentTools, skills, supervisor, prodwatch, automations, orchestrator, move, artifactHost }
 
 /// Settings → Updates: this app against the newest GitHub Release (`AppUpdateCard`), and the window's server against main,
 /// with one button each. The server's restarts it, so it is confirmed first.
