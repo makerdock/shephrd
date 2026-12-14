@@ -48,6 +48,7 @@ import { mergeMedia, readMedia } from '../media/media.ts';
 import { UploadError, attachmentPaths, withAttachments } from '../uploads/uploads.ts';
 import { withReply } from '../transcripts/reply.ts';
 import { listClosed, reopenSession } from './archive.ts';
+import { STATE_ROWS, agentSessionRows } from './session-tracker.ts';
 import { archiveItem, unarchiveItem } from '../store/list-items.ts';
 import { getTodos, unfinishedMessage } from '../store/session-todos.ts';
 import { closeFromApp, closePreview, readAgentText, sendToSession } from './sessions.ts';
@@ -185,6 +186,7 @@ export function workspaceAgentRouter(fleet: Fleet, prompts: PromptParser) {
   watchDecisions(fleet);
   fleet.sessionPhase = (o) => attention.phase(o);
   fleet.closedSessions = (id) => listClosed(id);
+  fleet.agentSessions = (id, orchestrators) => agentSessionRows(id, orchestrators, STATE_ROWS);
   fleet.scheduled = (id) => scheduledItems(id);
   // Long-term memory: a playbook rule added is a standing preference, one removed is forgotten; upkeep every 6 h.
   onPlaybookChange((_ws, change) => learnPlaybookChange(change));
@@ -688,6 +690,15 @@ export function workspaceAgentRouter(fleet: Fleet, prompts: PromptParser) {
     const w = ws(req, res);
     if (!w) return;
     res.json(listClosed(w.id, Number(req.query.limit ?? 25)));
+  });
+
+  // The Session tracker: every Session the Workspace agent started (live, queued, done, closed, archived), uncapped.
+  r.get('/workspaces/:id/agent-sessions', (req, res) => {
+    const w = ws(req, res);
+    if (!w) return;
+    const rows = agentSessionRows(w.id, w.orchestrators);
+    const limit = Number(req.query.limit);
+    res.json({ total: rows.length, sessions: Number.isFinite(limit) && limit > 0 ? rows.slice(0, limit) : rows });
   });
 
   r.post('/closed-sessions/:id/reopen', async (req, res) => {
