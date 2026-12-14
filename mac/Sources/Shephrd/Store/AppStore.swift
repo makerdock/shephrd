@@ -753,9 +753,11 @@ final class AppStore {
 
     /// Archived by hand, or automatically: idle, nothing needs you, nothing unread, and not the open Workspace.
     /// A Workspace with an open Needs-you card is never archived, by hand or not: the card brings it back, and the
-    /// archive rule applies again once the last card clears.
+    /// archive rule applies again once the last card clears. Likewise a running turn (a Project agent or any Session
+    /// working) surfaces the Workspace as active, without touching `archivedWorkspaceKeys`: the user's archive intent
+    /// returns when the run ends.
     func isArchived(_ ws: Workspace) -> Bool {
-        !hasOpenCards(ws) && (isManuallyArchived(ws) || isAutoArchived(ws))
+        !hasOpenCards(ws) && runningAgents(in: ws) == 0 && (isManuallyArchived(ws) || isAutoArchived(ws))
     }
 
     /// An open Needs-you card: a live one or a Project that needs you. A snoozed card counts too (quietly: no badge),
