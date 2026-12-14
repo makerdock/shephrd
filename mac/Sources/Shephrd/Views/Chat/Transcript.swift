@@ -311,6 +311,8 @@ struct MessageView: View, Equatable {
                 ForEach(prLinks, id: \.self) { url in PRCard(url: url, orchestratorId: orchestratorId) }
                 ForEach(store.demoCards[message.id] ?? [], id: \.self) { card in ChatCardView(card: card) }
             }
+            // A streaming reply grows token by token: never animated, so a chat pinned to its end doesn't chase it.
+            .transaction(value: message.text) { $0.animation = nil }
             // Reply sits just outside the text, at the right edge of the turn.
             .overlay(alignment: .topTrailing) {
                 if canReply { ReplyHoverButton(visible: hovered, action: reply).offset(x: 34, y: -3) }

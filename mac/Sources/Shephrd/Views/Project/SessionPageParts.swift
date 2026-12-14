@@ -200,7 +200,6 @@ struct DetailHead<Trailing: View>: View {
                 }
                 trailing
             }
-            Rectangle().fill(Theme.ink).frame(height: 1.5)
         }
     }
 }

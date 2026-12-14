@@ -61,8 +61,9 @@ struct WorkBlockView: View {
                 }
                 .padding(.leading, 12)
                 .padding(.top, 10)
-                .overlay(alignment: .leading) { Rectangle().fill(Theme.line).frame(width: 1).padding(.top, 10) }
                 .motionTransition(Motion.item)
+                // A step arriving grows the block: that is never animated, so a bottom-pinned chat doesn't chase it.
+                .transaction(value: block.steps.count) { $0.animation = nil }
             }
         }
         .frame(maxWidth: 680, alignment: .leading)
