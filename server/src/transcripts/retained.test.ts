@@ -6,7 +6,7 @@ import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { config } from '../config.ts';
 import { Fleet } from '../fleet.ts';
-import type { HerdrAgent } from '../herdr/client.ts';
+import type { HerdrAgent } from '../herdr/types.ts';
 import { dropTracker } from './claude.ts';
 import { retainedPane } from './retained.ts';
 
