@@ -50,6 +50,9 @@ interface Live {
   shorts: Set<string>;
 }
 
+/** How old an answer about who is running may be when a folder is deleted: one look can take seconds (lsof). */
+const FRESH_MS = 5_000;
+
 const size = (b: number) => (b >= 1e9 ? `${(b / 1e9).toFixed(1)} GB` : b >= 1e6 ? `${Math.round(b / 1e6)} MB` : `${Math.round(b / 1e3)} KB`);
 
 export class ScratchCleanup {
@@ -103,7 +106,11 @@ export class ScratchCleanup {
       const live = quiet.length || staging.length ? await this.live() : null;
       if (live) {
         await this.remove(quiet.filter((f) => !this.busy(f, live)), removed, cutoff);
-        for (const p of staging) if (!inUse(p, live.uses.paths)) await this.one(path.dirname(p), p, removed, cutoff);
+        const fresh = this.fresh();
+        for (const p of staging) await this.one(path.dirname(p), p, removed, cutoff, async () => {
+          const now = await fresh();
+          return !!now && !inUse(p, now.uses.paths);
+        });
       }
       for (const root of roots) for (const p of unfinished([root], uid)) await this.one(root, p, removed, null);
     } catch (err) {
@@ -132,13 +139,25 @@ export class ScratchCleanup {
     return { uses, sessions, shorts: new Set([...sessions].map(shortName)) };
   }
 
+  /** `live`, asked again once the last answer is `FRESH_MS` old. */
+  private fresh(): () => Promise<Live | null> {
+    let last: { at: number; live: Live | null } | null = null;
+    return async () => {
+      if (!last || this.deps.now() - last.at >= FRESH_MS) {
+        const live = await this.live();
+        last = { at: this.deps.now(), live };
+      }
+      return last.live;
+    };
+  }
+
   private busy(f: ScratchFolder, live: Live): boolean {
     // macOS: a command line says /tmp where the real path is /private/tmp.
     if (live.shorts.has(f.short) || [f.path, f.path.replace(/^\/private\//, '/')].some((p) => inUse(p, live.uses.paths))) return true;
     if (!live.uses.unknownCwds.length) return false;
     // A Claude Code whose session we can't name: it may be any session of its working folder.
     const slugs = f.slug !== null ? [f.slug] : f.sessionId ? (this.deps.transcripts().get(f.sessionId) ?? []) : [];
-    return !slugs.length || slugs.some((s) => live.uses.unknownCwds.some((cwd) => sameSlug(s, cwd)));
+    return !slugs.length || live.uses.unknownCwds.some((cwd) => cwd === null || slugs.some((s) => sameSlug(s, cwd)));
   }
 
   /** Answers the sessions whose images couldn't be copied: their folders stay. */
@@ -150,17 +169,25 @@ export class ScratchCleanup {
         console.error(`[scratch] ${id}: its images couldn't be copied, so its folders stay:`, err.message);
       });
     }
-    // Reading transcripts takes time, and a closed Session can be reopened meanwhile: ask again right before.
-    const live = folders.length ? await this.live() : null;
-    if (live) for (const f of folders) if (!stuck.has(f.sessionId ?? '') && !this.busy(f, live)) await this.one(f.root, f.path, removed, cutoff);
+    // Reading transcripts and deleting big folders take time, and a Session can be reopened meanwhile: asked again right
+    // before each delete.
+    const fresh = this.fresh();
+    for (const f of folders) {
+      if (stuck.has(f.sessionId ?? '')) continue;
+      await this.one(f.root, f.path, removed, cutoff, async () => {
+        const live = await fresh();
+        return !!live && !this.busy(f, live);
+      });
+    }
     return stuck;
   }
 
-  /** One folder; a failure is logged and the next one goes on. `cutoff`: only if still untouched since. */
-  private async one(root: string, p: string, removed: Removed, cutoff: number | null) {
+  /** One folder; a failure is logged and the next one goes on. `cutoff`: only if still untouched since. `free`: the last look. */
+  private async one(root: string, p: string, removed: Removed, cutoff: number | null, free?: () => Promise<boolean>) {
     try {
       const t = await measure(p);
       if (t.mounted || (cutoff !== null && t.touched >= cutoff)) return;
+      if (free && !(await free())) return;
       if (!(await removeFolder(root, p, this.deps.uid))) return;
       removed.folders.push(p);
       removed.bytes += t.bytes;

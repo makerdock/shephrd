@@ -12,7 +12,7 @@ process.env.SHEPHRD_DATA_DIR = path.join(tmp, 'data');
 process.env.HERDR_SOCKET_PATH = path.join(tmp, 'h.sock');
 delete process.env.SHEPHRD_SCRATCH_CLEANUP;
 
-const { claudeRoots, removeFolder, shortName, slugOf, sameSlug } = await import('./folders.ts');
+const { claudeRoots, measure, mountedIn, removeFolder, shortName, slugOf, sameSlug } = await import('./folders.ts');
 const { parseMacProcs, readRegistry, readUses, usesOf } = await import('./uses.ts');
 const { ScratchCleanup, QUIET_MS } = await import('./cleanup.ts');
 const { closingScratch, scratch, startScratchCleanup } = await import('./live.ts');
@@ -149,6 +149,28 @@ describe('release: a closed session', () => {
     assert.deepEqual(there(a.long, a.short, b.long, b.short), [true, true, false, false]);
   });
 
+  it('a session reopened while an earlier folder is deleted keeps its own', async () => {
+    const a = make(A);
+    const b = make(B);
+    // Each look is 10 s after the last: deleting the one before took that long.
+    let clock = Date.now();
+    await cleaner({ now: () => (clock += 10_000), uses: async () => uses({ sessions: new Set(fs.existsSync(a.long) ? [] : [B]) }) }).release([A, B]);
+    assert.deepEqual(there(a.long, b.long, b.short), [false, true, true]);
+  });
+
+  it('a folder something is mounted in is told by its mount point, same disk or not', async () => {
+    const info = '36 35 8:1 /root/repo /t/claude-0/-w/a\\040b/repo rw - ext4 /dev/sda1 rw\n';
+    assert.deepEqual(['/t/claude-0/-w/a b', '/t/claude-0/-w/a b/repo', '/t/claude-0/-w/a', '/t/claude-0/-w/a b/repo/x'].map((d) => mountedIn(d, info)), [true, true, false, false]);
+    assert.equal((await measure(make(A).long)).mounted, false);
+  });
+
+  it('deletes read-only folders too (Go’s module cache)', async () => {
+    const a = make(A);
+    fs.chmodSync(path.join(a.long, 'scratchpad'), 0o555);
+    await cleaner().release([A]);
+    assert.deepEqual([...there(a.long), ...fs.readdirSync(root).filter((n) => n.startsWith('shephrd-gone-'))], [false]);
+  });
+
   it('never follows a symlink out', async () => {
     const outside = path.join(tmp, 'outside');
     fs.mkdirSync(path.join(outside, A), { recursive: true });
@@ -236,7 +258,7 @@ describe('sweep: agents that ended outside Shephrd', () => {
 });
 
 describe('who is using what', () => {
-  const p = (over: object) => ({ pid: 10, command: 'bash', cwd: '/w', files: [], session: null, ...over });
+  const p = (over: object) => ({ pid: 10, command: 'bash', cwd: '/w', files: [], session: null, foreign: false, ...over });
   it('reads sessions from the registry, command lines, the environment and open folders', () => {
     const u = usesOf([p({ command: 'claude --settings x', pid: 1 }), p({ command: `claude --resume ${B}`, pid: 2, files: [`/tmp/claude-0/-w/${B}/tasks`] }), p({ session: id(3) })], new Map([[1, A]]));
     assert.deepEqual([...u.sessions].sort(), [A, B, id(3)]);
@@ -245,8 +267,23 @@ describe('who is using what', () => {
 
   it('a Claude Code with no known session protects its folder; other programs don’t', () => {
     const cwds = (command: string) => usesOf([p({ command })], new Map()).unknownCwds;
-    for (const c of ['claude -p hi', '/root/.local/bin/claude', '/x/share/claude/versions/2.1.346 -p', 'node /x/node_modules/@anthropic-ai/claude-code/cli.js']) assert.deepEqual(cwds(c), ['/w'], c);
+    for (const c of ['claude -p hi', '/root/.local/bin/claude', '/x/share/claude/versions/2.1.346 -p', 'node /x/node_modules/@anthropic-ai/claude-code/cli.js', 'node --max-old-space-size=8192 /x/node_modules/@anthropic-ai/claude-code/cli.js', '/Users/x/Library/Application Support/Claude/claude-code/2.1.346/claude.app/Contents/MacOS/claude --output-format stream-json', '/x/bin/claude.exe -p']) assert.deepEqual(cwds(c), ['/w'], c);
     for (const c of ['vim claude', 'claude-monitor', 'codex']) assert.deepEqual(cwds(c), [], c);
+  });
+
+  it('the `tasks` folder it holds open names its session; a file in its parent’s doesn’t', () => {
+    const own = usesOf([p({ command: 'claude -p hi', files: [`/tmp/claude-0/-w/${A}/tasks`] })], new Map());
+    assert.deepEqual([[...own.sessions], own.unknownCwds], [[A], []]);
+    const background = usesOf([p({ command: 'claude -p hi', session: A, files: [`/tmp/claude-0/-w/${A}/tasks/b1.output`] })], new Map());
+    assert.deepEqual([[...background.sessions], background.unknownCwds], [[A], ['/w']]);
+  });
+
+  it('a Claude Code whose folder can’t be read protects everything, unless it is another user’s', async () => {
+    assert.deepEqual(usesOf([p({ command: 'claude', cwd: null, foreign: true })], new Map()).unknownCwds, []);
+    const a = make(A);
+    const u = usesOf([p({ command: 'claude', cwd: null })], new Map());
+    await cleaner({ uses: async () => u, transcripts: () => new Map([[A, [slugOf(CWD)]]]) }).sweep();
+    assert.deepEqual(there(a.long, a.short), [true, true]);
   });
 
   it('a registry record counts only while its process is the one that wrote it', () => {
@@ -262,8 +299,8 @@ describe('who is using what', () => {
   });
 
   it('parses ps and lsof', () => {
-    const procs = parseMacProcs('  12 claude\n  13 zsh -l\n', `p12\nfcwd\nn/w\nf5\nn/private/tmp/claude-501/-w/${A}/tasks\nf6\nn->0x1\np99\nfcwd\nn/z\n`);
-    assert.deepEqual(procs, [p({ pid: 12, command: 'claude', files: [`/private/tmp/claude-501/-w/${A}/tasks`] }), p({ pid: 13, command: 'zsh -l', cwd: null })]);
+    const procs = parseMacProcs('  12   501 claude\n  13   0 zsh -l\n', `p12\nfcwd\nn/w\nf5\nn/private/tmp/claude-501/-w/${A}/tasks\nf6\nn->0x1\np99\nfcwd\nn/z\n`, 501);
+    assert.deepEqual(procs, [p({ pid: 12, command: 'claude', files: [`/private/tmp/claude-501/-w/${A}/tasks`] }), p({ pid: 13, command: 'zsh -l', cwd: null, foreign: true })]);
   });
 
   it('the live reader sees this process', async () => {

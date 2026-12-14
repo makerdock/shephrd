@@ -12,14 +12,15 @@ import { SESSION_ID } from './folders.ts';
  * - Session ids: Claude Code's own registry (`~/.claude/sessions/<pid>.json`, one per interactive session, current id),
  *   the ids in command lines (`--resume <id>`), and on Linux `CLAUDE_CODE_SESSION_ID`, which its children carry.
  * - Paths: working folders, open files and command lines (Linux `/proc`; macOS `lsof` and `ps`).
- * - A Claude Code process none of this names a session for (`claude -p`) protects every folder of its working directory.
+ * - A Claude Code process none of this names a session for (`claude -p`) protects every folder of its working directory,
+ *   and everything when its working directory can't be read.
  */
 export interface ScratchUses {
   sessions: Set<string>;
   /** Working folders, open files, command lines. */
   paths: string[];
-  /** Where Claude Code processes with no known session run. */
-  unknownCwds: string[];
+  /** Where Claude Code processes with no known session run; null: one whose folder can't be read, so it may be any. */
+  unknownCwds: (string | null)[];
 }
 
 export interface Proc {
@@ -30,12 +31,19 @@ export interface Proc {
   files: string[];
   /** `CLAUDE_CODE_SESSION_ID`, where the platform lets us read it. */
   session: string | null;
+  /** Another user's: its scratch is under another root. */
+  foreign: boolean;
 }
 
 const run = promisify(execFile);
 const IDS = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/g;
-/** `claude`, its versioned binary, or the Agent SDK's, as the program or the script node runs. */
-const CLAUDE = /^(?:\S*\/)?claude(?=\s|$)|^\S*\/claude\/versions\/|^(?:\S+\s+)?\S*@anthropic-ai\/claude-(?:code|agent-sdk)\S*/;
+/**
+ * `claude`, its versioned binary, the desktop app's (under "Application Support", a space in its path) or the Agent SDK's,
+ * after any interpreter flags. Loose on purpose: a wrong match only keeps the folders of one working directory.
+ */
+const CLAUDE = /(?:^|\/)claude(?:\.exe)?(?=\s|$)|\/claude\/versions\/|@anthropic-ai\/claude-(?:code|agent-sdk)/;
+/** A path in a session's long folder; the rest of it is `tasks` for the folder only Claude Code itself holds open. */
+const IN_SESSION = /\/claude-\d+\/-[^/]*\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})(?:\/(.*))?$/;
 
 /** Pure: the uses in a process list. `registry`: pid → its current session id. */
 export function usesOf(procs: Proc[], registry: Map<number, string>): ScratchUses {
@@ -44,10 +52,16 @@ export function usesOf(procs: Proc[], registry: Map<number, string>): ScratchUse
     out.paths.push(p.command, ...p.files, ...(p.cwd ? [p.cwd] : []));
     for (const id of p.command.match(IDS) ?? []) out.sessions.add(id);
     if (p.session) out.sessions.add(p.session);
+    const held = p.files.flatMap((f) => {
+      const m = IN_SESSION.exec(f);
+      return m ? [{ id: m[1]!, rest: m[2] }] : [];
+    });
+    for (const h of held) out.sessions.add(h.id);
     if (!CLAUDE.test(p.command) || registry.has(p.pid)) continue;
-    // It keeps its session's `tasks` folder open, which names the session. Its command line may name an older one.
-    if (p.files.some((f) => /\/claude-\d+\/-[^/]*\/[0-9a-f-]{36}(\/|$)/.test(f))) continue;
-    out.unknownCwds.push(p.cwd ?? '/');
+    // It keeps its session's `tasks` folder open, which names the session. Its command line may name an older one, and a
+    // file in there doesn't count: a `claude -p` run in the background writes to its parent session's `tasks/*.output`.
+    if (held.some((h) => h.rest === 'tasks')) continue;
+    if (p.cwd || !p.foreign) out.unknownCwds.push(p.cwd);
   }
   return out;
 }
@@ -110,17 +124,19 @@ export function readLinuxProcs(proc = '/proc'): Proc[] {
     const cwd = read<string | null>(() => fs.readlinkSync(path.join(at, 'cwd')), null);
     const files = read(() => fs.readdirSync(path.join(at, 'fd')), []).map((fd) => read(() => fs.readlinkSync(path.join(at, 'fd', fd)), '')).filter((f) => f.startsWith('/'));
     const session = read<string | null>(() => /(?:^|\0)CLAUDE_CODE_SESSION_ID=([0-9a-f-]{36})(?:\0|$)/.exec(fs.readFileSync(path.join(at, 'environ'), 'utf8'))?.[1] ?? null, null);
-    if (command || cwd) out.push({ pid: Number(name), command, cwd, files, session });
+    // Not the folder's owner, which is root for a process that can't be inspected.
+    const uid = read(() => /^Uid:\s+(\d+)/m.exec(fs.readFileSync(path.join(at, 'status'), 'utf8'))?.[1], undefined);
+    if (command || cwd) out.push({ pid: Number(name), command, cwd, files, session, foreign: uid !== undefined && Number(uid) !== process.getuid!() });
   }
   return out;
 }
 
-/** `ps -o pid=,command=` and `lsof -Fpfn` output → processes (macOS). */
-export function parseMacProcs(ps: string, lsof: string): Proc[] {
+/** `ps -o pid=,uid=,command=` and `lsof -Fpfn` output → processes (macOS). */
+export function parseMacProcs(ps: string, lsof: string, uid = process.getuid!()): Proc[] {
   const byPid = new Map<number, Proc>();
   for (const line of ps.split('\n')) {
-    const m = /^\s*(\d+)\s+(.*)$/.exec(line);
-    if (m) byPid.set(Number(m[1]), { pid: Number(m[1]), command: m[2]!, cwd: null, files: [], session: null });
+    const m = /^\s*(\d+)\s+(\d+)\s+(.*)$/.exec(line);
+    if (m) byPid.set(Number(m[1]), { pid: Number(m[1]), command: m[3]!, cwd: null, files: [], session: null, foreign: Number(m[2]) !== uid });
   }
   let cur: Proc | undefined;
   let fd = '';
@@ -138,12 +154,13 @@ export function parseMacProcs(ps: string, lsof: string): Proc[] {
 
 async function readMacProcs(): Promise<Proc[]> {
   const opts = { maxBuffer: 64 * 1024 * 1024 };
-  const ps = (await run('ps', ['-axww', '-o', 'pid=,command='], { ...opts, timeout: 15_000 })).stdout;
   // lsof exits 1 when it couldn't read some process and still prints the rest; cut off by the time limit, it is no answer.
   const lsof = await run('/usr/sbin/lsof', ['-n', '-P', '-w', '-a', '-u', String(process.getuid!()), '-Fpfn'], { ...opts, timeout: 60_000 }).then(
     (r) => r.stdout,
     (err: { stdout?: string; killed?: boolean; code?: unknown }) => (err.killed || typeof err.code !== 'number' ? '' : (err.stdout ?? '')),
   );
+  // After lsof, which can take a while: a Claude Code started meanwhile is listed, with no known folder.
+  const ps = (await run('ps', ['-axww', '-o', 'pid=,uid=,command='], { ...opts, timeout: 15_000 })).stdout;
   return parseMacProcs(ps, lsof);
 }
 

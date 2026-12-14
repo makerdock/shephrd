@@ -138,6 +138,17 @@ export interface TreeFacts {
   mounted: boolean;
 }
 
+/**
+ * Whether something is mounted in `dir`, from `/proc/self/mountinfo` (Linux). A bind mount of a folder on the same disk
+ * has the same device number, so `measure` can't see it.
+ */
+export function mountedIn(dir: string, mountinfo: string): boolean {
+  return mountinfo.split('\n').some((line) => {
+    const at = line.split(' ')[4]?.replace(/\\([0-7]{3})/g, (_, o: string) => String.fromCharCode(parseInt(o, 8)));
+    return !!at && (at === dir || at.startsWith(`${dir}/`));
+  });
+}
+
 /** Size and last change of a tree, following no symlink. Files that vanish meanwhile are skipped. */
 export async function measure(dir: string): Promise<TreeFacts> {
   const top = await fsp.lstat(dir);
@@ -162,7 +173,14 @@ export async function measure(dir: string): Promise<TreeFacts> {
     }
   };
   await walk(dir);
+  if (process.platform === 'linux' && mountedIn(await fsp.realpath(dir), await fsp.readFile('/proc/self/mountinfo', 'utf8'))) out.mounted = true;
   return out;
+}
+
+/** Make every folder in a tree writable again, following no symlink: Go's module cache is read-only, and stops a delete. */
+async function unlock(dir: string): Promise<void> {
+  await fsp.chmod(dir, 0o700);
+  for (const e of await fsp.readdir(dir, { withFileTypes: true })) if (e.isDirectory()) await unlock(path.join(dir, e.name));
 }
 
 /**
@@ -183,7 +201,12 @@ export async function removeFolder(root: string, folder: string, uid: number): P
     if (fs.realpathSync(folder) !== path.join(fs.realpathSync(root), rel)) return false;
     const gone = GONE.test(rel) ? folder : path.join(root, `shephrd-gone-${randomUUID().replace(/-/g, '').slice(0, 12)}`);
     if (gone !== folder) fs.renameSync(folder, gone);
-    await fsp.rm(gone, { recursive: true, force: true, maxRetries: 2 });
+    const rm = () => fsp.rm(gone, { recursive: true, force: true, maxRetries: 2 });
+    await rm().catch(async (err: NodeJS.ErrnoException) => {
+      if (err.code !== 'EACCES' && err.code !== 'EPERM') throw err;
+      await unlock(gone);
+      await rm();
+    });
     return true;
   } catch (err) {
     if ((err as NodeJS.ErrnoException).code === 'ENOENT') return false;

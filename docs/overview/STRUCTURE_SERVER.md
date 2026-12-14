@@ -392,9 +392,9 @@ the paths `/api/media` and the apps know.
 
 | File | Purpose |
 |---|---|
-| `scratch/folders.ts` | The layouts and the only delete: `claudeRoots`, `foldersOf(ids)`, `allFolders` (exact matches), `stagingFolders` (Shephrd's own `mkdtemp` prefixes; add a new one here), `measure` (size, last change, mounts), `removeFolder` (re-checks every path part, renames to `shephrd-gone-*`, then deletes). |
-| `scratch/uses.ts` | Who is using scratch: `readUses()` → session ids, paths, and folders of Claude Code processes with no known session. Linux `/proc`, macOS `ps` + `lsof`, plus `~/.claude/sessions`. Null when unsure. `usesOf` and `parseMacProcs` are pure. |
-| `scratch/cleanup.ts` | `ScratchCleanup`: `release(ids)` (waits for the processes to end; never rejects) and `sweep()`. All effects are `ScratchDeps`. |
+| `scratch/folders.ts` | The layouts and the only delete: `claudeRoots`, `foldersOf(ids)`, `allFolders` (exact matches), `stagingFolders` (Shephrd's own `mkdtemp` prefixes; add a new one here), `measure` (size, last change, mounts, bind mounts included), `removeFolder` (re-checks every path part, renames to `shephrd-gone-*`, then deletes). |
+| `scratch/uses.ts` | Who is using scratch: `readUses()` → session ids, paths, and folders of Claude Code processes with no known session (one whose folder can't be read protects everything). Linux `/proc`, macOS `ps` + `lsof`, plus `~/.claude/sessions`. Null when unsure. `usesOf` and `parseMacProcs` are pure. |
+| `scratch/cleanup.ts` | `ScratchCleanup`: `release(ids)` (waits for the processes to end; never rejects) and `sweep()`. Who is running is asked again right before each delete (an answer is good for 5 s). All effects are `ScratchDeps`. |
 | `scratch/live.ts` | The one `scratch`, `startScratchCleanup(fleet, migrationsFor)` (index.ts; later sweeps share the uploads' 6 h timer), and `closingScratch(fleet, {tab\|pane\|workspace})`: **a new code path that closes an agent for good calls it before closing and calls its result after.** A harness switch (`migration.ts`) doesn't: the Session goes on. |
 
 Tests: `scratch/scratch.test.ts` (temp roots, fake process lists, a fake herdr socket for every close path).
