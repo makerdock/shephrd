@@ -56,6 +56,7 @@ enum DemoData {
         store.standups = Dictionary(StandupFixtures.standups().map { ($0.workspaceId, $0) }, uniquingKeysWith: { a, _ in a })
         // The Overview's Slack card: made-up items (no real Slack content); its menu's actions only update the card.
         store.slackSummary = SlackSummary.demo()
+        store.actionItems = ActionItemsSummary.demo()
     }
 
     // MARK: Fleet

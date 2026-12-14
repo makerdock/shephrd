@@ -2900,6 +2900,8 @@ enum ServerEvent: Decodable, Sendable {
     case standups(workspaceId: String, standups: [Standup])
     /// The Overview's Slack summary changed (a refresh started or finished): it replaces the card's summary whole.
     case slackSummary(SlackSummary)
+    /// The Overview's Action items (Granola, Wispr) changed: it replaces the card's summary whole.
+    case actionItems(ActionItemsSummary)
     /// A Needs-you card appeared for the first time: the Mac posts a notification (`Notifications.swift`).
     case notify(AttentionNotification)
     /// Every idea, whole, after any of them changed (`Ideas.swift`; `GET /api/ideas` gives the same list on connect).
@@ -2949,6 +2951,7 @@ enum ServerEvent: Decodable, Sendable {
         case "standups":
             self = .standups(workspaceId: try c.decode(String.self, forKey: .workspaceId), standups: DecodeIssues.list(c, .standups))
         case "slack-summary": self = .slackSummary(try c.decode(SlackSummary.self, forKey: .summary))
+        case "action-items": self = .actionItems(try c.decode(ActionItemsSummary.self, forKey: .summary))
         case "notify": self = .notify(try c.decode(AttentionNotification.self, forKey: .notification))
         case "ideas": self = .ideas(DecodeIssues.list(c, .ideas))
         case "capabilities": self = .capabilities(try c.decode(AgentCapabilities.self, forKey: .agent))
