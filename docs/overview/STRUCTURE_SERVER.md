@@ -392,7 +392,7 @@ spawn_session runner:cloud ──▶ sessions.ts spawnCloudSession (origin repo,
        on stdin, Secret names) ──▶ exec prework.ts preworkScript (branch, brief, trust, tmux claude) ── fail ──▶ box deleted
    ──▶ herdr tab "☁︎ …" stamped shephrd_runner=cloud / shephrd_box, pane runs `instabox ssh <box> -- -t tmux new -A -s agent`
    ssh ends (sleep, network) ──▶ reattach.ts tick: pane.process_info says "shell alone" ──▶ provider.list: box running?
-   ──▶ screen is a disconnect + bare prompt, settled ──▶ same attach line typed; else session.cloud.link paused|deleted|detached
+   ──▶ screen is a disconnect + bare prompt, settled ──▶ same attach line typed; else session.cloud.link paused|deleted|detached (detached at a shell is retried after a 60 s grace; a foreground process never typed into)
    ──▶ pane.report_agent(claude, working) ──▶ bridge.track
 bridge.ts (3 s while working/blocked, 30 s list check when idle) ──exec outboxReadScript──▶ outbox.ts parse + dedupe
    ──▶ loopback POST /api/mcp/report|plan, /api/hooks/claude (X-Shephrd-Pane = mirror pane) + pane.report_agent + lease
