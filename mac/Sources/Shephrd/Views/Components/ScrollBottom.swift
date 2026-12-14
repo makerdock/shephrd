@@ -20,7 +20,7 @@ import SwiftUI
 ///
 /// "By hand" is the scroll phase (`userScrolling`), or on the Mac a scroll-wheel event over the chat: not the offset
 /// alone, which the lazy stack moves on its own as it re-estimates rows (measured: −538pt while the content grew 11k).
-struct ScrollBottomState {
+struct ScrollBottomState: Equatable {
     static let space = "chatScroll"
     /// How close to the end a scroll back down has to come to follow again.
     static let followSlack: CGFloat = 60
@@ -110,24 +110,32 @@ struct ScrollBottomState {
     }
 }
 
+extension Binding where Value == ScrollBottomState {
+    /// Applies `change` to a copy and writes it back only when something changed: the state is one `@State` of the chat, and
+    /// every write to it (even of equal values) re-evaluates the whole transcript body.
+    func update(_ change: (inout ScrollBottomState) -> Void) {
+        var next = wrappedValue
+        change(&next)
+        if next != wrappedValue { wrappedValue = next }
+    }
+}
+
 extension View {
     /// On the chat's `ScrollView`: names its coordinate space and records its height.
     func measuresScrollViewport(_ state: Binding<ScrollBottomState>) -> some View {
         coordinateSpace(name: ScrollBottomState.space)
-            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { state.wrappedValue.height = $0 }
+            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { h in state.update { $0.height = h } }
     }
 
     /// On the transcript's bottom marker: records where it is.
     func marksScrollBottom(_ state: Binding<ScrollBottomState>) -> some View {
-        onGeometryChange(for: CGFloat.self) { $0.frame(in: .named(ScrollBottomState.space)).minY } action: {
-            state.wrappedValue.markerTop = $0
-            state.wrappedValue.markerBuilt = true
-            state.wrappedValue.markerMoved()
+        onGeometryChange(for: CGFloat.self) { $0.frame(in: .named(ScrollBottomState.space)).minY } action: { top in
+            state.update { $0.markerTop = top; $0.markerBuilt = true; $0.markerMoved() }
         }
         // Built again (a lazy stack rebuilds it while the chat loads) at a position it already reported: `onGeometryChange`
         // doesn't fire for an unchanged value, so say so here.
-        .onAppear { state.wrappedValue.markerBuilt = true; state.wrappedValue.markerMoved() }
-        .onDisappear { state.wrappedValue.markerBuilt = false; state.wrappedValue.markerMoved() }
+        .onAppear { state.update { $0.markerBuilt = true; $0.markerMoved() } }
+        .onDisappear { state.update { $0.markerBuilt = false; $0.markerMoved() } }
     }
 
     /// On the chat's `ScrollView`: keeps `following` from scrolls by hand (the scroll phase and offset,

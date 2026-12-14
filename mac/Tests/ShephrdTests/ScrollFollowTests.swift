@@ -210,4 +210,48 @@ final class PinToEndTests: XCTestCase {
         RunLoop.main.run(until: Date().addingTimeInterval(0.05))
         XCTAssertEqual(runs, 1)
     }
+
+    // MARK: - Writes that change nothing, and the lazy/tail boundary
+
+    /// `bottom` is one @State: `Binding.update` must not write (and so re-evaluate the transcript) when nothing changed.
+    func testUpdateWritesOnlyWhenSomethingChanged() {
+        var stored = atEnd()
+        var writes = 0
+        let binding = Binding(get: { stored }, set: { stored = $0; writes += 1 })
+        binding.update { $0.markerTop = 631; $0.markerBuilt = true }
+        XCTAssertEqual(writes, 0)
+        binding.update { $0.markerTop = 700 }
+        XCTAssertEqual(writes, 1)
+        XCTAssertEqual(stored.markerTop, 700)
+    }
+
+    func testTailBoundaryStartsAtTailRows() {
+        XCTAssertEqual(ChatTail.split(count: 100, previous: nil), 100 - ChatWindow.tailRows)
+        XCTAssertEqual(ChatTail.split(count: 5, previous: nil), 0)
+    }
+
+    /// A new row does not move the boundary: the oldest tail row stays where it is until a whole page has gathered.
+    func testBoundaryHoldsWhileTheTailGrowsByAPage() {
+        var split = ChatTail.split(count: 100, previous: nil)
+        let start = split
+        for count in 101...(100 + ChatTail.page) {
+            split = ChatTail.split(count: count, previous: split)
+            XCTAssertEqual(split, start, "moved at \(count)")
+        }
+        // One more row than a page: it moves, back to the minimum tail.
+        split = ChatTail.split(count: 101 + ChatTail.page, previous: split)
+        XCTAssertEqual(split, 101 + ChatTail.page - ChatWindow.tailRows)
+    }
+
+    func testBoundaryNeverMovesWhilePaused() {
+        let start = ChatTail.split(count: 100, previous: nil)
+        let split = ChatTail.split(count: 160, previous: start, following: false)
+        XCTAssertEqual(split, start)
+    }
+
+    func testTailNeverShorterThanTailRows() {
+        // Items shrank (rows folded) so the old boundary leaves too few rows: back to the minimum tail.
+        XCTAssertEqual(ChatTail.split(count: 50, previous: 45), 50 - ChatWindow.tailRows)
+        XCTAssertEqual(ChatTail.split(count: 50, previous: 45, following: false), 50 - ChatWindow.tailRows)
+    }
 }

@@ -271,6 +271,9 @@ private struct ChatTranscriptRows: View, Equatable {
     /// Runs the one pin to the end off the layout pass (`PinToEnd`), and the scroll view's proxy it scrolls with.
     @State private var pin = PinToEnd()
     @State private var scrollProxy: ScrollViewProxy?
+    /// The one `landAtEnd` settling loop in flight, and where the lazy/tail boundary sits (`ChatTail`).
+    @State private var landing = LandingLoop()
+    @State private var tail = ChatTailBoundary()
 
     private var items: [ChatItem] { builtItems.items(for: window.slice(messages)) }
 
@@ -309,9 +312,10 @@ private struct ChatTranscriptRows: View, Equatable {
     /// The ↓ button and your own sends: follow, and jump to the end once the new rows are laid out.
     private func jumpToBottom() {
         // Already following: the bottom anchor has it, and a scroll of our own on top of it only moves it off the end.
-        let following = bottom.following
+        // Nothing to write either: `bottom` is one @State, and any write re-evaluates this whole body.
+        guard !bottom.following else { return }
         bottom.follow()
-        if !following { landAtEnd(animated: true) }
+        landAtEnd(animated: true)
     }
 
     /// The sentinel is not where the end puts it: below the bottom edge, or above the content's own bottom padding (past the
@@ -326,12 +330,13 @@ private struct ChatTranscriptRows: View, Equatable {
         // A near end glides there; a far one (a long way up a lazy stack) lands at once, so no blank rows stream past.
         let near = bottom.markerBuilt && bottom.markerTop - bottom.height < bottom.height * 1.5
         pin.request { toEnd(animated: animated && near) }
-        Task { @MainActor in
-            for _ in 0..<3 {
-                try? await Task.sleep(for: .milliseconds(300))
-                guard bottom.following, !bottom.userScrolling, offEnd else { return }
-                pin.request { toEnd() }
-            }
+        // At most one settle in flight: a new jump replaces the last, and any scroll by hand ends it (`onChange(of: userScrolling)`).
+        landing.run {
+            // One settle, on a condition: after layout has had a moment, still following and the sentinel still off the
+            // end (rows measured since moved it). Not a retry loop: that was a second writer racing the bottom anchor.
+            try? await Task.sleep(for: .milliseconds(300))
+            guard !Task.isCancelled, bottom.following, !bottom.userScrolling, offEnd else { return }
+            pin.request { toEnd() }
         }
     }
 
@@ -341,6 +346,7 @@ private struct ChatTranscriptRows: View, Equatable {
     /// not the lazy stack's estimate of the rows above it.
     private func toEnd(animated: Bool = false) {
         guard bottom.following, !bottom.userScrolling, let proxy = scrollProxy else { return }
+        RenderProbe.hit("chatScrollTo")
         if animated, !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
             withAnimation(.easeOut(duration: 0.32)) { proxy.scrollTo(Self.endId, anchor: .bottom) }
         } else {
@@ -360,7 +366,9 @@ private struct ChatTranscriptRows: View, Equatable {
                 // and laid out. The Workspace agent's thread runs to hundreds of reports, tool cards and UI blocks.
                 let items = self.items
                 let lastWork = items.last { if case .work = $0 { return true } else { return false } }?.id
-                let split = max(0, items.count - ChatWindow.tailRows)
+                // Where the lazy rows end and the tail block starts: moves a page at a time (`ChatTail`), so a new row
+                // doesn't hand the oldest tail row to the other container (destroyed and rebuilt: state, image, measure).
+                let split = tail.split(of: items, following: bottom.following)
                 let hasHead = split > 0 || window.hiddenCount(of: messages.count) > 0 || store.hasOlder(paneId) || messages.isEmpty
                 // The end of the thread is not lazy. The lazy stack guesses the height of rows it has not built, so its
                 // end is a guess too (measured: 40,000pt against 27,000 real): after a send the offset followed the guess,
@@ -393,16 +401,16 @@ private struct ChatTranscriptRows: View, Equatable {
                         }
                         if let ws = agentWorkspaceId, let approval {
                             AgentApprovalCard(workspaceId: ws, approval: approval)
-                                .motionTransition(Motion.item)
+                                .fadesIn(settledLast != nil)
                         }
-                        ForEach(trailingCards, id: \.self) { card in ChatCardView(card: card).motionTransition(Motion.item) }
+                        ForEach(trailingCards, id: \.self) { card in ChatCardView(card: card).fadesIn(settledLast != nil) }
                         // A prompt the plugin's hooks hold open answers without the screen; else the screen-read card.
                         if let pending = store.pendingPrompt(paneId: paneId) {
                             PendingPromptBlock(prompt: pending, agentName: orchestrator.map { $0.isWorkspaceAgent ? "The Workspace agent" : $0.displayName } ?? "The agent")
-                                .motionTransition(Motion.item)
+                                .fadesIn(settledLast != nil)
                         } else if blocked {
                             PromptCard(paneId: paneId, agentName: orchestrator.map { $0.isWorkspaceAgent ? "The Workspace agent" : $0.displayName } ?? "The agent")
-                                .motionTransition(Motion.item)
+                                .fadesIn(settledLast != nil)
                         }
                         // The bottom marker (`ScrollBottomState`), built with the block.
                         Color.clear.frame(height: 1).id(Self.endId)
@@ -416,15 +424,10 @@ private struct ChatTranscriptRows: View, Equatable {
                 .padding(.trailing, scrollGutter)
                 .padding(.bottom, style.verticalPadding)
                 .frame(maxWidth: .infinity, alignment: .leading)
-                // Aqua redesign, motion. Each of these values changes on a discrete event, never per streamed token (a
-                // streaming reply keeps its message id, and its text is not read here), so the thread is laid out
-                // with an animation only then: a new newest row, a question or approval appearing or being answered,
-                // a trailing card coming or going. Nothing here holds a scroll position (ChatScrollAnchorTests).
-                // (Not `items.last?.id`: see `FreshRow`. The stack's height must not animate when a row is added.)
-                .motion(value: store.pendingPrompt(paneId: paneId)?.id)
-                .motion(value: blocked)
-                .motion(value: approval?.id)
-                .motion(value: trailingCards)
+                // No animation on the column: a `.motion(value:)` here animated the whole thread's layout (its height, the
+                // rows' positions) whenever a question, approval or card came or went, while the bottom anchor and the
+                // scroll to the end ran against that height (ChatSubmitScrollTests). A new row and a new card fade in on
+                // their own (`FreshRow`, `fadesIn`): opacity only.
             }
             .scrollIndicators(.automatic)
             // Opens at the newest message; an older page loading above keeps the rows you're reading in place.
@@ -452,21 +455,28 @@ private struct ChatTranscriptRows: View, Equatable {
                 // which is a `user` line too but must not pull you down.
                 if let last = messages.last, last.role == .user, last.folded == nil {
                     jumpToBottom()
-                } else if bottom.following, bottom.atBottom(slack: 120) {
+                } else if bottom.following, bottom.atBottom(slack: ScrollBottomState.followSlack) {
                     // Following: the end stays in view.
                     jumpToBottom()
                 }
             }
             // Scrolled up: a round ↓ at the bottom right of the transcript with the count of new messages.
             .overlay(alignment: .bottomTrailing) {
-                if !bottom.following {
-                    JumpToBottomButton(newCount: countWhenLeft.map { n in messages.dropFirst(n).filter { $0.role != .user }.count } ?? 0) {
-                        jumpToBottom()
+                // The button's own fade: the motion sits on the overlay, not on the scroll view, so it can't animate the content.
+                Group {
+                    if !bottom.following {
+                        JumpToBottomButton(newCount: countWhenLeft.map { n in messages.dropFirst(n).filter { $0.role != .user }.count } ?? 0) {
+                            jumpToBottom()
+                        }
+                        .padding(.trailing, 16 + scrollGutter).padding(.bottom, 14)
                     }
-                    .padding(.trailing, 16 + scrollGutter).padding(.bottom, 14)
                 }
+                .motion(Motion.quick, value: bottom.following)
             }
-            .motion(Motion.quick, value: bottom.following)
+            // A scroll by hand ends a queued pin and the settle of the last jump.
+            .onChange(of: bottom.userScrolling) { _, now in
+                if now { pin.cancel(); landing.cancel() }
+            }
             .onChange(of: bottom.following) { _, now in
                 countWhenLeft = now ? nil : messages.count
             }
@@ -895,7 +905,7 @@ enum ChatMotion {
 
 /// A transcript row that fades up once when it is inserted as the newest (`fresh` at the moment it is built), and
 /// never again: not while its text streams in, not when the lazy stack rebuilds it on scrolling back (by then
-/// `fresh` is false). Opacity and offset only, so the thread's height never animates. With Reduce Motion it only fades.
+/// `fresh` is false). Opacity and offset only, so the thread's height never animates. With Reduce Motion it is a no-op (shown at once).
 /// The same modifier as the phone's (`mobile/Sources/ChatView.swift`).
 private struct FreshRow: ViewModifier {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -905,8 +915,26 @@ private struct FreshRow: ViewModifier {
 
     func body(content: Content) -> some View {
         content
-            .opacity(settled ? 1 : 0)
+            .opacity(settled || reduceMotion ? 1 : 0)
             .offset(y: settled || reduceMotion ? 0 : 6)
+            .onAppear {
+                guard !settled else { return }
+                withAnimation(reduceMotion ? Motion.reduced : Motion.standard) { settled = true }
+            }
+    }
+}
+
+/// A card (question, approval, trailing card) that fades in once when it is built after the chat opened (`fresh`), by
+/// its own opacity only: no transition and no animation on the stack, so the thread's height never animates with it.
+private struct FadesIn: ViewModifier {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var settled: Bool
+
+    init(fresh: Bool) { _settled = State(initialValue: !fresh) }
+
+    func body(content: Content) -> some View {
+        content
+            .opacity(settled || reduceMotion ? 1 : 0)
             .onAppear {
                 guard !settled else { return }
                 withAnimation(reduceMotion ? Motion.reduced : Motion.standard) { settled = true }
@@ -916,4 +944,52 @@ private struct FreshRow: ViewModifier {
 
 private extension View {
     func freshRow(_ fresh: Bool) -> some View { modifier(FreshRow(fresh: fresh)) }
+    func fadesIn(_ fresh: Bool) -> some View { modifier(FadesIn(fresh: fresh)) }
+}
+
+/// The one settle task of `landAtEnd`: starting another cancels the last.
+@MainActor
+final class LandingLoop {
+    private var task: Task<Void, Never>?
+    func run(_ body: @escaping @MainActor () async -> Void) {
+        task?.cancel()
+        task = Task { @MainActor in await body() }
+    }
+    func cancel() { task?.cancel(); task = nil }
+}
+
+/// Where the transcript's lazy stack ends and its non-lazy tail block begins. The boundary used to be
+/// `items.count - tailRows`, so every new row moved it by one and the oldest tail row switched containers: destroyed
+/// and rebuilt (its state, images and measured height lost). Now the tail grows until it holds `tailRows + page` rows,
+/// then the boundary moves a whole page at once: one rebuild per page, not per row. The tail is never shorter than
+/// `tailRows`, so the sentinel after it stays real.
+enum ChatTail {
+    /// How many rows the tail may grow past `tailRows` before the boundary moves.
+    static let page = 8
+
+    /// The index of the first tail row among `count` items, given where the boundary was (`previous`, its index in these
+    /// items, nil when unknown or gone).
+    /// Only while `following` (at the end, nobody reading above) does the boundary move; paused, it stays put and the
+    /// tail just grows, so no row near what the reader is looking at changes container.
+    static func split(count: Int, previous: Int?, following: Bool = true) -> Int {
+        let fresh = max(0, count - ChatWindow.tailRows)
+        guard let previous, previous >= 0, previous <= count else { return fresh }
+        let tail = count - previous
+        if tail < ChatWindow.tailRows { return fresh }
+        return tail <= ChatWindow.tailRows + page || !following ? previous : fresh
+    }
+}
+
+/// Remembers the boundary row between body passes (a plain class like `ChatItemsCache`: not observed, read and set in the body).
+@MainActor
+final class ChatTailBoundary {
+    private var firstTailId: String?
+
+    func split(of items: [ChatItem], following: Bool) -> Int {
+        let previous = firstTailId.flatMap { id in items.firstIndex { $0.id == id } }
+        let split = ChatTail.split(count: items.count, previous: previous, following: following)
+        if let previous, previous != split { RenderProbe.hit("chatTailMove") }
+        firstTailId = split < items.count ? items[split].id : nil
+        return split
+    }
 }
