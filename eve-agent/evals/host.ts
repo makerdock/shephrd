@@ -16,7 +16,7 @@ import type { EvalCase, EvalHost } from '../../server/src/eve/eval-host.ts';
 
 export interface IsolatedEvalHost {
   host: EvalHost;
-  /** The run's scratch folder: `data/` (the server's data dir), `memory/` (eve's file memory), `workspace/` (the sandbox cwd). */
+  /** The run's scratch folder: `data/` (the server's data dir), `workspace/` (the sandbox cwd). */
   scratch: string;
 }
 
@@ -40,7 +40,6 @@ export function assertScratchDataDir(env: NodeJS.ProcessEnv = process.env, home:
 export async function startIsolatedEvalHost(cases: Record<string, EvalCase>): Promise<IsolatedEvalHost> {
   const scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'shephrd-eve-eval-'));
   process.env.SHEPHRD_DATA_DIR = path.join(scratch, 'data');
-  process.env.SHEPHRD_EVE_MEMORY_DIR = path.join(scratch, 'memory');
   process.env.SHEPHRD_EVE_SECRET = randomBytes(24).toString('hex');
   const cwd = path.join(scratch, 'workspace');
   fs.mkdirSync(cwd);
