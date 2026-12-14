@@ -73,6 +73,9 @@ struct RootView: View {
         } else if ProcessInfo.processInfo.arguments.contains("-chatStreamFixture") {
             // `-chatStreamFixture -selectedWorkspace fx0`: a reply streaming into a fixture chat, then a reconnect (ChatStreamFixture.swift).
             ChatStreamFixtureScreen()
+        } else if ProcessInfo.processInfo.arguments.contains("-agentActivityFixture") {
+            // `-agentActivityFixture [old-server|no-list] -selectedWorkspace fx0`: the Workspace agent working, with Stop and queued inputs (AgentActivity.swift).
+            AgentActivityFixtureScreen()
         } else if ProcessInfo.processInfo.arguments.contains("-unpairFixture") {
             // `-unpairFixture [confirm|unreachable]`: the Unpair confirmation, or "Forget anyway", on a fixture server (UnpairDialogs.swift).
             UnpairFixtureScreen()
