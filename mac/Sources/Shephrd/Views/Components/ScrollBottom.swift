@@ -237,6 +237,10 @@ final class PinToEnd {
         scheduled = false
     }
 
+    /// The next pin is wanted for a reason of its own (a click, a send, a page that arrived), not asked for by the last
+    /// one: earlier pins don't count against it.
+    func renew() { streak = 0 }
+
     func request(_ toEnd: @escaping () -> Void) {
         guard !scheduled, streak < Self.maxStreak else { return }
         scheduled = true

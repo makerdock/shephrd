@@ -36,6 +36,19 @@ final class ScrollFollowTests: XCTestCase {
         XCTAssertFalse(s.following)
     }
 
+    /// The wheel over a chat that fits moves nothing: asked again a moment later (`WheelScrollReporter`), it still follows.
+    func testAWheelUpThatMovedNothingKeepsFollowing() {
+        var s = atEnd()
+        s.userScrolled(up: true)
+        XCTAssertFalse(s.following)
+        s.markerMoved()
+        XCTAssertTrue(s.following)
+        s.userScrolled(up: true)
+        s.markerTop += 10
+        s.markerMoved()
+        XCTAssertFalse(s.following, "it did move")
+    }
+
     /// The lazy stack moves the offset on its own as it re-estimates rows: that's not you scrolling.
     func testOffsetChangesNobodyMadeDoNotPause() {
         var s = atEnd()
@@ -233,6 +246,20 @@ final class PinToEndTests: XCTestCase {
         XCTAssertEqual(runs, 0, "never inline")
         RunLoop.main.run(until: Date().addingTimeInterval(0.1))
         XCTAssertEqual(runs, PinToEnd.maxStreak)
+    }
+
+    /// A ↓ click right after a burst of pins was dropped with them: following, off the end, and no button.
+    func testAStreakDoesNotSwallowAPinSomeoneAskedFor() {
+        let pin = PinToEnd()
+        var runs = 0
+        func again() { pin.request { runs += 1; again() } }
+        again()
+        RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+        XCTAssertEqual(runs, PinToEnd.maxStreak)
+        pin.renew()
+        pin.request { runs += 1 }
+        RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+        XCTAssertEqual(runs, PinToEnd.maxStreak + 1)
     }
 
     /// A pin queued before the reader scrolls away never runs, and the next request after it does.

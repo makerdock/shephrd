@@ -139,6 +139,9 @@ final class ChatScroll {
     func send(_ event: ChatScrollEvent) {
         guard let move = change({ $0.move(for: event) }) else { return }
         queued = move
+        // Only landing again by itself can loop. Anything else dropped for a streak would leave the chat following and off
+        // its end, with no ↓ to get there.
+        if event != .rested { pin.renew() }
         // Off the layout pass, and never in a loop of its own making (`PinToEnd`).
         pin.request { [weak self] in self?.run() }
     }
@@ -238,12 +241,14 @@ extension ChatItem {
     /// The work block the agent is in, which is drawn open: the newest one of the turn that is running. One above your
     /// newest message (or a report, a reminder) belongs to a turn that is over, and so does `finished`, the newest block
     /// when the agent last stopped: without them a send sprang the last turn's block open until the first new tool call.
-    /// A message still waiting for its echo ends nothing: the agent may not have read it yet.
+    /// A message still waiting for its echo ends nothing: the agent may not have read it yet. `finished` counts only once
+    /// something follows the block: a turn's first tool call can arrive before the status says it is working, and that
+    /// block would then stay shut for as long as it runs.
     static func openWork(_ items: [ChatItem], working: Bool, finished: String? = nil) -> String? {
         guard working else { return nil }
         for item in items.reversed() {
             switch item {
-            case .work(let block): return block.id == finished ? nil : block.id
+            case .work(let block): return block.id == finished && items.last?.id != block.id ? nil : block.id
             case .text(let m) where m.role == .user && !m.isLocal: return nil
             case .chip: return nil
             default: continue

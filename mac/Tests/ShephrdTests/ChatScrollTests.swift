@@ -157,6 +157,13 @@ final class ChatScrollMoveTests: XCTestCase {
         XCTAssertEqual(ChatItem.openWork([done, user("u1"), block("w2", ts: 6)], working: true, finished: "w1"), "w2")
     }
 
+    /// The transcript and the status are polled apart: the tool call can come first, while the agent still reads as idle.
+    func testABlockThatArrivedBeforeTheStatusOpensOnceTheAgentIsWorking() {
+        let running = [block("w1", ts: 1), reply, user("u1"), block("w2", ts: 6)]
+        XCTAssertNil(ChatItem.openWork(running, working: false, finished: "w2"))
+        XCTAssertEqual(ChatItem.openWork(running, working: true, finished: "w2"), "w2")
+    }
+
     // MARK: Folds
 
     /// A stored flip of the default meant the opposite once the run ended.

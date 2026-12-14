@@ -165,6 +165,8 @@ struct ChatView: View {
                         store.send(draft.wireText(text), to: paneId, showIn: paneId)
                     } else if question?.freeText == true && target == nil {
                         store.answerPrompt(paneId: paneId, text: text)
+                        // Sent from here like any message, though it has no pending bubble: the chat goes to its end.
+                        store.chatSent[paneId] = UUID().uuidString
                     } else if let target {
                         store.send(text, to: target.paneId, showIn: target.paneId)
                         store.toast = "Sent to \(target.label)"
@@ -905,7 +907,18 @@ private struct WheelScrollReporter: ViewModifier {
                 guard monitor == nil else { return }
                 monitor = NSEvent.addLocalMonitorForEvents(matching: .scrollWheel) { event in
                     // Positive is toward the top (older messages), whichever way "natural scrolling" is set.
-                    if hovering, abs(event.scrollingDeltaY) > 0.5 { state.userScrolled(up: event.scrollingDeltaY > 0) }
+                    if hovering, abs(event.scrollingDeltaY) > 0.5 {
+                        let followed = state.following
+                        state.userScrolled(up: event.scrollingDeltaY > 0)
+                        // A chat that fits has nowhere to scroll, and a mouse wheel ends with no phase to say so: the
+                        // marker has not moved a moment later, so the chat still follows.
+                        if followed, !state.following {
+                            Task { @MainActor in
+                                try? await Task.sleep(for: .milliseconds(150))
+                                state.markerMoved()
+                            }
+                        }
+                    }
                     return event
                 }
             }
