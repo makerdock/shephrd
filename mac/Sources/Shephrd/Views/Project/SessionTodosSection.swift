@@ -72,8 +72,6 @@ struct SessionTodosSection: View {
                         SessionTodoRow(item: g.item, subtasks: g.subtasks)
                             .motionTransition(Motion.item)
                     }
-                } else {
-                    Hairline()
                 }
             }
         }
@@ -110,7 +108,6 @@ struct SessionTodoRow: View {
                     .padding(.leading, 12.5)
                 }
             }
-            Hairline()
         }
         .accessibilityElement(children: .contain)
         .motion(Motion.standard, value: subtasks)
