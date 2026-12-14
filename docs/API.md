@@ -437,6 +437,8 @@ All four `/github/*` routes are also on the phone's LAN allowlist (the iPhone's 
 | GET | `/workspaces/:id/requests?limit=` | Ledger: `RequestRecord[]` (request ↔ sessions ↔ PRs), newest first. |
 | GET | `/workspaces/:id/plans?status=&limit=` | Plan registry: `PlanRecord[]` (request, artifact/path, tickets, status `draft`/`approved`/`dispatched`/`done`), newest first. A request's intake decision is `RequestRecord.triage`. |
 | GET | `/recall?q=&workspaceId=&limit=` | Local long-term memory search (hybrid keyword + vector, recency and importance weighted; server `memory/`): `MemoryHit[]` (`kind` includes the distilled `preference` / `decision` / `fact` / `outcome`; optional `importance`). Without `workspaceId`, every Workspace. |
+| GET | `/memory?workspaceId=&kind=&q=&limit=&before=&stale=` | What long-term memory holds, newest first: `MemoryPage`. See "Memory list" below. Not on the phone's allowlist. |
+| DELETE | `/memory/:id` | Forgets one memory for good: `{removed: number[]}`. See "Memory list" below. Not on the phone's allowlist. |
 | GET | `/workspaces/:id/attention` | "Needs you": `AttentionItem[]` for that one Workspace (404 for an unknown id). Live: SSE `attention` `{workspaceId, items}`. Also on the LAN (read-only). Every card's `orchestratorId` / `paneId` is checked against the live fleet when it is served and pushed: never a closed tab or a pane that is gone; see "Keeping Needs you current" below. |
 | POST | `/attention/dismiss` `{id}` | Dismiss an item (it returns if the thing behind it changes). Gone from the list (and pushed) at once. |
 | POST | `/attention/snooze` `{id, until}` | Snooze a card (`AttentionSnoozeRequest`; `until` in epoch ms, in the future, at most 30 days out). It leaves the list at once, so it is out of badges and pushes, and is listed in the SSE `attention` event's `snoozed` (each with `snooze {until, at}`). Snoozing a snoozed card changes its time. It comes back when `until` passes, or early when the thing behind it changes: you message the Session, a new question or delivery, other choices on a decision, or its PR's state, checks or review decision change. A Session's report or the Workspace agent's / Shephrd's own messages to it (recovery, liveness) do not wake it, and a decision reworded or updated in place (`updates`) keeps its snooze. A card re-raised under a new id (a re-asked decision that supersedes it, a retried prompt of the same Session) takes over the snooze. A woken card notifies once and carries `woke: true` ("New") while it shows. Stored in SQLite (`attention_snoozed`), so it survives a restart. → `AttentionSnoozeResult` `{ok, snooze}`; 400 for a bad `until`, 404 for no such card. Also on the LAN. |
@@ -463,6 +465,32 @@ All four `/github/*` routes are also on the phone's LAN allowlist (the iPhone's 
 | GET | `/workspaces/:id/routines` | `Routine[]`, newest first (active and finished). |
 | POST | `/hooks/claude` `{event, tool?, input?, output?, prompt?, message?}` | The shephrd Claude Code plugin's activity hook (`X-Shephrd-Pane`). `{ok, known}`. |
 | GET | `/mcp/recall?q=` | Session-side: recall within the caller's Workspace. |
+
+### Memory list
+
+Settings → Memory on the Mac (server `memory/browse.ts`, `memory/routes.ts`; types `MemoryEntry`, `MemoryPage`, `MemoryDeleteResult`
+in `packages/shared/src/shephrd.ts`). Loopback and full-scope devices; a phone gets 404. `GET /recall` stays the semantic search.
+
+**`GET /memory`** → `{entries: [{id, kind, workspaceId, ref, text, ts, stale, folded}], nextBefore, total}`.
+
+- `workspaceId`: that Workspace only; empty (`workspaceId=`) is the global memories; left out, all of them. `kind`: one `MemoryKind`
+  (400 for another word). `q`: words that must all be in the text, any part of it, ignoring case for A–Z.
+- `limit` default 50, at most 200. `before` is the last page's `nextBefore` (null on the last page): time and id, so ties are neither
+  skipped nor repeated and a memory written in between moves nothing. 400 when malformed. `total` counts every match.
+- Only active memories. `stale=1` adds the old, never used ones (`stale: true`), which `/recall` still finds; the Mac asks for them.
+  Merged ones are never listed: `folded` says how many went into an entry.
+- `text` and `ref` are redacted again on the way out.
+
+**`DELETE /memory/:id`** → `{removed}`, every id that is gone. One transaction takes the text, its terms in the search index and its
+vectors, for the memory, everything merged into it (else their text would stay) and any row with the same wording. 404 for an
+unknown id, so a repeat is 404; 409 for a memory merged into a newer one since it was listed (refresh and delete that one).
+
+- **Deleting a memory does not delete the chat, card, request or PR it came from.** Those stay where they are.
+- **It doesn't come back by itself.** A tombstone stays (Workspace, kind, SHA-256 of the wording, id, time; no text), and nothing writes
+  that wording again in that Workspace and kind: not the same event again, the backfill at start, or a project moved here from another
+  machine. Only you saying it again does: in the Workspace agent's chat, by picking a decision, or as a playbook rule. A different wording is a
+  new memory.
+- **This server only.** Another machine that holds a copy of the project keeps its own memory.
 
 ## Orchestrator model
 

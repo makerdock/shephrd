@@ -924,6 +924,36 @@ export interface MemoryHit {
   importance?: number;
 }
 
+/** One stored memory, as Settings → Memory lists it (`GET /memory`). */
+export interface MemoryEntry {
+  id: number;
+  kind: MemoryKind;
+  /** '' = a global memory, seen from every Workspace. */
+  workspaceId: string;
+  /** What it came from: a request, Session or playbook change id, or a PR URL. */
+  ref: string;
+  /** Redacted. */
+  text: string;
+  ts: number;
+  /** Old and never used: still searchable at a discount, never put into an agent's context by itself. */
+  stale: boolean;
+  /** Older memories merged into this one. They go with it. */
+  folded: number;
+}
+
+/** `GET /memory?workspaceId=&kind=&q=&limit=&before=&stale=`: newest first. Pass `nextBefore` as `before` for the next page. */
+export interface MemoryPage {
+  entries: MemoryEntry[];
+  nextBefore: string | null;
+  /** Every memory that matches the filters, not just this page. */
+  total: number;
+}
+
+/** `DELETE /memory/:id`: the ids that are gone, the memories merged into it and any with the same wording included. */
+export interface MemoryDeleteResult {
+  removed: number[];
+}
+
 // ---- Needs you (attention feed, the right column of the Workspace agent tab) -----------
 
 export interface AttentionPr {
