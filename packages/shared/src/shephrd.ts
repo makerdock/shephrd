@@ -293,6 +293,11 @@ export interface QueuedInput {
   /** Redacted, cut to `QUEUED_TEXT_MAX`. */
   text: string;
   at: number;
+  /**
+   * Your message was steered into the turn that is running: the agent reads it at the next step of that turn and both end
+   * together. Only on eve, the one harness that says so; absent everywhere else, which says nothing about the others.
+   */
+  joined?: true;
 }
 
 /** The Workspace agent of one Workspace: a headless Claude Code session the Shephrd server runs. */
@@ -313,8 +318,9 @@ export interface WorkspaceAgentState {
    * What `queued` counts: a label and a short preview each (text capped at `QUEUED_TEXT_MAX`, the list at the first
    * `QUEUE_LIST_MAX`, so `queued` may be larger and the ones left out are the newest). Read-only: the agent's inbox has
    * no way to take one back out. In the order the server expects them to run: arrival order, except that on the Claude
-   * (SDK) harness your message goes ahead of the reports still waiting. A best guess: the harness can fold a message
-   * into the running turn or batch inputs, so the first entry is not guaranteed to be the one in flight.
+   * (SDK) and eve harnesses your message goes ahead of the reports still waiting. A best guess: the harness can fold a
+   * message into the running turn or batch inputs, so the first entry is not guaranteed to be the one in flight. eve
+   * says which messages joined the running turn (`QueuedInput.joined`); they count in `queued` until it ends.
    */
   queue: QueuedInput[];
   error: string | null;
