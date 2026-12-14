@@ -32,7 +32,8 @@ What one call does:
 2. **A lease.** The Session (key: its branch, or `$NOMAC_SESSION`) takes a lease in the lease book on the Mac
    (`mac/scripts/nomac-lease.sh`, `~/.shephrd-nomac`, under a `mkdir` lock, so two boxes never race; it dies with the Mac). A
    running command renews it every minute. A lease nobody renewed for 15 minutes (a crashed Session) is dead.
-3. **Its own folder.** The worktree's files (tracked and untracked, not ignored) are staged under `$TMPDIR/nomac-ws/<repo>-<key>`
+3. **Its own folder.** The worktree's files (tracked and untracked, not ignored) are staged under
+   `~/.shephrd/nomac-ws/<repo>-<key>` (on macOS `$TMPDIR/nomac-ws`; `$NOMAC_WS_ROOT` overrides both; see "The staging folders" below)
    and synced from there (`nomac sync . --overwrite --delete`), so on the Mac the folder is `~/drive/src/<repo>-<key>` and no
    Session's build sees another's files (`nomac-prune.sh` still removes anything under `mac/` and `mobile/` the worktree
    does not have). Workspaces untouched for 3 days are deleted. A Session's first build there is cold; later runs reuse its `.build`.
@@ -45,6 +46,8 @@ What one call does:
    forwards them to the check on the Mac (whole numbers; anything else exits 64). Unset keeps the defaults (15 GB, 15 %, 24 h).
    For example, to run on a Mac with 14 GB free: `NOMAC_MIN_FREE_GB=10 mac/scripts/nomac-run.sh "cd mac && swift test"`.
    Lower them only for a run you know fits; a build that runs out of disk fails midway.
+   NoMac calls the folder on the Mac `<repo>-<key>-<12 hex>` when another local folder claimed the plain name first (the same
+   branch staged from another path before). The lease and the drive check treat it as the same Session's.
 4. **Runs the command, then pulls** `nomac-out/` (even when the command failed), then, with `--done`, **releases the lease**.
    The release that finds no other live lease runs `nomac stop`; any other release leaves the Mac up. While it is being stopped,
    other Sessions wait for it to be gone and start a fresh one, rather than lose a run.
@@ -52,6 +55,21 @@ What one call does:
    after its last command (`--idle-timeout 600`; `--max-duration 3600` is the hard backstop).
 
 The Machines page names the Sessions holding a lease on each Mac ("leased by …"; the helper reports each take and release to Shephrd).
+
+### The staging folders
+
+On Linux they are on the worktree's own disk, so every staged file is a hard link and costs nothing. In `/tmp` (RAM on the
+server) each branch was a full copy of about 200 MB. A cloud box whose home is on another disk than its worktree keeps using
+`$TMPDIR/nomac-ws` (`/data/tmp`) when that is on the worktree's disk. If nothing can be linked, the files are copied as before.
+
+Each run first deletes the staging folders nobody can come back to: the worktree it was made from is gone, or its branch was
+deleted there. Only folders the script recorded itself (`.<repo>-<key>.from`, beside the folder: worktree and branch) are
+considered, never one a live run holds (`flock`), and only 2 hours after its last run: by then its lease is dead and a Mac started
+from it has reached its hour. Without `flock` (macOS) nothing is recorded or deleted.
+
+NoMac ties a Mac to the folder it was started from. A Mac still running from an older `/tmp/nomac-ws` folder is attached like one
+started by another Session, and that folder is left alone. The first build of such a branch may be cold once, since its folder on
+the Mac can get the suffixed name.
 
 Rules for spending ($0.90/hour):
 
@@ -85,7 +103,7 @@ picks the job up again. A first build takes a few minutes. `nomac run -- bash -l
 afterwards) is for a CI system, not for Sessions: it starts a second Mac.
 
 The helper needs no Mac to test: `server/src/cloud/nomac-run.test.ts` runs two Sessions against a fake NoMac account
-(overlap, last release stops, crashed holder, starting Mac, separate folders) and `nomac-clean.test.ts` the prune script. The drive rules (threshold, LRU, lease and current-folder protection) are tested against a fake drive tree and `df` in the same file.
+(overlap, last release stops, crashed holder, starting Mac, separate folders, hard-linked staging and its clean-up) and `nomac-clean.test.ts` the prune script. The drive rules (threshold, LRU, lease and current-folder protection) are tested against a fake drive tree and `df` in the same file.
 
 ## GitHub's macOS runner
 

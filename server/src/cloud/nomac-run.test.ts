@@ -85,7 +85,7 @@ exit 0
   };
   const log = () => (fs.existsSync(path.join(fake, 'log')) ? fs.readFileSync(path.join(fake, 'log'), 'utf8').trim().split('\n') : []);
   const count = (verb: string) => log().filter((l) => l.split(' ')[1] === verb).length;
-  return { fake, root, box, log, count, running: () => fs.existsSync(path.join(fake, 'mac')), macHome: path.join(fake, 'machome') };
+  return { fake, root, ws: env.NOMAC_WS_ROOT, home: env.HOME, box, log, count, running: () => fs.existsSync(path.join(fake, 'mac')), macHome: path.join(fake, 'machome') };
 }
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
@@ -230,6 +230,121 @@ describe('nomac-run.sh: Sessions share one Mac by lease (fake NoMac account)', (
   });
 });
 
+describe('nomac-run.sh stages the worktree as hard links on its own disk (Linux)', { skip: process.platform !== 'linux' }, () => {
+  const old = (f: string) => {
+    const t = new Date(Date.now() - 3 * 3600_000);
+    fs.utimesSync(f, t, t);
+  };
+  const record = (w: ReturnType<typeof world>, name: string) => path.join(w.ws, `.${name}.from`);
+  const ino = (f: string) => fs.statSync(f).ino;
+
+  it('defaults to ~/.shephrd/nomac-ws, not $TMPDIR, and links instead of copying', () => {
+    const w = world();
+    const a = w.box('fix/links');
+    const tmp = path.join(w.root, 'tmp');
+    fs.mkdirSync(tmp);
+    fs.mkdirSync(w.home);
+    const r = a.run(['--done', 'true'], { NOMAC_WS_ROOT: '', TMPDIR: tmp });
+    assert.equal(r.status, 0, r.stderr);
+    const staged = path.join(w.home, '.shephrd', 'nomac-ws', 'shephrd-fix-links', 'a.txt');
+    assert.equal(ino(staged), ino(path.join(a.repo, 'a.txt')));
+    assert.deepEqual(fs.readdirSync(tmp), []);
+  });
+
+  it('follows the worktree: a new, replaced, swapped and deleted file, and an earlier full copy', () => {
+    const w = world();
+    const a = w.box('fix/links', { 'b.txt': 'b', 'gone.txt': 'g' });
+    const ws = path.join(w.ws, 'shephrd-fix-links');
+    fs.mkdirSync(ws, { recursive: true });
+    fs.writeFileSync(path.join(ws, 'a.txt'), 'an old copy');
+    assert.equal(a.run(['true']).status, 0);
+    const at = (f: string) => path.join(a.repo, f);
+    fs.renameSync(at('a.txt'), at('c.txt'));
+    fs.renameSync(at('b.txt'), at('a.txt'));
+    fs.writeFileSync(at('b.txt'), 'new b');
+    fs.rmSync(at('gone.txt'));
+    const r = a.run(['--done', 'true']);
+    assert.equal(r.status, 0, r.stderr);
+    for (const [f, text] of [['a.txt', 'b'], ['b.txt', 'new b'], ['c.txt', 'x']] as const) {
+      assert.equal(fs.readFileSync(at(f), 'utf8'), text, 'the worktree itself is never written to');
+      assert.equal(ino(path.join(ws, f)), ino(at(f)), f);
+    }
+    assert.ok(!fs.existsSync(path.join(ws, 'gone.txt')));
+  });
+
+  it('copying (another disk) never writes through an old hard link into the worktree', () => {
+    const w = world();
+    const a = w.box('fix/copy', { 'b.txt': 'b' });
+    assert.equal(a.run(['true']).status, 0);
+    const at = (f: string) => path.join(a.repo, f);
+    fs.renameSync(at('a.txt'), at('c.txt'));
+    fs.writeFileSync(at('a.txt'), 'new a');
+    // A `cp` that cannot link, as across disks.
+    const real = execFileSync('bash', ['-c', 'command -v cp'], { encoding: 'utf8' }).trim();
+    fs.writeFileSync(path.join(w.root, 'bin', 'cp'), `#!/bin/bash\ncase " $* " in *" -lf "*) exit 1 ;; esac\nexec ${real} "$@"\n`, { mode: 0o755 });
+    const r = a.run(['--done', 'true']);
+    assert.equal(r.status, 0, r.stderr);
+    assert.equal(fs.readFileSync(at('c.txt'), 'utf8'), 'x');
+    const staged = path.join(w.ws, 'shephrd-fix-copy', 'a.txt');
+    assert.equal(fs.readFileSync(staged, 'utf8'), 'new a');
+    assert.notEqual(ino(staged), ino(at('a.txt')));
+  });
+
+  it('attaches to a Mac started from the old folder of the same branch, and leaves that folder alone', () => {
+    const w = world();
+    const a = w.box('fix/move');
+    const oldRoot = path.join(w.root, 'oldtmp', 'nomac-ws');
+    assert.equal(a.run(['true'], { NOMAC_WS_ROOT: oldRoot }).status, 0);
+    // The real CLI knows a folder by its path; the fake one by its name, so forget it here.
+    fs.rmSync(path.join(w.fake, 'attached.shephrd-fix-move'));
+    const r = a.run(['true']);
+    assert.equal(r.status, 0, r.stderr);
+    assert.match(r.stderr, /attaching to the running Mac ses_fake/);
+    assert.equal(w.count('start'), 1);
+    assert.ok(fs.existsSync(path.join(oldRoot, 'shephrd-fix-move', 'a.txt')));
+  });
+
+  it('deletes the folders of a removed worktree and a deleted branch once idle, and no other', () => {
+    const w = world();
+    const cur = w.box('fix/cur');
+    const git = (repo: string, ...a: string[]) => execFileSync('git', ['-c', 'user.name=T', '-c', 'user.email=t@t', ...a], { cwd: repo, stdio: 'pipe' });
+    const names = ['removed', 'branch-gone', 'branch-kept', 'just-used', 'running', 'open'];
+    const boxes = Object.fromEntries(names.map((n) => [n, w.box(n)]));
+    for (const n of names) assert.equal(boxes[n]!.run(['true']).status, 0);
+    for (const n of names) if (n !== 'just-used') old(record(w, `shephrd-${n}`));
+    for (const n of ['removed', 'just-used', 'running']) fs.rmSync(boxes[n]!.repo, { recursive: true });
+    for (const n of ['branch-gone', 'branch-kept']) {
+      git(boxes[n]!.repo, 'commit', '-q', '--allow-empty', '-m', 'x');
+      git(boxes[n]!.repo, 'checkout', '-q', '-b', 'next');
+    }
+    git(boxes['branch-gone']!.repo, 'branch', '-q', '-D', 'branch-gone');
+    // Not this script's, or not what its record says: an unrecorded folder, a link out of the root, a record that names no folder in it.
+    const outside = path.join(w.root, 'outside');
+    for (const d of [path.join(w.ws, 'shephrd-unrecorded'), outside]) fs.mkdirSync(d);
+    fs.symlinkSync(outside, path.join(w.ws, 'shephrd-link'));
+    for (const n of ['shephrd-link', '.', '']) {
+      fs.writeFileSync(record(w, n), '/nowhere\n\n');
+      old(record(w, n));
+    }
+    const holder = spawn('flock', ['-s', record(w, 'shephrd-running'), 'sleep', '30'], { stdio: 'ignore', detached: true });
+    try {
+      for (let i = 0; i < 100 && spawnSync('flock', ['-xn', record(w, 'shephrd-running'), 'true']).status === 0; i++) spawnSync('sleep', ['0.05']);
+      const r = cur.run(['--done', 'true']);
+      assert.equal(r.status, 0, r.stderr);
+      assert.deepEqual(
+        fs.readdirSync(w.ws).filter((n) => !n.startsWith('.')).sort(),
+        ['shephrd-branch-kept', 'shephrd-fix-cur', 'shephrd-just-used', 'shephrd-link', 'shephrd-open', 'shephrd-running', 'shephrd-unrecorded'],
+      );
+      assert.ok(!fs.existsSync(record(w, 'shephrd-removed')) && !fs.existsSync(record(w, 'shephrd-branch-gone')));
+      assert.ok(fs.existsSync(outside));
+      assert.ok(fs.existsSync(path.join(boxes['branch-gone']!.repo, 'a.txt')), 'a hard link goes, the worktree\'s file stays');
+      assert.match(r.stderr, /deleted the old staging folder shephrd-removed/);
+    } finally {
+      process.kill(-holder.pid!, 'SIGKILL');
+    }
+  });
+});
+
 describe('nomac-lease.sh (the lease book on the Mac)', () => {
   const book = () => {
     const home = fs.mkdtempSync(path.join(os.tmpdir(), 'nomac-lease-'));
@@ -288,6 +403,13 @@ describe('nomac-lease.sh (the lease book on the Mac)', () => {
     for (const d of ['shephrd-old', 'other-old']) fs.utimesSync(path.join(src, d), old, old);
     lease('acquire', 'a', 'shephrd-');
     assert.deepEqual(fs.readdirSync(src).sort(), ['other-old', 'shephrd-new']);
+    // Its own old folder stays, under NoMac's suffixed name too.
+    for (const d of ['shephrd-a-0123456789ab', 'shephrd-b-0123456789ab']) {
+      fs.mkdirSync(path.join(src, d));
+      fs.utimesSync(path.join(src, d), old, old);
+    }
+    lease('acquire', 'a', 'shephrd-');
+    assert.deepEqual(fs.readdirSync(src).sort(), ['other-old', 'shephrd-a-0123456789ab', 'shephrd-new']);
   });
 });
 
@@ -320,8 +442,9 @@ function drive() {
     const t = new Date(Date.now() - ageMin * 60_000);
     fs.utimesSync(f, t, t);
   };
-  const run = (key: string, env: Record<string, string> = {}) =>
+  const run = (key: string, env: Record<string, string> = {}, cwd?: string) =>
     spawnSync('bash', [diskSh], {
+      cwd,
       encoding: 'utf8',
       env: { ...process.env, PATH: `${bin}:${process.env.PATH}`, HOME: path.join(root, 'home'), NOMAC_KEY: key, NOMAC_PREFIX: 'shephrd-', NOMAC_MIN_FREE_PCT: '0', ...env },
     });
@@ -330,6 +453,19 @@ function drive() {
 }
 
 describe('nomac-disk.sh: the Mac drive keeps room for a build (fake drive tree)', () => {
+  it('treats `<folder>-<12 hex>` (NoMac\'s name when another local folder claimed the plain one) as the same Session', () => {
+    const d = drive();
+    const own = d.ws('cur-0123456789ab', 1, 30);
+    d.ws('held-0123456789ab', 1, 30);
+    d.lease('held');
+    d.ws('gone-0123456789ab', 1, 30);
+    d.ws('open-0123456789ab', 1, 2);
+    const r = d.run('cur', { NOMAC_MIN_FREE_GB: '1', NOMAC_LIVE: 'cur open' }, own);
+    assert.equal(r.status, 0, r.stderr);
+    assert.ok(d.has('cur-0123456789ab') && d.has('held-0123456789ab') && d.has('open-0123456789ab'));
+    assert.ok(!d.has('gone-0123456789ab'));
+  });
+
   // The fake df counts every used byte x1024, so a 1 MB `.build` takes 1 "GB" of a 100 "GB" drive.
   it('does nothing, and prints nothing, while there is room (df only)', () => {
     const d = drive();
