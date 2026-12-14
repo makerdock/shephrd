@@ -2,8 +2,8 @@ import SwiftUI
 
 /// The small harness mark beside an agent's name: which harness (Claude Code, Codex, Devin, OpenCode, eve) a Session,
 /// Project, Worker or the Workspace agent runs on. A tinted rounded square with the harness's official mark (Anthropic's
-/// for Claude Code, OpenAI's for Codex, OpenCode's, Vercel's triangle for eve), and Shephrd's own glyph where no official
-/// mark is available (a D for Devin) or the harness is unknown (a neutral >_ prompt, never a guessed logo). The tooltip
+/// for Claude Code, OpenAI's for Codex, OpenCode's, Devin's symbol, Vercel's triangle for eve), and a neutral >_ prompt when the harness is unknown (never a
+/// guessed logo). The tooltip
 /// and accessibility label name the harness.
 ///
 /// Geometry, tints and stroke widths come from `HarnessMarkData` (generated), which `assets/harness/render.mjs` writes

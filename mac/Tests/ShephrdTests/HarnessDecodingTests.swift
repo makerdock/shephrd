@@ -63,9 +63,8 @@ final class HarnessMarkDataTests: XCTestCase {
     }
 
     func testOfficialMarksAreFilledAndKeptCurrentOnesStroked() {
-        for h in [Harness.claude, .codex, .opencode, .eve] { XCTAssertTrue(HarnessGlyph.data(h).fill, "\(h.rawValue) is an official, filled mark") }
-        XCTAssertFalse(HarnessGlyph.data(.devin).fill, "Devin has no official mark: Shephrd's own D is kept")
-        XCTAssertFalse(HarnessGlyph.data(nil).fill)
+        for h in [Harness.claude, .codex, .devin, .opencode, .eve] { XCTAssertTrue(HarnessGlyph.data(h).fill, "\(h.rawValue) is an official, filled mark") }
+        XCTAssertFalse(HarnessGlyph.data(nil).fill, "the unknown harness keeps the neutral prompt")
         XCTAssertNil(HarnessGlyph.data(.codex).tint, "Codex follows the text colour")
         XCTAssertEqual(HarnessGlyph.data(.opencode).layers.count, 2, "OpenCode's mark is a ring and an inner block")
     }

@@ -44,8 +44,8 @@ export function fitOf(m) {
 
 /**
  * Each mark, from marks.json (the one source): `tint` (null = follows the text colour), and either `layers`, an official
- * mark's filled shapes (absolute M/L/C/Z in the 16-unit tile, each with an opacity), or a stroked Shephrd glyph (`kept-current`,
- * Devin and the neutral prompt) as `cmds` of `width`. The tile behind is a rounded square (radius 4.48), the tint at 16% fill
+ * mark's filled shapes (absolute M/L/C/Z in the 16-unit tile, each with an opacity), or a stroked Shephrd glyph (`keptCurrent`,
+ * the neutral prompt, which is not a vendor) as `cmds` of `width`. The tile behind is a rounded square (radius 4.48), the tint at 16% fill
  * and 38% border.
  */
 export const MARKS = Object.fromEntries(
@@ -125,7 +125,7 @@ enum HarnessMarkData {
         var name: String
         /// 0xRRGGBB, or nil to follow the text colour (Codex).
         var tint: UInt32?
-        /// An official mark is filled; Shephrd's own glyphs (Devin, the neutral prompt) are strokes of \`width\`.
+        /// An official mark is filled; Shephrd's own glyph (the neutral prompt) are strokes of \`width\`.
         var fill: Bool
         var width: Double
         var layers: [Layer]
