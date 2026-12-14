@@ -2,7 +2,7 @@ import type { AgentBackend, BackendEvents, BackendUserContent } from './backend.
 
 /**
  * The eve backend: a Workspace agent on Vercel eve (eve-agent/), run by the server (server/src/eve/runtime.ts), on any
- * OpenAI-compatible model (SubQ by default). eve owns the loop, durable sessions, compaction, file memory and retries;
+ * OpenAI-compatible model (SubQ by default). eve owns the loop, durable sessions, compaction and retries;
  * shephrd keeps everything harness-agnostic (state machine, tools, context, cards, the ledger).
  *
  * - **One eve session per Workspace**, its id saved in the ledger like the other drivers'. It is durable in eve's own
