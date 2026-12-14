@@ -185,7 +185,7 @@ test('a Worker box and a Session box both get the registry skills; NoMac gets no
   }
   // NoMac is an exec target: it installs nothing into ~/.claude or ~/.agents.
   assert.ok(!/skills/.test(ensureNomacScript()));
-  const withNomac = preworkScript({ ...base, branch: 'feat/d-4abc', nomac: true, skills: [reg] });
+  const withNomac = preworkScript({ ...base, branch: 'feat/d-4abc', skills: [reg] });
   assert.equal(withNomac.split('install_tar_skill \'registry-skill\'').length - 1, 1);
   fs.rmSync(root, { recursive: true, force: true });
 });

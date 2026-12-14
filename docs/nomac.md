@@ -120,6 +120,16 @@ fails (the server log says `NoMac's key couldn't be saved as the Instabox Secret
 stay local, and the tab's hover says so. Fix it once: run `instabox login` on the server machine, or add the Secret
 `NOMAC_API_KEY` for host `nomac.app` in the Instabox dashboard. Shephrd finds it and attaches it from then on.
 
+## Does this box have NoMac?
+
+Run `mac/scripts/nomac-check.sh` (`nomac-run.sh` runs it first). One line, one exit code: `NOMAC_OK <credit>` (0),
+`NOMAC_NO_CLI` (69), `NOMAC_AUTH_FAILED` (77), or `NOMAC_NO_KEY: <why>` (78). The why is written at spawn to
+`~/.shephrd/nomac-status` (low credit, the daily cap, the Secret could not be saved, or no key on the server). The CLI is
+installed on every box, key or not. A Session whose task is Swift/Xcode work is **refused at spawn** (409, with the same
+why) when its box would get no key, rather than started and blocked. Before spawn, git's HTTPS trust is checked
+(`ensureGitTlsScript`): a box whose network presents a CA git does not trust gets its CA store refreshed or fails
+with exit 5 and the reason, never with verification off.
+
 ## Before you finish
 
 Your last `nomac-run.sh` had `--done`. That is all: if you forgot, the lease times out and the Mac idles out by itself. Check

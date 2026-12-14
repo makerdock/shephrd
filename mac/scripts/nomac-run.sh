@@ -60,8 +60,14 @@ tr '\n' '\0' < "$ws/.nomac-manifest" | xargs -0 -r cp --parents -lf -t "$ws" 2>/
   || tr '\n' '\0' < "$ws/.nomac-manifest" | xargs -0 -r cp --parents -pf -t "$ws" || { say "could not stage the worktree in $ws"; exit 1; }
 cd "$ws" || exit 1
 
-# No CLI on this box: waiting 20 minutes would only end in "no Mac available". Say so now.
-command -v nomac >/dev/null 2>&1 || { say "the nomac CLI is not on PATH ($PATH): it is not installed on this box, so no Mac can be reached"; exit 69; }
+# No CLI or no key on this box: waiting 20 minutes would only end in "no Mac available". Say why now (nomac-check.sh).
+check="$repo/mac/scripts/nomac-check.sh"
+if [ -x "$check" ]; then
+  verdict=$("$check"); rc=$?
+  [ $rc -eq 0 ] || { say "$verdict (mac/scripts/nomac-check.sh)"; exit $rc; }
+else
+  command -v nomac >/dev/null 2>&1 || { say "the nomac CLI is not on PATH ($PATH): it is not installed on this box, so no Mac can be reached"; exit 69; }
+fi
 
 # `nomac status --json` as one line: `ready ID`, `starting ID`, `elsewhere ID` (running, started from another folder), `none`, `unknown`.
 mac_state() {
