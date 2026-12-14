@@ -183,6 +183,43 @@ final class ScrollFollowTests: XCTestCase {
         h.userScrolling = true
         XCTAssertFalse(h.jumped(from: 6_000, to: 0, extentDelta: 0), "a hand scroll is userScrolled's to judge")
     }
+
+    /// A hard flick down to the end bounces past it; the way back moves the offset up, and counted as scrolling up.
+    func testTheWayBackFromABouncePastTheEndIsNotAScrollUp() {
+        var s = atEnd()
+        s.phaseChanged(userScrolling: true)
+        s.scrolled(from: 15_040, to: 15_010, end: 15_000)
+        s.scrolled(from: 15_010, to: 15_000, end: 15_000)
+        XCTAssertTrue(s.following)
+        s.scrolled(from: 15_005, to: 14_990, end: 15_000)
+        XCTAssertFalse(s.following, "past the bounce it is a scroll up")
+    }
+
+    /// Opening a fold at the end: it grows downward, and the first points of its growth (or its animation) are still "at
+    /// the end", which must not resume following.
+    func testOpeningAFoldAtTheEndReadsFromItsHeader() {
+        var s = atEnd()
+        s.tracksIntent = true
+        s.unfolded()
+        XCTAssertFalse(s.following)
+        s.markerMoved()
+        XCTAssertFalse(s.following, "not resumed before it has its height")
+        s.markerTop = 1_400
+        s.markerMoved()
+        s.foldSettled()
+        XCTAssertFalse(s.following)
+        s.markerTop = 631 // closed again
+        s.markerMoved()
+        XCTAssertTrue(s.following)
+    }
+
+    func testAFoldTooSmallToLeaveTheEndKeepsFollowing() {
+        var s = atEnd()
+        s.tracksIntent = true
+        s.unfolded()
+        s.foldSettled()
+        XCTAssertTrue(s.following)
+    }
 }
 
 @MainActor
