@@ -78,8 +78,8 @@ export interface PreworkInput {
   brief: string;
   /** Who the agent is, for `~/.shephrd/context.json` (session-start.mjs reads it). Default: a Project agent. */
   context?: CloudContext;
-  /** The box has NoMac's Secret: install its CLI (`nomac.ts`). */
-  nomac?: boolean;
+  /** Why this box has no NoMac key (`nomacForBox`), or null/absent when it has one. Written to `~/.shephrd/nomac-status` for `mac/scripts/nomac-check.sh`. The CLI is installed either way. */
+  nomacReason?: string | null;
   /** What the registry says every box gets (`skills/cloud-spec.ts enabledCloudSkills` plus the built-ins). Default: the built-ins. */
   skills?: readonly BoxSkillSpec[];
 }
@@ -311,6 +311,43 @@ ensure_claude || { echo 'prework: Claude Code is not installed and npm could not
 }
 
 /**
+ * Bash: before the first `git clone` / `git fetch`, check that git can verify github.com's certificate, and mend it when
+ * not. Some boxes sit behind a network whose CA isn't in git's bundle ("server verification failed: certificate signer not
+ * trusted"): the clone then died with exit 128 and the Session never started. Order: ask once; refresh the CA store
+ * (`update-ca-certificates`, `sudo -n` when not root); point git at a system bundle (`http.sslCAInfo`, kept for the push
+ * later). Never turns verification off. Still failing: exit 5 with git's own words and what to do, so the failure is loud
+ * and says why, not a bare 128. `repo` is `owner/repo` (already checked by `repoDir`).
+ */
+export function ensureGitTlsScript(repo: string): string {
+  if (!REPO_RE.test(repo)) throw new PreworkInputError(`bad repo ${JSON.stringify(repo)}`);
+  return `ensure_git_tls() {
+  local url='https://github.com/${repo}.git' err; err=$(mktemp)
+  if git ls-remote --exit-code "$url" HEAD >/dev/null 2>"$err"; then rm -f "$err"; return 0; fi
+  echo "prework: git cannot reach GitHub over HTTPS ($(tail -n 1 "$err" | cut -c1-200)); trying to refresh the CA store" >&2
+  if command -v update-ca-certificates >/dev/null 2>&1; then
+    if [ "$(id -u)" = 0 ]; then update-ca-certificates >/dev/null 2>&1 || true; else sudo -n update-ca-certificates >/dev/null 2>&1 || true; fi
+    if git ls-remote --exit-code "$url" HEAD >/dev/null 2>"$err"; then rm -f "$err"; return 0; fi
+  fi
+  for bundle in /etc/ssl/certs/ca-certificates.crt /etc/pki/tls/certs/ca-bundle.crt /etc/ssl/cert.pem; do
+    [ -s "$bundle" ] || continue
+    if GIT_SSL_CAINFO="$bundle" git ls-remote --exit-code "$url" HEAD >/dev/null 2>"$err"; then
+      git config --global http.sslCAInfo "$bundle"; echo "prework: git now trusts $bundle" >&2; rm -f "$err"; return 0
+    fi
+  done
+  echo "prework: git cannot verify github.com's certificate in this box (last error: $(tail -n 1 "$err" | cut -c1-300)). The box's network presents a CA that its certificate store does not trust; add that CA to the box snapshot (npm run cloud:snapshot). Verification is not turned off." >&2
+  rm -f "$err"; return 1
+}
+ensure_git_tls || exit 5
+`;
+}
+
+/** Bash: record in the box whether it got NoMac's key (`ok`, or `missing: <reason>`, base64 so no quoting can break it). Never the key. */
+export function nomacStatusScript(reason: string | null | undefined): string {
+  const line = reason ? `missing: ${reason.replace(/\s+/g, ' ').slice(0, 400)}` : 'ok';
+  return `echo '${b64(line)}' | base64 -d > "$HOME/.shephrd/nomac-status"\n`;
+}
+
+/**
  * Prepare the box for a Session and start Claude Code: make sure tmux and Claude Code are there (`ensureToolsScript`),
  * clone the repo if the snapshot didn't, fetch, create the branch
  * from `origin/<base>`, write the brief and `context.json`, reinstall the shephrd plugin from the base branch and check
@@ -324,8 +361,8 @@ export function preworkScript(input: PreworkInput): string {
   if (!REF_RE.test(input.base) || input.base.startsWith('-')) throw new PreworkInputError(`bad base ${JSON.stringify(input.base)}`);
   return `set -euo pipefail
 export GIT_TERMINAL_PROMPT=0
-${ensureToolsScript()}${input.nomac ? ensureNomacScript() : ''}mkdir -p "$HOME/.shephrd" ${WORK_ROOT}
-${boxEnvScript()}if [ ! -d '${dir}/.git' ]; then
+${ensureToolsScript()}${ensureNomacScript()}mkdir -p "$HOME/.shephrd" ${WORK_ROOT}
+${nomacStatusScript(input.nomacReason)}${boxEnvScript()}${ensureGitTlsScript(input.repo)}if [ ! -d '${dir}/.git' ]; then
   gh auth setup-git >/dev/null 2>&1 || true
   git clone --quiet 'https://github.com/${input.repo}.git' '${dir}'
 fi

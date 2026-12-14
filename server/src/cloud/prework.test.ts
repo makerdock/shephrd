@@ -143,6 +143,8 @@ test('no box script ever rm -rf an empty variable, $HOME, ~ or /', async () => {
     skillsInstallScript: [],
     ensureToolsScript: [],
     ensureNomacScript: [],
+    ensureGitTlsScript: ['makerdock/shephrd'],
+    nomacStatusScript: ['the daily cap was reached'],
     boxEnvScript: [],
     npmCiScript: [],
     envWriteScript: ['SOME_KEY', 'value'],
@@ -243,11 +245,11 @@ test('the tool check runs before anything in prework uses tmux or claude', () =>
   assert.ok(ensure < s.indexOf('git clone'));
 });
 
-test('prework installs the NoMac CLI only for a box that was given its Secret', () => {
-  assert.ok(!preworkScript(ok).includes('nomac'));
-  const script = preworkScript({ ...ok, nomac: true });
-  assert.match(script, /command -v nomac/);
-  assert.ok(!/NOMAC_API_KEY/.test(script));
+test('prework installs the NoMac CLI in every box, with or without the key, and never holds a key', () => {
+  for (const script of [preworkScript(ok), preworkScript({ ...ok, nomacReason: 'the daily cap was reached' })]) {
+    assert.match(script, /command -v nomac/);
+    assert.ok(!/NOMAC_API_KEY/.test(script));
+  }
 });
 
 test('the box env keeps TMPDIR and the npm cache off the small /tmp tmpfs', () => {
