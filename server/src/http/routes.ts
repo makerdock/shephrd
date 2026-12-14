@@ -4,6 +4,7 @@ import { TAB_AGENT_KINDS, type CloseResult, type KnownWorkspaces, type NewTabRes
 import type { Fleet } from '../fleet.ts';
 import { HerdrError, closeTab, createTab, focusAgent, getSnapshot, readPane, sendKeys, startAgent } from '../herdr/client.ts';
 import { promptPane } from '../cloud/prompt.ts';
+import { closingScratch } from '../scratch/live.ts';
 import { listPosts } from '../feed/store.ts';
 import { Pa, PaBusyError } from '../pa/pa.ts';
 import { parseSettings } from '../pa/settings.ts';
@@ -425,7 +426,9 @@ export function apiRouter(fleet: Fleet, skills: Pick<SkillsRouterOptions, 'servi
         const paused: CloseResult = { closed: false, check };
         return void res.json(paused);
       }
+      const freeScratch = closingScratch(fleet, { tab: o.id });
       await closeTab(o.id);
+      freeScratch();
       const closed: CloseResult = { closed: true, check };
       res.json(closed);
     } catch (err) {

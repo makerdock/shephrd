@@ -381,6 +381,25 @@ unattended, so anything it isn't sure of stays and goes on a card. Only `<dataDi
 Tests: `worktrees/sweep.test.ts` (real git repos in a temp data dir: every reason to keep, lost stamps, shared tabs, a
 removal cut off at each step).
 
+## Scratch cleanup (scratch/)
+
+Deletes the temp folders of ended Claude Code sessions: on close, and a sweep for the rest (docs/API.md "Scratch folders").
+Ownership is the session id, not a temp root per agent: both of Claude Code's layouts name the session (the short one by
+a hash, `shortName`), so it also covers agents already running and ones started outside Shephrd. A root per agent
+(`CLAUDE_CODE_TMPDIR`, which works) would put Claude Code's sockets and tool temp dirs on a longer path (macOS allows
+about 104 bytes; over 44 Claude Code falls back to the shared root), unpack its bundled skills once per agent, and move
+the paths `/api/media` and the apps know.
+
+| File | Purpose |
+|---|---|
+| `scratch/folders.ts` | The layouts and the only delete: `claudeRoots`, `foldersOf(ids)`, `allFolders` (exact matches), `stagingFolders` (Shephrd's own `mkdtemp` prefixes; add a new one here), `measure` (size, last change, mounts), `removeFolder` (re-checks every path part, renames to `shephrd-gone-*`, then deletes). |
+| `scratch/uses.ts` | Who is using scratch: `readUses()` → session ids, paths, and folders of Claude Code processes with no known session. Linux `/proc`, macOS `ps` + `lsof`, plus `~/.claude/sessions`. Null when unsure. `usesOf` and `parseMacProcs` are pure. |
+| `scratch/cleanup.ts` | `ScratchCleanup`: `release(ids)` (waits for the processes to end; never rejects) and `sweep()`. All effects are `ScratchDeps`. |
+| `scratch/live.ts` | The one `scratch`, `startScratchCleanup(fleet, migrationsFor)` (index.ts; later sweeps share the uploads' 6 h timer), and `closingScratch(fleet, {tab\|pane\|workspace})`: **a new code path that closes an agent for good calls it before closing and calls its result after.** A harness switch (`migration.ts`) doesn't: the Session goes on. |
+
+Tests: `scratch/scratch.test.ts` (temp roots, fake process lists, a fake herdr socket for every close path).
+`test-setup.ts` sets `SHEPHRD_SCRATCH_CLEANUP=0` so no other test can reach the real `/tmp`.
+
 ## Cloud Sessions (cloud/)
 
 A Session can run in its own Instabox sandbox instead of a local worktree (`spawn_session {runner: 'cloud'}`). Plan and
