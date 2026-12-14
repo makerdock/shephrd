@@ -41,7 +41,10 @@ What one call does:
    drive has under 15 GB or 15% free, the `.build` / DerivedData of the other workspaces go, least recently used first, until it
    has more. This Session's folder and any live lease are never touched. It logs one `nomac-disk: freed …` line, and if the
    drive is still too full it exits 75 (`nomac-disk: only N GB free …`) instead of letting the build die. Tunable with
-   `NOMAC_MIN_FREE_GB`, `NOMAC_MIN_FREE_PCT`, `NOMAC_STALE_HOURS`.
+   `NOMAC_MIN_FREE_GB`, `NOMAC_MIN_FREE_PCT`, `NOMAC_STALE_HOURS`: set them in the shell that runs `nomac-run.sh` and it
+   forwards them to the check on the Mac (whole numbers; anything else exits 64). Unset keeps the defaults (15 GB, 15 %, 24 h).
+   For example, to run on a Mac with 14 GB free: `NOMAC_MIN_FREE_GB=10 mac/scripts/nomac-run.sh "cd mac && swift test"`.
+   Lower them only for a run you know fits; a build that runs out of disk fails midway.
 4. **Runs the command, then pulls** `nomac-out/` (even when the command failed), then, with `--done`, **releases the lease**.
    The release that finds no other live lease runs `nomac stop`; any other release leaves the Mac up. While it is being stopped,
    other Sessions wait for it to be gone and start a fresh one, rather than lose a run.

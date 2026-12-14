@@ -32,6 +32,11 @@ repo=$(git rev-parse --show-toplevel) || exit 1
 cd "$repo" || exit 1
 lease_sh="$repo/mac/scripts/nomac-lease.sh"
 poll=${NOMAC_POLL_SECS:-10} heartbeat=${NOMAC_HEARTBEAT_SECS:-60} wait_secs=${NOMAC_WAIT_SECS:-1200}
+# Caller overrides for the drive check (nomac-disk.sh, which runs on the Mac and never sees this shell's env): forwarded below.
+# Whole numbers only, since they end up in a shell script on the Mac. Unset = nomac-disk.sh's own defaults (15 GB, 15 %, 24 h).
+for v in NOMAC_MIN_FREE_GB NOMAC_MIN_FREE_PCT NOMAC_STALE_HOURS; do
+  case "${!v:-0}" in *[!0-9]*) echo "nomac-run: $v must be a whole number, got '${!v}'" >&2; exit 64 ;; esac
+done
 start_flags=(--max-duration 3600 --max-cost 1.5 --idle-timeout 600)
 
 key=${NOMAC_SESSION:-$(git branch --show-current)}
@@ -108,7 +113,9 @@ heads=$(git -C "$repo" ls-remote --heads origin 2>/dev/null | sed 's|.*refs/head
 merged=$(git -C "$repo" branch -r --merged origin/main 2>/dev/null | sed 's|^ *origin/||')
 live=""
 [ -n "$heads" ] && live="$key $(printf '%s\n' "$heads" | grep -vxF -e main -e "$key" -f <(printf '%s\n' "$merged") | tr -c 'A-Za-z0-9._\n' '-' | cut -c1-60 | tr '\n' ' ')"
-{ printf "export NOMAC_KEY='%s' NOMAC_PREFIX='%s' NOMAC_LIVE='%s'\n" "$key" "$prefix" "$live"; cat "$repo/mac/scripts/nomac-disk.sh"; } | nomac exec --wait 120 -- bash -s
+{ printf "export NOMAC_KEY='%s' NOMAC_PREFIX='%s' NOMAC_LIVE='%s'\n" "$key" "$prefix" "$live"
+  for v in NOMAC_MIN_FREE_GB NOMAC_MIN_FREE_PCT NOMAC_STALE_HOURS; do [ -n "${!v:-}" ] && printf "export %s='%s'\n" "$v" "${!v}"; done
+  cat "$repo/mac/scripts/nomac-disk.sh"; } | nomac exec --wait 120 -- bash -s
 rc=$?
 if [ $rc -ne 0 ]; then say "the Mac's drive has no room (nomac-disk above), stopping"; release; exit $rc; fi
 

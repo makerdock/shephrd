@@ -41,9 +41,10 @@ case "$1" in
   stop) [ -e "$FAKE/mac" ] || exit 1; rm -rf "$FAKE/mac" "$FAKE/machome/.shephrd-nomac" "$FAKE"/attached.* ;;
   sync) [ -e "$FAKE/mac" ] || { echo "no Mac" >&2; exit 1; }; rm -rf "$proj"; mkdir -p "$proj"; cp -R . "$proj" ;;
   exec)
+    # Like ssh: the caller's env does not travel, only what the script sends.
     [ -e "$FAKE/mac" ] || { echo "no Mac" >&2; exit 1; }
     shift; [ "$1" = --wait ] && shift 2; shift
-    mkdir -p "$proj"; cd "$proj" && HOME="$FAKE/machome" NOMAC_LEASE_TTL_MIN=15 "$@"; exit $? ;;
+    mkdir -p "$proj"; cd "$proj" && env -u NOMAC_MIN_FREE_GB -u NOMAC_MIN_FREE_PCT -u NOMAC_STALE_HOURS HOME="$FAKE/machome" NOMAC_LEASE_TTL_MIN=15 "$@"; exit $? ;;
   pull) [ -e "$FAKE/mac" ] || { echo "the Mac is gone" >&2; exit 1; }; [ -n "$PULL_FAIL" ] && exit 1; [ -n "$(ls -A "$proj/$2" 2>/dev/null)" ] && { mkdir -p "$2"; cp -R "$proj/$2/." "$2/"; }; true ;;
 esac
 exit 0
@@ -430,5 +431,21 @@ describe('nomac-run.sh frees the drive before it syncs', () => {
     assert.match(r.stderr, /stopping/);
     assert.ok(!fs.existsSync(path.join(a.repo, 'nomac-out', 'x')));
     assert.match(r.stderr, /last lease released/);
+  });
+  it('forwards the caller\'s NOMAC_MIN_FREE_GB / NOMAC_MIN_FREE_PCT / NOMAC_STALE_HOURS to the check on the Mac', () => {
+    const w = world();
+    const a = w.box('fix/over');
+    // 14 of 100 "GB" free: under the 15 GB / 15% defaults.
+    const bin = path.join(w.root, 'bin');
+    fs.writeFileSync(path.join(bin, 'df'), '#!/bin/bash\necho H; echo "fake 104857600 90177536 14680064 86% /"\n', { mode: 0o755 });
+    const blocked = a.run(['echo hi']);
+    assert.equal(blocked.status, 75, blocked.stderr);
+    assert.match(blocked.stderr, /only 14\.0 GB free .*need 15 GB/);
+    const lowered = a.run(['echo hi'], { NOMAC_MIN_FREE_GB: '10', NOMAC_MIN_FREE_PCT: '10' });
+    assert.equal(lowered.status, 0, lowered.stderr);
+    // Junk is refused locally, before anything reaches the Mac's shell.
+    const junk = a.run(['echo hi'], { NOMAC_MIN_FREE_GB: "1'; touch pwned; '" });
+    assert.equal(junk.status, 64);
+    assert.match(junk.stderr, /NOMAC_MIN_FREE_GB must be a whole number/);
   });
 });
