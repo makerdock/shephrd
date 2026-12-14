@@ -310,7 +310,7 @@ export function orchestratorTools(ctx: OrchestratorToolContext): OrchestratorToo
         ),
         def(
           'merge_pr',
-          'Squash-merge a PR on the remote (GitHub) — the only way main changes — only after the user says to merge it. Only merges when it is open, not a draft, mergeable, and its checks pass (or it has none); otherwise says why so you can send the Session to fix it. The Session then auto-closes.',
+          'Squash-merge a PR on the remote (GitHub) — the only way main changes. A ticket PR into a fleet root branch (`fleet/…`) is non-destructive: merge it as soon as it is green, without asking the user. A PR into main (or the default branch) is a hard rule: only after the user says to merge it. Only merges when it is open, not a draft, mergeable, and its checks pass (or it has none); otherwise says why so you can send the Session to fix it. The Session then auto-closes.',
           { pr: z.string().describe('PR URL, or number in this repo.') },
           async (a) => text(JSON.stringify(await mergePr(a.pr, ctx.ws().root ?? undefined))),
         ),
