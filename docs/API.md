@@ -1137,6 +1137,17 @@ Closing never asks and never loses work. Before anything is closed, `closeSessio
 
 **Leftover worktrees.** On start and hourly the server removes Session worktrees (`<dataDir>/worktrees/<repo>/<branch>`) whose work is over: Session closed and not reopened, or a merged PR whose head is that commit; with no pane or process in it, nothing uncommitted, every commit on a remote (or on a merged PR's local branch), no ignored file that can't be made again, not locked, and 24 h untouched. The branch is never deleted. The rest go on one "Needs you" card per repo (`worktrees:<root>`, kind `system`, action `dismiss`) with why each stays. `SHEPHRD_WORKTREE_SWEEP=0` turns it off.
 
+**Scratch folders.** Claude Code gives each session a folder for temporary files, `<temp>/claude-<uid>/<folder>/<session id>/` (`scratchpad`, `tasks`, `images`) and in newer versions `<temp>/claude-<uid>/s/<12 digits>/scratchpad` (the digits are a hash of the session id). `<temp>` is `CLAUDE_CODE_TMPDIR`, else `TMPDIR`, else `/tmp`. Claude Code does not delete them, and on Linux `/tmp` is often memory. Shephrd does:
+
+- **On close.** Every way Shephrd closes a Session, Project or Worker for good (the tab's ×, `close_session`, auto-close, discard, `close_worker`, `POST /orchestrators/:id/close`, archiving or graduating an idea) deletes the folders of the Claude Code sessions in it once their processes have ended. It runs in the background: the close never waits for it or fails over it. What is still in use after a minute is left to the sweep.
+- **Sweep.** 2 minutes after start and then every 6 hours, the folders of sessions that ended outside Shephrd: only folders that match those two layouts exactly, under this user's own root, whose session isn't running, that no process is in or has a file open in, and untouched for 24 h. It also removes Shephrd's own staging folders (`shephrd-gh-…`, `shephrd-upload-…` and the like) a crash left in the temp dir, by the same rules.
+- **Never** a running session's, Shephrd's or your own in another terminal (Claude Code's `~/.claude/sessions`, command lines, working folders and open files are read right before deleting), nor one a still open tab went on from in another harness. If that can't be read, nothing is deleted. Symlinks are never followed.
+- **Pictures stay.** The session's transcript is read once more first, and any image it shows that isn't in `<dataDir>/media` yet is copied there; if a copy fails, the folder stays.
+- **A reopened Session starts with an empty scratchpad.** Its conversation is all there, but files it had put in its scratchpad are gone. Anything worth keeping belongs in the repo or an artifact.
+- **Not covered.** Codex, OpenCode, Devin and eve keep no temp folder that names its session (Devin's `devin-overflows-<uid>` doesn't say whose each one is), so theirs are left alone. So is the scratch of an agent started with a temp dir of its own that the server doesn't share. After `/clear` a pane's earlier session is left to the sweep.
+
+Each run that deletes logs one line: `[scratch] removed 2 temp folders of closed Sessions, 148 MB freed`. `SHEPHRD_SCRATCH_CLEANUP=0` (server env) turns all of it off.
+
 | Method | Path | Body | Returns |
 |---|---|---|---|
 | GET | `/api/workspaces/:id/closed-sessions?limit=` | | `ClosedSession[]` |
@@ -1311,6 +1322,8 @@ server keeps a copy (`server/src/media/chat-media.ts`):
   `/api/media?path=<stored copy>&from=<original path>`. `from` keeps the path the agent wrote (the apps caption with it);
   the agent's transcript file is never rewritten. An index (`chat_media` in `shephrd.db`: path, size, mtime → copy)
   remembers each copy, so once the original is gone the newest copy of that path is used.
+- **Before a scratch folder is deleted** ("Scratch folders"), the Session's transcript is read once more, for messages written
+  while the server was down or in a conversation it never followed.
 - **Backfill.** Once per data dir (marker `<dataDir>/media/.chat-backfill-v1`), 15 s after start, the server stores the
   images still on disk that Claude Code and Codex transcripts from the last 30 days name.
 - **Limits.** Only png/jpg/jpeg/gif/webp/heic files whose first bytes are that image type, at most 20 MB, whose real path

@@ -31,6 +31,7 @@ import type { Activity } from './activity.ts';
 import { askHaiku } from './cheap-model.ts';
 import { firstMessageArgs, launchArgs, rolePreamble, setupWarning, trustWorktreeFolder, unattendedArgs, writePromptFile } from '../hierarchy/harness.ts';
 import { armSession } from './liveness.ts';
+import { closingScratch } from '../scratch/live.ts';
 import { hasCommits, refuseWorkspaceRoot } from '../worktrees/primary-guard.ts';
 import { inFlightFor, inFlightNote } from '../handoff/store.ts';
 import { CLOUD_FOOTER, closeCloud, cloudActed, spawnCloud } from '../cloud/session.ts';
@@ -552,6 +553,8 @@ export async function closeTarget(fleet: Fleet, o: Orchestrator) {
  *   (`kept` says why) and reopening picks it up as it was. The primary checkout is never touched.
  * - Now: work is never parked. With uncommitted or unpushed work it refuses (the Workspace agent gets it committed
  *   and PR'd first) unless `discard`, which force-removes the worktree; committed work stays on its local branch.
+ * - Its agents' scratch folders in the temp dir go once they have ended, in the background (scratch/live.ts). A reopened
+ *   Session starts with an empty one.
  * - It refuses only while the agent is mid-turn (closing would cut it off), unless `stop`: you chose to stop it from the
  *   app's close button (`closeFromApp`).
  *
@@ -626,6 +629,8 @@ async function closeNow(
     auto: !!opts.auto,
   });
   let removedWorktree = false;
+  const ownWorkspace = o.session && !o.session.inTab ? o.session.herdrWorkspaceId : undefined;
+  const freeScratch = closingScratch(fleet, { tab: o.id, workspace: ownWorkspace }, o.agents.map((a) => a.sessionId));
   if (o.session && !o.session.inTab) {
     // An older Session: its own herdr worktree workspace.
     await removeWorktree(o.session.herdrWorkspaceId, !!opts.discard);
@@ -642,6 +647,7 @@ async function closeNow(
       }
     }
   }
+  freeScratch();
   const req = o.session?.requestId ? getRequest(o.session.requestId) : null;
   if (req) {
     const open = req.sessions.filter((s) => s.orchestratorId !== o.id && fleet.orchestrators().some((x) => x.id === s.orchestratorId));
@@ -746,7 +752,12 @@ export async function closeFromApp(fleet: Fleet, activity: Activity, o: Orchestr
   const outcome = await closeSession(fleet, o, { reason: opts.discard ? 'closed from the app, work discarded' : 'closed from the app', discard: opts.discard, stop: true });
   if (!outcome.closed) return refused(outcome.reason);
   // Workers often live outside the tab (their own worktree workspaces); closing the tab alone leaves them running.
-  const stopped = await Promise.all(o.spawned.map((w) => closePane(w.paneId).then(() => 1, (err) => (console.error(`[sessions] stop worker ${w.paneId}:`, (err as Error).message), 0))));
+  const stopped = await Promise.all(
+    o.spawned.map((w) => {
+      const freeScratch = closingScratch(fleet, { pane: w.paneId });
+      return closePane(w.paneId).then(() => (freeScratch(), 1), (err) => (console.error(`[sessions] stop worker ${w.paneId}:`, (err as Error).message), 0));
+    }),
+  );
   fleet.refreshNow();
   return { closed: true, reason: null, closedId: outcome.closedId, removedWorktree: outcome.removedWorktree, stoppedWorkers: stopped.reduce<number>((a, b) => a + b, 0), preview: null };
 }
