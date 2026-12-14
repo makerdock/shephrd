@@ -24,6 +24,11 @@
  *    nothing runs, and the next attempt follows the backoff. The prompts those clean-ups redraw are read as one prompt
  *    (`readDrop`), so a failed attempt never turns the tab `detached`.
  *
+ * A `detached` tab is not abandoned. One with a foreground process (`busy`) is never typed into: its link says so and
+ * offers Reconnect. One at its shell with text on the screen waits `detachedGraceMs` (60 s) unchanged, then goes through
+ * the same Attach step on the same backoff, which clears the line first; its link says when and which attempt.
+ * Every pass that makes no attempt says why (`skip`), and a pane herdr can't classify is escalated too.
+ *
  * Backoff, no cap: after attempt n the next waits `backoffMs[n-1]` (5 s, 15 s, 30 s, 1 min, 2 min, the last repeating), for as long as
  * the box runs, so every outage heals without a click and nothing asks the user to act. A box seen paused or stopped
  * starts the attempts over for when it runs again. The count starts over once a pane has stayed attached for `resetMs`
@@ -31,8 +36,7 @@
  *
  * Escalation (`onEscalate`, never a user card): a pane down for `escalateAfterMs` (15 min) with its box running is
  * reported once per episode so the Workspace agent can look into it; a deleted box is reported once, so the agent can
- * close the Session. `detached` (something else runs in the tab, or its screen is not the bare prompt) is only the
- * link's state now: it is retried like the rest where it can be, and has no card.
+ * close the Session. `detached` is only the link's state, and has no card.
  */
 import type { CloudLink, CloudLinkState } from '@shephrd/shared';
 import type { PaneProcessInfo } from '../herdr/client.ts';
@@ -212,6 +216,13 @@ export interface ReattachDeps {
   resetMs?: number;
   /** How long a pane never yet seen attached may sit at a shell with no drop on screen before it is `detached` (60 s). */
   openGraceMs?: number;
+  /**
+   * How long a dropped tab with text on it (not a bare prompt) must sit unchanged before Shephrd clears the line and
+   * types the attach line itself (60 s). A tab with a foreground process is never typed into, whatever this says.
+   */
+  detachedGraceMs?: number;
+  /** The longest one pane's check may take before the pass moves on, so one hung herdr or Instabox call can't stall every tab (30 s). */
+  paneTimeoutMs?: number;
   /** The least time between two provider lists (30 s, the bridge's own idle check: a paused box is the normal idle state). */
   boxCheckMs?: number;
 }
@@ -256,6 +267,10 @@ interface Watch {
   downSince: number | null;
   /** This episode, or the deletion, was already reported. */
   escalated: boolean;
+  /** Why the last pass made no attempt, when it had a reason (`skip`): said in the escalation, logged once per change. */
+  skipped: string;
+  /** When herdr first gave nothing to go on for this pane; null while it can say. */
+  unknownSince: number | null;
 }
 
 export const DEFAULT_BACKOFF_MS = [5_000, 15_000, 30_000, 60_000, 120_000];
@@ -306,7 +321,7 @@ export class MirrorReattach {
   private watch(p: MirrorPane): Watch {
     let w = this.watches.get(p.paneId);
     if (!w || w.boxId !== p.boxId) {
-      w = { boxId: p.boxId, link: null, attempts: 0, nextAt: 0, tail: null, tailAt: 0, attachedSince: null, firstSeenAt: this.now(), everAttached: false, typedAt: Number.NEGATIVE_INFINITY, downSince: null, escalated: false, screenAt: Number.NEGATIVE_INFINITY };
+      w = { boxId: p.boxId, link: null, attempts: 0, nextAt: 0, tail: null, tailAt: 0, attachedSince: null, firstSeenAt: this.now(), everAttached: false, typedAt: Number.NEGATIVE_INFINITY, downSince: null, escalated: false, skipped: '', unknownSince: null, screenAt: Number.NEGATIVE_INFINITY };
       this.watches.set(p.paneId, w);
     }
     return w;
@@ -335,13 +350,13 @@ export class MirrorReattach {
     if (this.busy) return;
     this.busy = true;
     try {
-      const panes = await this.deps.panes();
+      const panes = await this.within(Promise.resolve(this.deps.panes()), 'listing the mirror panes');
       if (!panes) return;
       const live = new Set(panes.map((p) => p.paneId));
       for (const id of [...this.watches.keys()]) if (!live.has(id)) this.watches.delete(id);
       for (const p of panes) {
         try {
-          await this.tickOne(p, this.watch(p));
+          await this.within(this.tickOne(p, this.watch(p)), `checking ${p.paneId}`);
         } catch (err) {
           console.error(`[cloud] reattach ${p.paneId}:`, redact((err as Error).message));
         }
@@ -351,11 +366,37 @@ export class MirrorReattach {
     }
   }
 
+  /** `work`, or an error after `paneTimeoutMs`: a hung call must not hold `busy` (and every other tab) for good. */
+  private within<T>(work: Promise<T>, what: string): Promise<T> {
+    let t: NodeJS.Timeout;
+    const limit = new Promise<never>((_, no) => {
+      t = setTimeout(() => no(new Error(`timed out ${what}`)), this.deps.paneTimeoutMs ?? 30_000);
+    });
+    return Promise.race([work, limit]).finally(() => clearTimeout(t));
+  }
+
+  /** A pass that made no attempt with a reason: kept for the escalation and logged once per change, never silent. */
+  private skip(p: MirrorPane, w: Watch, why: string) {
+    if (w.skipped === why) return;
+    w.skipped = why;
+    console.error(`[cloud] reattach ${p.paneId}: no attempt: ${why}`);
+  }
+
   private async tickOne(p: MirrorPane, w: Watch) {
     const now = this.now();
     const fg = foreground(await this.deps.herdr.processInfo(p.paneId).catch(() => null), p.boxId);
-    if (fg === 'unknown') return;
+    if (fg === 'unknown') {
+      this.skip(p, w, "herdr can't say what the tab is running");
+      w.unknownSince ??= now;
+      if (!w.escalated && now - w.unknownSince >= (this.deps.escalateAfterMs ?? ESCALATE_AFTER_MS)) {
+        w.escalated = true;
+        this.deps.onEscalate?.({ paneId: p.paneId, boxId: p.boxId, kind: 'stuck', detail: `Shephrd can't tell what the tab is running (herdr gave no usable process info). Unknown for ${Math.round((now - w.unknownSince) / 60_000)} min, ${w.attempts} reattach attempts.`, attempts: w.attempts });
+      }
+      return;
+    }
+    w.unknownSince = null;
     if (fg === 'attached') {
+      w.skipped = '';
       w.attachedSince ??= now;
       w.everAttached = true;
       w.tail = null;
@@ -377,11 +418,13 @@ export class MirrorReattach {
     w.attachedSince = null;
     if (fg === 'busy') {
       w.tail = null;
-      return this.down(p, w, 'detached', 'The tab lost its connection to the cloud box and something else is running in it now.');
+      this.skip(p, w, 'something else is running in the tab (never typed into)');
+      return this.down(p, w, 'detached', 'The tab lost its connection to the cloud box and something else is running in it now. Shephrd will not type into it: stop it (Ctrl+C) and the tab reconnects, or press Reconnect.');
     }
 
     // The pane sits at its shell: the mirror dropped. Is there a running box to go back to?
     const boxes = await this.listBoxes();
+    if (!boxes) this.skip(p, w, "Instabox can't be reached to check the box");
     if (!boxes) return this.set(p.paneId, w, 'reconnecting', "The tab lost its connection to the cloud box. Instabox can't be reached to check on it yet; trying again.");
     const box = boxes.find((b) => b.id === p.boxId);
     if (!box || box.state === 'gone') {
@@ -405,10 +448,20 @@ export class MirrorReattach {
 
     const reading = readDrop(await this.deps.herdr.readScreen(p.paneId).catch(() => ''), this.deps.attachLine(p.boxId));
     // A tab being opened is a stamped shell whose attach line is not typed or not run yet (`openMirror`): not a drop.
-    if (!reading.safe && !w.everAttached && now - w.firstSeenAt < (this.deps.openGraceMs ?? 60_000)) return;
+    if (!reading.safe && !w.everAttached && now - w.firstSeenAt < (this.deps.openGraceMs ?? 60_000)) return this.skip(p, w, 'the tab was just opened, so its attach line may not have run yet');
     if (!reading.safe && !reading.wait) {
-      w.tail = null;
-      return this.down(p, w, 'detached', `The tab lost its connection to the cloud box. ${reading.why}`);
+      // Text on the prompt line, or a screen that isn't the bare prompt a drop leaves: Shephrd waits for it to sit
+      // unchanged for `detachedGraceMs` (you may still be typing), then retries like any drop. `type` clears the line
+      // and proves the prompt empty before it types, so nothing of yours is run, only cleared.
+      if (reading.tail !== w.tail) {
+        w.tail = reading.tail;
+        w.tailAt = now;
+      }
+      const at = Math.max(w.nextAt, w.tailAt + (this.deps.detachedGraceMs ?? 60_000));
+      const clock = new Date(at).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' });
+      this.down(p, w, 'detached', `The tab lost its connection to the cloud box. ${reading.why} Shephrd will clear the line and reconnect at ${clock} (attempt ${w.attempts + 1}); press Reconnect to do it now.`);
+      if (now < at) return this.skip(p, w, `waiting for the line to sit unchanged, next retry ${clock}`);
+      return this.retry(p, w);
     }
     this.down(p, w, 'reconnecting', w.attempts ? `The tab lost its connection to the cloud box. Reconnecting (attempt ${w.attempts + 1}).` : 'The tab lost its connection to the cloud box. Reconnecting.');
     if (!reading.safe) return;
@@ -418,9 +471,14 @@ export class MirrorReattach {
       return;
     }
     if (now < w.nextAt || now - w.tailAt < (this.deps.settleMs ?? 4000)) return;
-    // The list above may be `boxCheckMs` old, and an ssh could wake a box that paused since: ask again before typing.
+    await this.retry(p, w);
+  }
+
+  /** The list above may be `boxCheckMs` old, and an ssh could wake a box that paused since: ask again before typing. */
+  private async retry(p: MirrorPane, w: Watch) {
     const fresh = (await this.listBoxes(true))?.find((b) => b.id === p.boxId);
-    if (fresh?.state !== 'running') return;
+    if (fresh?.state !== 'running') return this.skip(p, w, 'the box is not running');
+    w.skipped = '';
     await this.type(p, w);
   }
 
@@ -432,7 +490,7 @@ export class MirrorReattach {
     if (w.escalated || now - w.downSince < (this.deps.escalateAfterMs ?? ESCALATE_AFTER_MS)) return;
     w.escalated = true;
     const mins = Math.round((now - w.downSince) / 60_000);
-    this.deps.onEscalate?.({ paneId: p.paneId, boxId: p.boxId, kind: 'stuck', detail: `${detail} Down for ${mins} min, ${w.attempts} reattach attempts.`, attempts: w.attempts });
+    this.deps.onEscalate?.({ paneId: p.paneId, boxId: p.boxId, kind: 'stuck', detail: `${detail} Down for ${mins} min, ${w.attempts} reattach attempts.${w.attempts === 0 && w.skipped ? ` No attempt yet: ${w.skipped}.` : ''}`, attempts: w.attempts });
   }
 
   /**

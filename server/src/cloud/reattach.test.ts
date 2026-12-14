@@ -222,23 +222,70 @@ test("Instabox unreachable: nothing is typed until the box's state is known", as
   assert.deepEqual(h.typed, [h.line]);
 });
 
-test('you ran something in the dropped tab: nothing is typed, Reconnect is offered and works', async () => {
+test('text or a command left in the dropped tab: said plainly, then cleared and reattached after the grace, with a real attempt count', async () => {
   const h = harness();
   h.term.screen.push('README.md  server', PROMPT);
   h.term.screen[DROP_SCREEN.length - 1] = `${PROMPT_FAILED} ls`;
-  for (let i = 0; i < 15; i++) await h.pass();
+  // Inside the grace nothing is typed: you may still be typing. The link says what will happen, and when.
+  for (let i = 0; i < 20; i++) await h.pass();
   assert.deepEqual(h.typed, []);
   assert.deepEqual(h.keys, []);
   const link = h.w.link(PANE)!;
   assert.equal(link.state, 'detached');
   assert.equal(link.canReconnect, true);
-  // Reconnect: the line is cleared first, then the same fixed attach line.
-  assert.deepEqual(await h.w.reconnect(PANE), { ok: true, already: false });
-  assert.deepEqual(h.keys, [['ctrl+c'], ['ctrl+c'], ['enter']]);
+  assert.match(link.detail, /left it alone/);
+  assert.match(link.detail, /will clear the line and reconnect at \d\d:\d\d \(attempt 1\)/);
+  assert.equal(h.w.attempts(PANE), 0);
+  // Past the grace it goes through the same safe attach: cleared first, the fixed line, one attempt counted.
+  for (let i = 0; i < 16; i++) await h.pass();
   assert.deepEqual(h.typed, [h.line]);
+  assert.deepEqual(h.keys, [['ctrl+c'], ['ctrl+c'], ['enter']]);
+  assert.equal(h.w.attempts(PANE), 1);
   await h.pass();
   assert.equal(h.w.link(PANE), null);
   assert.deepEqual(await h.w.reconnect(PANE), { ok: true, already: true });
+});
+
+test('a detached tab that keeps failing is retried on the backoff, and its escalation reports real attempts', async () => {
+  const h = harness({ attachWorks: false, escalateAfterMs: 900_000 });
+  h.term.screen.push('README.md  server', PROMPT);
+  h.term.screen[DROP_SCREEN.length - 1] = `${PROMPT_FAILED} ls`;
+  for (let i = 0; i < 200; i++) await h.pass();
+  assert.ok(h.w.attempts(PANE) >= 3, `attempts ${h.w.attempts(PANE)}`);
+  assert.equal(h.escalations.length, 1);
+  assert.doesNotMatch(h.escalations[0]!.detail, / 0 reattach attempts/);
+  assert.ok(h.escalations[0]!.attempts >= 1);
+});
+
+test('a tab running something is never typed into, however long it is down, and says so', async () => {
+  const h = harness();
+  h.term.info = vimInfo();
+  for (let i = 0; i < 300; i++) await h.pass();
+  assert.deepEqual(h.typed, []);
+  assert.deepEqual(h.keys, []);
+  assert.equal(h.w.link(PANE)!.state, 'detached');
+  assert.match(h.w.link(PANE)!.detail, /will not type into it/);
+  // The escalation names why there is no attempt.
+  assert.match(h.escalations[0]!.detail, /0 reattach attempts\. No attempt yet: something else is running/);
+  await assert.rejects(h.w.reconnect(PANE), ReattachError);
+});
+
+test('a pane herdr cannot classify is escalated instead of staying silent', async () => {
+  const h = harness();
+  h.term.info = { pane_id: PANE, shell_pid: null, foreground_processes: [] } as unknown as PaneProcessInfo;
+  for (let i = 0; i < 200; i++) await h.pass();
+  assert.equal(h.escalations.length, 1);
+  assert.match(h.escalations[0]!.detail, /can't tell what the tab is running/);
+});
+
+test('one hung herdr call does not hold the pass, or the other tabs, forever', async () => {
+  const h = harness({ panes: () => [{ paneId: 'w1:p1', boxId: 'other' }, { paneId: PANE, boxId: BOX }] });
+  const real = h.w as unknown as { deps: { herdr: { processInfo: (id: string) => Promise<PaneProcessInfo> }; paneTimeoutMs?: number } };
+  const ok = real.deps.herdr.processInfo;
+  real.deps.herdr.processInfo = (id) => (id === 'w1:p1' ? new Promise(() => {}) : ok(id));
+  real.deps.paneTimeoutMs = 20;
+  for (let i = 0; i < 4; i++) await h.pass();
+  assert.deepEqual(h.typed, [h.line]);
 });
 
 test('text left on the prompt line is cleared first and never typed over; the prompt is read fresh, none remembered', async () => {

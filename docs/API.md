@@ -1598,7 +1598,7 @@ CloudLink { state: 'reconnecting' | 'paused' | 'deleted' | 'detached'; detail: s
   - Retries wait 15 s, 30 s, 60 s, 2 min, then 5 min, with no cap while the box runs. A tab that is still down after
     15 minutes is reported once per episode to the Workspace agent (a `[report]`, never a card). The count starts over once the tab has stayed attached for 10 minutes, or
     when the box was seen paused and runs again.
-  - `detached`: you typed or ran something in the tab after the drop, or something is running in it.
+  - `detached`: you typed or ran something in the tab after the drop, or something is running in it. Something *running* (a foreground process) is never typed into: the text says so and offers Reconnect. Text or a command left at the shell is retried by itself once the screen has sat unchanged for 60 s: the line is cleared, the fixed attach line typed, on the normal backoff; the text names the time and attempt ("will clear the line and reconnect at HH:MM (attempt N)"). A pane herdr can't classify, or one that made no attempt, is escalated with the reason ("No attempt yet: …"), never as a bare "0 attempts".
     Shephrd leaves the tab alone, with no card; **Reconnect** (`POST /agents/:paneId/reconnect`, also what
     `/agents/:paneId/prompt/answer` `{optionIndex: 0}` does for such a pane). Reconnect clears the prompt line (Ctrl+C)
     and types the attach line; it still refuses while something runs in the tab or the box is not running.
