@@ -251,6 +251,10 @@ struct MessageView: View, Equatable {
             let pick = message.replyTo?.pickLabel(text)
             VStack(alignment: .trailing, spacing: 6) {
                 if let r = message.replyTo, pick == nil { ReplyQuoteView(ref: r, paneId: paneId) }
+                if pick != nil, let r = message.replyTo, r.contextLine != nil {
+                    // What the pick answers (the card's question), above the pill: tap to find it.
+                    ReplyQuoteView(ref: r, paneId: paneId, plain: true)
+                }
                 if let pick {
                     Text(pick).font(Theme.font(13, .medium)).foregroundStyle(Theme.onInk)
                         .padding(.horizontal, 14).padding(.vertical, 7)
