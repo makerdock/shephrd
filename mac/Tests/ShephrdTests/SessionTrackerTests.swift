@@ -1,0 +1,73 @@
+import XCTest
+@testable import Shephrd
+
+/// The Workspace agent's Session tracker (`agentSessions`): decode, the check/strike rules, the click, the groups.
+@MainActor
+final class SessionTrackerTests: XCTestCase {
+    private typealias S = WorkspaceSessionsSnapshot
+
+    func testDecodesARowAndAnUnknownStateLeniently() throws {
+        let json = """
+        [{"id":"wA:t1","requestId":"req_1","title":"T","branch":null,"state":"running","outcome":"pr","prs":[{"url":"https://github.com/o/r/pull/9","number":9,"state":null}],
+          "startedAt":1000,"endedAt":null,"closedId":null,"archived":false,"cloud":true},
+         {"id":"wA:t2","requestId":null,"title":"U","branch":"b","state":"someday","outcome":null,"startedAt":1,"endedAt":2,"closedId":"cs_1","archived":true,"cloud":false}]
+        """
+        let rows = try JSONDecoder().decode([AgentSessionRow].self, from: Data(json.utf8))
+        XCTAssertEqual(rows[0].state, .running)
+        XCTAssertEqual(rows[0].prs.first?.number, 9)
+        XCTAssertEqual(rows[1].state, .unknown)
+        XCTAssertTrue(rows[1].prs.isEmpty, "a missing prs list is empty")
+    }
+
+    func testAWorkspacePatchCarriesAgentSessions() throws {
+        let json = #"{"id":"wA","agentSessions":[{"id":"x","title":"T","state":"done","startedAt":1,"endedAt":2,"archived":false,"cloud":false}]}"#
+        let patch = try JSONDecoder().decode(WorkspacePatch.self, from: Data(json.utf8))
+        XCTAssertEqual(patch.agentSessions?.count, 1)
+    }
+
+    func testDoneAndClosedAreStruckAndChecked() {
+        for s in [AgentSessionState.done, .closed] {
+            XCTAssertTrue(SessionTracker.isStruck(s))
+            XCTAssertEqual(SessionTracker.check(s), .done)
+        }
+        for s in [AgentSessionState.queued, .running, .blocked] { XCTAssertFalse(SessionTracker.isStruck(s)) }
+        XCTAssertEqual(SessionTracker.check(.running), .working)
+        XCTAssertEqual(SessionTracker.check(.blocked), .waiting)
+    }
+
+    func testGroupsKeepTheServersOrderAndNothingIsDropped() {
+        let rows = S.worst()
+        let g = SessionTracker.groups(rows)
+        XCTAssertEqual(g.active.count + g.ended.count, rows.count, "85 rows in, 85 out")
+        XCTAssertEqual(g.active.map(\.id), ["wA:t1", "wA:t2", "wA:t3"])
+        XCTAssertEqual(g.ended.first?.id, "wA:t4")
+        XCTAssertTrue(g.ended.contains { $0.archived }, "archived rows stay")
+    }
+
+    func testWhatAClickOpens() {
+        let live = S.row(1, "L", .running, minutes: 1)
+        XCTAssertEqual(SessionTracker.action(live, liveTab: true, closedKnown: false), .tab("wA:t1"))
+        let closed = S.row(2, "C", .closed, minutes: 1)
+        XCTAssertEqual(SessionTracker.action(closed, liveTab: false, closedKnown: true), .closed("cs_2"))
+        XCTAssertEqual(SessionTracker.action(closed, liveTab: false, closedKnown: false), .none)
+        XCTAssertEqual(SessionTracker.action(S.row(3, "Q", .queued, minutes: 0), liveTab: false, closedKnown: false), .none)
+    }
+
+    func testTheWhenLineSaysStartedOrHowItEnded() {
+        let now = Date()
+        XCTAssertTrue(SessionTracker.when(S.row(1, "a", .running, minutes: 5), now: now).hasPrefix("started "))
+        XCTAssertTrue(SessionTracker.when(S.row(2, "a", .done, minutes: 5), now: now).hasPrefix("done "))
+        XCTAssertTrue(SessionTracker.when(S.row(3, "a", .closed, minutes: 5), now: now).hasPrefix("closed "))
+    }
+
+    func testTheDemoWorkspaceShowsTheTracker() throws {
+        let store = AppStore(demo: true, prefs: UserDefaults(suiteName: "dev.shephrd.tests.session-tracker")!)
+        DemoData.load(into: store)
+        XCTAssertFalse(try XCTUnwrap(store.workspaces.first { $0.id == "wA" }).agentSessions.isEmpty)
+    }
+
+    func testAccordionHasASessionsSection() {
+        XCTAssertEqual(WorkspaceAccordionSection.sessions.title, "Sessions")
+        XCTAssertEqual(WorkspaceAccordionSection(rawValue: "sessions"), .sessions)
+    }
+}
