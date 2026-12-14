@@ -29,6 +29,7 @@ import { listPlans, registerPlan } from './plan-registry.ts';
 import { listRequests, memoriesOf, newRequest, recallAsync, remember, requestForSession, saveRequest } from './ledger.ts';
 import { learnOutcome, learnPlaybookChange } from '../memory/learn.ts';
 import { startConsolidation } from '../memory/consolidate.ts';
+import { memoryRouter } from '../memory/routes.ts';
 import { onPlaybookChange } from '../playbook/store.ts';
 import { OutcomeError, applyDelivery, outcomeOf, readDelivery } from './outcomes.ts';
 import { getArtifact } from '../artifacts/store.ts';
@@ -452,6 +453,9 @@ export function workspaceAgentRouter(fleet: Fleet, prompts: PromptParser) {
     const workspaceId = typeof req.query.workspaceId === 'string' ? req.query.workspaceId : null;
     res.json(await recallAsync(q, workspaceId, Number(req.query.limit ?? 10)));
   });
+
+  // List and delete what was learned (Settings → Memory). Not on the phone's allowlist.
+  r.use(memoryRouter());
 
   // ---- Needs you -----------------------------------------------------------------------------
   /** `attentionFeedId`, answering 404 when it is null. */

@@ -111,6 +111,10 @@ const FORBIDDEN: [string, string][] = [
   ['POST', '/api/mcp/message'],
   ['GET', '/api/audit'],
   ['GET', '/api/recall?q=x'],
+  // The memory list and its Delete are the Mac's (full scope).
+  ['GET', '/api/memory'],
+  ['GET', '/api/memory?workspaceId=w1'],
+  ['DELETE', '/api/memory/12'],
   // Management routes are localhost-only.
   ['GET', '/api/lan'],
   ['PUT', '/api/lan'],
@@ -772,7 +776,9 @@ describe('LAN device scopes', () => {
     assert.equal((await request(port, 'POST', '/api/workspaces/w1/tabs', { ...auth(full), body: { name: 'x' } })).status, 200);
     assert.equal((await request(port, 'POST', '/api/orchestrators/t1/close', { ...auth(full), body: {} })).status, 200);
     assert.equal((await request(port, 'GET', '/api/agents/p1/screen', auth(full))).status, 200);
-    assert.deepEqual(hits, ['POST /api/workspaces/w1/tabs', 'POST /api/orchestrators/t1/close', 'GET /api/agents/p1/screen']);
+    assert.equal((await request(port, 'GET', '/api/memory?q=x', auth(full))).status, 200);
+    assert.equal((await request(port, 'DELETE', '/api/memory/12', auth(full))).status, 200);
+    assert.deepEqual(hits, ['POST /api/workspaces/w1/tabs', 'POST /api/orchestrators/t1/close', 'GET /api/agents/p1/screen', 'GET /api/memory?q=x', 'DELETE /api/memory/12']);
     // Nothing outside /api, even with a full token.
     assert.equal((await request(port, 'GET', '/', auth(full))).status, 404);
     assert.equal((await request(port, 'GET', '/state', auth(full))).status, 404);
