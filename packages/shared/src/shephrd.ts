@@ -328,6 +328,45 @@ export type SessionPhase = 'needs-you' | 'working' | 'handed-off' | 'ready-for-r
 export type WorkKind = 'feature' | 'bug';
 
 /**
+ * How an incoming request is routed, decided once before any Session is spawned (server `workspace-agent/triage.ts`):
+ * `direct` = small, cosmetic or single-surface, straight to one Session; `planned` = non-trivial, multi-part or
+ * ambiguous, so fleet-planner produces the plan first and only then does anything execute.
+ */
+export type TriageClass = 'direct' | 'planned';
+
+/** The recorded triage decision of a request (`RequestRecord.triage`): visible, testable, never only in an agent's head. */
+export interface TriageDecision {
+  class: TriageClass;
+  /** One line: why. */
+  reason: string;
+  /** `model`: a cheap-model call decided; `heuristic`: the deterministic fallback (model unavailable or unusable). */
+  source: 'model' | 'heuristic';
+  requestId: string;
+  at: number;
+}
+
+/** `draft` (delivered, not approved) → `approved` (the user approved the plan) → `dispatched` (execution started) → `done`. */
+export type PlanStatus = 'draft' | 'approved' | 'dispatched' | 'done';
+
+/** One plan fleet-planner produced, in the plan registry (server `workspace-agent/plans.ts`): where it lives and what it covers. */
+export interface PlanRecord {
+  id: string;
+  workspaceId: string;
+  /** The ledger request it answers. */
+  requestId: string;
+  title: string;
+  status: PlanStatus;
+  /** The published artifact (`art-…`), when it was delivered as one. */
+  artifactId: string | null;
+  /** A repo path (e.g. `docs/plans/x.md`), when the plan lives in a file. */
+  path: string | null;
+  /** The tickets it slices into (tracker ids or `t1`…); empty for a single-ticket plan. */
+  tickets: string[];
+  createdAt: number;
+  updatedAt: number;
+}
+
+/**
  * What a Session ends in, declared when it is spawned (`spawn_session {outcome}`); everything downstream follows from it
  * (its brief, when it counts as done, the health check's nudges, its "Needs you" card). A closed set:
  *
@@ -837,6 +876,10 @@ export interface RequestRecord {
   kind?: WorkKind | null;
   /** What its Session ends in; absent (= `pr`) for requests from before outcomes. */
   outcome?: SessionOutcome | null;
+  /** The intake triage: direct or planned, and why. Absent on requests from before triage. */
+  triage?: TriageDecision | null;
+  /** The plan registered for it (`PlanRecord.id`), when it was planned. */
+  planId?: string | null;
   status: 'open' | 'in-progress' | 'review' | 'done' | 'cancelled';
   sessions: { orchestratorId: string; paneId: string; label: string }[];
   prs: { url: string; number: number | null; title: string | null }[];

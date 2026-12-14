@@ -1,7 +1,7 @@
 import express, { type Request, type Response } from 'express';
 import { onKeyChange } from '../secrets/registry.ts';
 import { OUTCOME_DECISION_KINDS } from '@shephrd/shared';
-import type { AttentionMergeError, AttentionPrStatus, AttentionSnoozeResult, ChannelContent, OutcomeDecisionKind, ServerEvent } from '@shephrd/shared';
+import type { PlanStatus, AttentionMergeError, AttentionPrStatus, AttentionSnoozeResult, ChannelContent, OutcomeDecisionKind, ServerEvent } from '@shephrd/shared';
 import { SUPERVISOR_ID } from '@shephrd/shared';
 import type { Fleet } from '../fleet.ts';
 import type { PromptParser } from '../prompts/parse.ts';
@@ -25,6 +25,7 @@ import { migrationHarness, migrationsFor } from './migration.ts';
 import { setAgentApprover } from '../composio/routes.ts';
 import { composio } from '../composio/service.ts';
 import { Attention, MergeError, prInfo } from './attention.ts';
+import { listPlans, registerPlan } from './plan-registry.ts';
 import { listRequests, memoriesOf, newRequest, recallAsync, remember, requestForSession, saveRequest } from './ledger.ts';
 import { learnOutcome, learnPlaybookChange } from '../memory/learn.ts';
 import { startConsolidation } from '../memory/consolidate.ts';
@@ -436,6 +437,14 @@ export function workspaceAgentRouter(fleet: Fleet, prompts: PromptParser) {
     const w = ws(req, res);
     if (!w) return;
     res.json(listRequests(w.id, Number(req.query.limit ?? 50)));
+  });
+
+  // The plan registry (plan-registry.ts): every plan fleet-planner produced, with its request and status.
+  r.get('/workspaces/:id/plans', (req, res) => {
+    const w = ws(req, res);
+    if (!w) return;
+    const status = typeof req.query.status === 'string' ? req.query.status : undefined;
+    res.json(listPlans(w.id, status as PlanStatus | undefined, Number(req.query.limit ?? 50)));
   });
 
   r.get('/recall', async (req, res) => {
@@ -1029,6 +1038,7 @@ export function workspaceAgentRouter(fleet: Fleet, prompts: PromptParser) {
         const redelivered = !!reqRec.delivery && !reqRec.decision;
         applyDelivery(reqRec, d);
         saveRequest(reqRec);
+        if (d.outcome === 'plan') registerPlan(reqRec, { title: typeof body.headline === 'string' && body.headline.trim() ? body.headline.trim() : d.summary, artifactId: d.artifactId, path: d.path });
         // A Prod watch research Session's answer is read by the anomaly pipeline (prodwatch/pipeline.ts).
         if (d.outcome === 'answer') deliveryTap.delivered?.({ requestId: reqRec.id, requestText: reqRec.text, text: `${d.summary}\n${d.details ?? ''}` });
         // A delivery is one card per request (re-delivering updates it). Cards it covers go as superseded: a decision

@@ -1396,6 +1396,17 @@ struct AttentionGroupEntry: Codable, Hashable, Sendable, Identifiable {
     var chat: ChatQuestion
 }
 
+/// `TriageDecision` in packages/shared: how intake routed a request.
+struct TriageDecision: Codable, Hashable, Sendable {
+    /// `direct` or `planned`.
+    var `class`: String
+    var reason: String
+    /// `model` or `heuristic`.
+    var source: String
+    var requestId: String
+    var at: Double?
+}
+
 struct RequestRecord: Codable, Hashable, Sendable, Identifiable {
     var id: String
     var workspaceId: String
@@ -1405,6 +1416,9 @@ struct RequestRecord: Codable, Hashable, Sendable, Identifiable {
     var enrichment: String?
     var kind: WorkKind?
     var outcome: SessionOutcome?
+    /// The intake triage (direct or planned) and the plan registered for it.
+    var triage: TriageDecision?
+    var planId: String?
     var status: RequestStatus
     @DefaultEmpty var sessions: [RequestSession] = []
     @DefaultEmpty var prs: [RequestPR] = []
