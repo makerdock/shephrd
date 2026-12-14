@@ -171,6 +171,7 @@ struct MemorySettingsView: View {
                     .accessibilityLabel("Delete memory: \(m.excerpt(80))")
             }
         }
+        .fixedSize(horizontal: false, vertical: true) // a tight page must not squash a three-line memory onto the next row
         .accessibilityElement(children: .contain)
     }
 
