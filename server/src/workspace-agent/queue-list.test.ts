@@ -134,3 +134,183 @@ test('a message that never reaches the inbox leaves the list too', async () => {
   assert.deepEqual(agent.state.queue.map((q) => q.text), ['kept']);
   assert.equal(agent.state.queued, 1);
 });
+
+type Reply = { requestId: string; text: string; error: string | null };
+function eve(id: string) {
+  const s = setup(id, 'eve');
+  const pushed: { text: string; id: string }[] = [];
+  s.internal.backend = {
+    kind: 'eve', supportsImages: false, close: () => {}, interrupt: async () => {},
+    pushUser: (text: string, inputId: string) => pushed.push({ text, id: inputId }),
+    pushSystem: (text: string, inputId: string) => pushed.push({ text, id: inputId }),
+  } as unknown as AgentBackend;
+  const replies: Reply[] = [];
+  s.agent.onSupervisorReply = ({ requestId, text, error }) => void replies.push({ requestId, text, error });
+  return {
+    ...s, pushed, replies,
+    idOf: (text: string) => pushed.find((p) => p.text.includes(text))!.id,
+    listed: () => s.agent.state.queue.map((q) => [q.text.split('\n')[0], q.joined ?? false]),
+  };
+}
+const tick = () => new Promise((r) => setTimeout(r, 5));
+
+test('eve: a steered message settles with the turn it joined, and a Supervisor instruction keeps its place and gets its own reply', async () => {
+  const { agent, internal, events, replies, idOf, listed } = eve('queue-eve-steer');
+  agent.send('A');
+  await internal.pushes;
+  agent.instruct('S', 'req-1');
+  agent.send('B');
+  await internal.pushes;
+  events.inputJoined!(idOf('B'), true);
+  assert.deepEqual(listed(), [['A', false], ['B', true], ['S', false]], 'B runs with A, ahead of S');
+  assert.equal(agent.state.queued, 3);
+  events.turnEnded(null, { id: idOf('A'), reply: 'answer to A and B' });
+  events.turnEnded(null, { id: idOf('B'), reply: 'answer to A and B' });
+  await tick();
+  assert.deepEqual(listed(), [['S', false]], 'S has not run');
+  assert.equal(agent.state.queued, 1);
+  assert.equal(agent.state.status, 'working', 'S is still owed its turn');
+  assert.deepEqual(replies, [], 'the Supervisor hears nothing before S has run');
+  events.turnEnded(null, { id: idOf('S\n'), reply: 'S is done' });
+  await tick();
+  assert.deepEqual(replies, [{ requestId: 'req-1', text: 'S is done', error: null }]);
+  assert.equal(agent.state.queued, 0);
+  assert.equal(agent.state.status, 'idle');
+});
+
+test('eve: inputs that settle out of order each take out their own entry, and an unknown one nothing', async () => {
+  const { agent, events, idOf, listed, replies } = eve('queue-eve-order');
+  agent.instruct('S1', 'r1');
+  agent.instruct('S2', 'r2');
+  agent.report('R');
+  events.turnEnded(null, { id: idOf('R'), reply: null });
+  events.turnEnded(null, { id: idOf('S2'), reply: null });
+  events.turnEnded(null, { id: idOf('S2'), reply: null }); // twice: never counts another input down
+  events.turnEnded(null, { id: 'q999' });
+  await tick();
+  assert.deepEqual(listed(), [['S1', false]]);
+  assert.equal(agent.state.queued, 1);
+  assert.deepEqual(replies, [{ requestId: 'r2', text: '', error: null }]);
+  assert.equal(agent.state.status, 'working');
+  events.turnEnded('boom', { id: idOf('S1') });
+  await tick();
+  assert.deepEqual(replies[1], { requestId: 'r1', text: '', error: 'boom' });
+  assert.equal(agent.state.status, 'idle');
+});
+
+test('eve: a message that turns out to begin its own turn loses the label', async () => {
+  const { agent, internal, events, idOf, listed } = eve('queue-eve-label');
+  agent.send('A');
+  agent.send('B');
+  await internal.pushes;
+  events.inputJoined!(idOf('B'), true);
+  assert.deepEqual(listed(), [['A', false], ['B', true]]);
+  events.inputJoined!(idOf('B'), false);
+  assert.deepEqual(listed(), [['A', false], ['B', false]]);
+  assert.ok(!('joined' in agent.state.queue[1]!), 'absent on the wire, not false');
+});
+
+test('a backend that dies mid-way takes its inputs with it: no ghost entries, no endless working, the Supervisor is told', async () => {
+  const { agent, internal, events, idOf, listed, replies } = eve('queue-eve-dies');
+  agent.send('A');
+  await internal.pushes;
+  agent.instruct('S', 'req-1');
+  const late = idOf('A');
+  events.failed(new Error('eve exited (SIGKILL)'));
+  assert.equal(agent.state.status, 'error');
+  assert.equal(agent.state.queued, 0);
+  assert.deepEqual(listed(), []);
+  // What the dying deliveries still report changes nothing.
+  events.turnActivity();
+  events.turnEnded('fetch failed', { id: late });
+  assert.equal(agent.state.status, 'error');
+  assert.equal(agent.state.error, 'eve exited (SIGKILL)');
+  await tick();
+  assert.deepEqual(replies, [{ requestId: 'req-1', text: '', error: 'eve exited (SIGKILL)' }]);
+});
+
+test('a failure keeps the message still being prepared: it starts the next backend', async () => {
+  const { agent, internal, events, pushed, listed } = eve('queue-eve-unsent');
+  agent.report('R');
+  let revived = 0;
+  internal.start = () => {
+    revived++;
+    internal.backend = { kind: 'eve', supportsImages: false, close: () => {}, pushUser: (text: string, id: string) => pushed.push({ text, id }), pushSystem: () => {} } as unknown as AgentBackend;
+  };
+  agent.send('M'); // on the pushes chain, not handed over yet
+  events.failed(new Error('gone'));
+  assert.deepEqual(listed(), [['M', false]]);
+  await internal.pushes;
+  assert.equal(revived, 1);
+  assert.equal(agent.state.queued, 1);
+  assert.equal(pushed.at(-1)!.text, 'M');
+  // Handed over now: the next failure takes it too.
+  events.failed(new Error('gone again'));
+  assert.equal(agent.state.queued, 0);
+});
+
+test('a closed backend keeps only the inputs it still settles; the rest are dropped and the last one ends the working', async () => {
+  const { agent, internal, events, idOf, listed, replies } = eve('queue-eve-close');
+  agent.instruct('S1', 'r1');
+  agent.instruct('S2', 'r2');
+  await internal.pushes;
+  events.processEnded([idOf('S1')]);
+  assert.deepEqual(listed(), [['S1', false]]);
+  assert.equal(agent.state.status, 'working');
+  await tick();
+  assert.deepEqual(replies, [{ requestId: 'r2', text: '', error: 'The Workspace agent stopped before it got to this.' }]);
+  events.turnEnded(null, { id: idOf('S1'), reply: 'done' });
+  await tick();
+  assert.deepEqual(replies[1], { requestId: 'r1', text: 'done', error: null });
+  assert.notEqual(agent.state.status, 'working');
+});
+
+test('an approval keeps the agent waiting while inputs are owed', async () => {
+  const { agent, events, idOf } = eve('queue-eve-waiting');
+  agent.report('R1');
+  agent.report('R2');
+  const asked = (agent as unknown as { ask(q: string, d: null, o: { key: string; label: string; description: null }[]): Promise<string> }).ask('ok?', null, [{ key: 'yes', label: 'Yes', description: null }]);
+  events.turnEnded(null, { id: idOf('R1') });
+  assert.equal(agent.state.status, 'waiting');
+  agent.answer(agent.state.approval!.id, 'yes');
+  assert.equal(await asked, 'yes');
+  assert.equal(agent.state.status, 'working');
+  events.turnEnded(null, { id: idOf('R2') });
+  assert.equal(agent.state.status, 'idle');
+});
+
+test('eve: new settings wait until every input has settled', async () => {
+  const { agent, internal, events, idOf } = eve('queue-eve-reconfigure');
+  agent.send('A');
+  agent.send('B');
+  await internal.pushes;
+  agent.reconfigure();
+  events.turnEnded(null, { id: idOf('B') });
+  assert.ok(internal.backend, 'A still runs');
+  events.turnEnded(null, { id: idOf('A') });
+  assert.equal(internal.backend, null);
+  assert.notEqual(agent.state.status, 'working');
+});
+
+test('a message that could not be handed over does not leave the agent working', async () => {
+  const { agent, internal } = setup('queue-push-fails');
+  internal.backend = { kind: 'acpx', supportsImages: false, pushUser: () => { throw new Error('boom'); }, pushSystem: () => {}, close: () => {} } as unknown as AgentBackend;
+  agent.send('lost');
+  await internal.pushes;
+  assert.equal(agent.state.status, 'idle');
+  assert.equal(agent.state.error, 'boom');
+});
+
+test('the SDK names no input: the oldest entry goes and the agent reads idle between turns, as before', async () => {
+  const { agent, internal, events } = setup('queue-sdk-fallback', 'sdk');
+  agent.send('A');
+  await internal.pushes;
+  agent.report('B');
+  events.turnEnded(null);
+  assert.deepEqual(agent.state.queue.map((q) => q.text), ['B']);
+  assert.equal(agent.state.status, 'idle', 'its count can stay too high, so it never holds the agent at working');
+  events.turnActivity();
+  assert.equal(agent.state.status, 'working');
+  events.processEnded();
+  assert.equal(agent.state.queued, 0, 'one result had covered both');
+});
