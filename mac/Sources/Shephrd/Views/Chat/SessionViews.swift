@@ -192,20 +192,23 @@ private struct SessionRowButtonStyle: ButtonStyle {
 /// anything else as its whole text.
 struct SystemChipView: View {
     var chip: SystemChip
-    @State private var open: Bool
+    private let startsOpen: Bool
+    private var fold = FoldChoice()
     @State private var hover = false
+
+    private var open: Bool { fold.isOpen(chip.id, default: startsOpen) }
 
     /// `open`: start opened (the `--render-system-chips` snapshot); the thread always starts it closed.
     init(chip: SystemChip, open: Bool = false) {
         self.chip = chip
-        _open = State(initialValue: open)
+        startsOpen = open
     }
 
     var body: some View {
         // Aqua redesign: the mocks' `.meta` row ("1 update read · 53m ago ›"): one quiet line at the thread's leading
         // edge, ink on hover. It was a centered capsule chip.
         VStack(alignment: .leading, spacing: 10) {
-            Button { chatAnimate { open.toggle() } } label: {
+            Button { chatAnimate { fold.set(chip.id, open: !open) } } label: {
                 HStack(spacing: 5) {
                     if chip.kind == .compaction {
                         Image(systemName: "rectangle.compress.vertical").font(.system(size: 10.5))

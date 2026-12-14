@@ -30,4 +30,45 @@ final class ChatPagingTests: XCTestCase {
         store.applyNewestPage(msgs(1...3), sessionId: "other", page: TranscriptPage(cursor: "m1", hasMore: false), into: "p")
         XCTAssertEqual(store.transcripts["p"]?.map(\.id), ["m1", "m2", "m3"])
     }
+
+    // MARK: Another session, and a dropped stream
+
+    func testWhichSessionIsAnother() {
+        XCTAssertTrue(AppStore.isOtherSession("new", than: "old"))
+        XCTAssertFalse(AppStore.isOtherSession("old", than: "old"))
+        XCTAssertFalse(AppStore.isOtherSession("new", than: nil), "not loaded yet")
+        XCTAssertFalse(AppStore.isOtherSession("new", than: ""), "a Workspace agent before its first session")
+    }
+
+    /// After /clear the new session's messages were appended to the old conversation while the chat was open.
+    func testANewSessionsMessagesAreNotAddedToTheOldConversation() {
+        for coalescing in [false, true] {
+            let store = AppStore(demo: true)
+            store.applyNewestPage(msgs(1...5), sessionId: "old", page: TranscriptPage(cursor: "m1", hasMore: false), into: "p")
+            let event = try! JSONSerialization.data(withJSONObject: ["type": "messages", "paneIds": ["p"], "sessionId": "new",
+                "messages": [["id": "n1", "role": "assistant", "text": "fresh", "ts": 99]]] as [String: Any])
+            store.receive(event, coalescing: coalescing)
+            XCTAssertEqual(store.transcripts["p"]?.map(\.id), ["m1", "m2", "m3", "m4", "m5"])
+        }
+    }
+
+    /// Half a reply whose finished copy came (under another id) while the stream was down.
+    func testADraftTheServerNoLongerHasIsDroppedOnceTheAgentStopped() {
+        let store = AppStore(demo: true)
+        let pane = AppStore.agentPane("w1")
+        let draft = ChatMessage(id: "draft", role: .assistant, text: "Half a rep", ts: 5, streaming: true)
+        func read(_ status: WorkspaceAgentStatus) {
+            var state = WorkspaceAgentState.off("w1")
+            state.status = status
+            store.workspaceAgents["w1"] = state
+            store.applyNewestPage(msgs(1...6), sessionId: "s", page: TranscriptPage(cursor: "m1", hasMore: false), into: pane)
+        }
+        read(.working)
+        store.merge([draft], into: pane)
+        read(.working)
+        XCTAssertTrue(store.transcripts[pane]!.contains { $0.id == "draft" }, "still being written")
+        read(.idle)
+        XCTAssertFalse(store.transcripts[pane]!.contains { $0.id == "draft" })
+        XCTAssertEqual(store.transcripts[pane]?.count, 6)
+    }
 }

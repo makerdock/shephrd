@@ -29,6 +29,7 @@ import { listPlans, registerPlan } from './plan-registry.ts';
 import { listRequests, memoriesOf, newRequest, recallAsync, remember, requestForSession, saveRequest } from './ledger.ts';
 import { learnOutcome, learnPlaybookChange } from '../memory/learn.ts';
 import { startConsolidation } from '../memory/consolidate.ts';
+import { memoryRouter } from '../memory/routes.ts';
 import { onPlaybookChange } from '../playbook/store.ts';
 import { OutcomeError, applyDelivery, outcomeOf, readDelivery } from './outcomes.ts';
 import { getArtifact } from '../artifacts/store.ts';
@@ -73,8 +74,8 @@ import { logSendFailure } from '../devlog/request-log.ts';
  * events under the pseudo pane id `agent:<workspaceId>`.
  */
 
-/** The first turn of an auto-started Workspace agent: get oriented, cheaply. */
-const KICKOFF =
+/** The first turn of an auto-started Workspace agent: get oriented, cheaply. `distilMessage` skips it by its first sentence. */
+export const KICKOFF =
   'This Workspace was just opened in herdr. Get oriented: skim README / CLAUDE.md / docs and `git log --oneline -15`, call `list_sessions`, then reply in at most 4 lines with what this repo is and what is in flight. Do not start any work.';
 
 export const agentPane = (workspaceId: string) => `agent:${workspaceId}`;
@@ -452,6 +453,9 @@ export function workspaceAgentRouter(fleet: Fleet, prompts: PromptParser) {
     const workspaceId = typeof req.query.workspaceId === 'string' ? req.query.workspaceId : null;
     res.json(await recallAsync(q, workspaceId, Number(req.query.limit ?? 10)));
   });
+
+  // List and delete what was learned (Settings → Memory). Not on the phone's allowlist.
+  r.use(memoryRouter());
 
   // ---- Needs you -----------------------------------------------------------------------------
   /** `attentionFeedId`, answering 404 when it is null. */

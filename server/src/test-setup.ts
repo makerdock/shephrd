@@ -17,6 +17,8 @@ import path from 'node:path';
 
 for (const k of Object.keys(process.env)) if (k.startsWith('SHEPHRD_') && k !== 'SHEPHRD_DATA_DIR') delete process.env[k];
 delete process.env.NOMAC_API_KEY; // the box's NoMac key: a test never reads the real account's credit
+// Closing a Session in a test never looks for its folders in the real /tmp. scratch/*.test.ts turn it on over temp roots.
+process.env.SHEPHRD_SCRATCH_CLEANUP = '0';
 // A short name: a macOS temp folder is already 48 characters, a socket path may have 104, and the herdr tests fall back to /tmp past 60.
 const base = fs.mkdtempSync(path.join(os.tmpdir(), 'sht-'));
 process.env.TMPDIR = base;
