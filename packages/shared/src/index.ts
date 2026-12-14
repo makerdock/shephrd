@@ -561,7 +561,8 @@ export interface TranscriptStats {
 export type ChannelContent =
   /** `page` is set when the request asked for one (`limit`); without it `messages` is the whole transcript. */
   | { mode: 'transcript'; sessionId: string; messages: ChatMessage[]; page?: TranscriptPage }
-  | { mode: 'terminal'; text: string };
+  /** `offline`: the agent is gone (a finished or disconnected Session) and no transcript could be read; `text` is empty. */
+  | { mode: 'terminal'; text: string; offline?: boolean };
 
 /**
  * `GET /sessions/:id/chat` (also on the LAN): a live Session's Lead chat, paged like `/agents/:paneId/content`. Follow

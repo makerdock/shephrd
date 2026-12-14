@@ -63,6 +63,8 @@ final class AppStore {
     var loadingOlder: Set<String> = []
     /// Raw terminal text for panes without a structured transcript.
     var terminals: [String: String] = [:]
+    /// Panes whose agent is gone and whose transcript the server could not read (`ChannelContent.offline`).
+    var offlinePanes: Set<String> = []
     /// Latest plan per Orchestrator from `plan` events; overrides `Orchestrator.plan` until the next `state`.
     var plans: [String: ProjectPlan] = [:]
     var meetings: [Meeting] = []
@@ -991,8 +993,13 @@ final class AppStore {
             switch content {
             case .transcript(let sessionId, let messages):
                 terminals[paneId] = nil
+                offlinePanes.remove(paneId)
                 applyNewestPage(messages, sessionId: sessionId, page: page, into: paneId)
+            case .offline:
+                if terminals[paneId] != nil { terminals[paneId] = nil }
+                offlinePanes.insert(paneId)
             case .terminal(let text):
+                offlinePanes.remove(paneId)
                 // Re-read every few seconds while open: an unchanged screen isn't written (it would redraw the view).
                 if terminals[paneId] != text { terminals[paneId] = text }
             }

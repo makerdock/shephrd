@@ -251,14 +251,20 @@ struct NoTranscriptView: View {
         }
     }
 
-    private var emptyTitle: String {
-        if agent?.status == .blocked { return "It needs an answer before it can start" }
-        if store.audit?.transcripts?[paneId] == "pending" { return "Waiting for its first message" }
-        return agent?.status == .working ? "Starting…" : "Waiting for its first message"
-    }
+    private var offline: Bool { store.offlinePanes.contains(paneId) }
 
-    private var emptySubtitle: String {
-        if agent?.status == .blocked { return "Answer the question below and its conversation shows up here." }
-        return "Its conversation shows up here once its session has a message."
+    private var emptyTitle: String { Self.emptyCopy(status: agent?.status, pending: store.audit?.transcripts?[paneId] == "pending", offline: offline).title }
+
+    private var emptySubtitle: String { Self.emptyCopy(status: agent?.status, pending: store.audit?.transcripts?[paneId] == "pending", offline: offline).subtitle }
+
+    /// The empty state's words. `offline`: the agent is gone and its transcript could not be read, which is not the same
+    /// as a Session that has not said anything yet.
+    static func emptyCopy(status: AgentStatus?, pending: Bool, offline: Bool) -> (title: String, subtitle: String) {
+        if offline {
+            return ("This Session is offline", "Its conversation could not be read: the transcript is unavailable. Its todos and artifacts are still shown.")
+        }
+        if status == .blocked { return ("It needs an answer before it can start", "Answer the question below and its conversation shows up here.") }
+        let title = pending ? "Waiting for its first message" : status == .working ? "Starting…" : "Waiting for its first message"
+        return (title, "Its conversation shows up here once its session has a message.")
     }
 }

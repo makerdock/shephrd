@@ -34,6 +34,7 @@ import { updateFor, type LastCheck, type Update } from './feed/updates.ts';
 import { StalledGate, UPDATE_TEXT_TIMEOUT_MS, stalledPrompt, updatePrompt, updateText, wakeLabel } from './pa/wake.ts';
 import { getTracker, isHeadlessTranscript, locateTranscript, pruneTrackers, type TranscriptTracker } from './transcripts/claude.ts';
 import { stats } from './transcripts/stats.ts';
+import { retainPane, retainedPane } from './transcripts/retained.ts';
 import { ScreenCache } from './herdr/screen-cache.ts';
 import { StatePublisher } from './state-patch.ts';
 import { dropOpencodeTracker, getOpencodeTracker, opencodePanes, type OpencodeTracker } from './transcripts/opencode.ts';
@@ -788,6 +789,7 @@ export class Fleet extends EventEmitter implements CheckSource {
         const tracker = this.trackerFor({ agent: channel.kind, sessionId: channel.sessionId, cwd: channel.cwd, paneId: channel.paneId });
         if (!tracker) continue;
         const sessionId = tracker.sessionId;
+        for (const id of paneIds) retainPane(id, { kind: channel.kind, sessionId, cwd: channel.cwd });
         const changed = await tracker.refresh();
         const wasPrimed = this.primed.has(tracker);
         this.primed.add(tracker);
@@ -831,15 +833,31 @@ export class Fleet extends EventEmitter implements CheckSource {
   async content(paneId: string): Promise<ChannelContent | null> {
     // A cloud Session whose tab lost its box: the pane now shows this machine's shell, so serve the last screen it had
     // while attached (read-only; the Session's `cloud.link` says it is stale). Empty text when none was kept.
-    if (this.cloudLink?.(paneId)) return { mode: 'terminal', text: this.cloudLastScreen?.(paneId)?.text ?? '' };
+    // A cloud Session's transcript lives in its box, never here: with no screen kept either, say it is offline.
+    if (this.cloudLink?.(paneId)) {
+      const text = this.cloudLastScreen?.(paneId)?.text ?? '';
+      return text ? { mode: 'terminal', text } : { mode: 'terminal', text: '', offline: true };
+    }
     let ch: { kind: string; sessionId: string | null; cwd: string; paneId: string } | undefined = this.channel(paneId);
+    let gone = false;
     if (!ch) {
       const h = this.herdrAgent(paneId);
-      if (!h) return null;
-      ch = { kind: h.agent, sessionId: h.agent_session?.value ?? null, cwd: h.cwd, paneId };
+      if (h) ch = { kind: h.agent, sessionId: h.agent_session?.value ?? null, cwd: h.cwd, paneId };
+      else {
+        // The pane left the fleet (a finished Session): serve the conversation from where it was last read.
+        const kept = retainedPane(paneId);
+        if (!kept) return null;
+        ch = { kind: kept.kind, sessionId: kept.sessionId, cwd: kept.cwd, paneId };
+        gone = true;
+      }
     }
     const tracker = this.trackerFor({ agent: ch.kind, sessionId: ch.sessionId, cwd: ch.cwd, paneId: ch.paneId });
+    if (gone) {
+      await tracker?.refresh();
+      if (!tracker || tracker.messages.length === 0) return { mode: 'terminal', text: '', offline: true };
+    }
     if (tracker) {
+      if (TRANSCRIPT_KINDS.has(ch.kind)) retainPane(paneId, { kind: ch.kind, sessionId: tracker.sessionId, cwd: ch.cwd });
       await tracker.refresh();
       this.primed.add(tracker);
       const messages = this.decorateMessages ? this.decorateMessages(paneId, tracker.messages) : tracker.messages;

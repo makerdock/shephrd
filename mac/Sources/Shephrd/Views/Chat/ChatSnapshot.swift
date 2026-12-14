@@ -21,6 +21,7 @@ enum ChatSnapshot {
         switch loaded.content {
         case .transcript(_, let messages)?: store.merge(messages, into: paneId)
         case .terminal(let text)?: store.terminals[paneId] = text
+        case .offline?: store.offlinePanes.insert(paneId)
         case nil: break
         }
         if let s = loaded.state { store.selectedWorkspaceId = s.workspaces.first { ws in ws.orchestrators.contains { $0.agents.contains { $0.paneId == paneId } } }?.id }

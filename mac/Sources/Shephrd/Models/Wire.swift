@@ -1042,8 +1042,10 @@ struct MessageAck: Decodable, Hashable, Sendable {
 enum ChannelContent: Decodable, Hashable, Sendable {
     case transcript(sessionId: String, messages: [ChatMessage])
     case terminal(text: String)
+    /// The agent is gone (a finished or disconnected Session) and no transcript could be read.
+    case offline
 
-    private enum Keys: String, CodingKey { case mode, sessionId, messages, text }
+    private enum Keys: String, CodingKey { case mode, sessionId, messages, text, offline }
 
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: Keys.self)
@@ -1054,6 +1056,7 @@ enum ChannelContent: Decodable, Hashable, Sendable {
                 messages: DecodeIssues.list(c, .messages)
             )
         default:
+            if try c.decodeIfPresent(Bool.self, forKey: .offline) == true { self = .offline; return }
             self = .terminal(text: try c.decodeIfPresent(String.self, forKey: .text) ?? "")
         }
     }
