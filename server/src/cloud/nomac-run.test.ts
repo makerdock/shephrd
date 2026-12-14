@@ -230,6 +230,39 @@ describe('nomac-run.sh: Sessions share one Mac by lease (fake NoMac account)', (
   });
 });
 
+describe('nomac-run.sh never deletes files that are not its own', () => {
+  it('refuses an --out that holds tracked files, before it touches anything', () => {
+    const w = world();
+    const a = w.box('fix/out', { 'b.txt': 'b' });
+    execFileSync('git', ['add', '-A'], { cwd: a.repo });
+    fs.writeFileSync(path.join(a.repo, 'mac', 'new.swift'), 'uncommitted');
+    for (const out of ['mac', './mac/', '.', './', 'b.txt', '.git', './.git/hooks']) {
+      const r = a.run(['--out', out, 'true']);
+      assert.equal(r.status, 64, `${out}: ${r.stderr}`);
+      assert.match(r.stderr, /would be deleted/);
+    }
+    assert.ok(fs.existsSync(path.join(a.repo, 'mac', 'new.swift')) && fs.existsSync(path.join(a.repo, '.git', 'HEAD')));
+    assert.deepEqual(w.log(), []);
+    const r = a.run(['--done', '--out', 'mac/shots', 'echo x > "$NOMAC_OUT/s.txt"']);
+    assert.equal(r.status, 0, r.stderr);
+    assert.equal(fs.readFileSync(path.join(a.repo, 'mac', 'shots', 's.txt'), 'utf8'), 'x\n');
+  });
+
+  it('refuses a staging folder that is a link, instead of emptying what it points to', () => {
+    const w = world();
+    const a = w.box('fix/linked');
+    const other = path.join(w.root, 'other');
+    fs.mkdirSync(other);
+    fs.writeFileSync(path.join(other, 'keep.txt'), 'keep');
+    fs.mkdirSync(w.ws);
+    fs.symlinkSync(other, path.join(w.ws, 'shephrd-fix-linked'));
+    const r = a.run(['true']);
+    assert.equal(r.status, 1);
+    assert.match(r.stderr, /symbolic link/);
+    assert.deepEqual(fs.readdirSync(other), ['keep.txt']);
+  });
+});
+
 describe('nomac-run.sh stages the worktree as hard links on its own disk (Linux)', { skip: process.platform !== 'linux' }, () => {
   const old = (f: string) => {
     const t = new Date(Date.now() - 3 * 3600_000);
@@ -249,6 +282,13 @@ describe('nomac-run.sh stages the worktree as hard links on its own disk (Linux)
     const staged = path.join(w.home, '.shephrd', 'nomac-ws', 'shephrd-fix-links', 'a.txt');
     assert.equal(ino(staged), ino(path.join(a.repo, 'a.txt')));
     assert.deepEqual(fs.readdirSync(tmp), []);
+  });
+
+  it('makes the folders private, since ~/.shephrd may not exist yet', () => {
+    const w = world();
+    fs.mkdirSync(w.home);
+    assert.equal(w.box('fix/mode').run(['--done', 'true'], { NOMAC_WS_ROOT: '' }).status, 0);
+    for (const d of ['.shephrd', '.shephrd/nomac-ws']) assert.equal(fs.statSync(path.join(w.home, d)).mode & 0o777, 0o700, d);
   });
 
   it('follows the worktree: a new, replaced, swapped and deleted file, and an earlier full copy', () => {

@@ -82,7 +82,7 @@ Rules for spending ($0.90/hour):
    is broad. Build the iPhone app only when `mobile/` or the Mac files it compiles in changed.
 4. **Get your files back before the Mac stops.** Everything on the Mac except `~/drive` is deleted when it stops. Write what you want
    back (snapshots, logs, `.xcresult`) into `nomac-out/` (`$NOMAC_OUT` on the Mac; `--out DIR` picks another, relative to the
-   project folder). The helper empties it before the command and pulls it to `./nomac-out` (git-ignored) after, even when the
+   project folder; one that holds tracked files is refused, exit 64). The helper empties it before the command and pulls it to `./nomac-out` (git-ignored) after, even when the
    command failed, before any release. Never stop a Mac and start another just to fetch files. The exit code is the command's; a
    failed pull only warns.
 

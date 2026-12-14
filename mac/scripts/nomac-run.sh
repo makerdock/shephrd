@@ -31,6 +31,9 @@ done
 case "$out" in /*|*..*|'') echo "nomac-run: --out must be a relative path inside the project folder" >&2; exit 64 ;; esac
 repo=$(git rev-parse --show-toplevel) || exit 1
 cd "$repo" || exit 1
+# The out dir is deleted and made again here and on the Mac, so it can never be a folder with the repo's own files (`.`, `mac`).
+case "$out/" in .git/*|./.git/*) tracked=.git ;; *) tracked=$(git --literal-pathspecs ls-files -- "$out" | head -n 1) ;; esac
+[ -z "$tracked" ] || { echo "nomac-run: --out '$out' holds the repo's own files ($tracked) and would be deleted; pick a folder of its own" >&2; exit 64; }
 lease_sh="$repo/mac/scripts/nomac-lease.sh"
 poll=${NOMAC_POLL_SECS:-10} heartbeat=${NOMAC_HEARTBEAT_SECS:-60} wait_secs=${NOMAC_WAIT_SECS:-1200}
 # Caller overrides for the drive check (nomac-disk.sh, which runs on the Mac and never sees this shell's env): forwarded below.
@@ -61,7 +64,8 @@ ws_default() {
   fi
 }
 ws_root="${NOMAC_WS_ROOT:-$(ws_default)}"
-mkdir -p "$ws_root" && ws_root=$(cd -P "$ws_root" && pwd -P) || exit 1
+# Private: this may be what makes ~/.shephrd, which the server makes 0700 too.
+(umask 077; mkdir -p "$ws_root") && ws_root=$(cd -P "$ws_root" && pwd -P) || exit 1
 case "$ws_root" in ''|/) echo "nomac-run: refusing to stage in '$ws_root'" >&2; exit 1 ;; esac
 ws="$ws_root/$prefix$key"
 
@@ -117,6 +121,8 @@ fi
 
 # The worktree's files, as hard links in this Session's own folder (copies if the disk differs); files it no longer has are removed.
 # The copy replaces the old entry, never writes into it: it may be a hard link to another file of the worktree by now.
+# The folder is cleared of anything else, so it must be a real one: through a link that would empty some other folder.
+[ ! -L "$ws" ] || { say "$ws is a symbolic link, refusing to stage there"; exit 1; }
 mkdir -p "$ws" || exit 1
 git ls-files --cached --others --exclude-standard | grep -v '^\.nomac-manifest$' | while IFS= read -r f; do [ -f "$f" ] && printf '%s\n' "$f"; done > "$ws/.nomac-manifest"
 ( cd "$ws" && find . -type f ! -path './.nomac*' ! -path "./$out/*" | sed 's|^\./||' | grep -vxFf .nomac-manifest | tr '\n' '\0' | xargs -0 -r rm -f -- )
