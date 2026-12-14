@@ -251,8 +251,9 @@ Reminders + Session health check: `ReminderSchedule` (`once` `{at}` | `every` `{
 
 Long-term memory (server `memory/`): `MemoryKind` (raw events `request` | `report` | `pr` | `plan` | `reply` | `note`, and
 the distilled durable kinds `preference` | `decision` | `fact` | `outcome`) and `MemoryHit` (`GET /recall`, `/mcp/recall`,
-the `recall` tools; `score` is relevance × recency × importance, optional `importance` 0–1). No Swift mirror: the apps
-don't read it.
+the `recall` tools; `score` is relevance × recency × importance, optional `importance` 0–1). No Swift mirror of `MemoryHit`:
+the apps don't read it. Settings → Memory reads `MemoryEntry` / `MemoryPage` (`GET /memory`) and `MemoryDeleteResult`
+(`DELETE /memory/:id`), mirrored in `Models/Memory.swift` with `MemoryKind`.
 `Workspace.scheduled: ScheduledItems` (index.ts) is always present (`{reminders: [], routines: []}` from `herdr/model.ts`)
 and filled by `Fleet`'s `scheduled` hook, like `closedSessions`. All four, `Routine` included, now have Swift mirrors in
 `Wire.swift`.

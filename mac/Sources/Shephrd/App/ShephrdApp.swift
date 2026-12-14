@@ -38,7 +38,7 @@ import SwiftUI
 /// `--render-terminal <dir>` renders a Workspace tab strip with a Terminal tab (a session, a running command, stopped, worst-case output, no token, shell ended) from fixtures, then exits.
 /// `--render-takeover <dir>` renders the Take over view (view only, in control, held by another window, worst-case screens, closed, failed) from fixtures, then exits.
 /// `--render-dev <dir>` renders the Developer Tools tabs (App logs, Requests, Server logs, a worst-case burst) and a failed-then-retried send (fixtures), then exits.
-/// `--render-settings <dir>` renders the whole Settings window (sidebar, title bar, page) for General, Supervisor, Prod watch (worst case: many Workspaces with long names), Artifact host, Orchestrator loading and Updates (fixtures), then exits.
+/// `--render-settings <dir>` renders the whole Settings window (sidebar, title bar, page) for General, Supervisor, Prod watch (worst case: many Workspaces with long names), Artifact host, Orchestrator loading, Memory and Updates (fixtures), then exits.
 /// `--render-supervisor-settings <dir>` renders Settings → Supervisor (mode, caps, the phone's write switch) in two states (fixtures), then exits.
 /// `--render-prodwatch-settings <dir>` renders Settings → Prod watch (detect-only, empty, on) from fixtures, then exits.
 /// `--render-workspace-drawer <dir>` renders the Workspace right column before and after, the drawer chip and the side drawer (all sections, worst case, empty) from fixtures, then exits.
@@ -364,7 +364,8 @@ struct ShephrdCommands: Commands {
 
 /// Settings (⌘,): the editor file links open in, the primary harness new agents start on, this Mac's Needs-you
 /// notifications, phone access over the same Wi-Fi, outside apps through Composio (Apps), Sessions in cloud boxes (Instabox), the MCP servers and
-/// skills orchestrators get (Agent tools), and the endpoint and model the Workspace agents run on (Orchestrator).
+/// skills orchestrators get (Agent tools), the endpoint and model the Workspace agents run on
+/// (Orchestrator), and what Shephrd remembers (Memory).
 struct SettingsView: View {
     var body: some View {
         @Bindable var updater = AppUpdate.shared
@@ -382,6 +383,7 @@ struct SettingsView: View {
             case .keys: KeysSettingsView()
             case .artifactHost: PublicHostSettingsView()
             case .orchestrator: OrchestratorSettingsView()
+            case .memory: MemorySettingsView()
             case .agentTools: AgentToolsSettingsView()
             case .skills: SkillsSettingsView()
             case .supervisor: SupervisorSettingsView()

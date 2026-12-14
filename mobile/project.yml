@@ -76,6 +76,9 @@ targets:
       # The model's reasoning as a fold (pure SwiftUI).
       - path: ../mac/Sources/Shephrd/Views/Components/ReasoningFold.swift
         group: Shared
+      # What you opened or closed, over a fold's default (pure SwiftUI; ReasoningFold uses it).
+      - path: ../mac/Sources/Shephrd/Views/Components/FoldChoice.swift
+        group: Shared
       # The agent's tool steps as one row (pure SwiftUI).
       - path: ../mac/Sources/Shephrd/Views/Components/ToolStepsRow.swift
         group: Shared

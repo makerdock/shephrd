@@ -44,13 +44,16 @@ function eveBin(): string {
   return path.resolve(path.dirname(pkgPath), bin);
 }
 
-/** Newest mtime under the app's source (agent/, package.json): a build older than it is rebuilt. */
+/**
+ * Newest mtime under the app's source (agent/, package.json): a build older than it is rebuilt. Directories count too:
+ * removing a file changes no remaining file's mtime, only its folder's.
+ */
 function sourceMtime(dir: string): number {
   let newest = 0;
   const walk = (p: string) => {
     const st = fs.statSync(p);
+    newest = Math.max(newest, st.mtimeMs);
     if (st.isDirectory()) for (const e of fs.readdirSync(p)) walk(path.join(p, e));
-    else newest = Math.max(newest, st.mtimeMs);
   };
   walk(path.join(dir, 'agent'));
   newest = Math.max(newest, fs.statSync(path.join(dir, 'package.json')).mtimeMs);
@@ -79,7 +82,6 @@ export function eveEnv(s: EveModelSettings, secret: string, env: NodeJS.ProcessE
     SHEPHRD_EVE_SECRET: secret,
     SHEPHRD_EVE_BASE_URL: s.baseUrl,
     SHEPHRD_EVE_MODEL: s.model,
-    SHEPHRD_EVE_MEMORY_DIR: path.join(config.dataDir, 'eve', 'memory'),
   };
   if (s.apiKey) out.SHEPHRD_EVE_API_KEY = s.apiKey;
   if (s.contextTokens) out.SHEPHRD_EVE_CONTEXT_TOKENS = s.contextTokens;

@@ -1111,6 +1111,8 @@ struct QueuedInput: Codable, Hashable, Sendable, Identifiable {
     var kind: QueuedInputKind
     var text: String
     var at: Double
+    /// True when your message was steered into the turn that is running (eve only); absent otherwise and on older servers.
+    var joined: Bool?
 }
 
 struct WorkspaceAgentState: Codable, Hashable, Sendable {
