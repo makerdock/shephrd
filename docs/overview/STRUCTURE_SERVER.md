@@ -279,7 +279,8 @@ Fleet changes ──▶ attention.ts (1 s debounce, 60 s PR refresh) ──▶ S
 | `workspace-agent/interrupt-route.test.ts` | The phone's Stop end to end: `POST /workspaces/:id/agent/interrupt` from this router behind the real `createLanApp` with a phone token: the named agent only, nothing read from the body, 404 for an unknown Workspace (and for `supervisor`), no effect on an agent that isn't running. |
 | `scripts/fetch-logos.ts` | `node scripts/fetch-logos.ts [--from-state] [--force] [--override id=file] [--sheet out.json] [--live] [id=root …]`: runs the real logo run (headless Claude Code + scan + `sips`) outside the server, for the given roots or every Workspace the running server reports, and prints what each found. Writes into `$SHEPHRD_DATA_DIR`; the live `~/.shephrd` only with `--live` (the backfill: a server started later finds the logos recorded and runs nothing). `--sheet` feeds the Mac's `--render-logo-sheet` contact sheet; its `logos/` folder feeds `--render-sidebar <dir> --logos <dir>`. The repos are only read. |
 | `scripts/e2e-reminders.ts` | `npm run e2e:reminders -w @shephrd/server` (~4 min, real clock, temp data dir, no herdr/model): a one-off "in 1m" is delivered exactly once at ~60 s; a recurring "every 1m" reschedules; after a 130 s "server down" a fresh process fires the missed recurring reminder once, not N times. Typechecked with `src` (`tsconfig.json` includes `scripts`). |
-| `workspace-agent/smoke.test.ts` | Proves the test runner: `npm test` (root) → `node --test 'src/**/*.test.ts'` with `SHEPHRD_DATA_DIR` set to a fresh `mktemp -d`, and asserts `config.dataDir` is that temp dir, never `~/.shephrd`. |
+| `workspace-agent/smoke.test.ts` | Proves the test runner: `npm test` (root) → `node --test 'src/**/*.test.ts'` with `SHEPHRD_DATA_DIR` set to a fresh temp folder (`scripts/with-data-dir.ts`), and asserts `config.dataDir` is that temp dir, never `~/.shephrd`. |
+| `scripts/with-data-dir.ts`, `src/test-setup.ts` | What `npm test` and `npm run parity:report` run through, so a run leaves nothing in `/tmp`. `with-data-dir.ts <command>`: a new `SHEPHRD_DATA_DIR`, signals and the exit code passed on, the folder deleted at the end. `test-setup.ts` (preloaded into every test file): no inherited `SHEPHRD_*`, and one temp folder per process for `HOME` and `TMPDIR`, deleted on exit. Tests: `test-setup.test.ts`. |
 
 `herdr/model.ts` marks a tab whose Lead pane is stamped `shephrd_parent` with its own Workspace as a tab Session
 (`tabSession`: `session.inTab`, branch and kind from `shephrd_branch` / `shephrd_kind`), and still folds an older
@@ -320,7 +321,7 @@ Moving Workspaces to another machine (docs/plans/workspace-migration.md). Nothin
 | `machine-move/faults.test.ts` | Fault matrix, two processes: private auth, low disk before and during, disconnect (a relay with no memory resumes at the stored length), restart (SIGKILL in transfer, in clone, after done; the source while scanning and serving), retry and idempotency, cancel, bad manifest, chunk rules, a link in the staging area. |
 | `machine-move/scope.test.ts` | Fault matrix, in process: every migration route (read from the router) off the phone allowlist and the guard file at its pinned hash; manifest path traversal; the agent fallback's bounds. |
 | `scripts/migration-fixture-host.ts` | One machine of the two-server fixture: a child process with its own database, data folder and fake home serving the real migration routes behind the real guard, parsers and redaction (never `src/index.ts`, never 4848). Test state (free space, login, busy agents, ...) in `<dataDir>/fixture.json`, edited through `/fixture/*`. |
-| `scripts/migration-fixture.ts` | The parent's half: `Machine` (spawn with an allowlisted environment, SIGKILL, restart on a new port, `call` / `api` / `sql`), `Relay` (the Mac's part, with injectable stops; it learns where to resume from the destination's 409), repo builders (`bareRepo`, `checkout`, `smallProject`), `gitState`, `rowKeys`. GitHub is local bare repos: `url.<path>.insteadOf` in the source's fake home, an `ssh` stub serving them on the destination; `gh` is a stub that fails. |
+| `scripts/migration-fixture.ts` | The parent's half: `Machine` (spawn with an allowlisted environment, SIGKILL, restart on a new port, `call` / `api` / `sql`), `Relay` (the Mac's part, with injectable stops; it learns where to resume from the destination's 409), repo builders (`bareRepo`, `checkout`, `smallProject`), `gitState`, `rowKeys`. GitHub is local bare repos: `url.<path>.insteadOf` in the source's fake home, an `ssh` stub serving them on the destination; `gh` is a stub that fails. Its `shephrd-mm-*` folders go when the last `pair()` has stopped. |
 | `scripts/migration-e2e.ts` | One whole move between two processes, printed as `docs/screens/workspace-migration/verification.txt` (`moveOnce()` is also read by `two-servers.test.ts`). |
 
 ## Load guard (system/)
@@ -981,7 +982,9 @@ Terms follow `CONTEXT.md`; the decision is recorded in `docs/adr/0002`.
 ## Tests
 
 `npm test` (root) runs each workspace's `test` script. The server's is `node --test "src/**/*.test.ts"` on Node's built-in
-runner with type stripping, so there are no dependencies. Test files sit next to their module (`src/rich-ui/*.test.ts`) and
+runner with type stripping, so there are no dependencies. It runs through `scripts/with-data-dir.ts`, which makes the shared
+data dir and deletes it at the end. `src/test-setup.ts`, preloaded into every test file, points `HOME` and `TMPDIR` at one folder
+per process and deletes it on exit, so use `os.tmpdir()`, not a literal `/tmp`, and nothing is left behind. Test files sit next to their module (`src/rich-ui/*.test.ts`) and
 are typechecked by `npm run lint` along with the rest of `src`.
 
 ## Conventions
