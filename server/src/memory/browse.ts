@@ -22,7 +22,7 @@ export interface MemoryListQuery {
   /** Undefined: every Workspace. '' : global memories only. */
   workspaceId?: string;
   kind?: MemoryKind;
-  /** Words that must all be in the text (any part of it, ignoring case). */
+  /** Words that must all be in the text (any part of it, ignoring case for A–Z: SQLite's LIKE). */
   q?: string;
   limit?: number;
   /** The previous page's `nextBefore`. */
@@ -97,7 +97,13 @@ function listOnce(o: MemoryListQuery): MemoryPage {
 
 /** Forget one memory for good. Null when there is none with this id (deleted already, say). */
 export function deleteMemory(id: number, now = Date.now()): MemoryDeleteResult | null {
-  return withSchemaRetry(() => tx(() => deleteOnce(id, now)));
+  // Off by default: SQLite only unlinks a deleted row, and its text stays readable in the database file.
+  db.exec('PRAGMA secure_delete = ON');
+  try {
+    return withSchemaRetry(() => tx(() => deleteOnce(id, now)));
+  } finally {
+    db.exec('PRAGMA secure_delete = OFF');
+  }
 }
 
 function deleteOnce(id: number, now: number): MemoryDeleteResult | null {

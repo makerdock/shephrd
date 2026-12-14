@@ -57,6 +57,11 @@ final class MemoryTests: XCTestCase {
         XCTAssertFalse(MemoryFilter(query: "   ").narrows)
     }
 
+    func testAPlusInTheSearchReachesTheServer() {
+        let req = APIClient().request("GET", "memory", query: MemoryFilter(query: "C++ build").queryItems(before: nil))
+        XCTAssertEqual(req.url?.query(percentEncoded: true), "limit=50&stale=1&q=C%2B%2B%20build")
+    }
+
     func testEveryKindButUnknownCanBeFiltered() {
         XCTAssertEqual(MemoryKind.listed.count, 10)
         XCTAssertFalse(MemoryKind.listed.contains(.unknown))

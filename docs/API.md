@@ -474,7 +474,7 @@ in `packages/shared/src/shephrd.ts`). Loopback and full-scope devices; a phone g
 **`GET /memory`** → `{entries: [{id, kind, workspaceId, ref, text, ts, stale, folded}], nextBefore, total}`.
 
 - `workspaceId`: that Workspace only; empty (`workspaceId=`) is the global memories; left out, all of them. `kind`: one `MemoryKind`
-  (400 for another word). `q`: words that must all be in the text, any part of it, ignoring case.
+  (400 for another word). `q`: words that must all be in the text, any part of it, ignoring case for A–Z.
 - `limit` default 50, at most 200. `before` is the last page's `nextBefore` (null on the last page): time and id, so ties are neither
   skipped nor repeated and a memory written in between moves nothing. 400 when malformed. `total` counts every match.
 - Only active memories. `stale=1` adds the old, never used ones (`stale: true`), which `/recall` still finds; the Mac asks for them.

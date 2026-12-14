@@ -1,8 +1,11 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
+import fs from 'node:fs';
 import http from 'node:http';
 import type { AddressInfo } from 'node:net';
+import os from 'node:os';
+import path from 'node:path';
 import { after, before, describe, it } from 'node:test';
 import express from 'express';
 import type { MemoryPage } from '@shephrd/shared';
@@ -13,6 +16,8 @@ import { deleteMemory, listMemories, MergedMemoryError } from './browse.ts';
 import { consolidate, DIGEST_MIN } from './consolidate.ts';
 import { agentMemoryBlock, sessionMemoryBlock } from './inject.ts';
 import { learnDecision, learnFromMessage, learnPlaybookChange } from './learn.ts';
+import { KICKOFF } from '../workspace-agent/routes.ts';
+import { systemTurn } from '../transcripts/notice.ts';
 import { backfill, GLOBAL, memoriesOf, recall, remember } from './memory.ts';
 import { memoryRouter } from './routes.ts';
 
@@ -198,6 +203,40 @@ describe('deleteMemory', () => {
       chat: { kind: 'decision' as const, question: 'Which cache?', refs: [], anchor: { paneId: 'p', at: 0, messageId: null }, choices: [{ key: 'a', label: 'SQLite' }], chosen: 'a' } };
     deleteMemory(learnDecision(card)!);
     assert.ok(learnDecision({ ...card, id: 'req_2' }));
+  });
+
+  it('zeroes the text in the database file, not only unlinks the row', () => {
+    // A process and a database of its own: other test files hold the shared one, so its WAL can't be emptied at will.
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'memory-file-'));
+    const script = `
+      const at = (p) => import(new URL(p, ${JSON.stringify(import.meta.url)}).href);
+      const [fs, { db }, { remember }, { deleteMemory }] = [await import('node:fs'), await at('../store/db.ts'), await at('./memory.ts'), await at('./browse.ts')];
+      const held = () => { db.exec('PRAGMA wal_checkpoint(TRUNCATE)'); return fs.readFileSync(${JSON.stringify(path.join(dir, 'shephrd.db'))}).includes('xylozebraquux'); };
+      const ids = ['first', 'xylozebraquux', 'last'].map((x) => remember({ kind: 'note', ref: x, workspaceId: 'w', text: x + ' plan ' + 'pad '.repeat(40) }));
+      const before = held();
+      deleteMemory(ids[1]);
+      console.log(JSON.stringify([before, held()]));`;
+    try {
+      const out = execFileSync(process.execPath, ['--disable-warning=ExperimentalWarning', '--input-type=module', '-e', script], { env: { ...process.env, SHEPHRD_DATA_DIR: dir }, encoding: 'utf8' });
+      assert.deepEqual(JSON.parse(out), [true, false]);
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("Shephrd's own prompts are not the user saying it again", () => {
+    const w = ws();
+    assert.equal(learnFromMessage(w, KICKOFF), 0, 'every auto-started agent gets this');
+    for (const tag of ['report', 'reminder', 'shephrd', 'prodwatch', 'from the Supervisor'] as const) assert.equal(learnFromMessage(w, systemTurn(tag, 'Never merge anything here yourself.')), 0, tag);
+    assert.equal(learnFromMessage(w, '[shephrd approval] The user approved the step you handed them.'), 0);
+  });
+
+  it('a row from before redaction, deleted, also blocks its redacted copy', () => {
+    const w = ws();
+    const id = remember({ kind: 'note', ref: 'r', workspaceId: w, text: 'deploy token placeholder' })!;
+    db.exec(`UPDATE memory SET text = 'deploy token is ${fakeToken()} for staging' WHERE rowid = ${id}`);
+    deleteMemory(id);
+    assert.equal(remember({ kind: 'note', ref: 'r', workspaceId: w, text: `deploy token is ${fakeToken()} for staging` }), null);
   });
 
   it('never gives a deleted id to a new memory', () => {

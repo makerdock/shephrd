@@ -178,10 +178,12 @@ export function dropVectors(ids: number[]) {
 /**
  * SHA-256 of a memory's wording: every word and number in order, case and punctuation aside. Stricter than
  * `fingerprint`, which drops short words and stops at 400 characters: deleting "step 2 failed" must not block "step 3 failed".
+ * Redacted first: a row from before redaction matches its redacted copy (a machine move's), and no hash is of a secret.
  */
 export function wordingHash(text: string): Buffer {
-  const all = text.toLowerCase().match(/[\p{L}\p{N}]+/gu);
-  return createHash('sha256').update(all ? all.join(' ') : text.trim()).digest();
+  const clean = redact(text);
+  const all = clean.toLowerCase().match(/[\p{L}\p{N}]+/gu);
+  return createHash('sha256').update(all ? all.join(' ') : clean.trim()).digest();
 }
 
 /** The user deleted a memory of this kind and wording in this Workspace. */

@@ -74,8 +74,8 @@ import { logSendFailure } from '../devlog/request-log.ts';
  * events under the pseudo pane id `agent:<workspaceId>`.
  */
 
-/** The first turn of an auto-started Workspace agent: get oriented, cheaply. */
-const KICKOFF =
+/** The first turn of an auto-started Workspace agent: get oriented, cheaply. `distilMessage` skips it by its first sentence. */
+export const KICKOFF =
   'This Workspace was just opened in herdr. Get oriented: skim README / CLAUDE.md / docs and `git log --oneline -15`, call `list_sessions`, then reply in at most 4 lines with what this repo is and what is in flight. Do not start any work.';
 
 export const agentPane = (workspaceId: string) => `agent:${workspaceId}`;
