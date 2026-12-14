@@ -69,7 +69,6 @@ struct WorkspacePullRequestsSection: View {
                     }
                 }
                 .padding(.bottom, 12) }
-                Rectangle().fill(Theme.line).frame(height: 1)
                 if list.isEmpty {
                     Text("No pull requests yet. PRs your Sessions open, and their state, land here.")
                         .font(Theme.font(12.5)).foregroundStyle(Theme.textFaint)
@@ -78,7 +77,6 @@ struct WorkspacePullRequestsSection: View {
                     ForEach(shown) { pr in
                         VStack(spacing: 0) {
                             SessionPrRow(pr: pr, showSession: orchestratorId == nil)
-                            Rectangle().fill(Theme.line).frame(height: 1)
                         }
                         .motionTransition(Motion.item)
                     }

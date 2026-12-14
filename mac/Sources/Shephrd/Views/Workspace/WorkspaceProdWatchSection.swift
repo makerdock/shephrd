@@ -39,7 +39,6 @@ struct WorkspaceProdWatchSection: View {
                     if let mode { Text(mode.title).font(Theme.font(12.5)).foregroundStyle(Theme.text) }
                 }
                 .padding(.bottom, 12)
-                Rectangle().fill(Theme.line).frame(height: 1)
             }
 
             if let e = model.error, model.response == nil {
@@ -57,7 +56,6 @@ struct WorkspaceProdWatchSection: View {
                         }
                     }.padding(.vertical, 12)
                 }
-                Rectangle().fill(Theme.line).frame(height: 1)
                 if anomalies.isEmpty {
                     Text(emptyAnomalies(mode: mode, sources: sources)).font(Theme.font(12.5)).foregroundStyle(Theme.textFaint)
                         .fixedSize(horizontal: false, vertical: true).padding(.vertical, 14)
@@ -65,7 +63,6 @@ struct WorkspaceProdWatchSection: View {
                     let capped = !showAllAnomalies && anomalies.count > Self.shownAnomalies
                     ForEach(capped ? Array(anomalies.prefix(Self.shownAnomalies)) : anomalies) { a in
                         AnomalyRow(anomaly: a)
-                        Rectangle().fill(Theme.line).frame(height: 1)
                     }
                     if anomalies.count > Self.shownAnomalies {
                         Button { withAnimation(DrawerMotion.content) { showAllAnomalies.toggle() } } label: {
