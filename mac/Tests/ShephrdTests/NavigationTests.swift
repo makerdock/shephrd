@@ -58,9 +58,22 @@ final class NavigationTests: XCTestCase {
         return store
     }
 
+    /// Ends every turn in a fixture Workspace (its orchestrators and their spawned agents).
+    @MainActor private func idle(_ store: AppStore, _ id: String) {
+        for j in store.state!.workspaces.indices where store.state!.workspaces[j].id == id {
+            for k in store.state!.workspaces[j].orchestrators.indices {
+                store.state!.workspaces[j].orchestrators[k].status = .idle
+                for a in store.state!.workspaces[j].orchestrators[k].spawned.indices {
+                    store.state!.workspaces[j].orchestrators[k].spawned[a].status = .idle
+                }
+            }
+        }
+    }
+
     @MainActor func testWorkspacesSkipArchived() {
         let store = demoStore()
         XCTAssertEqual(store.navigableWorkspaceIds, ["wA", "wB", "wC", "wD"])
+        idle(store, "wB") // a running turn would keep it listed
         store.archivedWorkspaceKeys = ["wB"]
         XCTAssertEqual(store.navigableWorkspaceIds, ["wA", "wC", "wD"])
 
@@ -105,6 +118,7 @@ final class NavigationTests: XCTestCase {
 
     @MainActor func testOpenCardKeepsWorkspaceOutOfArchive() {
         let store = demoStore()
+        idle(store, "wB")
         let ws = store.state!.workspaces.first { $0.id == "wB" }!
         // Archived by hand: archived until a card arrives, back to archived when the last one clears.
         store.archivedWorkspaceKeys = [AppStore.archiveKey(ws)]
@@ -118,5 +132,27 @@ final class NavigationTests: XCTestCase {
         store.attentionSnoozed["wB"] = [card("c2", "wB")]
         XCTAssertFalse(store.isArchived(ws))
         XCTAssertEqual(store.attentionCount("wB"), 0)
+    }
+
+    // MARK: A running turn keeps a Workspace out of Archive
+
+    @MainActor func testRunningTurnSurfacesManuallyArchivedWorkspace() {
+        let store = demoStore() // every orchestrator is .working
+        let id = "wB"
+        let ws = store.state!.workspaces.first { $0.id == id }!
+        let key = AppStore.archiveKey(ws)
+        store.archivedWorkspaceKeys = [key]
+        // Running: active, not archived, and the stored intent is untouched.
+        XCTAssertFalse(store.isArchived(ws))
+        XCTAssertTrue(store.activeWorkspaces.contains { $0.id == id })
+        XCTAssertFalse(store.archivedWorkspaces.contains { $0.id == id })
+        XCTAssertEqual(store.archivedWorkspaceKeys, [key])
+        // The turn ends: archived again, flag never modified.
+        let i = store.state!.workspaces.firstIndex { $0.id == id }!
+        self.idle(store, id)
+        let stopped = store.state!.workspaces[i]
+        XCTAssertEqual(store.runningAgents(in: stopped), 0)
+        XCTAssertTrue(store.isArchived(stopped))
+        XCTAssertEqual(store.archivedWorkspaceKeys, [key])
     }
 }
