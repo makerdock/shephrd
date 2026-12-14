@@ -1163,6 +1163,8 @@ struct TranscriptPage: Codable, Hashable, Sendable {
 /// The `page` of a transcript `ChannelContent`, read beside it from the same JSON.
 struct PagedContent: Decodable, Sendable {
     var page: TranscriptPage?
+    /// The agent is gone: `messages` are its last known conversation (`ChannelContent` `offline`).
+    var offline: Bool?
 }
 
 /// Mirrors `SessionChat` in `packages/shared/src/index.ts`: `GET /sessions/:id/chat`, a live Session's Lead chat (the

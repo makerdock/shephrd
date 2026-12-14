@@ -21,4 +21,14 @@ final class OfflineChatTests: XCTestCase {
         let plain = #"{"mode":"terminal","text":"x"}"#.data(using: .utf8)!
         XCTAssertEqual(try JSONDecoder().decode(ChannelContent.self, from: plain), .terminal(text: "x"))
     }
+
+    func testOfflineTranscriptKeepsItsMessagesAndFlag() throws {
+        let json = #"{"mode":"transcript","sessionId":"s1","offline":true,"messages":[{"id":"m1","role":"user","text":"hi","ts":1}],"page":{"cursor":null,"hasMore":false}}"#.data(using: .utf8)!
+        guard case .transcript(let id, let messages) = try JSONDecoder().decode(ChannelContent.self, from: json) else { return XCTFail("not a transcript") }
+        XCTAssertEqual(id, "s1")
+        XCTAssertEqual(messages.map(\.text), ["hi"])
+        XCTAssertEqual(try JSONDecoder().decode(PagedContent.self, from: json).offline, true)
+        let live = #"{"mode":"transcript","sessionId":"s1","messages":[]}"#.data(using: .utf8)!
+        XCTAssertNotEqual(try JSONDecoder().decode(PagedContent.self, from: live).offline, true)
+    }
 }

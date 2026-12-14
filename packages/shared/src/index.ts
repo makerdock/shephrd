@@ -560,8 +560,8 @@ export interface TranscriptStats {
 
 export type ChannelContent =
   /** `page` is set when the request asked for one (`limit`); without it `messages` is the whole transcript. */
-  | { mode: 'transcript'; sessionId: string; messages: ChatMessage[]; page?: TranscriptPage }
-  /** `offline`: the agent is gone (a finished or disconnected Session) and no transcript could be read; `text` is empty. */
+  | { mode: 'transcript'; sessionId: string; messages: ChatMessage[]; page?: TranscriptPage; offline?: boolean }
+  /** `offline`: the agent is gone (a finished or disconnected Session). On a transcript, `messages` are its last known conversation (the harness file, else what Shephrd kept); on a terminal, none could be read and `text` is empty. */
   | { mode: 'terminal'; text: string; offline?: boolean };
 
 /**

@@ -39,7 +39,7 @@ extension AppStore {
                 if case .transcript(_, let m)? = r.content { messages = m }
                 next = r.page
             } else {
-                let (content, p) = try await api.content(paneId: paneId, limit: Self.chatPageSize, before: cursor)
+                let (content, p, _) = try await api.content(paneId: paneId, limit: Self.chatPageSize, before: cursor)
                 if case .transcript(_, let m) = content { messages = m }
                 next = p
             }

@@ -373,6 +373,7 @@ private struct ChatTranscriptRows: View, Equatable {
                     } else if store.hasOlder(paneId) {
                         OlderMessagesRow(paneId: paneId)
                     }
+                    if !messages.isEmpty, store.offlinePanes.contains(paneId) { OfflineNote().padding(.bottom, 14) }
                     if messages.isEmpty, let ws = agentWorkspaceId {
                         WorkspaceAgentEmptyChat(workspaceId: ws, paneId: paneId, compact: style == .compact)
                     } else if messages.isEmpty {

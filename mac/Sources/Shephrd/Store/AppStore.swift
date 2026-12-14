@@ -988,12 +988,12 @@ final class AppStore {
         guard !demo else { return }
         if let ws = AppStore.workspaceId(ofAgentPane: paneId) { await loadAgent(workspaceId: ws); return }
         do {
-            let (content, page) = try await api.content(paneId: paneId, limit: Self.chatPageSize, before: nil)
+            let (content, page, offline) = try await api.content(paneId: paneId, limit: Self.chatPageSize, before: nil)
             recordSkipped(type: "GET /agents/\(paneId)/content")
             switch content {
             case .transcript(let sessionId, let messages):
                 terminals[paneId] = nil
-                offlinePanes.remove(paneId)
+                if offline { offlinePanes.insert(paneId) } else { offlinePanes.remove(paneId) }
                 applyNewestPage(messages, sessionId: sessionId, page: page, into: paneId)
             case .offline:
                 if terminals[paneId] != nil { terminals[paneId] = nil }

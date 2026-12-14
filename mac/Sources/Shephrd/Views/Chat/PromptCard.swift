@@ -268,3 +268,21 @@ struct NoTranscriptView: View {
         return (title, "Its conversation shows up here once its session has a message.")
     }
 }
+
+/// Above a conversation the server kept for an agent that is gone (`ChannelContent` `offline`): what follows is read-only
+/// and may be incomplete. With nothing kept the chat shows `NoTranscriptView`'s offline empty state instead.
+struct OfflineNote: View {
+    static let text = "This Session is offline. This is its last saved conversation."
+
+    var body: some View {
+        HStack(spacing: 8) {
+            Image(systemName: "bolt.slash").font(.system(size: 12, weight: .medium)).foregroundStyle(Theme.warning)
+            Text(Self.text).font(Theme.font(12.5)).foregroundStyle(Theme.text)
+        }
+        .padding(.horizontal, 12).padding(.vertical, 8)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(RoundedRectangle(cornerRadius: 10).fill(Theme.canvas))
+        .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(Theme.line))
+        .accessibilityElement(children: .combine)
+    }
+}

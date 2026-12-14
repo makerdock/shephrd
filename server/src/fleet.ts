@@ -34,7 +34,7 @@ import { updateFor, type LastCheck, type Update } from './feed/updates.ts';
 import { StalledGate, UPDATE_TEXT_TIMEOUT_MS, stalledPrompt, updatePrompt, updateText, wakeLabel } from './pa/wake.ts';
 import { getTracker, isHeadlessTranscript, locateTranscript, pruneTrackers, type TranscriptTracker } from './transcripts/claude.ts';
 import { stats } from './transcripts/stats.ts';
-import { retainPane, retainedPane } from './transcripts/retained.ts';
+import { keepTranscript, keptTranscript } from './transcripts/retained.ts';
 import { ScreenCache } from './herdr/screen-cache.ts';
 import { StatePublisher } from './state-patch.ts';
 import { dropOpencodeTracker, getOpencodeTracker, opencodePanes, type OpencodeTracker } from './transcripts/opencode.ts';
@@ -789,8 +789,8 @@ export class Fleet extends EventEmitter implements CheckSource {
         const tracker = this.trackerFor({ agent: channel.kind, sessionId: channel.sessionId, cwd: channel.cwd, paneId: channel.paneId });
         if (!tracker) continue;
         const sessionId = tracker.sessionId;
-        for (const id of paneIds) retainPane(id, { kind: channel.kind, sessionId, cwd: channel.cwd });
         const changed = await tracker.refresh();
+        for (const id of paneIds) keepTranscript(id, { kind: channel.kind, sessionId, cwd: channel.cwd, messages: tracker.messages });
         const wasPrimed = this.primed.has(tracker);
         this.primed.add(tracker);
         if (!wasPrimed || changed.length === 0) continue;
@@ -840,12 +840,13 @@ export class Fleet extends EventEmitter implements CheckSource {
     }
     let ch: { kind: string; sessionId: string | null; cwd: string; paneId: string } | undefined = this.channel(paneId);
     let gone = false;
+    let kept: ReturnType<typeof keptTranscript> = null;
     if (!ch) {
       const h = this.herdrAgent(paneId);
       if (h) ch = { kind: h.agent, sessionId: h.agent_session?.value ?? null, cwd: h.cwd, paneId };
       else {
         // The pane left the fleet (a finished Session): serve the conversation from where it was last read.
-        const kept = retainedPane(paneId);
+        kept = keptTranscript(paneId);
         if (!kept) return null;
         ch = { kind: kept.kind, sessionId: kept.sessionId, cwd: kept.cwd, paneId };
         gone = true;
@@ -853,16 +854,21 @@ export class Fleet extends EventEmitter implements CheckSource {
     }
     const tracker = this.trackerFor({ agent: ch.kind, sessionId: ch.sessionId, cwd: ch.cwd, paneId: ch.paneId });
     if (gone) {
+      // The harness's own file when it is still there (fuller and newer), else what was kept; both marked offline.
       await tracker?.refresh();
-      if (!tracker || tracker.messages.length === 0) return { mode: 'terminal', text: '', offline: true };
+      if (tracker && tracker.messages.length) return { mode: 'transcript', sessionId: tracker.sessionId, messages: tracker.messages, offline: true };
+      if (kept?.messages.length) return { mode: 'transcript', sessionId: kept.sessionId ?? '', messages: kept.messages, offline: true };
+      return { mode: 'terminal', text: '', offline: true };
     }
     if (tracker) {
-      if (TRANSCRIPT_KINDS.has(ch.kind)) retainPane(paneId, { kind: ch.kind, sessionId: tracker.sessionId, cwd: ch.cwd });
       await tracker.refresh();
       this.primed.add(tracker);
+      if (TRANSCRIPT_KINDS.has(ch.kind)) keepTranscript(paneId, { kind: ch.kind, sessionId: tracker.sessionId, cwd: ch.cwd, messages: tracker.messages });
       const messages = this.decorateMessages ? this.decorateMessages(paneId, tracker.messages) : tracker.messages;
       return { mode: 'transcript', sessionId: tracker.sessionId, messages };
     }
+    // No transcript yet: remember the pane anyway, so once it is gone it reads as offline rather than unknown.
+    if (TRANSCRIPT_KINDS.has(ch.kind)) keepTranscript(paneId, { kind: ch.kind, sessionId: ch.sessionId, cwd: ch.cwd, messages: [] });
     return { mode: 'terminal', text: await this.screenOf(paneId, 300, ch) };
   }
 }
