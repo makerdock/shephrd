@@ -104,6 +104,8 @@ export class EveBackend implements AgentBackend {
   private sends: Promise<unknown> = Promise.resolve();
   private started = false;
   private closed = false;
+  /** Why the eve process went, once it has: the agent was told its inputs are lost, so none may be sent any more. */
+  private gone: string | null = null;
   private unsubscribe: (() => void) | null = null;
 
   constructor(opts: EveBackendOptions, events: BackendEvents) {
@@ -139,6 +141,7 @@ export class EveBackend implements AgentBackend {
   private lost(reason: string) {
     if (this.closed) return;
     this.closed = true;
+    this.gone = reason;
     this.unsubscribe?.();
     this.events.failed(new Error(reason));
   }
@@ -180,6 +183,7 @@ export class EveBackend implements AgentBackend {
   /** Sends one message; resolves once eve has accepted it. */
   private async accept(q: Queued): Promise<EveDelivery> {
     const context = await this.contextFor(q.text);
+    if (this.gone) throw new Error(this.gone);
     const message = context ? `${context}\n\n${q.text}` : q.text;
     const turnPolicy = q.kind === 'user' ? 'steer' : 'queue';
     let delivery: EveDelivery;
@@ -189,6 +193,7 @@ export class EveBackend implements AgentBackend {
       if (!isGoneSession(err) || !this.client) throw err;
       // eve no longer has this session: start a fresh one (the ledger records it) and send there.
       this.session = (await this.client.sessions.create()).session;
+      if (this.gone) throw new Error(this.gone);
       this.events.sessionReady(this.session.id);
       delivery = await this.session.send(message, { turnPolicy });
     }

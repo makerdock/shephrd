@@ -314,3 +314,53 @@ test('the SDK names no input: the oldest entry goes and the agent reads idle bet
   events.processEnded();
   assert.equal(agent.state.queued, 0, 'one result had covered both');
 });
+
+test('an approval answered after its turn ended, or after its backend died, does not set the agent working again', async () => {
+  const opts = [{ key: 'yes', label: 'Yes', description: null }];
+  const { agent, events, idOf } = eve('queue-eve-late-answer');
+  const ask = () => (agent as unknown as { ask(q: string, d: null, o: typeof opts): Promise<string> }).ask('ok?', null, opts);
+  agent.report('R');
+  void ask();
+  events.turnEnded(null, { id: idOf('R') }); // interrupted while the question was up
+  assert.equal(agent.state.status, 'waiting');
+  agent.answer(agent.state.approval!.id, 'yes');
+  assert.equal(agent.state.status, 'idle');
+
+  agent.report('R2');
+  void ask();
+  events.failed(new Error('eve exited'));
+  agent.answer(agent.state.approval!.id, 'yes');
+  assert.equal(agent.state.status, 'error');
+});
+
+test('an SDK that ends cleanly answers the Supervisor instruction it folded into another turn', async () => {
+  const { agent, internal, events } = setup('queue-sdk-folded', 'sdk');
+  const replies: Reply[] = [];
+  agent.onSupervisorReply = ({ requestId, text, error }) => void replies.push({ requestId, text, error });
+  (agent as unknown as { finalText(since: number): Promise<string> }).finalText = async () => 'did both';
+  agent.report('R');
+  agent.instruct('S', 'req-1');
+  events.turnEnded(null); // one result for both
+  events.processEnded();
+  await tick();
+  assert.deepEqual(replies, [{ requestId: 'req-1', text: 'did both', error: null }]);
+  assert.equal(internal.backend, null);
+  assert.equal(agent.state.queued, 0);
+});
+
+test('an instruction the agent cannot start for is answered, after `instruct` returned, and does not leave it starting', async () => {
+  const { agent, internal } = setup('queue-start-throws');
+  const replies: Reply[] = [];
+  agent.onSupervisorReply = ({ requestId, text, error }) => void replies.push({ requestId, text, error });
+  internal.backend = null;
+  internal.start = () => {
+    agent.state.status = 'starting';
+    throw new Error('disk full');
+  };
+  agent.instruct('S', 'req-1');
+  assert.deepEqual(replies, [], 'the caller has not noted the instruction yet');
+  assert.equal(agent.state.status, 'error');
+  await tick();
+  assert.deepEqual(replies, [{ requestId: 'req-1', text: '', error: 'disk full' }]);
+  assert.equal(agent.state.queued, 0);
+});

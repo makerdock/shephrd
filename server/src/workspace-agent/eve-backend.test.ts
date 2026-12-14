@@ -318,6 +318,36 @@ describe('eve backend', () => {
     assert.deepEqual(settling, ['s']);
   });
 
+  it('sends nothing more and opens no session once eve exited: its inputs were reported lost', async () => {
+    let release = () => {};
+    const slow = new Promise<string>((r) => { release = () => r(''); });
+    const s = steering(() => slow);
+    s.b.start();
+    s.b.pushUser('one', '1');
+    s.b.pushSystem('two', '2');
+    await settle();
+    s.crash('eve exited (1)');
+    release();
+    await settle();
+    assert.deepEqual(s.eve.sent(), []);
+    assert.deepEqual(s.settled.map((x) => x!.id), ['1', '2'], 'each still ends once');
+
+    // The exit comes while the replacement of a gone session is being created.
+    const h = harness({ gone: new Set(['old']) });
+    const client = h.runtime.client('w');
+    const create = client.sessions.create.bind(client.sessions);
+    client.sessions.create = async () => {
+      h.crash('eve exited (1)');
+      return create();
+    };
+    const b = new EveBackend({ workspaceId: 'w', resume: 'old', contextForTurn: async () => '', runtime: h.runtime }, h.events);
+    b.start();
+    b.pushUser('hi', '1');
+    await settle();
+    assert.deepEqual(h.log.filter((l) => l.startsWith('ready')), ['ready:old'], 'a late sessionReady would set a dead agent working');
+    assert.deepEqual(h.sent, []);
+  });
+
   it('recognizes a session eve no longer has', () => {
     assert.equal(isGoneSession(Object.assign(new Error('x'), { name: 'ClientSessionStrandedError' })), true);
     assert.equal(isGoneSession(Object.assign(new Error('x'), { status: 404 })), true);

@@ -521,17 +521,19 @@ export class WorkspaceAgent {
   /**
    * The backend is gone: the inputs it held get no turn, so they leave the list and the count (or the agent would show
    * them, and work, for ever). What stays: the ones not handed over yet, which start the next backend, and those in
-   * `settling`, which still end by themselves. With `error`, a Supervisor instruction among the lost is answered with it.
+   * `settling`, which still end by themselves. With `error`, a Supervisor instruction among the lost is answered with it;
+   * without, their request ids are returned for the caller to answer.
    */
-  private dropHanded(error: string | null, settling: readonly string[] = []) {
+  private dropHanded(error: string | null, settling: readonly string[] = []): string[] {
     const lost = this.turnOrigins.filter((t) => !settling.includes(t.id));
     this.turnOrigins = this.turnOrigins.filter((t) => settling.includes(t.id));
     this.queueAll = this.queueAll.filter((q) => this.unsentIds.has(q.id) || this.turnOrigins.some((t) => t.id === q.id));
     this.state.queued = this.unsentIds.size + this.turnOrigins.length;
     this.publishQueue();
-    if (!error) return;
+    const origins = lost.flatMap((t) => t.origin ?? []);
     // Not in this call: the backend also goes when the server itself stops, and a reply then would be marked answered and lost.
-    for (const t of lost) if (t.origin) setImmediate(() => void this.forwardReply(t.origin!, error));
+    if (error) for (const origin of origins) setImmediate(() => void this.forwardReply(origin, error));
+    return error ? [] : origins;
   }
 
   private set(patch: Partial<WorkspaceAgentState>) {
@@ -637,7 +639,12 @@ export class WorkspaceAgent {
         events,
       );
     }
-    this.backend.start();
+    try {
+      this.backend.start();
+    } catch (err) {
+      this.backend = null; // Never began: kept, it would take every later input and answer none.
+      throw err;
+    }
   }
 
   /** The consume loop's state transitions, however the harness reports them (backend.ts). */
@@ -687,8 +694,10 @@ export class WorkspaceAgent {
     },
     processEnded: (settling) => {
       // The process ended (idle shutdown or closed inbox). Its session is saved: it resumes on the next message.
-      // An input the SDK folded into another's turn was answered there, so nothing is said about the ones it still counts.
-      this.dropHanded(this.backend?.kind === 'sdk' ? null : 'The Workspace agent stopped before it got to this.', settling);
+      // The SDK runs all it was given before it ends: an instruction it still counts was answered in another input's turn,
+      // so its reply is the transcript's last one, as at any SDK turn's end.
+      const answered = this.dropHanded(this.backend?.kind === 'sdk' ? null : 'The Workspace agent stopped before it got to this.', settling);
+      for (const origin of answered) void this.forwardReply(origin, null);
       this.set({ status: this.turnOrigins.length ? 'working' : this.state.sessionId ? 'idle' : 'off' });
       this.backend = null;
       if (this.configurationWait) this.finishConfigurationDrain();
@@ -847,8 +856,13 @@ export class WorkspaceAgent {
     }
     try {
       this.start();
-    } catch {
-      return; // a Workspace with no folder has no agent
+    } catch (err) {
+      // A Workspace with no folder has no agent; anything else broke the start, and nothing is left to end its 'starting'.
+      const error = (err as Error).message;
+      if (this.state.status === 'starting') this.set({ status: 'error', error });
+      // After this call: the Supervisor's tool notes the instruction as unanswered only once `instruct` returns.
+      if (origin) setImmediate(() => void this.forwardReply(origin, error));
+      return;
     }
     const queuedId = this.enqueue(kind, message);
     this.handOver(queuedId, origin);
@@ -911,7 +925,9 @@ export class WorkspaceAgent {
       const done = (key: string) => {
         this.pending.delete(approval.id);
         const next = [...this.pending.values()][0]?.approval ?? null;
-        this.set({ approval: next, status: next ? 'waiting' : 'working' });
+        // The turn that asked may be over (interrupted, or its backend gone): nothing would end a 'working' set now.
+        const status = next ? 'waiting' : this.state.queued > 0 ? 'working' : this.state.status === 'waiting' ? 'idle' : this.state.status;
+        this.set({ approval: next, status });
         resolve(key);
       };
       this.pending.set(approval.id, { approval, resolve: done });
