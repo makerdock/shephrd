@@ -387,6 +387,14 @@ export const CLOUD_CALLS: Record<string, CallSpec> = {
   start_idea_from_description: post(`${MCP}/ideas`, { body: (a) => ({ description: a.description, ...(a.name ? { name: a.name } : {}) }) }),
   graduate_idea: { method: 'POST', route: (a) => `${MCP}/ideas/${encodeURIComponent(str(a, 'id', IDEA_RE, 'idea id'))}/graduate`, body: () => ({}) },
 
+  // Session telemetry (telemetry/): read-only queries over the recorded history of the Workspace's Sessions.
+  telemetry_sessions: post(`${MCP}/telemetry/sessions`),
+  telemetry_timeline: post(`${MCP}/telemetry/timeline`),
+  telemetry_actions: post(`${MCP}/telemetry/actions`),
+  telemetry_action: post(`${MCP}/telemetry/action`),
+  telemetry_summary: post(`${MCP}/telemetry/summary`),
+  telemetry_search: post(`${MCP}/telemetry/search`),
+
   // Prod watch (prodwatch/query.ts): a research Session's read-only, server-proxied look at its anomaly's source.
   prodwatch_query: post(`${MCP}/prodwatch/query`, {
     body: (a) => {

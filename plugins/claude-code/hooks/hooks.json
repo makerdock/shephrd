@@ -10,7 +10,7 @@
           },
           {
             "type": "command",
-            "command": "[ \"$SHEPHRD_CLOUD\" = 1 ] || exit 0; node \"${CLAUDE_PLUGIN_ROOT}/hooks/activity.mjs\"",
+            "command": "node \"${CLAUDE_PLUGIN_ROOT}/hooks/activity.mjs\"",
             "timeout": 3
           }
         ]
@@ -37,7 +37,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "[ \"$SHEPHRD_CLOUD\" = 1 ] || exit 0; node \"${CLAUDE_PLUGIN_ROOT}/hooks/activity.mjs\"",
+            "command": "node \"${CLAUDE_PLUGIN_ROOT}/hooks/activity.mjs\"",
             "timeout": 3
           }
         ]
@@ -54,6 +54,17 @@
       }
     ],
     "PostToolUse": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node \"${CLAUDE_PLUGIN_ROOT}/hooks/activity.mjs\"",
+            "timeout": 3
+          }
+        ]
+      }
+    ],
+    "PostToolUseFailure": [
       {
         "hooks": [
           {

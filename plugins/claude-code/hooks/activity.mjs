@@ -6,9 +6,9 @@
  *
  * Never in the way: no output, exit 0 always, a 1.5 s cap on the call, and silent outside herdr or with Shephrd down.
  *
- * In a cloud Session's box it is also registered for PreToolUse (every tool), PreCompact and SessionStart, so the Mac
+ * It is also registered for PreToolUse (every tool), PostToolUseFailure and SessionStart: the server's telemetry store pairs
+ * a tool's start and finish from them (server/src/telemetry/). In a cloud Session's box it also gets PreCompact, so the Mac
  * sees the box live the way herdr shows a local pane: every event is one outbox line (`appendOutbox`), no waiting.
- * Outside a box those three are skipped, so a local Session posts exactly what it did before.
  */
 import { appendOutbox } from '../mcp/cloud-call.mjs';
 
@@ -18,7 +18,7 @@ const port = Number(process.env.SHEPHRD_PORT ?? 4848);
 const cloud = process.env.SHEPHRD_CLOUD === '1';
 if (!pane && !cloud) process.exit(0);
 /** The events a local pane posts; a box sends every event hooks.json routes here. */
-const LOCAL_EVENTS = new Set(['UserPromptSubmit', 'PostToolUse', 'Notification', 'Stop', 'SubagentStop']);
+const LOCAL_EVENTS = new Set(['UserPromptSubmit', 'PostToolUse', 'PostToolUseFailure', 'PreToolUse', 'SessionStart', 'Notification', 'Stop', 'SubagentStop']);
 
 const cut = (v, n) => (typeof v === 'string' ? (v.length > n ? v.slice(0, n) : v) : undefined);
 const tailOf = (v, n) => (typeof v === 'string' ? (v.length > n ? v.slice(-n) : v) : undefined);
@@ -29,6 +29,13 @@ function inputSummary(tool, input) {
   const first = input.command ?? input.file_path ?? input.notebook_path ?? input.pattern ?? input.url ?? input.query ?? input.description ?? input.prompt;
   if (typeof first === 'string') return cut(first.replace(/\s+/g, ' '), 400);
   return cut(JSON.stringify(input), 200);
+}
+
+/** Telemetry (server/src/telemetry/): the whole call as JSON text, cut so one hook line stays small. */
+function whole(v, n) {
+  if (v === undefined || v === null) return undefined;
+  const text = typeof v === 'string' ? v : JSON.stringify(v);
+  return text.length > n ? text.slice(0, n) : text;
 }
 
 function outputTail(res) {
@@ -49,6 +56,15 @@ try {
     output: h.tool_name === 'Bash' ? outputTail(h.tool_response) : undefined,
     prompt: cut(h.prompt, 400),
     message: cut(h.message, 400),
+    // What the telemetry store records (the server redacts, caps and pairs it): ids to pair a tool's start and finish.
+    ts: Date.now(),
+    sessionId: cut(h.session_id, 200),
+    cwd: cut(h.cwd, 500),
+    toolUseId: cut(h.tool_use_id, 100),
+    toolInput: whole(h.tool_input, 9000),
+    toolResponse: h.hook_event_name === 'PostToolUse' || h.hook_event_name === 'PostToolUseFailure' ? whole(h.tool_response ?? h.error, 18000) : undefined,
+    isError: h.hook_event_name === 'PostToolUseFailure' || h.tool_response?.is_error === true ? true : undefined,
+    promptFull: h.hook_event_name === 'UserPromptSubmit' ? cut(h.prompt, 8192) : undefined,
   };
   if (cloud) {
     // Read by the Mac's bridge over exec (server/src/cloud/bridge.ts); one line per event, never more than a few KB.
