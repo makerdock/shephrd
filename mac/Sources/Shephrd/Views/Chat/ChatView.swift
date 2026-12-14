@@ -311,7 +311,7 @@ private struct ChatTranscriptRows: View, Equatable {
         // Already following: the bottom anchor has it, and a scroll of our own on top of it only moves it off the end.
         let following = bottom.following
         bottom.follow()
-        if !following { landAtEnd() }
+        if !following { landAtEnd(animated: true) }
     }
 
     /// The sentinel is not where the end puts it: below the bottom edge, or above the content's own bottom padding (past the
@@ -322,8 +322,10 @@ private struct ChatTranscriptRows: View, Equatable {
 
     /// Opening, or a jump from above: land on the end, and again after layout settles while the sentinel is off it (rows
     /// measured since moved it).
-    private func landAtEnd() {
-        pin.request { toEnd() }
+    private func landAtEnd(animated: Bool = false) {
+        // A near end glides there; a far one (a long way up a lazy stack) lands at once, so no blank rows stream past.
+        let near = bottom.markerBuilt && bottom.markerTop - bottom.height < bottom.height * 1.5
+        pin.request { toEnd(animated: animated && near) }
         Task { @MainActor in
             for _ in 0..<3 {
                 try? await Task.sleep(for: .milliseconds(300))
@@ -337,9 +339,13 @@ private struct ChatTranscriptRows: View, Equatable {
     /// (`PinToEnd`). Staying at the end as content grows is the scroll view's bottom anchor (`followsScrollBottom`), not a
     /// pin: nothing else moves the offset, so nothing fights it. The tail block is not lazy, so the sentinel is real,
     /// not the lazy stack's estimate of the rows above it.
-    private func toEnd() {
+    private func toEnd(animated: Bool = false) {
         guard bottom.following, !bottom.userScrolling, let proxy = scrollProxy else { return }
-        proxy.scrollTo(Self.endId, anchor: .bottom)
+        if animated, !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
+            withAnimation(.easeOut(duration: 0.32)) { proxy.scrollTo(Self.endId, anchor: .bottom) }
+        } else {
+            proxy.scrollTo(Self.endId, anchor: .bottom)
+        }
     }
 
     var body: some View {
