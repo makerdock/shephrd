@@ -5,13 +5,15 @@ import SwiftUI
 struct ReasoningFold: View {
     let text: String
     let streaming: Bool
-    @State private var toggled = false
+    /// Its message's id: the chat keeps whether you opened it (`ChatFolds`).
+    var id: String? = nil
+    var fold = FoldChoice()
 
-    private var open: Bool { streaming != toggled }
+    private var open: Bool { fold.isOpen(id, default: streaming) }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
-            Button { toggled.toggle() } label: {
+            Button { fold.set(id, open: !open) } label: {
                 HStack(spacing: 6) {
                     Text(streaming ? "Thinking…" : "Reasoning").font(.system(size: 13)).foregroundStyle(.secondary)
                     Image(systemName: "chevron.right").font(.system(size: 8, weight: .semibold)).foregroundStyle(.tertiary)

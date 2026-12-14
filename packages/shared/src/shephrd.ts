@@ -293,6 +293,11 @@ export interface QueuedInput {
   /** Redacted, cut to `QUEUED_TEXT_MAX`. */
   text: string;
   at: number;
+  /**
+   * Your message was steered into the turn that is running: the agent reads it at the next step of that turn and both end
+   * together. Only on eve, the one harness that says so; absent everywhere else, which says nothing about the others.
+   */
+  joined?: true;
 }
 
 /** The Workspace agent of one Workspace: a headless Claude Code session the Shephrd server runs. */
@@ -313,8 +318,9 @@ export interface WorkspaceAgentState {
    * What `queued` counts: a label and a short preview each (text capped at `QUEUED_TEXT_MAX`, the list at the first
    * `QUEUE_LIST_MAX`, so `queued` may be larger and the ones left out are the newest). Read-only: the agent's inbox has
    * no way to take one back out. In the order the server expects them to run: arrival order, except that on the Claude
-   * (SDK) harness your message goes ahead of the reports still waiting. A best guess: the harness can fold a message
-   * into the running turn or batch inputs, so the first entry is not guaranteed to be the one in flight.
+   * (SDK) and eve harnesses your message goes ahead of the reports still waiting. A best guess: the harness can fold a
+   * message into the running turn or batch inputs, so the first entry is not guaranteed to be the one in flight. eve
+   * says which messages joined the running turn (`QueuedInput.joined`); they count in `queued` until it ends.
    */
   queue: QueuedInput[];
   error: string | null;
@@ -916,6 +922,36 @@ export interface MemoryHit {
   score: number;
   /** 0–1: how much this memory matters regardless of the query (distilled preferences ≈ 0.85, routine reports ≈ 0.35). */
   importance?: number;
+}
+
+/** One stored memory, as Settings → Memory lists it (`GET /memory`). */
+export interface MemoryEntry {
+  id: number;
+  kind: MemoryKind;
+  /** '' = a global memory, seen from every Workspace. */
+  workspaceId: string;
+  /** What it came from: a request, Session or playbook change id, or a PR URL. */
+  ref: string;
+  /** Redacted. */
+  text: string;
+  ts: number;
+  /** Old and never used: still searchable at a discount, never put into an agent's context by itself. */
+  stale: boolean;
+  /** Older memories merged into this one. They go with it. */
+  folded: number;
+}
+
+/** `GET /memory?workspaceId=&kind=&q=&limit=&before=&stale=`: newest first. Pass `nextBefore` as `before` for the next page. */
+export interface MemoryPage {
+  entries: MemoryEntry[];
+  nextBefore: string | null;
+  /** Every memory that matches the filters, not just this page. */
+  total: number;
+}
+
+/** `DELETE /memory/:id`: the ids that are gone, the memories merged into it and any with the same wording included. */
+export interface MemoryDeleteResult {
+  removed: number[];
 }
 
 // ---- Needs you (attention feed, the right column of the Workspace agent tab) -----------

@@ -1,6 +1,7 @@
 import { createHash, randomBytes } from 'node:crypto';
 import type { MigrationExclusion, MigrationImportResult, MigrationManifest, MigrationRecords, MigrationTable, RequestRecord } from '@shephrd/shared';
 import { fingerprint, HASH_MODEL, hashEmbed, toBlob } from '../memory/embed.ts';
+import { insertText, isForgotten } from '../memory/memory.ts';
 import { redactDeep } from '../redact.ts';
 import { db } from '../store/db.ts';
 import { idLookup, mapDeep, type IdLookup } from './ids.ts';
@@ -339,17 +340,31 @@ function writeMemory(rows: Row[], workspaceId: string): { inserted: number; kept
   const local = new Map<number, number>();
   let kept = 0;
   const same = db.prepare(`SELECT id FROM memory_meta WHERE workspace_id = ? AND kind = ? AND fp = ? AND status != 'merged' ORDER BY ts DESC LIMIT 1`);
+  const existing = (r: Row) => {
+    const fp = fingerprint(String(r.text).slice(0, 8000));
+    return r.status !== 'merged' && fp ? (same.get(workspaceId, String(r.kind), fp) as { id: number } | undefined) : undefined;
+  };
+  // What the user deleted in this Workspace here stays deleted, with everything that was folded into it. Counted as kept:
+  // the row was dealt with, and verify.ts accounts for every one.
+  const forgotten = new Set(rows.filter((r) => !existing(r) && isForgotten(workspaceId, String(r.kind), String(r.text).slice(0, 8000))).map((r) => Number(r.local)));
+  for (let size = -1; size !== forgotten.size; ) {
+    size = forgotten.size;
+    for (const r of rows) if (r.status === 'merged' && r.merged_into !== null && forgotten.has(Number(r.merged_into))) forgotten.add(Number(r.local));
+  }
   for (const r of rows) {
+    if (forgotten.has(Number(r.local))) {
+      kept++;
+      continue;
+    }
     const text = String(r.text).slice(0, 8000);
     const fp = fingerprint(text);
-    const hit = r.status !== 'merged' && fp ? (same.get(workspaceId, String(r.kind), fp) as { id: number } | undefined) : undefined;
+    const hit = existing(r);
     if (hit) {
       local.set(Number(r.local), Number(hit.id));
       kept++;
       continue;
     }
-    const out = db.prepare(`INSERT INTO memory (text, kind, ref, workspace_id, ts) VALUES (?, ?, ?, ?, ?)`).run(text, String(r.kind), String(r.ref), workspaceId, Number(r.ts));
-    const id = Number(out.lastInsertRowid);
+    const id = insertText(text, String(r.kind), String(r.ref), workspaceId, Number(r.ts));
     local.set(Number(r.local), id);
     // The original time, importance and use: `remember` would stamp now and supersede by wording.
     db.prepare(`INSERT INTO memory_meta (id, workspace_id, kind, ref, ts, importance, fp, vec, vec_model, hits, last_hit, status) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(
