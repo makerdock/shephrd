@@ -25,7 +25,9 @@ struct CardMediaView: View {
                                maxSize: CGSize(width: lane, height: MediaLayout.cardMaxHeight), fill: true)
             }
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
+        // `minWidth: 0`: the frame is the width the card offers, not the tile's. Without it a tile wider than the lane
+        // (the starting value) widens the frame, the measurement reads that back, and `lane` can never shrink.
+        .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
         .onGeometryChange(for: CGFloat.self) { $0.size.width.rounded(.down) } action: { if $0 > 0 { lane = $0 } }
     }
 }

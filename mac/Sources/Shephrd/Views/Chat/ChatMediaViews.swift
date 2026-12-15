@@ -27,9 +27,10 @@ enum MediaLayout {
     /// A video, or an image whose size isn't known up front (a remote URL): a fixed 16:9 box.
     static let unknownAspect: CGFloat = 9.0 / 16.0
     /// A Needs-you card's single tile (`CardMediaView`) fills the card's lane (`size(fill:)`), at most this tall so a
-    /// tall screenshot doesn't swallow the card. `cardLane` is the lane's width until the card has been measured.
+    /// tall screenshot doesn't swallow the card. `cardLane` is the lane's width until the card has been measured:
+    /// the Needs-you panel's 400 (`NeedsYouDockLayout.width`) less its 20 and the card's 18 pt padding on each side.
     static let cardMaxHeight: CGFloat = 280
-    static let cardLane: CGFloat = 340
+    static let cardLane: CGFloat = 324
     /// A Needs-you card with 2 or more images or videos (`CardMediaStrip`): one sideways row, every tile this tall.
     static let stripHeight: CGFloat = 220
     /// A strip tile's width follows its aspect, within these (a very tall or very wide screenshot is letterboxed). At
@@ -38,8 +39,9 @@ enum MediaLayout {
     static let stripMaxWidth: CGFloat = 300
     static let stripMaxHeight: CGFloat = 300
 
-    /// The strip's tile height in a card lane `lane` wide: the lane's 3/4, within `stripHeight`…`stripMaxHeight`.
-    static func stripHeight(lane: CGFloat) -> CGFloat { min(stripMaxHeight, max(stripHeight, (lane * 0.75).rounded())) }
+    /// The strip's tile height in a card lane `lane` wide: the lane's 2/3, within `stripHeight`…`stripMaxHeight`. Not
+    /// more: the widest tile is 300/220 of the height, so it stays narrower than the lane and the next one peeks in.
+    static func stripHeight(lane: CGFloat) -> CGFloat { min(stripMaxHeight, max(stripHeight, (lane * 2 / 3).rounded())) }
     /// The widest a tile gets at `height`: `stripMaxWidth`'s share of `stripHeight`, so a taller strip stays in proportion.
     static func stripMaxWidth(for height: CGFloat) -> CGFloat { (height * stripMaxWidth / stripHeight).rounded() }
 
