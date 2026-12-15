@@ -112,6 +112,10 @@ export const LAN_ALLOWLIST: readonly AllowedRoute[] = [
   // (`/api/public-host/artifacts`, the Mac's Workspace list with comment counts and public links, is full scope only: not here.)
   route('GET', '/api/artifact-actions/:id'),
   route('POST', '/api/artifact-actions/:id'),
+  // A plan artifact's own decision (approve / request changes, answers in the note): the plan is found from the artifact id
+  // and decided exactly as `/api/attention/outcome` would; only those two choices, only while the plan is a draft.
+  route('GET', '/api/artifacts/:id/decision'),
+  route('POST', '/api/artifacts/:id/decision'),
   // Skills, read-only: the registry overview and a Workspace's project skills. Every write stays on localhost.
   route('GET', '/api/skills'),
   route('GET', '/api/workspaces/:id/skills'),

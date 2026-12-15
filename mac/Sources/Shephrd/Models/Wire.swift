@@ -2899,6 +2899,42 @@ struct RunArtifactActionResult: Codable, Sendable {
     var name: String
 }
 
+/// One question of a plan page's Needs-you band, as the page answered it (`ArtifactDecisionAnswer` in packages/shared).
+struct ArtifactDecisionAnswer: Codable, Equatable, Sendable {
+    var id: String
+    var question: String
+    var answer: String
+}
+
+/// `POST /artifacts/:id/decision`: a plan page decides itself (`approve` / `request-changes` only). `ArtifactDecisionRequest`.
+struct ArtifactDecisionRequest: Codable, Equatable, Sendable {
+    var choice: String
+    /// The artifact version the viewer opened; 409 when it isn't the current one.
+    var version: Int
+    /// The plan and delivery the confirmation was about, from the `ArtifactDecisionState` read for it; 409 when they changed.
+    var planId: String
+    var deliveredAt: Double
+    var note: String?
+    var answers: [ArtifactDecisionAnswer]
+}
+
+/// `GET /artifacts/:id/decision`: the plan this artifact is. `status` is `draft` / `approved` / `dispatched` / `done`;
+/// `decidable` only while its delivery waits for the user's decision.
+struct ArtifactDecisionState: Codable, Equatable, Sendable {
+    var planId: String
+    var requestId: String
+    var title: String
+    var status: String
+    var decidable: Bool
+    /// When the plan was last delivered (ms); sent back with the decision. Nil before a delivery.
+    var deliveredAt: Double?
+}
+
+struct ArtifactDecisionResult: Codable, Equatable, Sendable {
+    var ok: Bool
+    var status: String
+}
+
 enum ServerEvent: Decodable, Sendable {
     case state(FleetState)
     /// Part of the state changed (`FleetState.applying`); a whole `state` follows on anything else.
