@@ -67,6 +67,27 @@ final class SchedulerRunsTests: XCTestCase {
         XCTAssertEqual(SchedulerRunText.when(at(1, 9), now: now, calendar: cal), "Dec 1 09:02")
     }
 
+    /// "Copy line" / "Copy all" on both apps: the Mac panel and the iPhone's `SchedulerLogsView` call these same functions.
+    func testCopiedTextIsTheRowsAsShownInOrder() {
+        var cal = Calendar(identifier: .gregorian)
+        cal.timeZone = TimeZone(identifier: "UTC")!
+        let now = Date(timeIntervalSince1970: 1_700_000_100) // 22:15 UTC; the runs started at 22:13
+        let ok = run(3, text: "3 moving\n\nBilling fix is waiting")
+        var failed = run(2, status: .failed, text: "timed out\n    at classify")
+        failed.truncated = true
+        var running = run(1, status: .fired, text: nil)
+        running.durationMs = nil
+
+        XCTAssertEqual(SchedulerRunText.lines([ok, failed, running], now: now, calendar: cal),
+                       ["OK 22:13 1.5 s 3 moving", "Failed 22:13 1.5 s timed out", "Running 22:13 — Running…"])
+        XCTAssertEqual(SchedulerRunText.lines([ok, failed], expanded: [2], now: now, calendar: cal),
+                       ["OK 22:13 1.5 s 3 moving", "Failed 22:13 1.5 s\ntimed out\n    at classify\nOn schedule · Cut at 4 KB"],
+                       "an open row copies its full text and note, as on screen")
+        XCTAssertEqual(SchedulerRunText.line(run(4, text: ""), open: true, now: now, calendar: cal), "OK 22:13 1.5 s\nFinished with no output\nOn schedule")
+        XCTAssertEqual(SchedulerRunText.line(run(5, status: .unknown, text: nil), now: now, calendar: cal), "Unknown 22:13 1.5 s", "no trailing space")
+        XCTAssertTrue(SchedulerRunText.lines([]).isEmpty)
+    }
+
     func testModelPagesAndKeepsOlderRowsOnRefresh() async {
         var served: [Int?] = []
         var newest = [run(10), run(9)]

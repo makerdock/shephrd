@@ -19,6 +19,8 @@ export const config = {
   webDist: path.resolve(import.meta.dirname, '../../web/dist'),
   /** Snapshot refresh debounce after herdr events. */
   snapshotDebounceMs: 400,
+  /** Turn budget of the prompt-enrichment pass (workspace-agent/enrich.ts); the salvage call runs when it is used up. */
+  enrichMaxTurns: Math.max(4, Number(process.env.SHEPHRD_ENRICH_MAX_TURNS) || 12),
   transcriptPollMs: 1500,
   maxMessagesPerSession: 600,
   /** Every Orchestrator gets a Status check this often. */

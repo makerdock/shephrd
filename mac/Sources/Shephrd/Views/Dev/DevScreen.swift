@@ -246,11 +246,14 @@ struct AppLogsTab: View {
         trace.lines.filter { DevFilter.matches(level: $0.level, text: $0.text, minimum: minimum, query: query) }
     }
 
+    private static func text(_ l: DevTrace.Line) -> String { DevText.line(at: l.at, level: l.level, text: l.text) }
+
     var body: some View {
         let rows = shown
         VStack(spacing: 0) {
             DevBar(minimum: $minimum, query: $query, count: rows.count, total: trace.lines.count) {
                 Toggle("Follow", isOn: $follow).toggleStyle(.checkbox).font(Theme.font(11))
+                CopyAllButton(count: rows.count, shortcut: KeyboardShortcut("c", modifiers: [.command, .shift])) { rows.map(Self.text) }
                 Button("Clear") { trace.clear() }.buttonStyle(FolioButtonStyle(kind: .ghost, height: 22))
             }
             if rows.isEmpty {
@@ -258,6 +261,7 @@ struct AppLogsTab: View {
             } else {
                 DevFollow(rows: Array(rows.suffix(DevStyle.window)), follow: $follow) { l in
                     DevLogRow(at: DevStyle.time.string(from: l.at), level: l.level, text: l.text)
+                        .modifier(CopyLineMenu(line: { Self.text(l) }, all: { rows.map(Self.text) }))
                 }
             }
         }
@@ -284,6 +288,7 @@ struct RequestsTab: View {
                     .overlay(Capsule().strokeBorder(Theme.line))
                 Toggle("Failures only (\(failures))", isOn: $failuresOnly).toggleStyle(.checkbox).font(Theme.font(11))
                 Toggle("Follow", isOn: $follow).toggleStyle(.checkbox).font(Theme.font(11))
+                CopyAllButton(count: rows.count, shortcut: KeyboardShortcut("c", modifiers: [.command, .shift])) { rows.map(DevText.line) }
             }
             .padding(.horizontal, 12).padding(.vertical, 6)
             if rows.isEmpty {
@@ -291,6 +296,7 @@ struct RequestsTab: View {
             } else {
                 DevFollow(rows: Array(rows.suffix(DevStyle.window)), follow: $follow) { r in
                     DevRequestRow(request: r, onTrace: onTrace)
+                        .modifier(CopyLineMenu(line: { DevText.line(r) }, all: { rows.map(DevText.line) }))
                 }
             }
         }
@@ -339,6 +345,10 @@ struct ServerLogsTab: View {
     @State private var query = ""
     @State private var follow = true
 
+    private static func text(_ e: DevLogEntry) -> String {
+        DevText.line(at: Date(timeIntervalSince1970: e.ts / 1000), level: e.level, text: e.text, requestId: e.requestId)
+    }
+
     var body: some View {
         let rows = tail.entries.filter {
             DevFilter.matches(level: $0.level, text: $0.text, requestId: $0.requestId, minimum: minimum, query: query, request: focus)
@@ -354,6 +364,7 @@ struct ServerLogsTab: View {
                     .motionTransition(Motion.item)
                 }
                 Toggle("Follow", isOn: $follow).toggleStyle(.checkbox).font(Theme.font(11))
+                CopyAllButton(count: rows.count, shortcut: KeyboardShortcut("c", modifiers: [.command, .shift])) { rows.map(Self.text) }
                 // Paused is the state that wants you back: the outlined capsule turns ink while it holds the log.
                 Button(tail.paused ? "Resume" : "Pause") { tail.paused.toggle() }
                     .buttonStyle(FolioButtonStyle(kind: tail.paused ? .ink : .outline, height: 22))
@@ -378,6 +389,7 @@ struct ServerLogsTab: View {
                 DevFollow(rows: Array(rows.suffix(DevStyle.window)), follow: $follow) { e in
                     DevLogRow(at: DevStyle.time.string(from: Date(timeIntervalSince1970: e.ts / 1000)), level: e.level, text: e.text,
                            requestId: e.requestId, onRequest: { focus = $0 })
+                        .modifier(CopyLineMenu(line: { Self.text(e) }, all: { rows.map(Self.text) }))
                 }
             }
         }

@@ -40,7 +40,7 @@ export interface AgentInstructions {
   /** False for a Workspace with no folder: `files` is then empty. */
   hasRepo: boolean;
   files: InstructionFile[];
-  /** More AGENTS.md / CLAUDE.md files than were read (40). */
+  /** There may be more AGENTS.md / CLAUDE.md files than `files`: over 40, or the folder walk hit its limit. */
   filesCapped: boolean;
   playbook: InstructionPlaybook;
   brief: BriefSection[];

@@ -41,6 +41,16 @@ enum ReplySnapshot {
             Thread(messages: before + [reply, answer], paneId: pane, hover: false)
             ReplyComposerMock(paneId: pane, draft: nil)
         }, store: store, to: url.appendingPathComponent("reply-sent.png")) && ok
+        // Quick replies to Needs-you cards: each pill says which card it answers; one with no reference stands alone.
+        let picks = [
+            ChatMessage(id: "p1", role: .user, text: "Merge", ts: now - 120_000, replyTo: ReplyRef(id: "ask:req_481", quote: "Merge #481 (eve badge → Vercel triangle)?")),
+            ChatMessage(id: "p2", role: .user, text: "Merge", ts: now - 90_000, replyTo: ReplyRef(id: "ask:req_482", quote: "")),
+            ChatMessage(id: "p3", role: .user, text: "you are not using the correct image for everyone of them.", ts: now - 60_000,
+                        replyTo: ReplyRef(id: "ask:req_483", quote: "eve badge → Vercel triangle")),
+        ]
+        ok = write(Column {
+            Thread(messages: picks, paneId: pane, hover: false)
+        }, store: store, to: url.appendingPathComponent("reply-picks.png")) && ok
         // A card from a Session: Reply goes to that Session's chat, quoting the card.
         let items = DemoData.attentionItems()
         if let item = items.first(where: { $0.kind == .blocked }) ?? items.first {

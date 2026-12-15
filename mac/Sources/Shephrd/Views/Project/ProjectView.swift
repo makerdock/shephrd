@@ -362,7 +362,6 @@ struct AgentsWorkersPanel: View {
                 .buttonStyle(DetailRowButtonStyle())
                 .contextMenu { OpenInSideChatMenuItem(paneId: a.paneId) }
                 .motionTransition(Motion.item)
-                Hairline()
             }
 
             DetailHead(title: "Workers", note: "\(orchestrator.spawned.count)") {
@@ -387,7 +386,6 @@ struct AgentsWorkersPanel: View {
                     OpenInSideChatMenuItem(paneId: w.paneId)
                 }
                 .motionTransition(Motion.item)
-                Hairline()
             }
         }
         .motion(Motion.standard, value: orchestrator.agents.map(\.paneId))

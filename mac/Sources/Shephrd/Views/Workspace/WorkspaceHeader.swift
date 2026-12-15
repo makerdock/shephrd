@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// "lumen-app  Workspace agent   [3 scheduled · Prod watch off]" and "N sessions · M working · K need you · <agent status>".
+/// "lumen-app  Workspace agent   [3 automations · Prod watch off]" and "N sessions · M working · K need you · <agent status>".
 ///
 /// Two lines, the same pattern as the Session/Project header (`ProjectHeader`, #155):
 /// 1. The logo and the Workspace's name in full (`ProjectHeaderTitleLine`), the actions on the right
@@ -51,8 +51,8 @@ struct WorkspaceHeader: View {
         .padding(.horizontal, 40)
         .padding(.top, 30)
         .padding(.bottom, 16)
-        // The drawer closing (Esc, a click outside, the chip) gives the composer its focus back.
         .sheet(item: $infoPage) { page in AgentInfoSheet(workspace: workspace, page: page) }
+        // The drawer closing (Esc, a click outside, the chip) gives the composer its focus back.
         .onChange(of: drawerOpen) { if !drawerOpen { store.requestComposerFocus(force: true) } }
     }
 
@@ -73,13 +73,13 @@ struct WorkspaceHeader: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
             WorkspaceHeaderActions(workspace: workspace, detail: detail, total: total, compact: compact,
                                    drawerOpen: $drawerOpen, prodWatch: prodWatch,
-                                   openPage: { infoPage = $0 }, openSchedules: openSchedules)
+                                   openPage: { infoPage = $0 }, openAutomations: openAutomations)
                 .padding(.top, 10)
         }
     }
 
-    /// ⋯ → Schedules: the drawer on its Scheduled card, the view the "N scheduled" chip opens.
-    private func openSchedules() {
+    /// ⋯ → Automations: the drawer on its Automations card, the view the "N automations" chip opens.
+    private func openAutomations() {
         var open = DrawerSection.parse(drawerOpenRaw)
         open.insert(DrawerSection.scheduled.rawValue)
         drawerOpenRaw = DrawerSection.raw(open)

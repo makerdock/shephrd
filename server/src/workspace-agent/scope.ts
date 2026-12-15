@@ -2,6 +2,7 @@ import { execFile, spawn } from 'node:child_process';
 import type { SpawnOptions, SpawnedProcess } from '@anthropic-ai/claude-agent-sdk';
 import { promisify } from 'node:util';
 import type { Orchestrator } from '@shephrd/shared';
+import { ownChild } from '../shutdown.ts';
 
 /**
  * Workspace scoping: what a Workspace's repo is, and whether a PR or a fleet ref belongs to it.
@@ -41,10 +42,11 @@ export function headlessEnv(env: NodeJS.ProcessEnv = process.env): Record<string
 /**
  * The SDK's `spawnClaudeCodeProcess` for every Claude process the server starts itself: the default spawn, but
  * `detached` (a process group of its own), so it is never in the foreground group of the terminal the server runs in.
- * It still ends with the server: the SDK kills it on close, and it exits when its stdin (the server's pipe) closes.
+ * It still ends with the server: the SDK kills it on close, it exits when its stdin (the server's pipe) closes, and
+ * `ownChild` (shutdown.ts) has the server's exit stop it and its MCP servers.
  */
 export function spawnHeadless(o: SpawnOptions): SpawnedProcess {
-  return spawn(o.command, o.args, { cwd: o.cwd, env: o.env, signal: o.signal, stdio: ['pipe', 'pipe', 'ignore'], detached: true, windowsHide: true });
+  return ownChild(spawn(o.command, o.args, { cwd: o.cwd, env: o.env, signal: o.signal, stdio: ['pipe', 'pipe', 'ignore'], detached: true, windowsHide: true }));
 }
 
 /** `owner/repo` (lowercased) of a GitHub remote URL (https, ssh or scp-style), or null for anything else. */

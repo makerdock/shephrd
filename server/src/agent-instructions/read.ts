@@ -13,7 +13,7 @@ import type {
   Workspace,
 } from '@shephrd/shared';
 import { readPlaybookView } from '../playbook/store.ts';
-import { capabilityInventory, claudeSkillFolders, type SkillFolder } from '../capabilities/inventory.ts';
+import { capabilityInventory, capabilitySkillFolders, type SkillFolder } from '../capabilities/inventory.ts';
 import { getPolicy, resolve as resolvePolicy } from '../capabilities/policy.ts';
 import { configuredCapabilities, getAgentCapabilities } from '../capabilities/status.ts';
 import { descriptionOf } from '../skills/project-scan.ts';
@@ -32,6 +32,8 @@ export const FILE_MAX = 64 * 1024;
 export const FILES_MAX = 40;
 const NAMES = new Set(['AGENTS.md', 'CLAUDE.md']);
 const SKIP_DIRS = new Set(['node_modules', '.git', '.build', 'dist', 'build', 'target', 'vendor', 'Pods', '.next']);
+/** Claude Code's own worktrees: full checkouts of the same repo. */
+const WORKTREES = '.claude/worktrees';
 const MAX_DEPTH = 5;
 const MAX_VISITED = 4000;
 
@@ -65,32 +67,41 @@ function readInside(root: string, abs: string, max = FILE_MAX): { content: strin
   }
 }
 
-/** Root files first, then nested ones by path. Never descends into a symlinked folder. */
-export function findInstructionFiles(root: string): { files: InstructionFile[]; capped: boolean } {
+/**
+ * Root files first, then nested ones by path. Never descends into a symlinked folder or another checkout (a folder with
+ * its own `.git`: a worktree, such as Claude Code's under `.claude/worktrees`, a submodule, a clone). The walk goes level
+ * by level, so a limit drops the deepest files first; `capped` says a limit was hit and there may be more.
+ */
+export function findInstructionFiles(root: string, maxVisited = MAX_VISITED): { files: InstructionFile[]; capped: boolean } {
   const found: string[] = [];
   let visited = 0;
   let capped = false;
-  const walk = (rel: string, depth: number) => {
-    if (capped || visited > MAX_VISITED) return;
+  const queue: { rel: string; depth: number }[] = [{ rel: '', depth: 0 }];
+  for (let i = 0; i < queue.length && !capped; i++) {
+    const { rel, depth } = queue[i]!;
+    if (visited > maxVisited) {
+      capped = true;
+      break;
+    }
     let entries: fs.Dirent[];
     try {
       entries = fs.readdirSync(path.join(root, rel), { withFileTypes: true });
     } catch {
-      return;
+      continue;
     }
+    visited += entries.length;
+    if (rel && entries.some((e) => e.name === '.git')) continue;
     entries.sort((a, b) => a.name.localeCompare(b.name));
     for (const e of entries) {
-      visited++;
       const r = rel ? `${rel}/${e.name}` : e.name;
       if (e.isDirectory() && !e.isSymbolicLink()) {
-        if (depth < MAX_DEPTH && !SKIP_DIRS.has(e.name)) walk(r, depth + 1);
+        if (depth < MAX_DEPTH && !SKIP_DIRS.has(e.name) && r !== WORKTREES) queue.push({ rel: r, depth: depth + 1 });
       } else if (NAMES.has(e.name) && (e.isFile() || e.isSymbolicLink())) {
         if (found.length >= FILES_MAX) capped = true;
         else found.push(r);
       }
     }
-  };
-  walk('', 0);
+  }
   const files: InstructionFile[] = [];
   for (const rel of found) {
     const got = readInside(root, path.join(root, rel));
@@ -138,15 +149,17 @@ export function workspaceAgentCapabilities(ws: Workspace): AgentCapabilities {
 
 const SKILL_HEAD = 8 * 1024;
 
-/** Reads a skill's SKILL.md when its real folder stays inside its skills folder's real path; null otherwise. */
+/**
+ * Reads a skill's SKILL.md: a regular file inside the skill's own real folder. A user or plugin skill's folder may be a
+ * link to anywhere (the registry links its store into `~/.claude/skills`). A project skill comes from a repo nobody
+ * vetted, so its folder must stay inside that checkout. Null otherwise.
+ */
 function readSkillFile(folder: SkillFolder, max: number): { content: string; bytes: number; truncated: boolean } | null {
   try {
-    const base = fs.realpathSync(folder.base);
     const real = fs.realpathSync(folder.dir);
-    if (!inside(base, real)) return null;
-    const file = path.join(real, 'SKILL.md');
-    const got = readInside(base, file, max);
-    return got;
+    // `base` is `<checkout>/.claude/skills`.
+    if (folder.scope === 'project' && !inside(fs.realpathSync(path.dirname(path.dirname(folder.base))), real)) return null;
+    return readInside(real, path.join(real, 'SKILL.md'), max);
   } catch {
     return null;
   }
@@ -161,7 +174,7 @@ const sourceOf = (scope: CapabilityScope): AgentSkillSource => (scope === 'proje
  */
 export function agentSkills(ws: Workspace): AgentSkillList {
   const caps = workspaceAgentCapabilities(ws);
-  const folders = claudeSkillFolders({ projectDirs: ws.root ? [ws.root] : [] });
+  const folders = capabilitySkillFolders({ projectDirs: ws.root ? [ws.root] : [] });
   const skills: AgentSkillEntry[] = [];
   for (const s of caps.skills) {
     if (!s.enabled) continue;
@@ -194,9 +207,9 @@ export function agentSkillContent(ws: Workspace, source: AgentSkillSource, name:
     const text = `---\nname: ${found.name}\ndescription: ${live.description}\n---\n\n${live.body}`;
     return { name, source, location: `Taught · ${found.scope === '' ? 'owner' : 'workspace'}`, content: text.slice(0, FILE_MAX), truncated: text.length > FILE_MAX };
   }
-  // Only a skill the chip counts, and only inside its own skills folder.
+  // Only a skill the chip counts, and only where `readSkillFile` allows.
   const entry = agentSkills(ws).skills.find((e) => e.name === name && e.source === source);
-  const folder = claudeSkillFolders({ projectDirs: ws.root ? [ws.root] : [] }).get(name);
+  const folder = capabilitySkillFolders({ projectDirs: ws.root ? [ws.root] : [] }).get(name);
   if (!entry || !folder) return null;
   const got = readSkillFile(folder, FILE_MAX);
   return got ? { name, source, location: entry.location, content: got.content, truncated: got.truncated } : null;

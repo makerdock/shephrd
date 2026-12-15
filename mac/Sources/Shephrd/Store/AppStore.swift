@@ -61,6 +61,12 @@ final class AppStore {
     @ObservationIgnored var transcriptSessions: [String: String] = [:]
     /// Panes with an older page in flight.
     var loadingOlder: Set<String> = []
+    /// Panes whose last older page could not be read: the top of the chat offers Retry.
+    var olderFailed: Set<String> = []
+    /// Panes of the chats on screen (the one of each that loads it), read again when the event stream reconnects.
+    @ObservationIgnored var openChats: Set<String> = []
+    /// `messages` events of a pane's new session that came while its chat is being read again (`receiveMessages`).
+    @ObservationIgnored var newSession: [String: [(String, [ChatMessage])]] = [:]
     /// Raw terminal text for panes without a structured transcript.
     var terminals: [String: String] = [:]
     /// Latest plan per Orchestrator from `plan` events; overrides `Orchestrator.plan` until the next `state`.
@@ -103,7 +109,7 @@ final class AppStore {
     /// Moves when `ChipContext` changes: the only thing chat text depends on (`chatSegments`).
     var chipEpoch = 0
     /// How many times `segments` parsed a message's markdown (a test reads it: a cache hit must not count).
-    struct HeldMessages { var list: [ChatMessage] = []; var index: [String: Int] = [:] }
+    struct HeldMessages { var sessionId: String; var list: [ChatMessage] = []; var index: [String: Int] = [:] }
     @ObservationIgnored var heldMessages: [String: HeldMessages] = [:]
     @ObservationIgnored private var heldFlush: Task<Void, Never>?
     @ObservationIgnored private var lastMessageFlush = Date.distantPast
@@ -135,6 +141,11 @@ final class AppStore {
     var serverUpdating = false
     /// Why the last server update didn't work.
     var serverUpdateProblem: String?
+    /// What the server last said about itself on the stream (`server-lifecycle`): updating, or restarting. Nil when it
+    /// said nothing or is back (`applyLifecycle`, UpdateStore.swift).
+    var serverLifecycle: ServerLifecycle?
+    /// Takes a `restarting` notice down when the server never comes back (`applyLifecycle`).
+    @ObservationIgnored var lifecycleExpiry: Task<Void, Never>?
 
     // MARK: Version mismatch (`VersionMismatch.swift`)
     /// What the server works with; nil on one from before API levels.
@@ -174,7 +185,10 @@ final class AppStore {
     /// Per chat pane: the message or Needs-you item the composer is replying to (`startReply`, ReplyViews.swift).
     var replyDrafts: [String: ReplyDraft] = [:]
     /// Per chat pane: the message a chat card's "Show in chat" asked to scroll to (`ChatCardViews.swift`).
+    /// Taken out once the chat has scrolled there.
     var chatFocus: [String: ChatFocus] = [:]
+    /// Per chat pane: the id of the last message sent from here, which takes the chat to its end (`ChatScroll.swift`).
+    var chatSent: [String: String] = [:]
     /// A choice picked under a chat message, by decision request id, until the server's copy shows it (`DecisionButtons`).
     var decisionPicks: [String: String] = [:]
     /// The Workspace agent's approval answer in flight.
@@ -206,6 +220,9 @@ final class AppStore {
     var agentCapabilities: [String: AgentCapabilities] = [:]
     /// The Skills registry (`GET /skills`, then SSE `skills`; `SkillsStore.swift`, Settings → Skills).
     var skillsOverview: SkillsOverview?
+    /// The composer's `/` list per Workspace (`GET /workspaces/:id/composer-skills`; `ComposerSkillsStore.swift`), and when each was read.
+    var composerSkills: [String: ComposerSkills] = [:]
+    var composerSkillsReadAt: [String: Date] = [:]
     /// The Overview's Slack card (`GET /slack-summary`, then `slack-summary` events; `SlackSummaryStore.swift`).
     var slackSummary: SlackSummary?
     /// The Overview's subtab (`OverviewPage`); the Supervisor opens first.
@@ -222,7 +239,7 @@ final class AppStore {
     var showOverview = false {
         didSet { selectedIdeaId = nil; showMachines = false }
     }
-    /// The main area shows the Machines page (the sidebar's entry above the footer, ⌘⇧M). Any navigation assigns
+    /// The main area shows the Machines page (the sidebar header's server name, ⌘⇧M). Any navigation assigns
     /// `showOverview` or `selectedIdeaId`, which leaves it; `openMachines()` sets it last.
     var showMachines = false
     /// Every idea (`GET /ideas`, then the SSE `ideas` event re-sends the whole list; `IdeasStore.swift`).
@@ -302,6 +319,10 @@ final class AppStore {
     /// Pending messages to the Workspace agent that never came back in time (`confirmTimeout`): they show Retry and
     /// Dismiss (`PendingFailedRow`). By pending message id.
     var pendingFailed: Set<String> = []
+    /// What each pending message's echo is recognized by, by pending message id.
+    @ObservationIgnored var pendingSends: [String: PendingSend] = [:]
+    /// The transcript's copies of messages sent from here: their bubble was already on screen, so it doesn't fade in again.
+    @ObservationIgnored var echoes: Set<String> = []
     /// What a pending message to the Workspace agent sent (with any reply header), for Retry, by pending message id.
     @ObservationIgnored var pendingWire: [String: String] = [:]
     /// Why a failed pending message failed when the send itself failed ("Couldn't reach the server"); no entry means it was
@@ -416,6 +437,9 @@ final class AppStore {
             connection = .connecting
         case .open:
             connection = .online
+            // A server that answers again has restarted (or never left): its notice is over. An update still running
+            // shows from `serverUpdate.running`, which `loadCompat` reads below.
+            applyLifecycle(nil)
             // First: it decides whether the app shows at all (`SetupStore.swift`).
             Task { await loadSetup() }
             Task {
@@ -430,8 +454,9 @@ final class AppStore {
             Task { await loadSupervisorCards() }
             // The load guard (`LoadStore.swift`): its reading and system cards, and this Mac's thermal state.
             Task { await loadSystemLoad() }
-            // Chats with a message still waiting for its echo: a `messages` event sent while the stream was down is gone.
-            Task { await reloadPendingChats() }
+            // `messages` events sent while the stream was down are gone: read the open chats again, and those with a
+            // message still waiting for its echo.
+            Task { await reloadOpenChats() }
         case .offline(let reason, _):
             connection = .offline(reason: reason)
         }
@@ -493,8 +518,8 @@ final class AppStore {
         do {
             let event = try JSONDecoder().decode(ServerEvent.self, from: data)
             recordSkipped(type: type)
-            if coalescing, case .messages(let paneIds, _, let messages) = event {
-                holdMessages(paneIds: paneIds, messages: messages)
+            if coalescing, case .messages(let paneIds, let sessionId, let messages) = event {
+                holdMessages(paneIds: paneIds, sessionId: sessionId, messages: messages)
                 return
             }
             flushHeldMessages()
@@ -517,9 +542,11 @@ final class AppStore {
     /// The shortest gap between two applications of held `messages` events (the first after a quiet spell applies at once).
     static let messageFlushInterval: Double = 0.08
 
-    private func holdMessages(paneIds: [String], messages: [ChatMessage]) {
+    private func holdMessages(paneIds: [String], sessionId: String, messages: [ChatMessage]) {
+        // One hold is one session's messages.
+        if paneIds.contains(where: { heldMessages[$0].map { $0.sessionId != sessionId } ?? false }) { flushHeldMessages() }
         for pane in paneIds {
-            var held = heldMessages[pane] ?? HeldMessages()
+            var held = heldMessages[pane] ?? HeldMessages(sessionId: sessionId)
             for m in messages {
                 if let i = held.index[m.id] { held.list[i] = m } else { held.index[m.id] = held.list.count; held.list.append(m) }
             }
@@ -543,7 +570,7 @@ final class AppStore {
         let held = heldMessages
         heldMessages = [:]
         lastMessageFlush = Date()
-        for (pane, h) in held { merge(h.list, into: pane) }
+        for (pane, h) in held { receiveMessages(h.list, sessionId: h.sessionId, into: pane) }
     }
 
     /// Elements a lenient decode skipped: logged and counted like failures, though the rest of the payload applied.
@@ -571,8 +598,8 @@ final class AppStore {
             // A patch before any whole state has nothing to apply to; the state sent on connect always comes first.
             guard let current = state else { break }
             setState(current.applying(patches, updatedAt: updatedAt))
-        case .messages(let paneIds, _, let messages):
-            for pane in paneIds { merge(messages, into: pane) }
+        case .messages(let paneIds, let sessionId, let messages):
+            for pane in paneIds { receiveMessages(messages, sessionId: sessionId, into: pane) }
         case .feed:
             break // The Group chat isn't part of this app yet.
         case .plan(let plan):
@@ -612,6 +639,7 @@ final class AppStore {
             // Now they do (#135): Settings → Agent tools and the chat-header chip (`AgentToolsChip.swift`) read this, and
             // the event replaces that agent's capabilities whole.
             agentCapabilities[caps.paneId] = caps
+            composerSkillsReadAt = [:]
         case .load(let l):
             if systemLoad != l { systemLoad = l }
         case .supervisor(let agent, let state):
@@ -621,6 +649,9 @@ final class AppStore {
             if prodWatchState != state { prodWatchState = state }
         case .skills(let o):
             skillsOverview = o
+            composerSkillsReadAt = [:]
+        case .serverLifecycle(let l):
+            applyLifecycle(l)
         case .unknown:
             break
         }
@@ -673,19 +704,24 @@ final class AppStore {
             }
             if changed || transcripts[paneId] == nil { transcripts[paneId] = byId.values.sorted { $0.ts < $1.ts } }
         }
-        // Drop optimistic user messages the transcript now shows.
-        if var p = pending[paneId] {
-            let echoed = Set(messages.filter { $0.role == .user }.map { $0.text.trimmingCharacters(in: .whitespacesAndNewlines) })
-            let gone = p.filter { echoed.contains($0.text.trimmingCharacters(in: .whitespacesAndNewlines)) }.map(\.id)
-            p.removeAll { gone.contains($0.id) }
+        // Drop optimistic user messages the transcript now shows: each by its own echo (`PendingSend`, as on the iPhone).
+        if var p = pending[paneId], !p.isEmpty {
+            let sent = p.map { pendingSends[$0.id] ?? PendingSend(text: $0.text, existing: [], id: $0.id, sentAt: $0.ts) }
+            let echoed = PendingSend.echoes(of: sent, in: messages)
             // Only when something went: assigning a dictionary property invalidates every chat reading `pending`.
-            if !gone.isEmpty { pending[paneId] = p }
-            for id in gone {
-                if pendingFailed.contains(id) { pendingFailed.remove(id) }
-                pendingReason[id] = nil
-                pendingTarget[id] = nil
-                autoRetried.remove(id)
-                pendingWire[id] = nil
+            if !echoed.isEmpty {
+                let gone = Set(echoed.values)
+                echoes.formUnion(echoed.keys)
+                p.removeAll { gone.contains($0.id) }
+                pending[paneId] = p
+                for id in gone {
+                    if pendingFailed.contains(id) { pendingFailed.remove(id) }
+                    pendingReason[id] = nil
+                    pendingTarget[id] = nil
+                    autoRetried.remove(id)
+                    pendingWire[id] = nil
+                    pendingSends[id] = nil
+                }
             }
         }
     }
@@ -743,9 +779,11 @@ final class AppStore {
 
     /// Archived by hand, or automatically: idle, nothing needs you, nothing unread, and not the open Workspace.
     /// A Workspace with an open Needs-you card is never archived, by hand or not: the card brings it back, and the
-    /// archive rule applies again once the last card clears.
+    /// archive rule applies again once the last card clears. Likewise a running turn (a Project agent or any Session
+    /// working) surfaces the Workspace as active, without touching `archivedWorkspaceKeys`: the user's archive intent
+    /// returns when the run ends.
     func isArchived(_ ws: Workspace) -> Bool {
-        !hasOpenCards(ws) && (isManuallyArchived(ws) || isAutoArchived(ws))
+        !hasOpenCards(ws) && runningAgents(in: ws) == 0 && (isManuallyArchived(ws) || isAutoArchived(ws))
     }
 
     /// An open Needs-you card: a live one or a Project that needs you. A snoozed card counts too (quietly: no badge),
@@ -1005,7 +1043,12 @@ final class AppStore {
         let reply = ReplyRef.parse(trimmed)
         let msg = ChatMessage(id: "local-\(UUID().uuidString)", role: .user, text: reply?.text ?? trimmed,
                               ts: Date().timeIntervalSince1970 * 1000, replyTo: reply?.ref)
+        // Your messages the chat already has are not its echo, whatever they say ("ok", sent twice).
+        pendingSends[msg.id] = PendingSend(text: trimmed, existing: transcripts[chatPane] ?? [], id: msg.id, sentAt: msg.ts)
         pending[chatPane, default: []].append(msg)
+        chatSent[chatPane] = msg.id
+        // Sending goes to the end: a "Show in chat" still waiting for its message doesn't take you away again.
+        if chatFocus[chatPane] != nil { chatFocus[chatPane] = nil }
         pendingWire[msg.id] = trimmed
         if AppStore.workspaceId(ofAgentPane: paneId) == nil { pendingTarget[msg.id] = paneId }
         // Talking to an archived Workspace's agent brings the Workspace back.
@@ -1352,6 +1395,7 @@ extension AppStore {
         serverUpdate = nil
         serverUpdating = false
         serverUpdateProblem = nil
+        applyLifecycle(nil)
         serverApi = nil
         missingRoutes = []
         mismatchDismissed = false
@@ -1359,6 +1403,8 @@ extension AppStore {
         transcriptPages = [:]
         transcriptSessions = [:]
         loadingOlder = []
+        olderFailed = []
+        newSession = [:]
         terminals = [:]
         plans = [:]
         meetings = []
@@ -1397,6 +1443,8 @@ extension AppStore {
         savingSecrets = []
         needsYouFocus = nil
         chatFocus = [:]
+        chatSent = [:]
+        echoes = []
         answeringApproval = []
         composerPrefill = [:]
         tabClose = nil
@@ -1428,6 +1476,7 @@ extension AppStore {
         mergeFailures = [:]
         prStatusAskedAt = [:]
         pending = [:]
+        pendingSends = [:]
         chipEpoch &+= 1
     }
 }

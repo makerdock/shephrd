@@ -17,7 +17,7 @@ import { type BoxPlan, readInstaboxPrefs } from './prefs.ts';
 import { enabledCloudSkills } from '../skills/cloud-spec.ts';
 import { type BoxSkillSpec, type PreworkInput, builtinSkillSpecs, describeUnpushed, parseUnpushed, preworkScript, unpushedScript } from './prework.ts';
 import type { Box, BoxProvider } from './provider.ts';
-import { nomacWithinCap, syncNomacSecret } from './nomac.ts';
+import { nomacForBox, type NomacVerdict } from './nomac.ts';
 import { spendWatch } from './spend.ts';
 import { type CloudSecretNames, plainEnv, redact, secretNames } from './secrets.ts';
 
@@ -78,6 +78,8 @@ export interface StartInput extends PreworkInput {
    * other box under the same caps; a box never makes one itself.
    */
   parentPaneId?: string;
+  /** The task is Swift/Xcode work: with no NoMac key for this box, the start is refused (409) instead of leaving a blocked Session. */
+  needsMac?: boolean;
 }
 
 export interface Started {
@@ -92,7 +94,7 @@ export class CloudBoxes {
   private readonly caps: () => CloudCaps;
   private readonly settings: () => CloudSettings;
   private readonly secrets: () => CloudSecretNames;
-  private readonly nomac: (name: string) => Promise<string | null>;
+  private readonly nomac: (name: string) => Promise<string | null | NomacVerdict>;
   private readonly skills: () => readonly BoxSkillSpec[];
   private readonly gate = new CapGate();
   /** This instance's id (`instance-id.ts`). The default is a throwaway one, so a caller that forgets it owns nothing. */
@@ -100,7 +102,7 @@ export class CloudBoxes {
   /** Ids of boxes this instance's own data dir / herdr records (its Workers' registry, bridge offsets, its Sessions' panes). */
   private readonly recorded: () => ReadonlySet<string>;
 
-  constructor(provider: BoxProvider, opts: { instanceId?: string; recorded?: () => ReadonlySet<string>; caps?: () => CloudCaps; settings?: () => CloudSettings; secrets?: () => CloudSecretNames; nomac?: (name: string) => Promise<string | null>; skills?: () => readonly BoxSkillSpec[] } = {}) {
+  constructor(provider: BoxProvider, opts: { instanceId?: string; recorded?: () => ReadonlySet<string>; caps?: () => CloudCaps; settings?: () => CloudSettings; secrets?: () => CloudSecretNames; nomac?: (name: string) => Promise<string | null | NomacVerdict>; skills?: () => readonly BoxSkillSpec[] } = {}) {
     this.provider = provider;
     this.instanceId = opts.instanceId ?? `ephemeral-${randomUUID()}`;
     this.recorded = opts.recorded ?? (() => new Set());
@@ -111,7 +113,7 @@ export class CloudBoxes {
     this.skills = opts.skills ?? (() => [...builtinSkillSpecs(), ...enabledCloudSkills().filter((x) => !builtinSkillSpecs().some((b) => b.name === x.name))]);
     // Default: save NoMac's key as an Instabox Secret when this machine has one. Tests pass their own (or `async () => null`).
     // Over NoMac's daily cap, a new box doesn't get the key (the Machines page shows why).
-    this.nomac = opts.nomac ?? (async (name) => ((await nomacWithinCap()).ok ? syncNomacSecret(provider, name) : null));
+    this.nomac = opts.nomac ?? ((name) => nomacForBox(provider, name));
   }
 
   /** The registry can't be read: the box still starts, with the built-ins. */
@@ -148,13 +150,17 @@ export class CloudBoxes {
 
   async start(input: StartInput): Promise<Started> {
     // The check and the create share one slot, so concurrent spawns can't overshoot the cap.
-    const { box, warning, hasNomac } = await this.gate.run(async () => {
+    const { box, warning, nomacReason } = await this.gate.run(async () => {
       const decision = await this.check();
       if (!decision.ok) throw new CloudError(429, decision.reason);
       const s = this.settings();
       const names = this.secrets();
       // NoMac's key (from Settings / `nomac login`) goes to every box as a Secret, so `nomac` works there with no login.
-      const nomac = await this.nomac(names.nomac);
+      const got = await this.nomac(names.nomac);
+      const verdict: NomacVerdict = got !== null && typeof got === 'object' ? got : { secret: got, reason: got ? null : 'NoMac is not set up for boxes on this Shephrd server' };
+      const nomac = verdict.secret;
+      console.log(`[cloud] nomac box=${input.sessionId}: ${nomac ? 'key attached' : `no key (${verdict.reason})`}`);
+      if (!nomac && input.needsMac) throw new CloudError(409, `This task needs NoMac (Swift/Xcode), but a new box would have no NoMac key: ${verdict.reason}. Fix that on the Shephrd server, then start it again.`);
       const env = plainEnv({
         SHEPHRD_CLOUD: '1',
         SHEPHRD_INSTANCE: this.instanceId,
@@ -182,13 +188,13 @@ export class CloudBoxes {
         autoSuspendMin: s.autoSuspendMin,
         deleteAfterHours: s.deleteAfterHours,
       });
-      return { box: created, warning: decision.warning, hasNomac: !!nomac };
+      return { box: created, warning: decision.warning, nomacReason: nomac ? null : (verdict.reason ?? 'no NoMac key') };
     });
     const skills = this.safeSkills();
     // One line per box: whether the registry's skills (#328) went along with the setup script. Names only, no content.
     console.log(skills.length ? `[cloud] skills sync box=${box.id}: ${skills.length} skills (${skills.map((k) => k.name).join(', ')})` : `[cloud] skills sync box=${box.id}: skipped, no skills to sync`);
     try {
-      const out = await this.provider.exec(box.id, preworkScript({ ...input, nomac: hasNomac, skills }), { timeoutMs: 10 * 60_000 });
+      const out = await this.provider.exec(box.id, preworkScript({ ...input, nomacReason, skills }), { timeoutMs: 10 * 60_000 });
       if (out.code !== 0 || !out.stdout.includes('SHEPHRD_PREWORK_OK')) {
         throw new CloudError(502, `Setting up the box failed (exit ${out.code}): ${(out.stderr || out.stdout).trim().split('\n').slice(-6).join(' | ')}`);
       }

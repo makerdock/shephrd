@@ -6,16 +6,16 @@ enum AgentInfoPage: String, Identifiable, Hashable {
     var id: String { rawValue }
 }
 
-/// The ⋯ button at the right edge of the Workspace header: Rules and instructions, Schedules, Skills. Schedules opens the
-/// side drawer on its Scheduled card (the same view the "N scheduled" chip opens); the other two open `AgentInfoSheet`.
+/// The ⋯ button in the Workspace header, after the drawer chip: Rules and instructions, Automations, Skills. Automations opens
+/// the side drawer on its Automations card (the same view the "N automations" chip opens); the other two open `AgentInfoSheet`.
 struct WorkspaceHeaderMenu: View {
     var openPage: (AgentInfoPage) -> Void
-    var openSchedules: () -> Void
+    var openAutomations: () -> Void
 
     var body: some View {
         Menu {
             Button { openPage(.rules) } label: { Label("Rules and instructions", systemImage: "text.book.closed") }
-            Button(action: openSchedules) { Label("Schedules", systemImage: "clock") }
+            Button(action: openAutomations) { Label("Automations", systemImage: "clock") }
             Button { openPage(.skills) } label: { Label("Skills", systemImage: "sparkles") }
         } label: {
             Image(systemName: "ellipsis").font(.system(size: 13, weight: .semibold))
@@ -26,7 +26,7 @@ struct WorkspaceHeaderMenu: View {
         }
         .menuStyle(.borderlessButton).menuIndicator(.hidden)
         .fixedSize()
-        .help("Rules and instructions, Schedules, Skills")
+        .help("Rules and instructions, Automations, Skills")
         .accessibilityLabel("Workspace menu")
     }
 }
@@ -83,6 +83,8 @@ struct AgentInfoSheet: View {
             if page == .rules, instructions == nil { instructions = try await store.api.agentInstructions(workspaceId: workspace.id) }
             if page == .skills, skills == nil { skills = try await store.api.agentSkills(workspaceId: workspace.id) }
         } catch {
+            // Switching pages cancels the first read; that is not the new page's error.
+            if Task.isCancelled || (error as? URLError)?.code == .cancelled { return }
             self.error = "Could not read this Workspace's \(page == .rules ? "instructions" : "skills"): \(error.localizedDescription)"
         }
     }
@@ -120,7 +122,7 @@ struct InstructionsViewer: View {
                                 .accessibilityAddTraits(doc.id == current?.id ? .isSelected : [])
                             }
                             if group == .repo && info.filesCapped {
-                                Text("More files exist than are listed.").font(Theme.font(11.5)).foregroundStyle(Theme.textFaint).padding(.horizontal, 10)
+                                Text("There may be more files than are listed.").font(Theme.font(11.5)).foregroundStyle(Theme.textFaint).padding(.horizontal, 10)
                             }
                         }
                     }
@@ -238,7 +240,7 @@ struct SkillsViewer: View {
                             .textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
                         if content.truncated { Text("Shown up to 64 KB; the file is longer.").font(Theme.font(12)).foregroundStyle(Theme.textFaint) }
                     } else if failed {
-                        Text(open?.source == .builtin ? "Built into the agent: there is no SKILL.md to show." : "Could not read this skill (its folder is outside the skills folder, or it moved).").font(Theme.font(13)).foregroundStyle(Theme.text)
+                        Text(open?.source == .builtin ? "Built into the agent: there is no SKILL.md to show." : "Could not read this skill (its SKILL.md is outside the repo or the skill's own folder, or it moved).").font(Theme.font(13)).foregroundStyle(Theme.text)
                     } else {
                         ProgressView().controlSize(.small)
                     }
@@ -253,7 +255,10 @@ struct SkillsViewer: View {
         // A built-in skill has no file Shephrd can read.
         if s.source == .builtin { failed = true; return }
         Task {
-            do { content = try await store.api.agentSkillContent(workspaceId: workspaceId, source: s.source, name: s.name) } catch { failed = true }
+            let got = try? await store.api.agentSkillContent(workspaceId: workspaceId, source: s.source, name: s.name)
+            // A late answer for a skill that is no longer open is dropped.
+            guard open?.id == s.id else { return }
+            if let got { content = got } else { failed = true }
         }
     }
 }

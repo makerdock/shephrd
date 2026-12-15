@@ -8,6 +8,7 @@ import { InstaboxProvider } from './instabox.ts';
 import { screenIsStale } from './link-card.ts';
 import { ATTACH_COMMAND } from './prework.ts';
 import { FakeProvider } from './provider.ts';
+import { parseCpuTime } from './cpu.ts';
 import { DEFAULT_BACKOFF_MS, type MirrorEscalation, MirrorReattach, ReattachError, foreground, readDrop } from './reattach.ts';
 import { attachLine, mirrorPanes } from './session.ts';
 
@@ -32,7 +33,7 @@ const sshInfo = (): PaneProcessInfo => ({
 const vimInfo = (): PaneProcessInfo => ({ pane_id: PANE, shell_pid: SHELL_PID, foreground_process_group_id: 90001, foreground_processes: [{ pid: 90001, name: 'vim', argv0: 'vim', cmdline: 'vim notes.md' }] });
 
 /** A fake pane: a screen, a foreground, and a shell that "runs" what is typed when Enter arrives. */
-function harness(opts: { attachWorks?: boolean | (() => boolean); backoffMs?: number[]; escalateAfterMs?: number; panes?: () => { paneId: string; boxId: string }[] | null; stuck?: boolean } = {}) {
+function harness(opts: { attachWorks?: boolean | (() => boolean); backoffMs?: number[]; escalateAfterMs?: number; panes?: () => { paneId: string; boxId: string }[] | null; stuck?: boolean; cpu?: (pid: number, nowMs: number) => number | null } = {}) {
   const p = new FakeProvider();
   p.boxes.set(BOX, { id: BOX, name: 'shephrd-r1', state: 'running', meta: { shephrd: '1' } });
   const line = attachLine(p, BOX);
@@ -75,6 +76,7 @@ function harness(opts: { attachWorks?: boolean | (() => boolean); backoffMs?: nu
     panes: opts.panes ?? (() => [{ paneId: PANE, boxId: BOX }]),
     attachLine: (boxId) => attachLine(p, boxId),
     cancelGapMs: 0,
+    cpuSeconds: opts.cpu ? async (pid) => opts.cpu!(pid, now) : undefined,
     escalateAfterMs: opts.escalateAfterMs,
     onEscalate: (e) => void escalations.push(e),
     openGraceMs: 60_000,
@@ -222,23 +224,70 @@ test("Instabox unreachable: nothing is typed until the box's state is known", as
   assert.deepEqual(h.typed, [h.line]);
 });
 
-test('you ran something in the dropped tab: nothing is typed, Reconnect is offered and works', async () => {
+test('text or a command left in the dropped tab: said plainly, then cleared and reattached after the grace, with a real attempt count', async () => {
   const h = harness();
   h.term.screen.push('README.md  server', PROMPT);
   h.term.screen[DROP_SCREEN.length - 1] = `${PROMPT_FAILED} ls`;
-  for (let i = 0; i < 15; i++) await h.pass();
+  // Inside the grace nothing is typed: you may still be typing. The link says what will happen, and when.
+  for (let i = 0; i < 20; i++) await h.pass();
   assert.deepEqual(h.typed, []);
   assert.deepEqual(h.keys, []);
   const link = h.w.link(PANE)!;
   assert.equal(link.state, 'detached');
   assert.equal(link.canReconnect, true);
-  // Reconnect: the line is cleared first, then the same fixed attach line.
-  assert.deepEqual(await h.w.reconnect(PANE), { ok: true, already: false });
-  assert.deepEqual(h.keys, [['ctrl+c'], ['ctrl+c'], ['enter']]);
+  assert.match(link.detail, /left it alone/);
+  assert.match(link.detail, /will clear the line and reconnect at \d\d:\d\d \(attempt 1\)/);
+  assert.equal(h.w.attempts(PANE), 0);
+  // Past the grace it goes through the same safe attach: cleared first, the fixed line, one attempt counted.
+  for (let i = 0; i < 16; i++) await h.pass();
   assert.deepEqual(h.typed, [h.line]);
+  assert.deepEqual(h.keys, [['ctrl+c'], ['ctrl+c'], ['enter']]);
+  assert.equal(h.w.attempts(PANE), 1);
   await h.pass();
   assert.equal(h.w.link(PANE), null);
   assert.deepEqual(await h.w.reconnect(PANE), { ok: true, already: true });
+});
+
+test('a detached tab that keeps failing is retried on the backoff, and its escalation reports real attempts', async () => {
+  const h = harness({ attachWorks: false, escalateAfterMs: 900_000 });
+  h.term.screen.push('README.md  server', PROMPT);
+  h.term.screen[DROP_SCREEN.length - 1] = `${PROMPT_FAILED} ls`;
+  for (let i = 0; i < 200; i++) await h.pass();
+  assert.ok(h.w.attempts(PANE) >= 3, `attempts ${h.w.attempts(PANE)}`);
+  assert.equal(h.escalations.length, 1);
+  assert.doesNotMatch(h.escalations[0]!.detail, / 0 reattach attempts/);
+  assert.ok(h.escalations[0]!.attempts >= 1);
+});
+
+test('a tab running something is never typed into, however long it is down, and says so', async () => {
+  const h = harness();
+  h.term.info = vimInfo();
+  for (let i = 0; i < 300; i++) await h.pass();
+  assert.deepEqual(h.typed, []);
+  assert.deepEqual(h.keys, []);
+  assert.equal(h.w.link(PANE)!.state, 'detached');
+  assert.match(h.w.link(PANE)!.detail, /will not type into it/);
+  // The escalation names why there is no attempt.
+  assert.match(h.escalations[0]!.detail, /0 reattach attempts\. No attempt yet: something else is running/);
+  await assert.rejects(h.w.reconnect(PANE), ReattachError);
+});
+
+test('a pane herdr cannot classify is escalated instead of staying silent', async () => {
+  const h = harness();
+  h.term.info = { pane_id: PANE, shell_pid: null, foreground_processes: [] } as unknown as PaneProcessInfo;
+  for (let i = 0; i < 200; i++) await h.pass();
+  assert.equal(h.escalations.length, 1);
+  assert.match(h.escalations[0]!.detail, /can't tell what the tab is running/);
+});
+
+test('one hung herdr call does not hold the pass, or the other tabs, forever', async () => {
+  const h = harness({ panes: () => [{ paneId: 'w1:p1', boxId: 'other' }, { paneId: PANE, boxId: BOX }] });
+  const real = h.w as unknown as { deps: { herdr: { processInfo: (id: string) => Promise<PaneProcessInfo> }; paneTimeoutMs?: number } };
+  const ok = real.deps.herdr.processInfo;
+  real.deps.herdr.processInfo = (id) => (id === 'w1:p1' ? new Promise(() => {}) : ok(id));
+  real.deps.paneTimeoutMs = 20;
+  for (let i = 0; i < 4; i++) await h.pass();
+  assert.deepEqual(h.typed, [h.line]);
 });
 
 test('text left on the prompt line is cleared first and never typed over; the prompt is read fresh, none remembered', async () => {
@@ -579,4 +628,104 @@ test('text a person left on the prompt line is cleared before the attach line, n
   await h.pass(61_000);
   assert.deepEqual(h.typed, [h.line]);
   assert.deepEqual(h.keys, [['ctrl+c'], ['ctrl+c'], ['enter']]);
+});
+
+// ---- CPU watchdog --------------------------------------------------------------------------------------------------
+
+/** A shell that burns `share` of a CPU (cumulative seconds grow with the fake clock). */
+const burning = (share: number) => (pid: number, nowMs: number) => (pid === SHELL_PID ? (nowMs / 1000) * share : 0);
+
+test('a tab whose shell burns CPU for minutes is held detached, never typed into, and logs once', async () => {
+  const h = harness({ cpu: burning(0.62), attachWorks: false });
+  const logs: string[] = [];
+  const err = console.error;
+  console.error = (...a: unknown[]) => void logs.push(a.join(' '));
+  let before = 0;
+  try {
+    for (let i = 0; i < 8; i++) await h.pass(30_000);
+    before = h.typed.length;
+    for (let i = 0; i < 20; i++) await h.pass(30_000);
+  } finally {
+    console.error = err;
+  }
+  assert.equal(h.w.link(PANE)?.state, 'detached');
+  assert.match(h.w.link(PANE)!.detail, /CPU/);
+  assert.equal(h.typed.length, before, 'nothing typed once it tripped');
+  assert.equal(logs.filter((l) => /marked detached/.test(l)).length, 1);
+  const keys = h.keys.length;
+  await assert.rejects(h.w.reconnect(PANE), (e: ReattachError) => e.status === 409 && /CPU/.test(e.message));
+  assert.equal(h.keys.length, keys);
+});
+
+test('a tab is not held before the window has passed, nor for CPU below the threshold', async () => {
+  const early = harness({ cpu: burning(0.9) });
+  for (let i = 0; i < 4; i++) await early.pass(30_000); // 2 min of heat: under the 3 min window
+  assert.notEqual(early.w.link(PANE)?.detail?.includes('CPU'), true);
+  const calm = harness({ cpu: burning(0.3) });
+  for (let i = 0; i < 20; i++) await calm.pass(30_000);
+  assert.ok(!calm.w.link(PANE)?.detail.includes('CPU'));
+  assert.ok(calm.typed.length > 0, 'a calm tab is still reattached');
+});
+
+test('a held tab is released by the first cool sample and then reconnects as usual', async () => {
+  let share = 0.9;
+  let secs = 0;
+  let last = 0;
+  const h = harness({
+    attachWorks: false,
+    cpu: (pid, nowMs) => {
+      if (pid !== SHELL_PID) return 0;
+      secs += ((nowMs - last) / 1000) * share;
+      last = nowMs;
+      return secs;
+    },
+  });
+  for (let i = 0; i < 12; i++) await h.pass(30_000);
+  assert.match(h.w.link(PANE)?.detail ?? '', /CPU/);
+  const held = h.typed.length;
+  for (let i = 0; i < 4; i++) await h.pass(30_000);
+  assert.equal(h.typed.length, held);
+  share = 0.01;
+  for (let i = 0; i < 6; i++) await h.pass(30_000);
+  assert.ok(!h.w.link(PANE)?.detail.includes('CPU'));
+  assert.ok(h.typed.length > held, 'reconnecting resumed');
+});
+
+test('an attached tab is never sampled, however hot its ssh', async () => {
+  let reads = 0;
+  const h = harness({ cpu: () => (reads++, 1e9) });
+  h.term.info = sshInfo();
+  for (let i = 0; i < 20; i++) await h.pass(30_000);
+  assert.equal(reads, 0);
+  assert.equal(h.w.link(PANE), null);
+});
+
+test('a hot tab running a command (a typed retry loop) is held with the CPU message, not the generic one', async () => {
+  const h = harness({ cpu: (pid, nowMs) => (pid === 90001 ? (nowMs / 1000) * 0.8 : 0) });
+  h.term.info = vimInfo();
+  for (let i = 0; i < 12; i++) await h.pass(30_000);
+  assert.match(h.w.link(PANE)?.detail ?? '', /CPU/);
+});
+
+test('a pane that closed is forgotten, and a deleted box is never typed into', async () => {
+  let open = true;
+  const h = harness({ panes: () => (open ? [{ paneId: PANE, boxId: BOX }] : []) });
+  await h.pass();
+  open = false;
+  await h.pass();
+  assert.equal(h.w.link(PANE), null);
+  h.p.boxes.delete(BOX);
+  open = true;
+  for (let i = 0; i < 10; i++) await h.pass(30_000);
+  assert.deepEqual(h.typed, []);
+  assert.equal(h.w.link(PANE)?.state, 'deleted');
+});
+
+test('parseCpuTime reads macOS and Linux ps formats', () => {
+  assert.equal(parseCpuTime('  0:03.45\n'), 3.45);
+  assert.equal(parseCpuTime('12:03:04'), 43_384);
+  assert.equal(parseCpuTime('1-00:00:10'), 86_410);
+  assert.equal(parseCpuTime('00:00:05'), 5);
+  assert.equal(parseCpuTime(''), null);
+  assert.equal(parseCpuTime('abc'), null);
 });

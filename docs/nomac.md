@@ -32,7 +32,8 @@ What one call does:
 2. **A lease.** The Session (key: its branch, or `$NOMAC_SESSION`) takes a lease in the lease book on the Mac
    (`mac/scripts/nomac-lease.sh`, `~/.shephrd-nomac`, under a `mkdir` lock, so two boxes never race; it dies with the Mac). A
    running command renews it every minute. A lease nobody renewed for 15 minutes (a crashed Session) is dead.
-3. **Its own folder.** The worktree's files (tracked and untracked, not ignored) are staged under `$TMPDIR/nomac-ws/<repo>-<key>`
+3. **Its own folder.** The worktree's files (tracked and untracked, not ignored) are staged under
+   `~/.shephrd/nomac-ws/<repo>-<key>` (on macOS `$TMPDIR/nomac-ws`; `$NOMAC_WS_ROOT` overrides both; see "The staging folders" below)
    and synced from there (`nomac sync . --overwrite --delete`), so on the Mac the folder is `~/drive/src/<repo>-<key>` and no
    Session's build sees another's files (`nomac-prune.sh` still removes anything under `mac/` and `mobile/` the worktree
    does not have). Workspaces untouched for 3 days are deleted. A Session's first build there is cold; later runs reuse its `.build`.
@@ -41,7 +42,12 @@ What one call does:
    drive has under 15 GB or 15% free, the `.build` / DerivedData of the other workspaces go, least recently used first, until it
    has more. This Session's folder and any live lease are never touched. It logs one `nomac-disk: freed …` line, and if the
    drive is still too full it exits 75 (`nomac-disk: only N GB free …`) instead of letting the build die. Tunable with
-   `NOMAC_MIN_FREE_GB`, `NOMAC_MIN_FREE_PCT`, `NOMAC_STALE_HOURS`.
+   `NOMAC_MIN_FREE_GB`, `NOMAC_MIN_FREE_PCT`, `NOMAC_STALE_HOURS`: set them in the shell that runs `nomac-run.sh` and it
+   forwards them to the check on the Mac (whole numbers; anything else exits 64). Unset keeps the defaults (15 GB, 15 %, 24 h).
+   For example, to run on a Mac with 14 GB free: `NOMAC_MIN_FREE_GB=10 mac/scripts/nomac-run.sh "cd mac && swift test"`.
+   Lower them only for a run you know fits; a build that runs out of disk fails midway.
+   NoMac calls the folder on the Mac `<repo>-<key>-<12 hex>` when another local folder claimed the plain name first (the same
+   branch staged from another path before). The lease and the drive check treat it as the same Session's.
 4. **Runs the command, then pulls** `nomac-out/` (even when the command failed), then, with `--done`, **releases the lease**.
    The release that finds no other live lease runs `nomac stop`; any other release leaves the Mac up. While it is being stopped,
    other Sessions wait for it to be gone and start a fresh one, rather than lose a run.
@@ -49,6 +55,21 @@ What one call does:
    after its last command (`--idle-timeout 600`; `--max-duration 3600` is the hard backstop).
 
 The Machines page names the Sessions holding a lease on each Mac ("leased by …"; the helper reports each take and release to Shephrd).
+
+### The staging folders
+
+On Linux they are on the worktree's own disk, so every staged file is a hard link and costs nothing. In `/tmp` (RAM on the
+server) each branch was a full copy of about 200 MB. A cloud box whose home is on another disk than its worktree keeps using
+`$TMPDIR/nomac-ws` (`/data/tmp`) when that is on the worktree's disk. If nothing can be linked, the files are copied as before.
+
+Each run first deletes the staging folders nobody can come back to: the worktree it was made from is gone, or its branch was
+deleted there. Only folders the script recorded itself (`.<repo>-<key>.from`, beside the folder: worktree and branch) are
+considered, never one a live run holds (`flock`), and only 2 hours after its last run: by then its lease is dead and a Mac started
+from it has reached its hour. Without `flock` (macOS) nothing is recorded or deleted.
+
+NoMac ties a Mac to the folder it was started from. A Mac still running from an older `/tmp/nomac-ws` folder is attached like one
+started by another Session, and that folder is left alone. The first build of such a branch may be cold once, since its folder on
+the Mac can get the suffixed name.
 
 Rules for spending ($0.90/hour):
 
@@ -61,7 +82,7 @@ Rules for spending ($0.90/hour):
    is broad. Build the iPhone app only when `mobile/` or the Mac files it compiles in changed.
 4. **Get your files back before the Mac stops.** Everything on the Mac except `~/drive` is deleted when it stops. Write what you want
    back (snapshots, logs, `.xcresult`) into `nomac-out/` (`$NOMAC_OUT` on the Mac; `--out DIR` picks another, relative to the
-   project folder). The helper empties it before the command and pulls it to `./nomac-out` (git-ignored) after, even when the
+   project folder; one that holds tracked files is refused, exit 64). The helper empties it before the command and pulls it to `./nomac-out` (git-ignored) after, even when the
    command failed, before any release. Never stop a Mac and start another just to fetch files. The exit code is the command's; a
    failed pull only warns.
 
@@ -82,7 +103,7 @@ picks the job up again. A first build takes a few minutes. `nomac run -- bash -l
 afterwards) is for a CI system, not for Sessions: it starts a second Mac.
 
 The helper needs no Mac to test: `server/src/cloud/nomac-run.test.ts` runs two Sessions against a fake NoMac account
-(overlap, last release stops, crashed holder, starting Mac, separate folders) and `nomac-clean.test.ts` the prune script. The drive rules (threshold, LRU, lease and current-folder protection) are tested against a fake drive tree and `df` in the same file.
+(overlap, last release stops, crashed holder, starting Mac, separate folders, hard-linked staging and its clean-up) and `nomac-clean.test.ts` the prune script. The drive rules (threshold, LRU, lease and current-folder protection) are tested against a fake drive tree and `df` in the same file.
 
 ## GitHub's macOS runner
 
@@ -116,6 +137,16 @@ Instabox only lets a **signed-in** account save Secrets. If this machine's Insta
 fails (the server log says `NoMac's key couldn't be saved as the Instabox Secret …`), boxes get no NoMac, Swift Workers
 stay local, and the tab's hover says so. Fix it once: run `instabox login` on the server machine, or add the Secret
 `NOMAC_API_KEY` for host `nomac.app` in the Instabox dashboard. Shephrd finds it and attaches it from then on.
+
+## Does this box have NoMac?
+
+Run `mac/scripts/nomac-check.sh` (`nomac-run.sh` runs it first). One line, one exit code: `NOMAC_OK <credit>` (0),
+`NOMAC_NO_CLI` (69), `NOMAC_AUTH_FAILED` (77), or `NOMAC_NO_KEY: <why>` (78). The why is written at spawn to
+`~/.shephrd/nomac-status` (low credit, the daily cap, the Secret could not be saved, or no key on the server). The CLI is
+installed on every box, key or not. A Session whose task is Swift/Xcode work is **refused at spawn** (409, with the same
+why) when its box would get no key, rather than started and blocked. Before spawn, git's HTTPS trust is checked
+(`ensureGitTlsScript`): a box whose network presents a CA git does not trust gets its CA store refreshed or fails
+with exit 5 and the reason, never with verification off.
 
 ## Before you finish
 

@@ -138,6 +138,12 @@ final class LanClient: @unchecked Sendable {
         return try await send(MessageSendResult.self, "POST", "api/workspaces/\(workspaceId)/agent/messages", body: body).duplicate == true
     }
 
+    /// `POST /api/workspaces/:id/agent/interrupt`: Stop, the current turn ends. 404 on a server from before the phone had it.
+    /// 45 s: on Codex and Devin the server waits up to 30 s for `acpx … cancel` before it answers.
+    func interruptWorkspaceAgent(_ workspaceId: String) async throws {
+        _ = try await send(Ok.self, "POST", "api/workspaces/\(workspaceId)/agent/interrupt", timeout: 45)
+    }
+
     /// `POST /api/workspaces/:id/uploads`: one image (raw bytes, `image/jpeg` or `image/png`), with upload progress 0…1.
     /// The Mac cleans and stores it and answers with its path for the next message.
     func upload(_ workspaceId: String, data: Data, contentType: String, progress: @escaping @Sendable (Double) -> Void) async throws -> UploadedImage {
@@ -524,6 +530,11 @@ final class LanClient: @unchecked Sendable {
     /// `GET /api/workspaces/:id/skills`: the Workspace's project skills and the user skills it sees.
     func workspaceSkills(_ workspaceId: String) async throws -> WorkspaceSkills {
         try await send(WorkspaceSkills.self, "GET", "api/workspaces/\(workspaceId)/skills")
+    }
+
+    /// `GET /api/workspaces/:id/composer-skills`: the composer's `/` list (on the phone's allowlist).
+    func composerSkills(_ workspaceId: String) async throws -> ComposerSkills {
+        try await send(ComposerSkills.self, "GET", "api/workspaces/\(workspaceId)/composer-skills")
     }
 
     func knownWorkspaces() async throws -> KnownWorkspaces { try await send(KnownWorkspaces.self, "GET", "api/workspaces/known") }

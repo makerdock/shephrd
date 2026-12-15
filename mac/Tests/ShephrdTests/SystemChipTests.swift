@@ -74,4 +74,12 @@ final class SystemChipTests: XCTestCase {
         XCTAssertNil(pick.pickLabel("Not yet.\nWait for the iOS build first."))
         XCTAssertNil(ReplyRef(id: "msg_7f3a", quote: "Should I merge?").pickLabel("yes"))
     }
+
+    /// A quick reply says what it answers: the card's question over the pill. A reference with no words says nothing.
+    func testAQuickReplyCarriesWhatItAnswers() {
+        let pick = ReplyRef(id: "ask:req_1", quote: "  Merge #481 (eve badge → Vercel triangle)?\n")
+        XCTAssertEqual(pick.contextLine, "Merge #481 (eve badge → Vercel triangle)?")
+        XCTAssertEqual(pick.pickLabel("Merge"), "↩︎ Merge")
+        XCTAssertNil(ReplyRef(id: "ask:req_2", quote: "  ").contextLine, "no words: the plain pill, as before")
+    }
 }
