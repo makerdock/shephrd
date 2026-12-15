@@ -3,7 +3,8 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { describe, it } from 'node:test';
-import { EveRuntime, eveEnv, needsBuild, settingsKey } from './runtime.ts';
+import { EveRuntime, eveEnv, needsBuild, settingsKey, staleEve } from './runtime.ts';
+import type { Proc } from '../shutdown.ts';
 
 /** The eve process's environment and secret (eve/runtime.ts): built, never inherited; the secret checks exactly. */
 
@@ -57,5 +58,22 @@ describe('eve runtime', () => {
     built();
     fs.rmSync(path.join(dir, 'agent', 'lib', 'b.ts'));
     assert.equal(needsBuild(dir), true, 'deleted in a folder');
+  });
+
+  it('finds a leftover launcher and the server it started, never another checkout\'s eve or another port', () => {
+    const bin = '/app/node_modules/eve/bin/eve.js';
+    const procs: Proc[] = [
+      { pid: 10, ppid: 1, pgid: 10, started: 0, command: `/usr/bin/node ${bin} start --host 127.0.0.1 --port 4847` },
+      { pid: 11, ppid: 10, pgid: 10, started: 0, command: '/usr/bin/node /app/eve-agent/.output/server/index.mjs' },
+      { pid: 20, ppid: 1, pgid: 20, started: 0, command: '/usr/bin/node /other/node_modules/eve/bin/eve.js start --host 127.0.0.1 --port 4847' },
+      { pid: 21, ppid: 20, pgid: 20, started: 0, command: '/usr/bin/node /other/eve-agent/.output/server/index.mjs' },
+      { pid: 30, ppid: 1, pgid: 30, started: 0, command: `/usr/bin/node ${bin} start --host 127.0.0.1 --port 48470` },
+      { pid: 40, ppid: 1, pgid: 40, started: 0, command: `/usr/bin/node ${bin} build` },
+      { pid: 50, ppid: 1, pgid: 50, started: 0, command: 'vim /app/eve-agent/.output/server/index.mjs.bak' },
+    ];
+    const table = new Map(procs.map((p) => [p.pid, p]));
+    const found = (keep?: Set<number>) => staleEve(table, { eveDir: '/app/eve-agent', bin, port: 4847, keep }).map((p) => p.pid);
+    assert.deepEqual(found(), [10, 11]);
+    assert.deepEqual(found(new Set([10])), [11]);
   });
 });
