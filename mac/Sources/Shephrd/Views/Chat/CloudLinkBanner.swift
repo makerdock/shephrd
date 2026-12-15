@@ -46,3 +46,28 @@ struct CloudLinkScreen: View {
             .overlay(alignment: .topTrailing) { CloudLinkIcon(link: link, hasCache: true, now: now) }
     }
 }
+
+/// One quiet line under a cloud Session's messages while something about its chat is off: the mirror is down (the chat is
+/// still live from the box), the box does not answer (the last messages stay), or the box is paused or deleted. Nothing
+/// when all is well. The words are `CloudChatNotice.strip`.
+struct CloudChatStrip: View {
+    var chat: CloudChatState?
+    var link: CloudLink?
+
+    var body: some View {
+        if chat?.reason != nil {
+            TimelineView(.periodic(from: .now, by: 1)) { ctx in
+                if let text = CloudChatNotice.strip(chat, link: link, now: NoTranscriptView.renderNow ?? ctx.date) {
+                    HStack(alignment: .firstTextBaseline, spacing: 6) {
+                        Image(systemName: chat?.reason == "mirror-down" ? "arrow.triangle.2.circlepath" : "icloud.slash").font(.system(size: 11, weight: .medium))
+                        Text(text).font(Theme.font(12.5)).fixedSize(horizontal: false, vertical: true)
+                    }
+                    .foregroundStyle(chat?.reason == "reading-failed" ? Theme.warning : Theme.text)
+                    .frame(maxWidth: 620, alignment: .leading)
+                    .accessibilityElement(children: .combine)
+                    .motionTransition(Motion.item)
+                }
+            }
+        }
+    }
+}

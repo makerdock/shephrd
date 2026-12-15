@@ -44,9 +44,9 @@ test('a dropped cloud Session serves its cached screen as terminal content, read
   link = { state: 'detached', detail: 'x', canReconnect: true, since: 5 };
   assert.deepEqual(await fleet.content('w1:p1'), { mode: 'terminal', text: '● I pushed the branch.\n  PR #12 is open' });
   fleet.cloudLastScreen = () => null;
-  assert.deepEqual(await fleet.content('w1:p1'), { mode: 'terminal', text: '' });
+  assert.deepEqual(await fleet.content('w1:p1'), { mode: 'terminal', text: '', offline: true });
   link = { state: 'paused', detail: 'x', canReconnect: false, since: 5 };
-  assert.deepEqual(await fleet.content('w1:p1'), { mode: 'terminal', text: '' });
+  assert.deepEqual(await fleet.content('w1:p1'), { mode: 'terminal', text: '', offline: true });
 });
 
 test('the reattach watcher hands an attached pane screen to onScreen, never a dropped one', async () => {

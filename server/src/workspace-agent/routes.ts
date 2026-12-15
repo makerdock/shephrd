@@ -36,6 +36,7 @@ import { OutcomeError, applyDelivery, outcomeOf, readDelivery } from './outcomes
 import { getArtifact } from '../artifacts/store.ts';
 import { setCommentDelivery } from '../public-host/delivery.ts';
 import { publishAndAnnounce, publisherFor } from '../artifacts/routes.ts';
+import { artifactDecisionRouter } from '../artifacts/decision.ts';
 import { ArtifactSuggestions, SUGGEST_MODEL, artifactActionRouter } from '../artifacts/actions.ts';
 import { promptPane } from '../cloud/prompt.ts';
 import { askHaiku } from './cheap-model.ts';
@@ -210,6 +211,13 @@ export function workspaceAgentRouter(fleet: Fleet, prompts: PromptParser) {
       toSession: (paneId, text) => promptPane(paneId, text),
       toWorkspaceAgent: (workspaceId, text) => agents.get(workspaceId).send(text),
       hasWorkspace: (id) => fleet.state.workspaces.some((w) => w.id === id),
+    }),
+  );
+  // A plan page decides itself from inside the app (artifacts/decision.ts): same ledger path as `/attention/outcome`.
+  r.use(
+    artifactDecisionRouter({
+      hasWorkspace: (id) => fleet.state.workspaces.some((w) => w.id === id),
+      decide: (id, kind, note) => attention.decide(id, kind, note),
     }),
   );
   // The built-in Session health check (health.ts): classify every active Session, wake the agent only with changes.

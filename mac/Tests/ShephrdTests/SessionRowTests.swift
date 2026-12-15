@@ -1,3 +1,4 @@
+import SwiftUI
 import XCTest
 @testable import Shephrd
 
@@ -91,7 +92,9 @@ final class SessionRowTests: XCTestCase {
         var ws = try XCTUnwrap(store.workspaces.first { $0.orchestrators.contains { $0.session != nil } })
         let i = try XCTUnwrap(ws.orchestrators.firstIndex { $0.session != nil })
         ws.orchestrators[i].session?.shortName = "Pager top right"
-        store.workspaces = store.workspaces.map { $0.id == ws.id ? ws : $0 }
+        // Read first: reading the store inside a change to it is an exclusivity crash.
+        let all = store.workspaces.map { $0.id == ws.id ? ws : $0 }
+        store.state?.workspaces = all
         let id = ws.orchestrators[i].id
         XCTAssertEqual(store.sessionName(ids: [id], input: ["title": "Feature: something else entirely"], resultShortName: nil), "Pager top right")
     }
