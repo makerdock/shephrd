@@ -1,106 +1,140 @@
 #!/usr/bin/env node
-// The harness marks (mac/Sources/Shephrd/Views/Components/HarnessMark.swift) from one definition: writes the SVG masters
-// assets/harness/<id>.svg and a PNG sheet of every mark on light and dark grounds, at list size and large.
+// The harness marks from one source, assets/harness/marks.json: writes the SVG masters assets/harness/<id>.svg, the
+// generated mac/Sources/Shephrd/Views/Components/HarnessMarkData.swift (what the Mac and iPhone draw) and PNG sheets of
+// every mark on light and dark grounds, at list size and large.
 //
 //   node assets/harness/render.mjs [out.png]      (default: docs/screens/harness-marks/harness-marks.png)
+//   node assets/harness/render.mjs --check        (exit 1 if the SVGs or the Swift file differ from marks.json)
 //
-// No dependencies: it rasterizes the strokes itself (4×4 supersampling) and writes the PNG with node:zlib, so it runs
-// anywhere Node does. Change a glyph here and in HarnessMark.swift (`HarnessGlyph`) together: same 16-unit artboard,
-// same polylines, same stroke widths, same tints.
+// No dependencies: it rasterizes the marks itself (4×4 supersampling) and writes the PNG with node:zlib. Official marks
+// are the vendors' path data, verbatim in marks.json, scaled into the 16-unit tile; they are never redrawn.
 import fs from 'node:fs';
 import path from 'node:path';
 import zlib from 'node:zlib';
+import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
+import { parsePath, transform, toD, flatten, insideNonZero } from './svgpath.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 
-/** Points along a circle, screen coordinates (y down): degrees grow clockwise on screen. */
-function arc(cx, cy, r, a0, a1, steps = 28) {
-  const out = [];
-  for (let i = 0; i <= steps; i++) {
-    const a = ((a0 + ((a1 - a0) * i) / steps) * Math.PI) / 180;
-    out.push([cx + r * Math.cos(a), cy + r * Math.sin(a)]);
-  }
-  return out;
-}
-
 const r2 = (n) => Math.round(n * 1000) / 1000;
 
-/**
- * Each mark: `tint` (null = follows the text colour) and `paths`, a list of polylines on a 16×16 artboard, stroked at
- * `width` with round caps and joins. The tile behind is a rounded square (radius 4.48), the tint at 16% fill and 38%
- * border.
- */
-export const MARKS = {
-  claude: {
-    name: 'Claude Code',
-    tint: '#D97757',
-    width: 1.84,
-    // A spark: three strokes through the centre (six rays).
-    paths: [90, 30, -30].map((d) => {
-      const a = (d * Math.PI) / 180;
-      const dx = Math.cos(a) * 4.6, dy = Math.sin(a) * 4.6;
-      return [[8 - dx, 8 - dy], [8 + dx, 8 + dy]];
-    }),
-  },
-  codex: {
-    name: 'Codex',
-    tint: null,
-    width: 1.7,
-    // C: a circle open on the right.
-    paths: [arc(8, 8, 4, -40, -320)],
-  },
-  devin: {
-    name: 'Devin',
-    tint: '#2E9E8F',
-    width: 1.6,
-    // D: a stem, then a half circle.
-    paths: [[[5.5, 12], [5.5, 4], [8, 4], ...arc(8, 8, 4, -90, 90).slice(1), [5.5, 12]]],
-  },
-  opencode: {
-    name: 'OpenCode',
-    tint: '#5B6CD9',
-    width: 1.4,
-    // </>
-    paths: [
-      [[5.2, 5], [2.8, 8], [5.2, 11]],
-      [[10.8, 5], [13.2, 8], [10.8, 11]],
-      [[9, 4.5], [7, 11.5]],
-    ],
-  },
-  eve: {
-    name: 'eve',
-    tint: '#9B6BDF',
-    width: 1.0,
-    fill: true,
-    // A solid triangle pointing up (the view fills it; the round-joined stroke softens the corners).
-    paths: [[[8, 4.9], [11.7, 11.1], [4.3, 11.1], [8, 4.9]]],
-  },
-  unknown: {
-    name: 'Unknown harness',
-    tint: '#8A8F98',
-    width: 1.6,
-    // >_ : a neutral prompt, for an unknown or unlisted harness. Never a guessed logo.
-    paths: [
-      [[4.5, 4.5], [8, 8], [4.5, 11.5]],
-      [[9, 11.5], [12, 11.5]],
-    ],
-  },
-};
+const data = JSON.parse(fs.readFileSync(path.join(here, 'marks.json'), 'utf8'));
+export const TILE_RADIUS = data.tileRadius;
 
-export const TILE_RADIUS = 4.48;
+/** Bounding box of absolute commands (control points included only through the flattened curve). */
+function bbox(cmds) {
+  let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+  for (const poly of flatten(cmds, 24)) for (const [x, y] of poly) { x0 = Math.min(x0, x); y0 = Math.min(y0, y); x1 = Math.max(x1, x); y1 = Math.max(y1, y); }
+  return [x0, y0, x1, y1];
+}
+
+/**
+ * The affine map from an official mark's own coordinates into the 16-unit tile: uniform scale so the glyph's bounding box
+ * is `fit.size` on its longer side, centred on the tile plus the recorded optical offset (`fit.dx/dy`). Only scale and
+ * translate: the vendor's geometry is never redrawn.
+ */
+export function fitOf(m) {
+  const o = m.official;
+  const all = o.layers.flatMap((l) => transform(parsePath(l.d), 1, ...(l.offset ?? [0, 0])));
+  const [x0, y0, x1, y1] = bbox(all);
+  const s = o.fit.size / Math.max(x1 - x0, y1 - y0);
+  return { s, tx: 8 + o.fit.dx - ((x0 + x1) / 2) * s, ty: 8 + o.fit.dy - ((y0 + y1) / 2) * s };
+}
+
+/**
+ * Each mark, from marks.json (the one source): `tint` (null = follows the text colour), and either `layers`, an official
+ * mark's filled shapes (absolute M/L/C/Z in the 16-unit tile, each with an opacity), or a stroked Shephrd glyph (`keptCurrent`,
+ * the neutral prompt, which is not a vendor) as `cmds` of `width`. The tile behind is a rounded square (radius 4.48), the tint at 16% fill
+ * and 38% border.
+ */
+export const MARKS = Object.fromEntries(
+  Object.entries(data.marks).map(([id, m]) => {
+    if (m.official) {
+      const f = fitOf(m);
+      const layers = m.official.layers.map((l) => {
+        const [ox, oy] = l.offset ?? [0, 0];
+        const cmds = transform(parsePath(l.d), f.s, f.tx + ox * f.s, f.ty + oy * f.s);
+        return { cmds, opacity: l.opacity, src: l };
+      });
+      return [id, { id, name: m.name, tint: m.tint, kind: 'fill', layers, fit: f, official: m.official }];
+    }
+    const cmds = m.polylines.flatMap((p) => p.map(([x, y], i) => [i ? 'L' : 'M', x, y]));
+    return [id, { id, name: m.name, tint: m.tint, kind: 'stroke', width: m.width, cmds, keptCurrent: m.keptCurrent }];
+  }),
+);
 
 // ---- SVG masters ------------------------------------------------------------------------------------------------
 
 function svg(id) {
   const m = MARKS[id];
   const tint = m.tint ?? 'currentColor';
-  const d = m.paths.map((p) => `M${p.map(([x, y]) => `${r2(x)} ${r2(y)}`).join(' L')}`).join(' ');
+  const glyph = m.kind === 'fill'
+    ? m.layers.map((l) => `<path d="${toD(l.cmds)}" fill="${tint}"${l.opacity < 1 ? ` fill-opacity="${l.opacity}"` : ''}/>`).join('\n  ')
+    : `<path d="${toD(m.cmds)}" fill="none" stroke="${tint}" stroke-width="${m.width}" stroke-linecap="round" stroke-linejoin="round"/>`;
   return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" width="16" height="16" role="img" aria-label="${m.name}">
   <title>${m.name}</title>
   <rect x="0.3" y="0.3" width="15.4" height="15.4" rx="${r2(TILE_RADIUS - 0.3)}" fill="${tint}" fill-opacity="0.16" stroke="${tint}" stroke-opacity="0.38" stroke-width="0.6"/>
-  <path d="${d}" fill="${m.fill ? tint : 'none'}" stroke="${tint}" stroke-width="${m.width}" stroke-linecap="round" stroke-linejoin="round"/>
+  ${glyph}
 </svg>
+`;
+}
+
+// ---- The vendor files -------------------------------------------------------------------------------------------
+
+/** What `marks.json` claims about each official mark, checked against the vendor's file kept in `official/`: its sha256, and every layer's `d` (verbatim) found in it. */
+export function officialProblems() {
+  const bad = [];
+  for (const [id, m] of Object.entries(data.marks)) {
+    if (!m.official) { if (!m.keptCurrent?.reason) bad.push(`${id}: no official asset and no keptCurrent reason`); continue; }
+    const o = m.official;
+    for (const k of ['source', 'sha256', 'license', 'file']) if (!o[k]) bad.push(`${id}: missing ${k}`);
+    if (!/^https:\/\//.test(o.source ?? '')) bad.push(`${id}: source is not an https URL`);
+    const f = path.join(here, 'official', o.file);
+    if (!fs.existsSync(f)) { bad.push(`${id}: ${o.file} missing`); continue; }
+    const raw = fs.readFileSync(f);
+    if (crypto.createHash('sha256').update(raw).digest('hex') !== o.sha256) bad.push(`${id}: ${o.file} does not match its sha256`);
+    const text = raw.toString('utf8');
+    if (/<script|<foreignObject|<image|\son[a-z]+=|href=|url\(\s*['"]?https?:|@import/i.test(text)) bad.push(`${id}: ${o.file} has a script, handler or external reference`);
+    for (const l of o.layers) if (!text.includes(`d="${l.d}"`)) bad.push(`${id}: a layer's d is not in ${o.file} verbatim`);
+  }
+  return bad;
+}
+
+// ---- Generated Swift --------------------------------------------------------------------------------------------
+
+const SWIFT_OUT = path.join(here, '..', '..', 'mac', 'Sources', 'Shephrd', 'Views', 'Components', 'HarnessMarkData.swift');
+
+function swift() {
+  const rows = Object.values(MARKS).map((m) => {
+    const tint = m.tint ? `0x${m.tint.slice(1).toUpperCase()}` : 'nil';
+    const layers = m.kind === 'fill' ? m.layers.map((l) => `Layer(opacity: ${l.opacity}, d: "${toD(l.cmds)}")`) : [`Layer(opacity: 1, d: "${toD(m.cmds)}")`];
+    return `        "${m.id}": Mark(name: "${m.name}", tint: ${tint}, fill: ${m.kind === 'fill'}, width: ${m.width ?? 0}, layers: [${layers.join(', ')}]),`;
+  });
+  return `// GENERATED by assets/harness/render.mjs from assets/harness/marks.json. Do not edit; run \`node assets/harness/render.mjs\`.
+// Each \`d\` is absolute M/L/C/Z in the 16-unit tile (an official mark's own path, scaled and centred into it, never redrawn).
+
+enum HarnessMarkData {
+    struct Layer {
+        /// 1 for the mark itself; less for a secondary shape of a vendor's mark (OpenCode's inner block).
+        var opacity: Double
+        var d: String
+    }
+
+    struct Mark {
+        var name: String
+        /// 0xRRGGBB, or nil to follow the text colour (Codex).
+        var tint: UInt32?
+        /// An official mark is filled; Shephrd's own glyph (the neutral prompt) are strokes of \`width\`.
+        var fill: Bool
+        var width: Double
+        var layers: [Layer]
+    }
+
+    static let marks: [String: Mark] = [
+${rows.join('\n')}
+    ]
+}
 `;
 }
 
@@ -182,19 +216,22 @@ export function drawMark(cv, id, ox, oy, size, text) {
   const bw = Math.max(0.5, size / 26);
   cv.paint(ox, oy, ox + size, oy + size, rgb, 0.16, (x, y) => inRoundRect(x, y, ox, oy, size, size, R));
   cv.paint(ox, oy, ox + size, oy + size, rgb, 0.38, (x, y) => inRoundRect(x, y, ox, oy, size, size, R) && !inRoundRect(x, y, ox + bw, oy + bw, size - 2 * bw, size - 2 * bw, Math.max(0, R - bw)));
-  const segs = m.paths.flatMap((p) => p.slice(1).map((q, i) => [[ox + p[i][0] * k, oy + p[i][1] * k], [ox + q[0] * k, oy + q[1] * k]]));
-  const half = (m.width * k) / 2;
-  if (m.fill) {
-    const poly = m.paths[0].map(([x, y]) => [ox + x * k, oy + y * k]);
-    const inside = (x, y) => { let c = false; for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) if ((poly[i][1] > y) !== (poly[j][1] > y) && x < ((poly[j][0] - poly[i][0]) * (y - poly[i][1])) / (poly[j][1] - poly[i][1]) + poly[i][0]) c = !c; return c; };
-    cv.paint(ox, oy, ox + size, oy + size, rgb, 1, inside);
+  if (m.kind === 'fill') {
+    for (const l of m.layers) {
+      const polys = flatten(l.cmds).map((p) => p.map(([x, y]) => [ox + x * k, oy + y * k]));
+      cv.paint(ox, oy, ox + size, oy + size, rgb, l.opacity, (x, y) => insideNonZero(polys, x, y));
+    }
+    return;
   }
+  const polys = flatten(m.cmds).map((p) => p.map(([x, y]) => [ox + x * k, oy + y * k]));
+  const segs = polys.flatMap((p) => p.slice(1).map((q, i) => [p[i], q]));
+  const half = (m.width * k) / 2;
   cv.paint(ox, oy, ox + size, oy + size, rgb, 1, (x, y) => segs.some(([a, b]) => segDist(x, y, a, b) <= half));
 }
 
 // A 5×7 bitmap font for the sheet's labels (uppercase only).
 export const FONT = {
-  A: '01110100011000111111100011000110001', B: '11110100011000111110100011000111110', C: '01110100011000010000100001000101110',
+  F: '11111100001000011110100001000010000', A: '01110100011000111111100011000110001', B: '11110100011000111110100011000111110', C: '01110100011000010000100001000101110',
   D: '11110100011000110001100011000111110', E: '11111100001000011110100001000011111', G: '01110100011000010111100011000101111',
   H: '10001100011000111111100011000110001', I: '01110001000010000100001000010001110', K: '10001100101010011000101001001010001',
   L: '10000100001000010000100001000011111', M: '10001110111010110001100011000110001', N: '10001110011010110011100011000110001',
@@ -275,9 +312,18 @@ function rows() {
 }
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
-  const out = process.argv[2] ?? path.join(here, '..', '..', 'docs', 'screens', 'harness-marks', 'harness-marks.png');
+  const out = process.argv.slice(2).find((a) => !a.startsWith('--')) ?? path.join(here, '..', '..', 'docs', 'screens', 'harness-marks', 'harness-marks.png');
   fs.mkdirSync(path.dirname(out), { recursive: true });
+  if (process.argv.includes('--check')) {
+    const stale = Object.keys(MARKS).filter((id) => fs.readFileSync(path.join(here, `${id}.svg`), 'utf8') !== svg(id));
+    if (fs.readFileSync(SWIFT_OUT, 'utf8') !== swift()) stale.push('HarnessMarkData.swift');
+    stale.push(...officialProblems());
+    if (stale.length) { console.error(`stale (run node assets/harness/render.mjs): ${stale.join(', ')}`); process.exit(1); }
+    console.log('harness marks are up to date');
+    process.exit(0);
+  }
   for (const id of Object.keys(MARKS)) fs.writeFileSync(path.join(here, `${id}.svg`), svg(id));
+  fs.writeFileSync(SWIFT_OUT, swift());
   fs.writeFileSync(out, sheet().png());
   const rowsOut = out.replace(/\.png$/, '-rows.png');
   fs.writeFileSync(rowsOut, rows().png());

@@ -17,7 +17,7 @@ import { stripSupervisorTag } from '../transcripts/notice.ts';
 import { ScopeError, resolveCaller } from '../hierarchy/scope.ts';
 import { WorkspaceAgents } from './agent.ts';
 import { OrchestratorModelError, orchestratorModelStatus, parseOrchestratorModel, updateOrchestratorModel } from './model.ts';
-import { applyOrchestratorHarness, orchestratorHarnessStatus, parseOrchestratorHarness, updateOrchestratorHarness } from './orchestrator-harness.ts';
+import { applyOrchestratorHarness, followPrimaryHarness, orchestratorHarnessStatus, parseOrchestratorHarness } from './orchestrator-harness.ts';
 import { phoneSettingsRouter } from '../phone-settings.ts';
 import { instabox } from '../cloud/service.ts';
 import { onHarnessSettingsChange } from '../settings.ts';
@@ -31,6 +31,7 @@ import { PrGithub } from '../github/pr-detail.ts';
 import { messageLead } from '../http/session-chat.ts';
 import { deliverWhenReady } from '../herdr/client.ts';
 import { listPlans, registerPlan } from './plan-registry.ts';
+import { serveSummary, trackIdeaCards } from './summary.ts';
 import { listRequests, memoriesOf, newRequest, recallAsync, remember, requestForSession, saveRequest } from './ledger.ts';
 import { learnOutcome, learnPlaybookChange } from '../memory/learn.ts';
 import { startConsolidation } from '../memory/consolidate.ts';
@@ -113,7 +114,8 @@ export function workspaceAgentRouter(fleet: Fleet, prompts: PromptParser) {
   const migrations = new MigrationQueue(fleet);
   onHarnessSettingsChange((next, previous, source) => {
     if (next.orchestrator === previous.orchestrator) return;
-    if (source === 'primary' && next.orchestrator !== 'opencode') updateOrchestratorHarness({ driver: next.orchestrator === 'claude' ? 'sdk' : 'acpx', harness: next.orchestrator, model: null });
+    // The Workspace agents follow the primary, except on eve, which stays until the user leaves it (`followPrimaryHarness`).
+    if (source === 'primary') followPrimaryHarness(next.orchestrator);
     for (const a of agents.all()) a.reconfigure();
     if (migrationHarness(next.orchestrator)) migrations.applyPrimary(next.orchestrator);
   });
@@ -479,6 +481,17 @@ export function workspaceAgentRouter(fleet: Fleet, prompts: PromptParser) {
     if (id) res.json(attention.list(id));
   });
 
+  // Everything waiting across Workspaces in one answer, for the widgets (summary.ts): the same lists the app's badge adds
+  // up (every Workspace's Needs-you, the idea cards, the Supervisor's), cut to redacted titles. ETag → 304. Read-only; also on the LAN.
+  const ideaCardsNow = trackIdeaCards(fleet);
+  r.get('/attention/summary', (req, res) => {
+    serveSummary(req, res, {
+      workspaces: () => fleet.state.workspaces,
+      list: (scope) => attention.list(scope),
+      ideas: ideaCardsNow,
+    });
+  });
+
   // The Pull requests list (attention.ts `workspacePrs`): what the Workspace's Sessions and Workers raised, open or merged,
   // with state and merge-readiness; GitHub is read through the server's cache. Read-only; also on the LAN.
   r.get('/workspaces/:id/pull-requests', async (req, res) => {
@@ -787,7 +800,7 @@ export function workspaceAgentRouter(fleet: Fleet, prompts: PromptParser) {
     }
   });
 
-  // ---- Scheduled: reminders and routines (docs/API.md) ----------------------------------------
+  // ---- Automations: reminders and routines (docs/API.md) ----------------------------------------
   /** A reminder route's failure: 400 for a bad `when`, the cap or the floor; 500 otherwise. */
   const fail = (res: Response, err: unknown) => res.status(isBadRequest(err) ? 400 : 500).json({ error: (err as Error).message });
   /** Reply with a changed reminder (404 when unknown) and push the new state to the app. */
