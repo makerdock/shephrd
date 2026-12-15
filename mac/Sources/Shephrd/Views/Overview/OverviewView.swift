@@ -68,7 +68,7 @@ struct OverviewView: View {
                 // Closing while the call is live (Esc) ends it, so it never keeps listening off screen.
                 .onDisappear { c.hangUp() }
         }
-        .task { await store.loadSlackSummary() }
+        .task { await store.loadSlackSummary(); await store.loadActionItems(); store.startWisprReader() }
         // The card's summary starts a reply in that Workspace agent's chat: go there, so the composer is in view.
         // (`startReply(to:)` opens the tab itself now: the Workspace agent's, or the Session's the card came from.)
     }
@@ -123,6 +123,10 @@ struct OverviewView: View {
                     SlackSummaryCard(summary: slack)
                         .motionTransition(Motion.item)
                 }
+                if let items = store.actionItems, items.showsCard {
+                    ActionItemsCard(summary: items)
+                        .motionTransition(Motion.item)
+                }
                 ForEach(list) { s in
                     ProjectStandupCard(standup: s, workspace: store.workspaces.first { $0.id == s.workspaceId },
                                        onCall: snapshot ? nil : { startCall(s) })
@@ -139,6 +143,7 @@ struct OverviewView: View {
         // card coming and going.
         .motion(Motion.standard, value: list.map(\.id))
         .motion(Motion.standard, value: store.slackSummary?.showsCard == true)
+        .motion(Motion.standard, value: store.actionItems?.showsCard == true)
         .motion(Motion.standard, value: store.loadingStandups)
         VStack(alignment: .leading, spacing: 0) {
             updatesHeader(list, collapsed: collapsed)

@@ -5,6 +5,7 @@
 
 export { REVIVE_REQUEST } from './revive.ts';
 export { OPS_STEP_DECISIONS, OUTCOME_DECISION_KINDS, OUTCOME_DECISIONS, SESSION_OUTCOMES, sessionOutcome } from './outcomes.ts';
+export { ARTIFACT_DECISION_LIMITS } from './artifacts.ts';
 export { OUTBOX_PROTOCOL_VERSION } from './cloud.ts';
 export { QUEUED_TEXT_MAX, QUEUE_LIST_MAX } from './shephrd.ts';
 export type { CloudCall, CloudReply, SpawnWorkerResult } from './cloud.ts';
@@ -24,6 +25,7 @@ export type * from './public-host.ts';
 export type * from './composio.ts';
 export type * from './instabox.ts';
 export type * from './setup.ts';
+export type * from './credits.ts';
 export type * from './release.ts';
 export type * from './update.ts';
 export type * from './orchestrator-model.ts';
@@ -31,6 +33,7 @@ export type * from './orchestrator-harness.ts';
 export type * from './capabilities.ts';
 export type * from './skills.ts';
 export type * from './ideas.ts';
+export type * from './actionItems.ts';
 export type * from './slack.ts';
 export type * from './system.ts';
 export type * from './migration.ts';
@@ -536,6 +539,8 @@ export interface TranscriptPage {
  * - `not-an-agent`: herdr reports no agent on the pane;
  * - `cloud-pane`: a cloud Session's mirror pane (`shephrd_runner=cloud`): the agent runs on its box, so no local
  *   transcript exists and the chat is its screen. Expected, not a miss (`fallbacks.expected` counts it).
+ * - `cloud-exec`: a cloud Session's transcript could not be read over exec (box silent, no transcript file yet, or paused),
+ *   so the chat fell back to the cached mirror screen. A miss: it says the exec path is not carrying the chat.
  */
 export type FallbackReason =
   | 'no-session'
@@ -546,7 +551,8 @@ export type FallbackReason =
   | 'devin-not-found'
   | 'no-transcript-harness'
   | 'not-an-agent'
-  | 'cloud-pane';
+  | 'cloud-pane'
+  | 'cloud-exec';
 
 /** `GET /api/stats/transcripts`: how chats were read since the server started (`server/src/transcripts/stats.ts`). */
 export interface TranscriptStats {
@@ -561,8 +567,9 @@ export interface TranscriptStats {
 
 export type ChannelContent =
   /** `page` is set when the request asked for one (`limit`); without it `messages` is the whole transcript. */
-  | { mode: 'transcript'; sessionId: string; messages: ChatMessage[]; page?: TranscriptPage }
-  | { mode: 'terminal'; text: string };
+  | { mode: 'transcript'; sessionId: string; messages: ChatMessage[]; page?: TranscriptPage; offline?: boolean }
+  /** `offline`: the agent is gone (a finished or disconnected Session). On a transcript, `messages` are its last known conversation (the harness file, else what Shephrd kept); on a terminal, none could be read and `text` is empty. */
+  | { mode: 'terminal'; text: string; offline?: boolean };
 
 /**
  * `GET /sessions/:id/chat` (also on the LAN): a live Session's Lead chat, paged like `/agents/:paneId/content`. Follow

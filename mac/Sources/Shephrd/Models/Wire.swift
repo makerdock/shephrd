@@ -1044,8 +1044,10 @@ struct MessageAck: Decodable, Hashable, Sendable {
 enum ChannelContent: Decodable, Hashable, Sendable {
     case transcript(sessionId: String, messages: [ChatMessage])
     case terminal(text: String)
+    /// The agent is gone (a finished or disconnected Session) and no transcript could be read.
+    case offline
 
-    private enum Keys: String, CodingKey { case mode, sessionId, messages, text }
+    private enum Keys: String, CodingKey { case mode, sessionId, messages, text, offline }
 
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: Keys.self)
@@ -1056,6 +1058,7 @@ enum ChannelContent: Decodable, Hashable, Sendable {
                 messages: DecodeIssues.list(c, .messages)
             )
         default:
+            if try c.decodeIfPresent(Bool.self, forKey: .offline) == true { self = .offline; return }
             self = .terminal(text: try c.decodeIfPresent(String.self, forKey: .text) ?? "")
         }
     }
@@ -1164,6 +1167,8 @@ struct TranscriptPage: Codable, Hashable, Sendable {
 /// The `page` of a transcript `ChannelContent`, read beside it from the same JSON.
 struct PagedContent: Decodable, Sendable {
     var page: TranscriptPage?
+    /// The agent is gone: `messages` are its last known conversation (`ChannelContent` `offline`).
+    var offline: Bool?
 }
 
 /// Mirrors `SessionChat` in `packages/shared/src/index.ts`: `GET /sessions/:id/chat`, a live Session's Lead chat (the
@@ -1321,6 +1326,20 @@ struct CloudSessionInfo: Codable, Hashable, Sendable {
     var provider: String?
     /// Set while the tab is not attached to its box (its `instabox ssh` dropped); nil when attached.
     var link: CloudLink?
+    /// Where the chat comes from and why it may be empty (`server/src/cloud/transcript.ts`); nil from an older server.
+    var chat: CloudChatState?
+}
+
+/// Mirrors `CloudChatState` in `packages/shared/src/shephrd.ts`. The chat is the box's own transcript read over exec
+/// (`transcript`); only when that has nothing is it the mirror's last screen (`screen`) or empty (`none`). `reason`, when
+/// set: `mirror-down`, `reading-failed`, `no-transcript`, `box-paused`, `box-deleted` or `idle-empty`. Times are epoch ms.
+struct CloudChatState: Codable, Hashable, Sendable {
+    var source: String
+    var reason: String?
+    var readAt: Double?
+    var screenAt: Double?
+    var failures: Int?
+    var nextReadAt: Double?
 }
 
 /// Why a cloud Session's tab is not attached to its box (`CloudSessionInfo.link`): `reconnecting` (Shephrd is putting
@@ -1332,6 +1351,9 @@ struct CloudLink: Codable, Hashable, Sendable {
     var detail: String
     var canReconnect: Bool?
     var since: Double?
+    /// Reattach attempts made so far (0: none yet) and when the next is due (epoch ms).
+    var attempt: Int?
+    var nextAt: Double?
 
     /// The tab strip's short word for the state, after the ☁︎.
     var word: String {
@@ -2898,6 +2920,42 @@ struct RunArtifactActionResult: Codable, Sendable {
     var name: String
 }
 
+/// One question of a plan page's Needs-you band, as the page answered it (`ArtifactDecisionAnswer` in packages/shared).
+struct ArtifactDecisionAnswer: Codable, Equatable, Sendable {
+    var id: String
+    var question: String
+    var answer: String
+}
+
+/// `POST /artifacts/:id/decision`: a plan page decides itself (`approve` / `request-changes` only). `ArtifactDecisionRequest`.
+struct ArtifactDecisionRequest: Codable, Equatable, Sendable {
+    var choice: String
+    /// The artifact version the viewer opened; 409 when it isn't the current one.
+    var version: Int
+    /// The plan and delivery the confirmation was about, from the `ArtifactDecisionState` read for it; 409 when they changed.
+    var planId: String
+    var deliveredAt: Double
+    var note: String?
+    var answers: [ArtifactDecisionAnswer]
+}
+
+/// `GET /artifacts/:id/decision`: the plan this artifact is. `status` is `draft` / `approved` / `dispatched` / `done`;
+/// `decidable` only while its delivery waits for the user's decision.
+struct ArtifactDecisionState: Codable, Equatable, Sendable {
+    var planId: String
+    var requestId: String
+    var title: String
+    var status: String
+    var decidable: Bool
+    /// When the plan was last delivered (ms); sent back with the decision. Nil before a delivery.
+    var deliveredAt: Double?
+}
+
+struct ArtifactDecisionResult: Codable, Equatable, Sendable {
+    var ok: Bool
+    var status: String
+}
+
 enum ServerEvent: Decodable, Sendable {
     case state(FleetState)
     /// Part of the state changed (`FleetState.applying`); a whole `state` follows on anything else.
@@ -2925,6 +2983,8 @@ enum ServerEvent: Decodable, Sendable {
     case standups(workspaceId: String, standups: [Standup])
     /// The Overview's Slack summary changed (a refresh started or finished): it replaces the card's summary whole.
     case slackSummary(SlackSummary)
+    /// The Overview's Action items (Granola, Wispr) changed: it replaces the card's summary whole.
+    case actionItems(ActionItemsSummary)
     /// A Needs-you card appeared for the first time: the Mac posts a notification (`Notifications.swift`).
     case notify(AttentionNotification)
     /// Every idea, whole, after any of them changed (`Ideas.swift`; `GET /api/ideas` gives the same list on connect).
@@ -2974,6 +3034,7 @@ enum ServerEvent: Decodable, Sendable {
         case "standups":
             self = .standups(workspaceId: try c.decode(String.self, forKey: .workspaceId), standups: DecodeIssues.list(c, .standups))
         case "slack-summary": self = .slackSummary(try c.decode(SlackSummary.self, forKey: .summary))
+        case "action-items": self = .actionItems(try c.decode(ActionItemsSummary.self, forKey: .summary))
         case "notify": self = .notify(try c.decode(AttentionNotification.self, forKey: .notification))
         case "ideas": self = .ideas(DecodeIssues.list(c, .ideas))
         case "capabilities": self = .capabilities(try c.decode(AgentCapabilities.self, forKey: .agent))

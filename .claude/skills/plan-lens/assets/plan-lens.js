@@ -453,13 +453,102 @@
       a.classList.toggle('done', !!saved[id]);
     });
     count();
+    /* ---- Copy answers (standalone) / decide through the app's bridge (embedded) ----
+       Embedded = the host registered `webkit.messageHandlers.shephrd` (Mac or iPhone viewer). The page posts only
+       `shephrd:ready` and `shephrd:decision` (docs/API.md "Artifact bridge") and gets `window.shephrdHost(ctx|result)`
+       back. No plan id is sent: the host knows which artifact it loaded. Without a host, or when none answers in 1.5 s,
+       the same cards show a Copy answers button and nothing else changes. */
     const copy = $('.copy', needs);
+    const foot = $('.foot', needs);
+    const bridge = window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.shephrd;
+    let ctx = null;
+    const label = (a) => ($('.n', a) ? $('.n', a).textContent.trim() : a.dataset.id).slice(0, 40);
+    const answers = () => asks.map((a) => ({ id: label(a), question: $('b', a).textContent.trim().slice(0, 2000), answer: String(saved[a.dataset.id] || '').slice(0, 2000) }));
+    const answerText = () => {
+      const title = (ctx && ctx.title) || document.title;
+      const head = ctx && ctx.planId ? `Plan ${ctx.planId} · ${title}` : `Plan: ${title}`;
+      return [head, ...answers().map((x) => `${x.id}. ${x.question} → ${x.answer || 'open'}`)].join('\n');
+    };
+    const copyText = async (text) => {
+      try { await navigator.clipboard.writeText(text); return true; } catch (e) { /* not a secure context: fall through */ }
+      const t = document.createElement('textarea');
+      t.value = text; t.setAttribute('readonly', ''); t.style.cssText = 'position:fixed;top:0;left:0;opacity:0';
+      document.body.appendChild(t); t.select();
+      let ok = false;
+      try { ok = document.execCommand('copy'); } catch (e) { ok = false; }
+      t.remove();
+      return ok;
+    };
     if (copy) copy.addEventListener('click', async () => {
-      const lines = asks.map((a) => `${a.dataset.id}. ${$('b', a).textContent.trim()} → ${saved[a.dataset.id] || 'open'}`);
-      try { await navigator.clipboard.writeText(lines.join('\n')); copy.textContent = 'Copied'; }
-      catch (e) { copy.textContent = 'Copy failed: select the list instead'; }
-      setTimeout(() => { copy.textContent = 'Copy my answers'; }, 2200);
+      const text = answerText();
+      let box = $('.copybox', needs);
+      if (box) box.remove();
+      if (await copyText(text)) copy.textContent = 'Copied';
+      else {
+        copy.textContent = 'Copy failed: select the text';
+        box = document.createElement('textarea');
+        box.className = 'copybox'; box.readOnly = true; box.value = text; box.rows = Math.min(14, text.split('\n').length + 1);
+        box.setAttribute('aria-label', 'Answers to copy');
+        foot.after(box); box.select();
+      }
+      setTimeout(() => { copy.textContent = 'Copy answers'; }, 2200);
     });
+
+    if (bridge && foot) {
+      const say = (msg) => { try { bridge.postMessage(msg); } catch (e) { /* host gone */ } };
+      const form = document.createElement('div');
+      form.className = 'decide';
+      form.hidden = true;
+      form.innerHTML = '<textarea class="note" rows="3" maxlength="4000" placeholder="What should change?" aria-label="What should change?" hidden></textarea>' +
+        '<div class="row"><span class="state" role="status" aria-live="polite"></span>' +
+        '<button type="button" class="btn changes">Request changes</button><button type="button" class="btn go">Approve</button></div>';
+      foot.after(form);
+      const note = $('.note', form), state = $('.state', form), go = $('.go', form), changes = $('.changes', form);
+      const lock = (on) => { go.disabled = changes.disabled = on; };
+      const show = (c) => {
+        ctx = c;
+        form.hidden = false;
+        if (copy) copy.hidden = true;
+        const help = $('.nh p', needs);
+        if (help) help.textContent = 'The plan waits on these. Answer the cards, then approve or ask for changes in one tap.';
+        const span = $('span', foot);
+        if (!c.decidable) {
+          lock(true);
+          state.textContent = c.status === 'draft' ? 'Not open for a decision until the plan is delivered again.' : `Plan ${c.status}.`;
+        } else if (span) span.textContent = 'Answer the cards, then approve or ask for changes. Your answers go with it.';
+      };
+      window.shephrdHost = (m) => {
+        if (!m || typeof m !== 'object') return;
+        if (m.type === 'shephrd:context' && m.v === 1 && typeof m.nonce === 'string') show(m);
+        else if (m.type === 'shephrd:result') {
+          if (m.ok) {
+            state.textContent = m.status === 'approved' ? 'Approved. The plan is being built.' : 'Sent. The Session will revise the plan.';
+            lock(true);
+          } else { state.textContent = String(m.error || 'Could not send. Try again.').slice(0, 200); lock(false); }
+        }
+      };
+      const send = (choice) => {
+        if (!ctx) return;
+        // The host drops a message over its limits without a reply (build.py refuses such a page too).
+        // Only answered cards go: open ones would fill the note's 4,000 characters by themselves.
+        const answered = answers().filter((x) => x.answer);
+        if (answered.length > 40) { state.textContent = 'Too many answers to send (40 at most). Answer in chat.'; return; }
+        const body = { type: 'shephrd:decision', v: 1, nonce: ctx.nonce, choice, answers: answered };
+        const n = note.value.trim();
+        if (n) body.note = n.slice(0, 4000);
+        state.textContent = 'Confirm in Shephrd…';
+        lock(true);
+        say(body);
+      };
+      go.addEventListener('click', () => send('approve'));
+      changes.addEventListener('click', () => {
+        if (note.hidden) { note.hidden = false; note.focus(); state.textContent = 'Say what to change, then tap again.'; return; }
+        if (!note.value.trim() && !asks.some((a) => saved[a.dataset.id])) { note.focus(); state.textContent = 'Say what to change first.'; return; }
+        send('request-changes');
+      });
+      say({ type: 'shephrd:ready', v: 1 });
+      // No answer from the host: behave as standalone (Copy answers stays).
+    }
   }
 
   /* ================= checklists remember ================= */
