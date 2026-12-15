@@ -18,9 +18,52 @@ extension AppStore {
             transcriptSessions[paneId] = sessionId
         }
         merge(messages, into: paneId)
+        dropStaleDrafts(in: paneId, page: messages)
         if transcriptPages[paneId] == nil || cached.isEmpty || !meets {
             transcriptPages[paneId] = page ?? TranscriptPage(cursor: nil, hasMore: false)
         }
+    }
+
+    /// A reply that was streaming when the event stream dropped, whose finished copy has another id: the agent has stopped
+    /// and the page just read doesn't have the draft, so it would show as half a reply still being written for good.
+    private func dropStaleDrafts(in paneId: String, page: [ChatMessage]) {
+        guard let ws = AppStore.workspaceId(ofAgentPane: paneId), let oldest = page.first?.ts else { return }
+        let status = agentState(ws).status
+        guard status != .working, status != .starting else { return }
+        let ids = Set(page.map(\.id))
+        let stale: (ChatMessage) -> Bool = { $0.streaming == true && $0.ts >= oldest && !ids.contains($0.id) }
+        if transcripts[paneId]?.contains(where: stale) == true { transcripts[paneId]?.removeAll(where: stale) }
+    }
+
+    /// Whether an event's messages belong to another conversation than the loaded thread: the pane's agent was cleared or
+    /// restarted. Unknown (not loaded, or no session yet) is not another.
+    static func isOtherSession(_ incoming: String, than loaded: String?) -> Bool {
+        guard let loaded, !loaded.isEmpty, !incoming.isEmpty else { return false }
+        return loaded != incoming
+    }
+
+    /// A `messages` event for one pane. One from a new session replaces the thread (the server sends a new session's
+    /// first messages only to who asks): the chat is read again, and what arrives meanwhile is merged after it.
+    func receiveMessages(_ messages: [ChatMessage], sessionId: String, into paneId: String) {
+        guard Self.isOtherSession(sessionId, than: transcriptSessions[paneId]) else { return merge(messages, into: paneId) }
+        let reading = newSession[paneId] != nil
+        newSession[paneId, default: []].append((sessionId, messages))
+        guard !reading else { return }
+        let generation = serverGeneration
+        Task {
+            await loadContent(paneId: paneId)
+            guard generation == serverGeneration else { return }
+            let waited = newSession.removeValue(forKey: paneId) ?? []
+            // Still the old session: the read failed (and said so). The next event asks again.
+            for (session, late) in waited where session == transcriptSessions[paneId] { merge(late, into: paneId) }
+        }
+    }
+
+    /// Every chat on screen, and every one with a message still waiting for its echo, read again: the event stream was
+    /// down, and what was sent meanwhile is not sent again.
+    func reloadOpenChats() async {
+        for pane in openChats where pending[pane]?.isEmpty ?? true { await loadContent(paneId: pane) }
+        await reloadPendingChats()
     }
 
     /// Whether `paneId` has older messages on the server than the ones loaded.
@@ -31,6 +74,9 @@ extension AppStore {
         guard !demo, let page = transcriptPages[paneId], page.hasMore, let cursor = page.cursor, !loadingOlder.contains(paneId) else { return }
         loadingOlder.insert(paneId)
         defer { loadingOlder.remove(paneId) }
+        olderFailed.remove(paneId)
+        let session = transcriptSessions[paneId]
+        let generation = serverGeneration
         do {
             var messages: [ChatMessage] = []
             var next: TranscriptPage?
@@ -43,9 +89,13 @@ extension AppStore {
                 if case .transcript(_, let m) = content { messages = m }
                 next = p
             }
+            // The chat moved on to another session (or server) while this one's page was read.
+            guard generation == serverGeneration, session == transcriptSessions[paneId] else { return }
             merge(messages, into: paneId)
             transcriptPages[paneId] = next ?? TranscriptPage(cursor: nil, hasMore: false)
         } catch {
+            guard generation == serverGeneration else { return }
+            olderFailed.insert(paneId)
             report(error)
         }
     }

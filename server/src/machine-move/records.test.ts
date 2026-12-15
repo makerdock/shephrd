@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { randomBytes } from 'node:crypto';
 import { test } from 'node:test';
 import type { MigrationManifest, RequestRecord } from '@shephrd/shared';
+import { deleteMemory, listMemories } from '../memory/browse.ts';
 import { recall, remember } from '../memory/memory.ts';
 import { db } from '../store/db.ts';
 import { archiveItem, itemTimes } from '../store/list-items.ts';
@@ -129,6 +130,21 @@ test('memory already on the destination is kept, not doubled', () => {
   remember({ kind: 'fact', ref: 'x', workspaceId: 'wdst5', text: 'Builds from /home/box/work/app for wdst5', ts: 42 });
   const m = manifest('wsrc5');
   assert.equal(importRecords(m, manifestHash(m), { workspaceId: 'wdst5', places: there, addPlaybook: () => false }).memoriesKept, 1);
+});
+
+test('a memory deleted here does not arrive with the move, nor what was folded into it; every row is accounted for', () => {
+  fixture('wsrc7');
+  // "npm" is folded into "pnpm" on the source; the destination's user deleted "pnpm".
+  remember({ kind: 'preference', ref: 'a', workspaceId: 'wsrc7', text: 'Always use npm for installs in the quokka repo.', ts: OLD_TS });
+  remember({ kind: 'preference', ref: 'b', workspaceId: 'wsrc7', text: 'Always use pnpm for installs in the quokka repo.' });
+  deleteMemory(remember({ kind: 'preference', ref: 'c', workspaceId: 'wdst7', text: 'always use pnpm for installs in the quokka repo' })!);
+  const m = manifest('wsrc7');
+  const out = importRecords(m, manifestHash(m), { workspaceId: 'wdst7', places: there, addPlaybook: () => true });
+  assert.equal(listMemories({ workspaceId: 'wdst7', q: 'quokka', stale: true }).total, 0);
+  assert.equal(Number((db.prepare(`SELECT count(*) AS n FROM memory WHERE workspace_id = 'wdst7' AND text LIKE '%quokka%'`).get() as { n: number }).n), 0);
+  assert.equal(out.memoriesKept, 2);
+  assert.equal(out.inserted.memory! + out.memoriesKept, m.records.find((r) => r.table === 'memory')!.rows.length, 'verify.ts compares these');
+  assert.equal(count('memory_meta', 'wdst7'), out.inserted.memory);
 });
 
 test('a manifest this server cannot read is refused before anything is written', () => {
