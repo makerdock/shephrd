@@ -151,6 +151,7 @@ test('no box script ever rm -rf an empty variable, $HOME, ~ or /', async () => {
     envWriteScript: ['SOME_KEY', 'value'],
     manifestScript: ['/data/work/shephrd/out.png', '/data/work/shephrd', 200],
     boxPromptScript: ['hello'],
+    boxTerminalScript: [{ mode: 'read', lines: 60 }],
     readScript: [[{ file: '/data/work/shephrd/out.png', offset: 0, length: 10 }]],
     hashScript: ['/data/work/shephrd/out.zip'],
   };

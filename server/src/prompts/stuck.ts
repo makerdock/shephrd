@@ -1,5 +1,6 @@
 import type { ScreenPrompt, ScreenPromptAnswer, ScreenPromptAnswerResult } from '@shephrd/shared';
-import { readPane, sendKeys, sendText, startupMenuShown } from '../herdr/client.ts';
+import { TerminalUnavailable, promptTerminal, tailHash, type TerminalRead } from '../cloud/box-terminal.ts';
+import { startupMenuShown } from '../herdr/client.ts';
 import { inputFor, parseScreen, screenPromptId, toScreenPrompt, type ParsedScreen, type ScreenInput } from './screen.ts';
 
 /**
@@ -10,6 +11,10 @@ import { inputFor, parseScreen, screenPromptId, toScreenPrompt, type ParsedScree
  *
  * Answering re-reads the screen first and refuses (409) when the prompt there is no longer that one; then it types the
  * answer (screen.ts `inputFor`) and re-reads the screen for a few seconds to say whether the agent moved on.
+ *
+ * Screens are read and answers typed through the prompt terminal (`cloud/box-terminal.ts`): a local pane through herdr,
+ * a cloud Session's pane (Lead or Worker) in its box, never by typing into its mirror tab. A box that can't be reached,
+ * or whose screen changed between the re-read and the keys, is a 409.
  */
 
 export class ScreenPromptError extends Error {
@@ -21,20 +26,30 @@ export class ScreenPromptError extends Error {
 }
 
 export interface StuckIo {
-  read(paneId: string): Promise<string>;
+  /** The pane's screen: a plain string (tests), or a `TerminalRead` with the tail hash `input` checks against. */
+  read(paneId: string, opts?: { maxAgeMs?: number }): Promise<string | TerminalRead>;
+  /** Type an answer while the screen's tail is still `tail`. When absent, `keys` and `text` type it (tests). */
+  input?(paneId: string, steps: ScreenInput[], tail: string): Promise<unknown>;
   keys(paneId: string, keys: string[]): Promise<void>;
   text(paneId: string, text: string): Promise<void>;
   now(): number;
   sleep(ms: number): Promise<void>;
 }
 
+const unused = () => Promise.reject(new Error('typed through input'));
 const liveIo: StuckIo = {
-  read: (p) => readPane(p, 60),
-  keys: sendKeys,
-  text: sendText,
+  read: (p, opts) => promptTerminal.read(p, { lines: 60, maxAgeMs: opts?.maxAgeMs }),
+  input: (p, steps, tail) => promptTerminal.input(p, steps, tail),
+  keys: unused,
+  text: unused,
   now: Date.now,
   sleep: (ms) => new Promise((r) => setTimeout(r, ms)),
 };
+
+/** A menu watch on a pane nothing reports blocked can use a read this old (a box read is an exec). */
+const MENU_WATCH_MAX_AGE_MS = 15_000;
+
+const screenOf = (r: string | TerminalRead) => (typeof r === 'string' ? { text: r, tail: tailHash(r) } : r);
 
 /** How long, and how often, the screen is re-read after an answer. */
 const CONFIRM_MS = 5000;
@@ -70,7 +85,7 @@ export class StuckPrompts {
   observe(paneId: string, agent: string | null): Promise<ScreenPrompt>;
   observe(paneId: string, agent: string | null, opts?: { menuOnly?: boolean }): Promise<ScreenPrompt | null>;
   async observe(paneId: string, agent: string | null, opts: { menuOnly?: boolean } = {}): Promise<ScreenPrompt | null> {
-    const screen = await this.io.read(paneId);
+    const { text: screen } = screenOf(await this.io.read(paneId, opts.menuOnly ? { maxAgeMs: MENU_WATCH_MAX_AGE_MS } : undefined));
     const parsed = parseScreen(screen);
     if (opts.menuOnly && (parsed.kind === 'unknown' || !startupMenuShown(screen))) {
       this.forget(paneId);
@@ -117,7 +132,14 @@ export class StuckPrompts {
     const entry = [...this.byPane.values()].find((e) => e.prompt.id === id);
     if (!entry) throw new ScreenPromptError(409, 'This prompt is no longer waiting: it was answered in the terminal, or the agent moved on.');
     const paneId = entry.prompt.paneId;
-    const now = parseScreen(await this.io.read(paneId));
+    let read: { text: string; tail: string };
+    try {
+      read = screenOf(await this.io.read(paneId));
+    } catch (err) {
+      if (err instanceof TerminalUnavailable) throw new ScreenPromptError(409, err.message);
+      throw err;
+    }
+    const now = parseScreen(read.text);
     if (screenPromptId(paneId, now.fingerprint) !== id) {
       this.keep(paneId, now, null);
       throw new ScreenPromptError(409, 'The prompt changed on the agent\'s screen. Look at it again.');
@@ -129,13 +151,19 @@ export class StuckPrompts {
       throw new ScreenPromptError(400, (err as Error).message);
     }
     const typed: string[] = [];
-    for (const step of input) {
-      if ('text' in step) {
-        await this.io.text(paneId, step.text);
-        typed.push('<text>');
-      } else {
-        await this.io.keys(paneId, step.keys);
-        typed.push(...step.keys);
+    for (const step of input) typed.push(...('text' in step ? ['<text>'] : step.keys));
+    if (this.io.input) {
+      try {
+        // One call: a cloud pane's box re-checks its screen tail and types all of it, or nothing.
+        await this.io.input(paneId, input, read.tail);
+      } catch (err) {
+        if (err instanceof TerminalUnavailable) throw new ScreenPromptError(409, err.message);
+        throw err;
+      }
+    } else {
+      for (const step of input) {
+        if ('text' in step) await this.io.text(paneId, step.text);
+        else await this.io.keys(paneId, step.keys);
       }
     }
     // Did it move on? Re-read until the prompt is gone, for a few seconds.
@@ -144,7 +172,7 @@ export class StuckPrompts {
     let movedOn = false;
     while (this.io.now() < deadline) {
       await this.io.sleep(CONFIRM_EVERY_MS);
-      after = parseScreen(await this.io.read(paneId).catch(() => ''));
+      after = parseScreen(screenOf(await this.io.read(paneId).catch(() => '')).text);
       if (screenPromptId(paneId, after.fingerprint) !== id) {
         movedOn = true;
         break;

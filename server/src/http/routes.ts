@@ -271,16 +271,12 @@ export function apiRouter(fleet: Fleet, skills: Pick<SkillsRouterOptions, 'servi
   /**
    * Answer a blocked agent's prompt: `{optionIndex}` or `{text}`, with `expect` = the question the app showed.
    * Moves the cursor with arrows and presses Enter (prompts/answer.ts). 409 when the prompt changed.
+   * A cloud Session's pane is answered in its box (cloud/box-terminal.ts), whether or not its mirror tab is attached, and
+   * never by typing into the tab; 409 only when the box can't be reached or Claude Code isn't running in it. Reconnecting
+   * the tab is `POST /agents/:paneId/reconnect`: option 0 is the prompt's own first option, never a Reconnect.
    */
   r.post('/agents/:paneId/prompt/answer', async (req, res) => {
     const { optionIndex, text, expect } = req.body ?? {};
-    // A mirror tab that dropped shows this Mac's shell, not the agent: an answer typed there would run as a command.
-    // Only Reconnect (option 0) is taken, from clients that still send it; anything else is refused.
-    const link = cloudLinkOf(req.params.paneId);
-    if (link) {
-      if (link.canReconnect && optionIndex === 0 && text == null) return void reconnect(req.params.paneId, res);
-      return void res.status(409).json({ error: link.detail });
-    }
     try {
       const out = await answerPrompt(prompts, req.params.paneId, { optionIndex, text, expect });
       actedOn(req.params.paneId);

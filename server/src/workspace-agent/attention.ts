@@ -1660,13 +1660,10 @@ export class Attention {
 
       for (const o of ws.orchestrators) {
         const lead = o.agents[0];
-        // A cloud Session whose tab dropped its connection: the tab shows this Mac's shell, so no card is read off its
-        // screen. A prompt its hooks captured still gets its card; the connection itself never does (cloud/link-card.ts).
-        if (screenIsStale(o)) {
-          const card = o.needsYou ? promptCard(ws.id, o) : null;
-          if (card) items.push(card);
-          continue;
-        }
+        // A cloud Session whose tab dropped its connection still gets its cards: screens are read in its box
+        // (cloud/box-terminal.ts), never off the tab, which shows this Mac's shell then. The connection itself never
+        // gets a card (cloud/link-card.ts).
+        const stale = screenIsStale(o);
         if (!o.needsYou) {
           // `needsYou` only sees herdr's `blocked`: a pane can hold a prompt without it (Devin's hook reports no
           // status at all — its trust and permission menus sit while the pane says "working"; Codex's hook
@@ -1692,6 +1689,8 @@ export class Attention {
         // The prompt read off its screen (prompts/screen.ts): a menu or y/n question with its options as buttons, else
         // the screen's last lines and a reply box. No model call: the same screen always gives the same card.
         const sp = await stuckPrompts.observe(blockedPane, `${who} · ${ws.name}`).catch(() => null);
+        // Its box couldn't be read and its tab is down: nothing on that tab is the agent's, so no card, as before.
+        if (!sp && stale) continue;
         if (sp) {
           this.stuckNow.add(blockedPane);
           items.push({

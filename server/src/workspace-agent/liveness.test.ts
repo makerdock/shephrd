@@ -4,7 +4,7 @@ import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { AgentStatus } from '@shephrd/shared';
-import { CHECK_MS, DWELL_MS, SessionLiveness, armSession, disarmSession, type LivenessWatch } from './liveness.ts';
+import { CHECK_MS, DWELL_MS, SessionLiveness, armSession, disarmSession, type LivenessScreen, type LivenessWatch } from './liveness.ts';
 import { db } from '../store/db.ts';
 
 // Runs under `npm test` (a temp SHEPHRD_DATA_DIR). `tick(now)` is driven directly — no real timers — and `watched`,
@@ -20,7 +20,7 @@ const IDLE = 'an idle composer\n❯\n';
 interface Fake {
   paneId: string;
   status: AgentStatus;
-  screen: string | null;
+  screen: string | LivenessScreen | null;
   output?: number;
 }
 
@@ -222,3 +222,35 @@ for (const name of ['claude-working-after-notice.txt', 'claude-working-after-wor
     assert.equal(alerts.length, 0);
   });
 }
+
+test('a cloud Session read in its box: the alert says the screen came from the box', async () => {
+  const pane = 'p-box';
+  arm(pane, 'claude');
+  const fake: Fake = { paneId: pane, status: 'blocked', screen: { text: screen('claude-permission-bash.txt'), source: 'box' } };
+  const { liveness, alerts } = harness([fake]);
+  await liveness.tick(T0);
+  await liveness.tick(T0 + DWELL_MS + 1);
+  assert.equal(alerts.length, 1);
+  assert.match(alerts[0]!.text, /Screen tail \(read from its box\):/);
+});
+
+test('a local pane\'s alert text is unchanged: no source named', async () => {
+  const pane = 'p-local-src';
+  arm(pane, 'claude');
+  const fake: Fake = { paneId: pane, status: 'blocked', screen: { text: screen('claude-trust.txt'), source: 'pane' } };
+  const { liveness, alerts } = harness([fake]);
+  await liveness.tick(T0);
+  await liveness.tick(T0 + DWELL_MS + 1);
+  assert.equal(alerts.length, 1);
+  assert.match(alerts[0]!.text, /\n\nScreen tail:\n/);
+});
+
+test('a mirror tab\'s unchanged screen is not a quiet Session: no "no sign of life" from the tab', async () => {
+  const pane = 'p-mirror-quiet';
+  arm(pane, 'claude');
+  const fake: Fake = { paneId: pane, status: 'idle', screen: { text: IDLE, source: 'mirror' }, output: 0 };
+  const { liveness, alerts } = harness([fake]);
+  await liveness.tick(T0);
+  await liveness.tick(T0 + CHECK_MS + 1);
+  assert.equal(alerts.length, 0);
+});

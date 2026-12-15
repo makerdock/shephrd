@@ -20,6 +20,7 @@ import { HerdrError, getPane, launchPending, promptAgent } from '../herdr/client
 import { BOX_TOKEN, RUNNER_TOKEN } from '../herdr/model.ts';
 import { TMUX_SESSION } from './prework.ts';
 import type { BoxProvider } from './provider.ts';
+import { CLAUDE_FOREGROUND_JS, onBox } from './box-shared.ts';
 import { redact } from './secrets.ts';
 import { cloud, cloudActed, reconnectBeforeInput } from './session.ts';
 
@@ -54,17 +55,7 @@ try {
 } catch {}
 if (!pane || !tty) done({ ok: false, reason: 'no_session' });
 
-// Claude Code itself must be in the tty's foreground group ('+'): prework's tmux command is
-// "claude …; exec bash -l", so once Claude exits this pane is a shell, and nothing may be typed into it.
-const isClaude = (args) => {
-  const [c, s] = args.trim().split(/\s+/);
-  return path.basename(c || '') === 'claude' || (path.basename(c || '') === 'node' && /(^|\/)(claude|claude-code\/cli\.(js|mjs))$/.test(s || ''));
-};
-const agentUp = () => {
-  let ps = '';
-  try { ps = run('ps', ['-t', tty.replace(/^\/dev\//, ''), '-o', 'stat=,args=']); } catch {}
-  return ps.split('\n').some((l) => { const m = /^\s*(\S+)\s+(.*)$/.exec(l); return m && m[1].includes('+') && isClaude(m[2]); });
-};
+${CLAUDE_FOREGROUND_JS}
 if (!agentUp()) done({ ok: false, reason: 'no_agent' });
 
 const screen = () => { try { return run('tmux', ['capture-pane', '-p', '-t', pane]); } catch { return ''; } };
@@ -170,15 +161,10 @@ function verdictOf(stdout: string): Verdict | null {
   }
 }
 
-/** One Message at a time per box: two pastes must not land in one composer. */
-const queues = new Map<string, Promise<void>>();
-
 /** Type `text` into the box's Claude Code and return once it is confirmed there; throws a `HerdrError` saying why not. */
 export function promptBox(provider: BoxProvider, boxId: string, text: string): Promise<void> {
-  const mine = (queues.get(boxId) ?? Promise.resolve()).catch(() => {}).then(() => deliver(provider, boxId, text));
-  queues.set(boxId, mine);
-  void mine.catch(() => {}).finally(() => queues.get(boxId) === mine && queues.delete(boxId));
-  return mine;
+  // One writer per box (box-shared.ts): a prompt answer's keys (box-terminal.ts) never interleave with this paste.
+  return onBox(boxId, () => deliver(provider, boxId, text));
 }
 
 async function deliver(provider: BoxProvider, boxId: string, raw: string): Promise<void> {
