@@ -43,6 +43,8 @@ on the Mac and iPhone card). Use direct, prefilled links where the service suppo
 `https://github.com/settings/personal-access-tokens/new`) and name the exact permission, the scope or resource, and the
 expiry to pick. A request without `howTo` is refused with an error: retry with the steps.
 
+Exception: in a cloud Session, Railway, Vercel and GitHub Actions need no key from the user. Call `host_cli {tool, args}` (docs/host-cli.md): the Shephrd server is logged in and runs the allowlisted command for you; a change raises an approval card. `request_secret` is not the first move for these.
+
 ## Ask with choices, not open questions
 
 Before you ask the user to decide anything, do the homework: look at the code, the options and their trade-offs, then

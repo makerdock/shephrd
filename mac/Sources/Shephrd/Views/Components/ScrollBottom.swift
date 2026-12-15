@@ -36,12 +36,19 @@ struct ScrollBottomState {
     /// Scrolls by hand are being reported (`followsScrollBottom` on iOS 18 / macOS 15, or the Mac's wheel monitor).
     /// Without them, following falls back to the position alone.
     var tracksIntent = false
+    /// The row a jump is on its way to ("Show in chat", a reply's quote): until it has arrived, rows arriving above send
+    /// the chat to that row again instead of back to where it was (`ChatScroll.swift`).
+    var jumping: String?
+    /// A fold was just opened at the end: the marker is still about at the end for a moment, which must not resume
+    /// following (`unfolded`, `foldSettled`).
+    var unfolding = false
     /// Within `slack` of the scroll view's bottom edge counts as the bottom.
     func atBottom(slack: CGFloat = 24) -> Bool { markerBuilt && markerTop <= height + slack }
 
     /// The bottom marker moved (or was built again): resume following when a scroll down has brought it near, or the
     /// chat is right at its end with nobody scrolling it (the keyboard's scroll to the end, a jump to it).
     mutating func markerMoved() {
+        if unfolding { return }
         if !tracksIntent { following = atBottom(slack: Self.followSlack); return }
         if !following && (movedDown && atBottom(slack: Self.followSlack) || !userScrolling && atBottom(slack: 1)) { following = true }
     }
@@ -49,6 +56,8 @@ struct ScrollBottomState {
     /// The reader scrolled by hand: up pauses following at once, down may resume it near the end.
     mutating func userScrolled(up: Bool) {
         tracksIntent = true
+        jumping = nil
+        unfolding = false
         if up {
             following = false
             movedDown = false
@@ -62,6 +71,8 @@ struct ScrollBottomState {
     mutating func follow() {
         following = true
         movedDown = false
+        jumping = nil
+        unfolding = false
     }
 
     /// Stop following without a scroll by hand: a jump up to a message ("Show in chat", a reply's quote).
@@ -70,11 +81,27 @@ struct ScrollBottomState {
         movedDown = false
     }
 
+    /// The reader opened a fold (a work block, reasoning) while following: they read it from its header, so it grows
+    /// downward instead of pushing the line they clicked out at the top.
+    mutating func unfolded() {
+        guard following else { return }
+        stopFollowing()
+        unfolding = true
+    }
+
+    /// The opened fold has its height: still right at the end (it was small), so follow again.
+    mutating func foldSettled() {
+        guard unfolding else { return }
+        unfolding = false
+        markerMoved()
+    }
+
     /// The scroll offset moved from `old` to `new`. It counts as the reader's only while they're scrolling
-    /// (`userScrolling`): the lazy stack moves it on its own as it re-estimates rows.
-    mutating func scrolled(from old: CGFloat, to new: CGFloat) {
+    /// (`userScrolling`): the lazy stack moves it on its own as it re-estimates rows. `end` is the furthest the view can
+    /// scroll: the way back from a bounce past it goes up too, and is nobody scrolling up.
+    mutating func scrolled(from old: CGFloat, to new: CGFloat, end: CGFloat = .infinity) {
         tracksIntent = true
-        let dy = new - old
+        let dy = min(new, end) - min(old, end)
         if userScrolling, abs(dy) > 0.5 { userScrolled(up: dy < 0) }
     }
 
@@ -138,14 +165,18 @@ extension View {
     ///
     /// `toEnd` scrolls to the bottom marker (`ScrollViewProxy.scrollTo(marker, anchor: .bottom)`, not animated): called
     /// while following whenever the content or the viewport changes height (`ScrollBottomState.pinsToEnd`).
-    func followsScrollBottom(_ state: Binding<ScrollBottomState>, toEnd: @escaping () -> Void) -> some View {
+    ///
+    /// Nil: the caller makes every jump itself (the Mac chat, `ChatScroll`), and while following only the bottom anchor keeps
+    /// the end in view: no pin from the scroll geometry, which fought the anchor over the offset (measured: the offset
+    /// flipping between the two).
+    func followsScrollBottom(_ state: Binding<ScrollBottomState>, toEnd: (() -> Void)? = nil) -> some View {
         modifier(FollowsScrollBottom(state: state, toEnd: toEnd))
     }
 }
 
 private struct FollowsScrollBottom: ViewModifier {
     @Binding var state: ScrollBottomState
-    var toEnd: () -> Void
+    var toEnd: (() -> Void)?
     @State private var pin = PinToEnd()
 
     func body(content: Content) -> some View {
@@ -157,8 +188,12 @@ private struct FollowsScrollBottom: ViewModifier {
                     if state.userScrolling { pin.cancel() }
                 }
                 // Offset and extent in one reading, so a jump away can be told from content growing under it.
-                .onScrollGeometryChange(for: ScrollSpot.self) { ScrollSpot(offset: $0.contentOffset.y, extent: $0.contentSize.height - $0.containerSize.height) } action: { old, new in
-                    state.scrolled(from: old.offset, to: new.offset)
+                .onScrollGeometryChange(for: ScrollSpot.self) { ScrollSpot(offset: $0.contentOffset.y, extent: $0.contentSize.height - $0.containerSize.height, bottomInset: $0.contentInsets.bottom) } action: { old, new in
+                    state.scrolled(from: old.offset, to: new.offset, end: max(old.end, new.end))
+                    guard let toEnd else {
+                        state.jumped(from: old.offset, to: new.offset, extentDelta: new.extent - old.extent)
+                        return
+                    }
                     if state.jumped(from: old.offset, to: new.offset, extentDelta: new.extent - old.extent) || !state.following {
                         pin.cancel()
                         return
@@ -179,6 +214,9 @@ private struct FollowsScrollBottom: ViewModifier {
 struct ScrollSpot: Equatable {
     var offset: CGFloat
     var extent: CGFloat
+    var bottomInset: CGFloat = 0
+    /// The furthest offset that is not a bounce: the extent, and the room an inset (the phone's composer) adds below.
+    var end: CGFloat { extent + bottomInset }
 }
 
 /// Runs the scroll to the end off the layout pass, once per turn, and gives up after a few in a row. Called inline from
@@ -198,6 +236,10 @@ final class PinToEnd {
         generation += 1
         scheduled = false
     }
+
+    /// The next pin is wanted for a reason of its own (a click, a send, a page that arrived), not asked for by the last
+    /// one: earlier pins don't count against it.
+    func renew() { streak = 0 }
 
     func request(_ toEnd: @escaping () -> Void) {
         guard !scheduled, streak < Self.maxStreak else { return }

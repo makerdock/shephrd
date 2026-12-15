@@ -40,10 +40,12 @@ export { SUPERVISOR_ID, SUPERVISOR_PANE_ID, SUPERVISOR_DEFAULT_SETTINGS } from '
 export type * from './prodwatch.ts';
 export { PRODWATCH_DEFAULT_SETTINGS } from './prodwatch.ts';
 export type * from './machines.ts';
+export { NEEDS } from './machines.ts';
 import type { RichSegment } from './rich-ui.ts';
 import type { Idea } from './ideas.ts';
 import type { CapabilitiesEvent } from './capabilities.ts';
 import type { SkillsEvent } from './skills.ts';
+import type { ServerLifecycleEvent } from './update.ts';
 import type { AgentLevel, ClosedSession, ExecutionInfo, ListItemFields, MessageDecision, PendingPrompt, ProjectPlan, ScheduledItems, SessionInfo, RunnerChosenBy, RunnerPin, SessionPhase, SessionRunner, SessionTodo, ShephrdEvent, WorkspaceAgentState } from './shephrd.ts';
 
 export type AgentStatus = 'idle' | 'working' | 'blocked' | 'done' | 'unknown';
@@ -403,6 +405,8 @@ export interface ToolCall {
   detail?: ToolDetail;
   /** Images the tool returned (a Read of a .png, a screenshot tool), stored server-side; at most 4. */
   images?: ToolImage[];
+  /** What a Workspace-agent Session tool (`spawn_session`, `send_to_session`, `close_session`, `reopen_session`) returned, trimmed: the chat row reads the Session it acted on, a queued spawn or the refusal from it. */
+  result?: string;
 }
 
 /** One image in a tool result. `url` is same-origin `/api/media?path=<stored copy>` (read-only; the LAN already serves it). */
@@ -529,7 +533,9 @@ export interface TranscriptPage {
  * - `codex-not-found`: a Codex pane with no rollout file (`~/.codex/sessions/**`) for its session id or cwd yet;
  * - `devin-not-found`: a Devin pane with no session in Devin's `sessions.db` for its session id or cwd yet;
  * - `no-transcript-harness`: a harness Shephrd reads no transcript for (gemini, droid, a shell…);
- * - `not-an-agent`: herdr reports no agent on the pane.
+ * - `not-an-agent`: herdr reports no agent on the pane;
+ * - `cloud-pane`: a cloud Session's mirror pane (`shephrd_runner=cloud`): the agent runs on its box, so no local
+ *   transcript exists and the chat is its screen. Expected, not a miss (`fallbacks.expected` counts it).
  */
 export type FallbackReason =
   | 'no-session'
@@ -539,7 +545,8 @@ export type FallbackReason =
   | 'codex-not-found'
   | 'devin-not-found'
   | 'no-transcript-harness'
-  | 'not-an-agent';
+  | 'not-an-agent'
+  | 'cloud-pane';
 
 /** `GET /api/stats/transcripts`: how chats were read since the server started (`server/src/transcripts/stats.ts`). */
 export interface TranscriptStats {
@@ -549,7 +556,7 @@ export interface TranscriptStats {
   /** Screen reads (`pane.read`): reads sent to herdr, served from the cache, and joined to one already in flight. */
   screens: { reads: number; cacheHits: number; coalesced: number; bytes: number };
   /** Every fallback to a screen read, by reason, and per pane (with its reason and the session herdr bound). */
-  fallbacks: { total: number; byReason: Partial<Record<FallbackReason, number>>; byPane: { paneId: string; reason: FallbackReason; count: number; sessionId: string | null; cwd: string | null; lastAt: number }[] };
+  fallbacks: { total: number; /** Of `total`, the ones that are by design (`cloud-pane`). */ expected: number; byReason: Partial<Record<FallbackReason, number>>; byPane: { paneId: string; reason: FallbackReason; count: number; sessionId: string | null; cwd: string | null; lastAt: number }[] };
 }
 
 export type ChannelContent =
@@ -588,6 +595,14 @@ export const TAB_AGENT_KINDS: readonly TabAgentKind[] = ['claude', 'codex', 'ope
 export interface HarnessSettings {
   orchestrator: TabAgentKind;
   worker: TabAgentKind;
+}
+
+/** Prompt enrichment before a Session starts (`GET`/`PUT /api/settings/enrich`): on by default, `model` a fast one. */
+export interface EnrichSettings {
+  enabled: boolean;
+  model: string;
+  /** Time-box of the read-only pass; on timeout the Session starts with the original prompt. */
+  timeoutSeconds: number;
 }
 
 /** An image attached to a new tab's first Message, base64 in the JSON body. */
@@ -814,6 +829,8 @@ export type ServerEvent =
   | CapabilitiesEvent
   /** The skills registry changed (see docs/API.md "Skills"). */
   | SkillsEvent
+  /** The server is updating itself or about to go away and come back (see docs/API.md "Updates"). */
+  | ServerLifecycleEvent
   | ShephrdEvent;
 
 // ---- PA -----------------------------------------------------------------------

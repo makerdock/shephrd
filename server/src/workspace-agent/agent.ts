@@ -380,23 +380,23 @@ export class WorkspaceAgent {
   private liveDraft: { sessionId: string; update: LiveTextUpdate } | null = null;
   private liveMessage: { key: string; ts: number } | null = null;
   private liveTimer: NodeJS.Timeout | null = null;
-  private unsentInputs = 0;
-  /** The listed inputs still on the `pushes` chain (not handed to the backend yet): what a settings drain keeps. */
+  /** The listed inputs still on the `pushes` chain (not handed to the backend yet): what outlives the backend (`dropHanded`). */
   private unsentIds = new Set<string>();
   private queueSeq = 0;
   /**
    * Every input `state.queued` counts, in the order they are expected to run; `state.queue` is its first `QUEUE_LIST_MAX`.
-   * Kept whole so the head is always the oldest one left however long the queue is: a turn end removes the head, and the
-   * inputs past the cap move into the published list instead of being lost. The order is a best guess, see `enqueue`.
+   * Kept whole however long the queue is: a turn end removes the input it names (the head when the backend names none),
+   * and the inputs past the cap move into the published list instead of being lost. The order is a best guess, see `enqueue`.
    */
   private queueAll: QueuedInput[] = [];
   /**
-   * What began each turn still to come, oldest first: the Supervisor instruction's request id, or null for anything else
-   * (a user message, a report). One entry per input at the moment it reaches the backend, shifted at each `turnEnded`. The SDK
-   * backend yields one result per input; acpx batches inputs into one turn, so there the match can be off by a turn (the
-   * reply may be forwarded for the batch's last input, or not at all). Coarse by design, never a loop.
+   * The inputs the backend holds, in the order it got them (`handOver`): each one's id and where it came from, the
+   * Supervisor instruction's request id or null for anything else (a user message, a report). `turnEnded` takes out the
+   * input it names (eve, acpx). The SDK names none, so there the oldest goes: one result can cover several inputs, so the
+   * match can be off by a turn (the reply may be forwarded for another input's turn, or not at all). Coarse there by
+   * design, never a loop. What the backend still held when it died or closed goes at once (`dropHanded`).
    */
-  private turnOrigins: (string | null)[] = [];
+  private turnOrigins: { id: string; origin: string | null }[] = [];
   /** Where a Supervisor instruction's reply goes (set by `WorkspaceAgents`; null: nobody listens). */
   onSupervisorReply: ((reply: { workspaceId: string; requestId: string; text: string; error: string | null }) => void) | null = null;
   private configurationWait: Promise<void> | null = null;
@@ -418,9 +418,7 @@ export class WorkspaceAgent {
   }
 
   private finishConfigurationDrain() {
-    this.state.queued = this.unsentInputs;
-    this.queueAll = this.queueAll.filter((q) => this.unsentIds.has(q.id));
-    this.publishQueue();
+    this.dropHanded(null);
     this.applyConfiguration();
     this.configurationWait = null;
     this.releaseConfiguration?.();
@@ -478,20 +476,21 @@ export class WorkspaceAgent {
    * Counts one input in and lists it (text redacted and cut); returns its id.
    *
    * The list follows the order the harness is expected to run the inputs in, which is not always arrival order: the SDK
-   * backend takes your message with priority `next` and a report with `later` (backend.ts), so a message goes ahead of
-   * the reports still waiting. There it is listed behind the head (taken as the one being worked on) and behind the
-   * messages already waiting, in front of the first waiting report. acpx and eve deliver in arrival order.
+   * backend takes your message with priority `next` and a report with `later`, and eve steers your message into the
+   * running turn while a report waits for that turn to end (backend.ts), so on both a message goes ahead of the reports
+   * still waiting. It is listed behind the head (taken as the one being worked on) and behind the messages already
+   * waiting, in front of the first waiting report. acpx delivers in arrival order.
    * A best guess, never a promise: the SDK can fold a `next` message into the turn that is running or batch several
    * inputs into one result, and a message still on the `pushes` chain has not reached the harness at all. That is why
-   * nothing here says which input is in flight.
+   * nothing here says which input is in flight; only eve says which message joined the running turn (`joined`).
    */
   private enqueue(kind: QueuedInput['kind'], text: string): string {
     const id = `q${++this.queueSeq}`;
     this.state.queued++;
     const entry = { id, kind, text: redact(text).trim().slice(0, QUEUED_TEXT_MAX), at: Date.now() };
-    const sdk = this.backend ? this.backend.kind === 'sdk' : this.driver === 'sdk';
+    const driver = this.backend?.kind ?? this.driver;
     let i = this.queueAll.length;
-    if (kind === 'message' && sdk && i > 1) {
+    if (kind === 'message' && (driver === 'sdk' || driver === 'eve') && i > 1) {
       i = 1;
       while (i < this.queueAll.length && this.queueAll[i]!.kind === 'message') i++;
     }
@@ -500,11 +499,41 @@ export class WorkspaceAgent {
     return id;
   }
 
-  /** Counts one input that never reached the inbox back out. */
-  private dequeue(id: string) {
+  /** Notes that the backend gets this input now (call it right before the push). `origin`: see `turnOrigins`. */
+  private handOver(id: string, origin: string | null) {
+    this.unsentIds.delete(id);
+    this.turnOrigins.push({ id, origin });
+  }
+
+  /** An input that never reached the inbox also never gets a result: count it back out and say why. */
+  private pushFailed(id: string, err: Error) {
+    this.unsentIds.delete(id);
+    this.turnOrigins = this.turnOrigins.filter((t) => t.id !== id);
     this.state.queued = Math.max(0, this.state.queued - 1);
     this.queueAll = this.queueAll.filter((q) => q.id !== id);
     this.publishQueue();
+    // Nothing else left to end the 'working' (or 'starting') this input began.
+    const over = this.state.queued === 0 && !this.pending.size;
+    if (over && this.backend) this.armIdle();
+    this.set({ error: err.message, ...(over ? { status: this.backend ? 'idle' : 'error' } : {}) });
+  }
+
+  /**
+   * The backend is gone: the inputs it held get no turn, so they leave the list and the count (or the agent would show
+   * them, and work, for ever). What stays: the ones not handed over yet, which start the next backend, and those in
+   * `settling`, which still end by themselves. With `error`, a Supervisor instruction among the lost is answered with it;
+   * without, their request ids are returned for the caller to answer.
+   */
+  private dropHanded(error: string | null, settling: readonly string[] = []): string[] {
+    const lost = this.turnOrigins.filter((t) => !settling.includes(t.id));
+    this.turnOrigins = this.turnOrigins.filter((t) => settling.includes(t.id));
+    this.queueAll = this.queueAll.filter((q) => this.unsentIds.has(q.id) || this.turnOrigins.some((t) => t.id === q.id));
+    this.state.queued = this.unsentIds.size + this.turnOrigins.length;
+    this.publishQueue();
+    const origins = lost.flatMap((t) => t.origin ?? []);
+    // Not in this call: the backend also goes when the server itself stops, and a reply then would be marked answered and lost.
+    if (error) for (const origin of origins) setImmediate(() => void this.forwardReply(origin, error));
+    return error ? [] : origins;
   }
 
   private set(patch: Partial<WorkspaceAgentState>) {
@@ -523,6 +552,8 @@ export class WorkspaceAgent {
     const ws = this.ws();
     if (!ws.root) throw new Error(`${ws.name} has no folder`);
     this.cwd = ws.root;
+    // Inputs a closed backend was still settling: its callbacks stop counting now (`scopedBackendEvents`).
+    this.dropHanded('The Workspace agent restarted before it answered.');
     // The harness setting (orchestrator-harness.ts): sdk for Claude, acpx for Codex and Devin. Read at each start, so a
     // switch lands on the next (re)start, like the endpoint setting.
     const harness = orchestratorHarnessStatus();
@@ -608,7 +639,12 @@ export class WorkspaceAgent {
         events,
       );
     }
-    this.backend.start();
+    try {
+      this.backend.start();
+    } catch (err) {
+      this.backend = null; // Never began: kept, it would take every later input and answer none.
+      throw err;
+    }
   }
 
   /** The consume loop's state transitions, however the harness reports them (backend.ts). */
@@ -619,29 +655,55 @@ export class WorkspaceAgent {
     },
     init: (live) => this.onInitLive(live),
     turnActivity: () => {
+      // The tail of a backend that is gone, with nothing left to end the turn it would show.
+      if (!this.backend && !this.turnOrigins.length) return;
       if (this.state.status !== 'waiting') this.set({ status: 'working' });
     },
     partialText: (sessionId, update) => this.onPartialText(sessionId, update),
     chatChanged: () => this.onChatChanged?.(),
-    turnEnded: (errorDetail) => {
-      this.state.queued = Math.max(0, this.state.queued - 1);
-      this.queueAll.shift();
+    inputJoined: (id, joined) => {
+      const entry = this.queueAll.find((q) => q.id === id);
+      if (!entry || !!entry.joined === joined) return;
+      const { joined: _was, ...rest } = entry;
+      this.queueAll = this.queueAll.map((q) => (q === entry ? { ...rest, ...(joined ? { joined: true as const } : {}) } : q));
       this.publishQueue();
-      const origin = this.turnOrigins.shift() ?? null;
-      if (origin) void this.forwardReply(origin, errorDetail);
+      this.set({});
+    },
+    turnEnded: (errorDetail, input) => {
+      let origin: string | null = null;
+      if (input) {
+        const i = this.turnOrigins.findIndex((t) => t.id === input.id);
+        if (i < 0) return; // Dropped already, with the backend it was in (`dropHanded`).
+        origin = this.turnOrigins.splice(i, 1)[0]!.origin;
+        this.queueAll = this.queueAll.filter((q) => q.id !== input.id);
+      } else {
+        origin = this.turnOrigins.shift()?.origin ?? null;
+        this.queueAll.shift();
+      }
+      this.state.queued = Math.max(0, this.state.queued - 1);
+      this.publishQueue();
+      if (origin) void this.forwardReply(origin, errorDetail, input?.reply);
       this.armIdle();
-      this.set({ status: this.pending.size ? 'waiting' : 'idle', error: errorDetail });
+      // Inputs left: still working, on the turn this one shared or on the next. Only where each input is settled by name:
+      // the SDK's count can stay too high (one result for several inputs), and its next turn says 'working' by itself.
+      const owed = !!input && this.state.queued > 0;
+      this.set({ status: this.pending.size ? 'waiting' : owed ? 'working' : 'idle', error: errorDetail });
       // The MCP servers' status after the turn (one may have connected, failed or asked for auth since init).
       void this.refreshCapabilities();
       if (this.reconfigurePending && !this.configurationWait && this.state.queued === 0 && !this.pending.size) this.applyConfiguration();
     },
-    processEnded: () => {
+    processEnded: (settling) => {
       // The process ended (idle shutdown or closed inbox). Its session is saved: it resumes on the next message.
-      this.set({ status: this.state.sessionId ? 'idle' : 'off' });
+      // The SDK runs all it was given before it ends: an instruction it still counts was answered in another input's turn,
+      // so its reply is the transcript's last one, as at any SDK turn's end.
+      const answered = this.dropHanded(this.backend?.kind === 'sdk' ? null : 'The Workspace agent stopped before it got to this.', settling);
+      for (const origin of answered) void this.forwardReply(origin, null);
+      this.set({ status: this.turnOrigins.length ? 'working' : this.state.sessionId ? 'idle' : 'off' });
       this.backend = null;
       if (this.configurationWait) this.finishConfigurationDrain();
     },
     failed: (err) => {
+      this.dropHanded(err.message);
       this.set({ status: 'error', error: err.message });
       this.backend = null;
       if (this.configurationWait) this.finishConfigurationDrain();
@@ -734,16 +796,13 @@ export class WorkspaceAgent {
     if (this.idleTimer) clearTimeout(this.idleTimer);
     if (!this.backend && !this.ws().root) throw new Error(`${this.ws().name} has no folder`);
     const queuedId = this.enqueue('message', message);
-    this.unsentInputs++;
     this.unsentIds.add(queuedId);
     this.set({ status: 'working' });
-    this.pushes = this.pushes.then(() => this.pushUser(message)).catch((err) => {
-      // A message that never reached the inbox also never gets a result: count it down here.
-      this.dequeue(queuedId);
-      this.set({ error: (err as Error).message });
+    this.pushes = this.pushes.then(() => this.pushUser(message, queuedId)).catch((err) => {
+      this.pushFailed(queuedId, err as Error);
       // Accepted by the route, never handed to the agent (it failed to start, say): say so, so the send can be retried.
       onFail?.(err as Error);
-    }).finally(() => { this.unsentInputs--; this.unsentIds.delete(queuedId); });
+    });
   }
 
   /**
@@ -751,7 +810,7 @@ export class WorkspaceAgent {
    * them; on a text-only model they're described first (describe.ts) and the descriptions go instead, so a
    * multimodal 400 can't kill the turn.
    */
-  private async pushUser(message: string) {
+  private async pushUser(message: string, id: string) {
     if (this.configurationWait) await this.configurationWait;
     if (!this.backend) this.start();
     const images = imageBlocks(message);
@@ -767,8 +826,8 @@ export class WorkspaceAgent {
     // A settings change may have arrived during image description.
     if (this.configurationWait) await this.configurationWait;
     if (!this.backend) this.start();
-    this.turnOrigins.push(null);
-    this.backend!.pushUser(content);
+    this.handOver(id, null);
+    this.backend!.pushUser(content, id);
     this.set({ status: 'working' });
   }
 
@@ -783,34 +842,39 @@ export class WorkspaceAgent {
     const kind = tag === 'from the Supervisor' ? 'supervisor' : tag === 'report' ? 'report' : tag;
     if (this.configurationWait) {
       const queuedId = this.enqueue(kind, message);
-      this.unsentInputs++;
       this.unsentIds.add(queuedId);
       this.pushes = this.pushes.then(async () => {
         if (this.configurationWait) await this.configurationWait;
         this.start();
-        this.turnOrigins.push(origin);
-        this.backend!.pushSystem(turn);
+        this.handOver(queuedId, origin);
+        this.backend!.pushSystem(turn, queuedId);
       }).catch((err) => {
-        this.dequeue(queuedId);
-        this.set({ error: (err as Error).message });
-      }).finally(() => { this.unsentInputs--; this.unsentIds.delete(queuedId); });
+        this.pushFailed(queuedId, err as Error);
+        if (origin) void this.forwardReply(origin, (err as Error).message);
+      });
       return;
     }
     try {
       this.start();
-    } catch {
-      return; // a Workspace with no folder has no agent
+    } catch (err) {
+      // A Workspace with no folder has no agent; anything else broke the start, and nothing is left to end its 'starting'.
+      const error = (err as Error).message;
+      if (this.state.status === 'starting') this.set({ status: 'error', error });
+      // After this call: the Supervisor's tool notes the instruction as unanswered only once `instruct` returns.
+      if (origin) setImmediate(() => void this.forwardReply(origin, error));
+      return;
     }
-    this.enqueue(kind, message);
-    this.turnOrigins.push(origin);
-    this.backend!.pushSystem(turn);
+    const queuedId = this.enqueue(kind, message);
+    this.handOver(queuedId, origin);
+    this.backend!.pushSystem(turn, queuedId);
     this.set({});
   }
 
   /**
    * The Supervisor's instruction (supervisor/tools-write.ts `message_workspace_agent`): the only producer of the
    * `[from the Supervisor]` tag. Delivered as a `later` system turn through `report()`, so it never cuts into the user's turn;
-   * when its turn ends the agent's final text is forwarded back under `requestId` (`onSupervisorReply`).
+   * when its turn ends the agent's final text is forwarded back under `requestId` (`onSupervisorReply`): the text eve says
+   * that turn replied with, or on the other harnesses the transcript's last reply (`finalText`).
    */
   instruct(text: string, requestId: string) {
     this.instructedAt.set(requestId, Date.now());
@@ -835,10 +899,11 @@ export class WorkspaceAgent {
   /** Test seam: the wait between transcript reads in `finalText`. */
   replyRetryMs = 250;
 
-  private async forwardReply(requestId: string, errorDetail: string | null) {
+  /** `reply`: the turn's own text from a backend that knows it (null: it said nothing); undefined reads the transcript. */
+  private async forwardReply(requestId: string, errorDetail: string | null, reply?: string | null) {
     const since = this.instructedAt.get(requestId) ?? Date.now() - 60 * 60_000;
     this.instructedAt.delete(requestId);
-    const text = errorDetail ? null : await this.finalText(since).catch(() => null);
+    const text = errorDetail ? null : reply !== undefined ? reply : await this.finalText(since).catch(() => null);
     this.onSupervisorReply?.({ workspaceId: this.workspaceId, requestId, text: text ?? '', error: errorDetail });
   }
   private instructedAt = new Map<string, number>();
@@ -860,7 +925,9 @@ export class WorkspaceAgent {
       const done = (key: string) => {
         this.pending.delete(approval.id);
         const next = [...this.pending.values()][0]?.approval ?? null;
-        this.set({ approval: next, status: next ? 'waiting' : 'working' });
+        // The turn that asked may be over (interrupted, or its backend gone): nothing would end a 'working' set now.
+        const status = next ? 'waiting' : this.state.queued > 0 ? 'working' : this.state.status === 'waiting' ? 'idle' : this.state.status;
+        this.set({ approval: next, status });
         resolve(key);
       };
       this.pending.set(approval.id, { approval, resolve: done });

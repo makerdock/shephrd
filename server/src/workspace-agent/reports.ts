@@ -6,6 +6,7 @@ import { redact } from '../redact.ts';
 import { asksUser, stillRunning } from './phase.ts';
 import { prInScope, refWorkspace, workspaceRepos } from './scope.ts';
 import { outcomeOf } from './outcomes.ts';
+import type { MirrorEscalation } from '../cloud/reattach.ts';
 import { harnessLabel } from '../herdr/model.ts';
 
 /**
@@ -123,6 +124,19 @@ export function wireReports(fleet: Fleet, agents: WorkspaceAgents): Note {
 
   fleet.on('orchestrator-removed', (e: { id: string; name: string; workspaceId: string }) => {
     note(e.workspaceId, e.id, `"${e.name}" [${e.id}] was closed.`);
+  });
+
+  // A cloud Session's tab that Shephrd could not put back (cloud/reattach.ts `onEscalate`): a fact for the agent, never a user card.
+  fleet.on('cloud-link-escalated', (e: MirrorEscalation) => {
+    const o = fleet.orchestrators().find((x) => x.leadPaneId === e.paneId);
+    if (!o) return;
+    note(
+      o.workspaceId,
+      o.id,
+      e.kind === 'deleted'
+        ? `The cloud box of ${label(o)} [${o.id}] was deleted (closed, or its 24-hour limit passed). Its work is on its pushed branch or PR: close the Session.`
+        : `The mirror tab of ${label(o)} [${o.id}] has not reattached to its running cloud box. ${e.detail} The box and agent keep running; look into why the reattach fails.`,
+    );
   });
 
   fleet.on('pr-opened', async (e: { orchestrator: Orchestrator; paneId: string; url: string }) => {

@@ -379,9 +379,6 @@ struct ProjectTab: View {
                             Text("☁︎").font(Theme.font(11)).foregroundStyle(Theme.text).help("Runs in cloud box \(box)")
                         }
                     }
-                    if let branch = orchestrator.session?.branch {
-                        BranchBadge(branch: branch, size: 10).frame(maxWidth: 84, alignment: .trailing).help(branch)
-                    }
                     if !progressText.isEmpty {
                         Text(progressText).font(Theme.mono(11)).foregroundStyle(Theme.text).fixedSize()
                             .contentTransition(.numericText())

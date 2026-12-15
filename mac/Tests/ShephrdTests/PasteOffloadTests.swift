@@ -285,7 +285,7 @@ final class PasteOffloadTests: XCTestCase {
 
     // MARK: The chat it was pasted in
 
-    /// The composer is the same view in the next Session, and its draft goes along; the paste doesn't.
+    /// The composer is the same view in the next Session, and each chat has its own draft; the paste stays with its chat.
     func testAPasteBegunInOneChatWaitsForThatChat() throws {
         UploadStub.held = true
         let c = try compose(chat: "A")
@@ -297,11 +297,12 @@ final class PasteOffloadTests: XCTestCase {
         UploadStub.release()
         wait { PasteUploads.of(c.store).items.first?.state == .ready("/uploads/wA/stub-1.txt") }
         wait(0.2)
-        XCTAssertEqual(c.string, "draft", "B has the draft, not A's paste")
+        XCTAssertEqual(c.string, "", "B has its own empty box, not A's draft or paste")
+        c.type("for B")
         c.pressReturn()
-        wait { self.sends == ["draft"] }
+        wait { self.sends == ["for B"] }
         c.driver.chat = "A"
-        wait { c.string == "/uploads/wA/stub-1.txt\n" }
+        wait { c.string == "draft\n/uploads/wA/stub-1.txt\n" }
     }
 
     /// One already in the text goes back out of it, so it can't be sent to another chat.
@@ -311,7 +312,7 @@ final class PasteOffloadTests: XCTestCase {
         XCTAssertNil(c.catcher.handle(key("v", .command, in: c.window)))
         wait { c.string.contains("stub-1.txt") }
         c.driver.chat = "B"
-        wait { c.string == "draft" }
+        wait { c.string == "" }
         c.driver.chat = "A"
         wait { c.string == "draft\n/uploads/wA/stub-1.txt\n" }
     }

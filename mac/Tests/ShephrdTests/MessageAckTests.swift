@@ -29,11 +29,11 @@ final class MessageAckTests: XCTestCase {
         let isSession: (String) -> Bool = { $0 == "wH:tCP" }
         let target = AckTarget(ref: "wH:tCP", label: "Feedback tool")
         // Open tab: written as its id, which the chat draws as a chip.
-        XCTAssertEqual(AckLine.text(MessageAck(state: .done, kind: .sent, targets: [target]), isSession: isSession), "👍 Sent to wH:tCP")
-        XCTAssertEqual(AckLine.text(MessageAck(state: .done, kind: .started, targets: [target]), isSession: isSession), "👍 Started wH:tCP")
+        XCTAssertEqual(AckLine.text(MessageAck(state: .done, kind: .sent, targets: [target]), isSession: isSession), "Sent to wH:tCP")
+        XCTAssertEqual(AckLine.text(MessageAck(state: .done, kind: .started, targets: [target]), isSession: isSession), "Started wH:tCP")
         // Closed tab: by name.
-        XCTAssertEqual(AckLine.text(MessageAck(state: .done, kind: .sent, targets: [target]), isSession: { _ in false }), "👍 Sent to Feedback tool")
-        XCTAssertEqual(AckLine.text(MessageAck(state: .done, kind: .noted), isSession: isSession), "👍 Noted")
+        XCTAssertEqual(AckLine.text(MessageAck(state: .done, kind: .sent, targets: [target]), isSession: { _ in false }), "Sent to Feedback tool")
+        XCTAssertEqual(AckLine.text(MessageAck(state: .done, kind: .noted), isSession: isSession), "Noted")
         // A text reply needs no line, nor does a turn still running or one that failed.
         XCTAssertNil(AckLine.text(MessageAck(state: .done, kind: .replied), isSession: isSession))
         XCTAssertNil(AckLine.text(MessageAck(state: .working, kind: .sent, targets: [target]), isSession: isSession))

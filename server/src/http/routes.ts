@@ -4,6 +4,7 @@ import { TAB_AGENT_KINDS, type CloseResult, type KnownWorkspaces, type NewTabRes
 import type { Fleet } from '../fleet.ts';
 import { HerdrError, closeTab, createTab, focusAgent, getSnapshot, readPane, sendKeys, startAgent } from '../herdr/client.ts';
 import { promptPane } from '../cloud/prompt.ts';
+import { closingScratch } from '../scratch/live.ts';
 import { listPosts } from '../feed/store.ts';
 import { Pa, PaBusyError } from '../pa/pa.ts';
 import { parseSettings } from '../pa/settings.ts';
@@ -14,6 +15,9 @@ import { ScreenPromptError, stuckPrompts } from '../prompts/stuck.ts';
 import { pendingPrompts } from '../prompts/pending.ts';
 import { promptRouter } from '../prompts/routes.ts';
 import { secretRequests } from '../secrets/requests.ts';
+import { promptApprover } from '../hostcli/approve.ts';
+import { hostCliRouter } from '../hostcli/routes.ts';
+import { HostCli } from '../hostcli/service.ts';
 import { secretNotifier } from '../secrets/notify.ts';
 import { secretRouter } from '../secrets/routes.ts';
 import { writeBoxEnv } from '../cloud/envwrite.ts';
@@ -38,7 +42,6 @@ import { shephrdRouter } from './shephrd-routes.ts';
 import { mcpRouter } from './mcp-routes.ts';
 import { artifactRouter } from '../artifacts/routes.ts';
 import { workspaceAgentRouter } from '../workspace-agent/routes.ts';
-import { eveMemoryRouter } from '../eve/memory-routes.ts';
 import { mountProdwatchConnect } from '../prodwatch/connect-route.ts';
 import { prodwatchSettingsRouter } from '../prodwatch/settings-route.ts';
 import { supervisorRouter } from '../supervisor/routes.ts';
@@ -266,7 +269,7 @@ export function apiRouter(fleet: Fleet, skills: Pick<SkillsRouterOptions, 'servi
   r.post('/agents/:paneId/prompt/answer', async (req, res) => {
     const { optionIndex, text, expect } = req.body ?? {};
     // A mirror tab that dropped shows this Mac's shell, not the agent: an answer typed there would run as a command.
-    // Its card's one option is Reconnect (cloud/link-card.ts `cloudLinkCard`); anything else is refused.
+    // Only Reconnect (option 0) is taken, from clients that still send it; anything else is refused.
     const link = cloudLinkOf(req.params.paneId);
     if (link) {
       if (link.canReconnect && optionIndex === 0 && text == null) return void reconnect(req.params.paneId, res);
@@ -422,7 +425,9 @@ export function apiRouter(fleet: Fleet, skills: Pick<SkillsRouterOptions, 'servi
         const paused: CloseResult = { closed: false, check };
         return void res.json(paused);
       }
+      const freeScratch = closingScratch(fleet, { tab: o.id });
       await closeTab(o.id);
+      freeScratch();
       const closed: CloseResult = { closed: true, check };
       res.json(closed);
     } catch (err) {
@@ -478,6 +483,8 @@ export function apiRouter(fleet: Fleet, skills: Pick<SkillsRouterOptions, 'servi
   r.use(promptRouter(fleet, pendingPrompts));
   // `request_secret`: an agent asks for an API key, the user pastes it on a card, it goes into an env file (secrets/).
   r.use(secretRouter(fleet, secretRequests));
+  // `host_cli`: a cloud Session's box borrows the server's logged-in railway / vercel / gh, allowlisted (hostcli/).
+  r.use(hostCliRouter(fleet, new HostCli({ approve: promptApprover(pendingPrompts) })));
   // Composio: settings, connect links, and the MCP proxy agents use (composio/).
   r.use(composioRouter(fleet, pendingPrompts));
   // Settings → Instabox: sign-in, the Secrets boxes use, and whether the orchestrator's Sessions run in one (cloud/).
@@ -504,8 +511,6 @@ export function apiRouter(fleet: Fleet, skills: Pick<SkillsRouterOptions, 'servi
   r.use(systemRouter(loadGuard, localSlots, userLimit));
   // The Machines page (machines/): this server, paired devices, cloud boxes and NoMac in one read-only list.
   r.use(machinesRouter(fleet));
-  // The eve app's file memory, in shephrd.db (eve/memory-routes.ts): eve process only (X-Shephrd-Eve), `/api` only.
-  r.use(eveMemoryRouter());
   const workspaceAgents = workspaceAgentRouter(fleet, prompts);
   r.use(workspaceAgents);
   // A secret answered after its agent stopped waiting: tell the agent (secrets/notify.ts), and write into a cloud box when its call handler is gone.

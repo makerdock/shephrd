@@ -114,6 +114,10 @@ interface TranscriptLine {
 /** The Workspace agent's Session tools whose result names the Session they acted on (`sent` / `orchestratorId`). */
 export const SESSION_TARGET_TOOLS = /__(send_to_session|spawn_session)$/;
 
+/** The Session tools whose chat row shows what they returned (`ToolCall.result`): the tab to open, or why it failed. */
+export const SESSION_RESULT_TOOLS = /__(spawn_session|send_to_session|close_session|reopen_session)$/;
+export const sessionResult = (s: string) => (s.length > 600 ? `${s.slice(0, 599)}…` : s);
+
 /** The Session id in a `send_to_session` / `spawn_session` result (`{"sent":"wH:tCP"}`, `{"orchestratorId":"wH:tCP"}`). */
 export function sessionTargetOf(result: string): string | null {
   try {
@@ -250,6 +254,7 @@ export class TranscriptTracker {
         const images = toolResultImages(r.content);
         if (images.length) call.images = images;
         if (call.detail?.kind === 'shell') call.detail.output = trimOutput(resultText(r.content));
+        if (SESSION_RESULT_TOOLS.test(call.name)) call.result = sessionResult(resultText(r.content));
         if (call.state === 'ok' && SESSION_TARGET_TOOLS.test(call.name)) {
           const target = sessionTargetOf(resultText(r.content));
           if (target) this.sessionTargets.set(r.tool_use_id, target);

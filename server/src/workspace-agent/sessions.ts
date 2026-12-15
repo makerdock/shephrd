@@ -5,7 +5,7 @@ import { promisify } from 'node:util';
 import { mkdir } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import type { RunnerChosenBy, ClosePreview, ClosedSession, CloseSessionResult, Orchestrator, RequestRecord, SessionOutcome, SessionRunner, TabAgentKind, WorkKind, Workspace } from '@shephrd/shared';
+import type { RunnerChosenBy, ClosePreview, ClosedSession, CloseSessionResult, Orchestrator, RequestRecord, SessionOutcome, SessionRunner, TabAgentKind, TriageDecision, WorkKind, Workspace } from '@shephrd/shared';
 import { config } from '../config.ts';
 import type { Fleet } from '../fleet.ts';
 import { closePane, closeTab, createTab, deliverWhenReady, getSnapshot, readPane, removeWorktree, sendKeys, stampPane, startAgent } from '../herdr/client.ts';
@@ -17,7 +17,10 @@ import { visualProofBrief } from './visual-proof.ts';
 import { SECRET_LINE } from '../secrets/help.ts';
 import { freeAgentName } from '../tabs/new-tab.ts';
 import { type UnsavedFacts, describeUnsaved, previewFacts, summaryPrompt, withSummary } from '../tabs/close-preview.ts';
-import { getRequest, newRequest, remember, saveRequest } from './ledger.ts';
+import { getRequest, listRequests, newRequest, remember, saveRequest } from './ledger.ts';
+import { PLAN_FIRST_NOTE, intakeGate, markDispatched } from './intake.ts';
+import { finishPlan } from './plan-registry.ts';
+import { enrichPrompt, withEnrichment } from './enrich.ts';
 import { sessionMemoryBlock } from '../memory/inject.ts';
 import { markActed, stillRunning } from './phase.ts';
 import { recordClosed, setWorktreeKept } from './archive.ts';
@@ -28,6 +31,7 @@ import type { Activity } from './activity.ts';
 import { askHaiku } from './cheap-model.ts';
 import { firstMessageArgs, launchArgs, rolePreamble, setupWarning, trustWorktreeFolder, unattendedArgs, writePromptFile } from '../hierarchy/harness.ts';
 import { armSession } from './liveness.ts';
+import { closingScratch } from '../scratch/live.ts';
 import { hasCommits, refuseWorkspaceRoot } from '../worktrees/primary-guard.ts';
 import { inFlightFor, inFlightNote } from '../handoff/store.ts';
 import { CLOUD_FOOTER, closeCloud, cloudActed, spawnCloud } from '../cloud/session.ts';
@@ -74,7 +78,7 @@ const NO_COMMITS_FOOTER = [
 /** How a Session should approach its work, by the Workspace agent's feature/bug call. Goes before the refined prompt. */
 export const KIND_BRIEF: Record<WorkKind, string> = {
   bug: 'Type: bug fix. Reproduce the bug first and say how you reproduced it. Find the root cause instead of patching the symptom, fix it, add a regression test where the project has tests, verify the fix, and open a PR titled `fix: …`.',
-  feature: 'Type: feature. Restate the goal and acceptance criteria in a line or two, build it in small verified steps, check it end to end, and open a PR titled `feat: …`. If it turns out to be several independent tickets, plan it with fleet-planner and run it with fleet-dispatch.',
+  feature: 'Type: feature. Restate the goal and acceptance criteria in a line or two, build it in small verified steps, check it end to end, and open a PR titled `feat: …`. If it turns out to be several independent tickets, plan it with fleet-planner and run it with fleet-dispatch. Fleet steps that are not destructive (reviews, subagent fan-outs, test and build runs, ticket-PR merges into a fleet root branch) need no approval; only merge to main, a production deploy, creating a repository and destructive prompts go to the user.',
 };
 
 /**
@@ -279,6 +283,10 @@ export interface Spawned {
   box?: string;
   /** A cost note from the cloud caps (spend near the daily cap). */
   warning?: string | null;
+  /** The intake triage of its request (direct or planned, why, by whom). */
+  triage?: TriageDecision | null;
+  /** A `pr` Session of a planned request without an approved plan was spawned as a planner (`outcome: plan`) instead. */
+  planFirst?: boolean;
 }
 
 /**
@@ -314,10 +322,44 @@ export async function repoFolder(root: string, fallback: string): Promise<string
   return fallback;
 }
 
-export async function spawnSession(
-  ws: Workspace,
-  opts: { title: string; prompt: string; request: string; kind: WorkKind; outcome?: SessionOutcome; requestId?: string; harness?: TabAgentKind; runner?: SessionRunner; runnerReason?: string; runnerBy?: RunnerChosenBy },
-): Promise<Spawned> {
+/**
+ * The prompt a new Session gets: the Workspace agent's prompt verbatim, plus the read-only enrichment pass's advisory
+ * addendum (`enrich.ts`) unless `enrich: false` or it is off in settings. The addendum is saved on the ledger request.
+ * Never throws: on any trouble it is the prompt alone.
+ */
+async function enrichForSpawn(ws: Workspace, root: string, opts: { prompt: string; kind: WorkKind; enrich?: boolean }, outcome: SessionOutcome, req: RequestRecord): Promise<string> {
+  if (opts.enrich === false) return opts.prompt;
+  const addendum = await enrichPrompt({ prompt: opts.prompt, kind: opts.kind, outcome, workspaceName: ws.name, cwd: root, recent: listRequests(ws.id, 10).filter((r) => r.id !== req.id) }).catch(() => null);
+  if (addendum) {
+    req.enrichment = addendum;
+    saveRequest(req);
+  }
+  return withEnrichment(opts.prompt, addendum);
+}
+
+type SpawnOpts = { title: string; prompt: string; request: string; kind: WorkKind; outcome?: SessionOutcome; enrich?: boolean; requestId?: string; harness?: TabAgentKind; runner?: SessionRunner; runnerReason?: string; runnerBy?: RunnerChosenBy };
+
+/**
+ * Every Session starts here: the intake gate (intake.ts) triages the request and records it on the ledger, a `planned`
+ * request with no approved plan is spawned as a planner (`plan` outcome, brief led by `PLAN_FIRST_NOTE`), then the
+ * Session itself starts (`startSession`).
+ */
+export async function spawnSession(ws: Workspace, opts: SpawnOpts): Promise<Spawned> {
+  const gate = await intakeGate(ws.id, opts);
+  try {
+    const out = await startSession(ws, { ...opts, outcome: gate.outcome, requestId: gate.req.id, prompt: gate.planFirst ? `${PLAN_FIRST_NOTE}${opts.prompt}` : opts.prompt });
+    markDispatched(gate);
+    return { ...out, triage: gate.triage, planFirst: gate.planFirst };
+  } catch (err) {
+    if (gate.created) {
+      gate.req.status = 'cancelled';
+      saveRequest(gate.req);
+    }
+    throw err;
+  }
+}
+
+async function startSession(ws: Workspace, opts: SpawnOpts): Promise<Spawned> {
   if (!ws.root) throw new Error(`${ws.name} has no folder`);
   const outcome = opts.outcome ?? 'pr';
   if (opts.runner === 'cloud') return spawnCloudSession(ws, opts);
@@ -347,7 +389,8 @@ export async function spawnSession(
     await stampPane(tab.paneId, { [PARENT_TOKEN]: ws.id, [REQUEST_TOKEN]: req.id, [KIND_TOKEN]: opts.kind, [OUTCOME_TOKEN]: outcome, ...(branch ? { [BRANCH_TOKEN]: branch } : {}), ...(opts.runnerReason ? { [RUNNER_REASON_TOKEN]: opts.runnerReason.slice(0, 300) } : {}), ...(opts.runnerBy ? { [RUNNER_BY_TOKEN]: opts.runnerBy } : {}) });
     // Related earlier work from long-term memory (memory/inject.ts), never the request itself; '' when nothing clears the bar.
     const memory = await sessionMemoryBlock(`${opts.request}\n${opts.prompt}`, ws.id, [req.id]).catch(() => '');
-    first = `${rolePreamble(kind, ws.name)}${briefFor(opts.kind, outcome)}\n\n${opts.prompt}${memory}${branch ? outcomeFooter(outcome) : `${NO_COMMITS_FOOTER}${deliverNote(outcome)}`}`;
+    const enriched = await enrichForSpawn(ws, root, opts, outcome, req);
+    first = `${rolePreamble(kind, ws.name)}${briefFor(opts.kind, outcome)}\n\n${enriched}${memory}${branch ? outcomeFooter(outcome) : `${NO_COMMITS_FOOTER}${deliverNote(outcome)}`}`;
     try {
       launch = firstMessageArgs(kind, writePromptFile(req.id, first));
     } catch {
@@ -398,7 +441,7 @@ export async function spawnSession(
  * and Claude Code live in a sandbox box and the tab mirrors it over SSH. Needs a GitHub `origin` (the box clones it) and
  * Claude Code (no other harness runs in the box yet). Caps refuse with a 429 `CloudError`; nothing is left behind.
  */
-async function spawnCloudSession(ws: Workspace, opts: { title: string; prompt: string; request: string; kind: WorkKind; outcome?: SessionOutcome; requestId?: string; harness?: TabAgentKind; runnerReason?: string; runnerBy?: RunnerChosenBy }): Promise<Spawned> {
+async function spawnCloudSession(ws: Workspace, opts: { title: string; prompt: string; request: string; kind: WorkKind; outcome?: SessionOutcome; enrich?: boolean; requestId?: string; harness?: TabAgentKind; runnerReason?: string; runnerBy?: RunnerChosenBy }): Promise<Spawned> {
   const root = ws.root!;
   const outcome = opts.outcome ?? 'pr';
   if (opts.harness && opts.harness !== 'claude') throw new Error('A cloud Session runs Claude Code only; drop `harness` or use runner: local.');
@@ -412,8 +455,9 @@ async function spawnCloudSession(ws: Workspace, opts: { title: string; prompt: s
   const branch = `${opts.kind === 'bug' ? 'fix' : 'feat'}/${slugify(opts.title)}-${req.id.slice(-4).toLowerCase().replace(/[^a-z0-9]/g, '0')}`;
   let out: Awaited<ReturnType<typeof spawnCloud>>;
   const memory = await sessionMemoryBlock(`${opts.request}\n${opts.prompt}`, ws.id, [req.id]).catch(() => '');
+  const enriched = await enrichForSpawn(ws, root, opts, outcome, req);
   try {
-    out = await spawnCloud({ ws, title: opts.title, kind: opts.kind, outcome, branch, base, repo, requestId: req.id, runnerReason: opts.runnerReason, runnerBy: opts.runnerBy, brief: `${briefFor(opts.kind, outcome)}\n\n${opts.prompt}${memory}${CLOUD_FOOTER}${deliverNote(outcome)}${outcome === 'plan' || outcome === 'answer' ? CLOUD_DOC_NOTE : ''}` });
+    out = await spawnCloud({ ws, title: opts.title, kind: opts.kind, outcome, branch, base, repo, requestId: req.id, runnerReason: opts.runnerReason, runnerBy: opts.runnerBy, brief: `${briefFor(opts.kind, outcome)}\n\n${enriched}${memory}${CLOUD_FOOTER}${deliverNote(outcome)}${outcome === 'plan' || outcome === 'answer' ? CLOUD_DOC_NOTE : ''}` });
   } catch (err) {
     if (!existing) {
       req.status = 'cancelled';
@@ -509,6 +553,8 @@ export async function closeTarget(fleet: Fleet, o: Orchestrator) {
  *   (`kept` says why) and reopening picks it up as it was. The primary checkout is never touched.
  * - Now: work is never parked. With uncommitted or unpushed work it refuses (the Workspace agent gets it committed
  *   and PR'd first) unless `discard`, which force-removes the worktree; committed work stays on its local branch.
+ * - Its agents' scratch folders in the temp dir go once they have ended, in the background (scratch/live.ts). A reopened
+ *   Session starts with an empty one.
  * - It refuses only while the agent is mid-turn (closing would cut it off), unless `stop`: you chose to stop it from the
  *   app's close button (`closeFromApp`).
  *
@@ -583,6 +629,8 @@ async function closeNow(
     auto: !!opts.auto,
   });
   let removedWorktree = false;
+  const ownWorkspace = o.session && !o.session.inTab ? o.session.herdrWorkspaceId : undefined;
+  const freeScratch = closingScratch(fleet, { tab: o.id, workspace: ownWorkspace }, o.agents.map((a) => a.sessionId));
   if (o.session && !o.session.inTab) {
     // An older Session: its own herdr worktree workspace.
     await removeWorktree(o.session.herdrWorkspaceId, !!opts.discard);
@@ -599,10 +647,14 @@ async function closeNow(
       }
     }
   }
+  freeScratch();
   const req = o.session?.requestId ? getRequest(o.session.requestId) : null;
   if (req) {
     const open = req.sessions.filter((s) => s.orchestratorId !== o.id && fleet.orchestrators().some((x) => x.id === s.orchestratorId));
-    if (!open.length && req.status !== 'cancelled') req.status = 'done';
+    if (!open.length && req.status !== 'cancelled') {
+      req.status = 'done';
+      finishPlan(req.id);
+    }
     saveRequest(req);
     remember({ kind: 'note', ref: req.id, workspaceId: req.workspaceId, text: `Session "${o.name}" closed${opts.auto ? ' automatically' : ''} (${opts.reason}); request ${req.id} is ${req.status}.` });
   }
@@ -700,7 +752,12 @@ export async function closeFromApp(fleet: Fleet, activity: Activity, o: Orchestr
   const outcome = await closeSession(fleet, o, { reason: opts.discard ? 'closed from the app, work discarded' : 'closed from the app', discard: opts.discard, stop: true });
   if (!outcome.closed) return refused(outcome.reason);
   // Workers often live outside the tab (their own worktree workspaces); closing the tab alone leaves them running.
-  const stopped = await Promise.all(o.spawned.map((w) => closePane(w.paneId).then(() => 1, (err) => (console.error(`[sessions] stop worker ${w.paneId}:`, (err as Error).message), 0))));
+  const stopped = await Promise.all(
+    o.spawned.map((w) => {
+      const freeScratch = closingScratch(fleet, { pane: w.paneId });
+      return closePane(w.paneId).then(() => (freeScratch(), 1), (err) => (console.error(`[sessions] stop worker ${w.paneId}:`, (err as Error).message), 0));
+    }),
+  );
   fleet.refreshNow();
   return { closed: true, reason: null, closedId: outcome.closedId, removedWorktree: outcome.removedWorktree, stoppedWorkers: stopped.reduce<number>((a, b) => a + b, 0), preview: null };
 }

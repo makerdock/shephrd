@@ -6,6 +6,7 @@ import SwiftUI
 ///   Let go past `SwipeDismiss.distance` (or flick faster than `SwipeDismiss.velocity`) and it closes; otherwise it springs
 ///   back. Drags that start sideways stay with the pages (swipe between images); an upward drag does nothing.
 /// - Not while zoomed in: then a drag pans the image.
+/// - A tap on the black around the media closes it the same way (the media itself and the caption bar take their own taps).
 /// - Done in the top bar still closes it, and so does Esc on a hardware keyboard.
 /// Present it with `.fullScreenCover`; the cover's own background is cleared so the fade shows what is underneath.
 /// It stays dark in both appearances (black behind the media, white chrome), like Photos: the Aqua redesign kept its
@@ -27,12 +28,15 @@ struct FullScreenViewer<Content: View, Bottom: View>: View {
     @State private var dismissal = ViewerDismissal()
     @State private var bottomHeight: CGFloat = 0
 
+
     var body: some View {
         let progress = dismissal.drag.progress(height: dismissal.size.height)
         let scale: CGFloat = reduceMotion ? 1 : 1 - 0.15 * progress
         let chrome: Double = 1 - min(Double(progress) * 3, 1)
         ZStack(alignment: .top) {
+            // A tap on the black closes it (content with its own touches, the zoomable image, handles taps itself).
             Color.black.opacity(1 - 0.9 * Double(progress)).ignoresSafeArea()
+                .onTapGesture { dismissal.tapOut() }
             content
                 // Above the bottom bar, which is an overlay (see below).
                 .padding(.bottom, bottomHeight)
@@ -59,7 +63,9 @@ struct FullScreenViewer<Content: View, Bottom: View>: View {
             ended: { _, predicted in dismissal.ended(predictedEnd: predicted.height) }))
         .onGeometryChange(for: CGSize.self) { $0.size } action: { dismissal.size = $0 }
         .environment(\.viewerDismissal, dismissal)
+        .opacity(dismissal.closing ? 0 : 1)
         .onAppear {
+            dismissal.reduceMotion = reduceMotion
             // Already off the bottom of the screen: close without the cover's own slide.
             dismissal.close = {
                 var t = Transaction()
@@ -102,6 +108,24 @@ final class ViewerDismissal {
     /// The viewer's size: where the content sits, and how far "off the bottom" is.
     var size = CGSize(width: 400, height: 800)
     var close: () -> Void = {}
+    /// Reduce Motion: a tap outside fades the viewer out instead of sliding it away.
+    var reduceMotion = false
+    /// Faded out by `tapOut`.
+    var closing = false
+    private var tappedOut = false
+
+    /// A tap on the backdrop: slides off the bottom as the swipe does (a fade with Reduce Motion), then closes. A second tap
+    /// while it goes does nothing; a drag that has started is left to finish.
+    func tapOut() {
+        guard !tappedOut, drag.offset == 0 else { return }
+        tappedOut = true
+        let finish = { [close] in close() }
+        if reduceMotion {
+            withAnimation(Motion.reduced) { closing = true } completion: { finish() }
+        } else {
+            withAnimation(Motion.quick) { drag.offset = size.height } completion: { finish() }
+        }
+    }
 
     func changed(_ translation: CGSize) { drag.changed(translation) }
 

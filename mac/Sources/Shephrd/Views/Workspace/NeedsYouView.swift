@@ -98,7 +98,6 @@ struct NeedsYouView: View {
                 if clearedOpen {
                     VStack(alignment: .leading, spacing: 0) {
                         ForEach(cleared) { item in
-                            Rectangle().fill(ink.line).frame(height: 1)
                             ClearedItemRow(item: item)
                         }
                     }
@@ -128,7 +127,7 @@ struct NeedsYouView: View {
             let index = min(store.currentAttentionIndex(workspaceId), items.count - 1)
             // A ZStack, so the card leaving and the one arriving cross over in place instead of stacking for a moment.
             ZStack(alignment: .topLeading) {
-                NeedsYouCard(item: items[index], index: index, count: items.count, titled: titled)
+                NeedsYouCard(item: items[index], index: index, count: items.count, titled: titled, showsPager: !queue)
                     .id(items[index].id)
                     .motionTransition(Motion.item)
             }
@@ -151,12 +150,15 @@ struct NeedsYouCard: View {
     var outcomeNoting: OutcomeDecisionKind? = nil
     /// ↑/↓ page the feed (`pageAttention`). Off where the card isn't one page of its feed: the idea page's own cards.
     var paging = true
+    /// The "‹ 1 / 11 ›" in the footer: off in the queue layout, where the field's top row carries it (`NeedsYouPager`).
+    var showsPager = true
     /// `--render-idea-cards`: an idea card's note field open, with this draft.
     var ideaNote: String? = nil
     /// `--render-card-fixtures`: start with Details open, for the snapshot.
     var detailsOpen = false
     /// The card sits on the aqua field (the right column): no hairline edge, the focus ring is ink.
     @Environment(\.onNeedsField) private var onField
+    @Environment(\.needsKeyFocus) private var keyFocus
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -221,6 +223,11 @@ struct NeedsYouCard: View {
         // A notification click landed on this card (`AppStore.needsYouFocus`): outlined for a moment.
         .overlay(RoundedRectangle(cornerRadius: Theme.radiusCard, style: .continuous).strokeBorder(onField ? Theme.onField : Theme.accent, lineWidth: 2).opacity(focused ? 1 : 0))
         .motion(Motion.standard, value: focused)
+        // Its field is under keyboard control (⌥← / ⌥→, `NeedsYouKeyboard.swift`): a focus ring 4 pt outside the card,
+        // so a strip of the ground shows between them and it reads on the aqua field and on paper, light and dark.
+        .overlay(RoundedRectangle(cornerRadius: Theme.radiusCard + 4, style: .continuous)
+            .strokeBorder(onField ? Theme.onField : Theme.accent, lineWidth: 2).padding(-4).opacity(keyFocus ? 1 : 0))
+        .motion(Motion.quick, value: keyFocus)
         .motion(Motion.standard, value: mergeArmed)
         // Its PR as GitHub has it now, each time the card comes into view and when the app comes to the front: a PR
         // merged elsewhere flips to "✓ Merged", a conflicting one to "Fix conflicts" (`GET /attention/pr-status`).
@@ -297,7 +304,7 @@ struct NeedsYouCard: View {
 
     /// "‹ 1 / 11 ›": the card's place in its feed, with the chevrons where it pages (`paging`). In the footer.
     @ViewBuilder private var pager: some View {
-        if count > 1 {
+        if count > 1 && showsPager {
             HStack(spacing: 2) {
                 if paging { iconButton("chevron.left", "Previous") { withAnimation(Motion.standard) { store.pageAttention(item.workspaceId, by: -1) } } }
                 Text("\(index + 1) / \(count)").font(Theme.mono(11.5)).foregroundStyle(Theme.textFaint).monospacedDigit()
@@ -428,6 +435,11 @@ struct NeedsYouCard: View {
     private var prFooter: some View {
         VStack(alignment: .leading, spacing: 10) {
             MergeErrorLine(item: item)
+            // An option card: the options sit above, and this row is the quiet controls only: the chat / Open icon at the
+            // leading edge, Dismiss as a quiet text button at the trailing edge, one row at any width.
+            if isOptionCard {
+                HStack(spacing: 8) { leadingActions; Spacer(minLength: 4); dismissButton(compact: false, quiet: true) }
+            } else {
             // Aqua: the answer comes first (Merge / Open / Stop), then the quiet ones, then the pager at the trailing
             // edge; when the row is too narrow the pager takes a row of its own, then Dismiss folds to its icon.
             ViewThatFits(in: .horizontal) {
@@ -445,13 +457,14 @@ struct NeedsYouCard: View {
                     HStack(spacing: 8) { dismissButton(compact: true); leadingActions; Spacer(minLength: 0); pager }
                 }
             }
+            }
         }
         .padding(.horizontal, 18).padding(.bottom, 16)
     }
 
     /// The pager on a row of its own, at the trailing edge (nothing when the card is alone in its feed).
     @ViewBuilder private var pagerRow: some View {
-        if count > 1 { HStack(spacing: 0) { Spacer(minLength: 0); pager } }
+        if count > 1 && showsPager { HStack(spacing: 0) { Spacer(minLength: 0); pager } }
     }
 
     /// Show in chat, or the small Open icon (only when it goes somewhere: a live tab or a closed one's transcript).
@@ -466,8 +479,13 @@ struct NeedsYouCard: View {
         }
     }
 
-    @ViewBuilder private func dismissButton(compact: Bool) -> some View {
-        if !mergeArmed { DismissSplitButton(item: item, compact: compact) }
+    /// A card whose answer is its stacked options (`options`), not a Merge / Open.
+    private var isOptionCard: Bool {
+        item.prompt == nil && item.screenPrompt == nil && !item.isIdeaCard && !item.options.isEmpty && (item.kind == .approval || item.kind == .blocked)
+    }
+
+    @ViewBuilder private func dismissButton(compact: Bool, quiet: Bool = false) -> some View {
+        if !mergeArmed { DismissSplitButton(item: item, compact: compact, quiet: quiet) }
     }
 
     /// Any card with a PR: Merge (two taps), Fix checks, or a lock; then Open when there is no Merge.
@@ -577,6 +595,8 @@ struct DismissSplitButton: View {
     @Environment(\.renderingSnapshot) private var snapshot
     var item: AttentionItem
     var compact = false
+    /// A plain text button with its menu chevron, no outline: the quiet secondary on an option card's footer.
+    var quiet = false
 
     var body: some View {
         let isSession = item.orchestratorId.flatMap(store.orchestrator)?.session != nil
@@ -596,7 +616,7 @@ struct DismissSplitButton: View {
             }
             .buttonStyle(.plain)
             .help("Dismiss")
-            Rectangle().fill(Theme.line).frame(width: 1, height: 16)
+            if !quiet { Rectangle().fill(Theme.line).frame(width: 1, height: 16) }
             if snapshot {
                 Image(systemName: "chevron.down").font(.system(size: 9, weight: .semibold)).foregroundStyle(Theme.text)
                     .padding(.horizontal, 8).padding(.vertical, 9)
@@ -615,7 +635,7 @@ struct DismissSplitButton: View {
             }
         }
         // Aqua: a quiet outlined capsule, not a filled one.
-        .background(Capsule().strokeBorder(Theme.line))
+        .background(Capsule().strokeBorder(Theme.line).opacity(quiet ? 0 : 1))
     }
 }
 
@@ -838,7 +858,6 @@ struct NeedsYouQueueRow: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .overlay(alignment: .bottom) { Rectangle().fill(ink.line).frame(height: 1) }
         .onHover { hovering = $0 }
         .motion(Motion.quick, value: hovering)
         .help("Show this card")

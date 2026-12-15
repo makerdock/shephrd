@@ -2,7 +2,7 @@ import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import type { Agent, AgentStatus, AttentionCleared, AttentionFailureCode, AttentionFixProblem, AttentionFixResult, AttentionItem, AttentionMedia, AttentionPr, ChatMessage, OutcomeDecisionKind, Orchestrator, RequestRecord, ServerEvent, SessionPr, WorkspacePrs } from '@shephrd/shared';
 import { SUPERVISOR_ID } from '@shephrd/shared';
-import { cloudLinkCard, screenIsStale } from '../cloud/link-card.ts';
+import { screenIsStale } from '../cloud/link-card.ts';
 import type { Fleet } from '../fleet.ts';
 import { db } from '../store/db.ts';
 import type { PromptParser } from '../prompts/parse.ts';
@@ -11,11 +11,12 @@ import { stuckPrompts } from '../prompts/stuck.ts';
 import { secretCard, secretRequests } from '../secrets/requests.ts';
 import type { WorkspaceAgents } from './agent.ts';
 import { query } from '@anthropic-ai/claude-agent-sdk';
+import { setPlanStatus } from './plan-registry.ts';
 import { getRequest, listChatRequests, listRequests, requestForSession, saveRequest } from './ledger.ts';
 import { feedbackProgress, fixRequestFor, listFeedback } from './feedback.ts';
 import { anchorMessage, answerItem, decisionItem, pendingChat, resolveDecision } from './chat-cards.ts';
 import { betterSource, MAX_SESSION_PRS, openedPrUrls, orderPrs, pool, toSessionPr, type PrSource } from './session-prs.ts';
-import { friendlyMergeError, gateMerge, mergeBlocker, mergeChoice, mergeDetail, mergeFailureCode, OTHER_REPO, pickCardPr, prRefUrls, settled } from './merge-gate.ts';
+import { friendlyMergeError, gateMerge, mergeBlocker, mergeChoice, mergeDetail, mergeApproval, mergeFailureCode, OTHER_REPO, pickCardPr, prRefUrls, settled } from './merge-gate.ts';
 import { asksUser, markActed, markDone, onActed, phaseOf, showsCards, stillRunning } from './phase.ts';
 import { closeSession, closeTarget, sendToSession, unsaved } from './sessions.ts';
 import { nomacLowNow } from '../cloud/nomac.ts';
@@ -89,6 +90,17 @@ db.exec(`
   CREATE TABLE IF NOT EXISTS attention_dismissed (id TEXT PRIMARY KEY, fingerprint TEXT NOT NULL, at INTEGER NOT NULL);
   CREATE TABLE IF NOT EXISTS attention_settled (id TEXT PRIMARY KEY, workspace_id TEXT NOT NULL, json TEXT NOT NULL, at INTEGER NOT NULL);
 `);
+
+/**
+ * Connection cards (`cloud-link:<pane>:<state>`) are gone: Shephrd reattaches a cloud tab itself and tells the Workspace
+ * agent when it can't (cloud/link-card.ts). One an older build stored (done, dismissed or settled rows) goes on upgrade.
+ */
+export function clearCloudLinkCards(): number {
+  let n = 0;
+  for (const t of ['attention_done', 'attention_dismissed', 'attention_settled']) n += Number(db.prepare(`DELETE FROM ${t} WHERE id LIKE 'cloud-link:%'`).run().changes);
+  return n;
+}
+clearCloudLinkCards();
 
 /** PRs whose head is in a fork: its branch name says nothing about the Sessions here. */
 const forkPrs = new Set<string>();
@@ -300,7 +312,7 @@ export const nomacLow: { fn: typeof nomacLowNow } = { fn: nomacLowNow };
  */
 export const cardGithubCache: { fn: (list: readonly AttentionMedia[]) => unknown } = { fn: (l) => void cacheGithubImages(l) };
 
-export async function mergePr(ref: string, cwd?: string): Promise<{ merged: boolean; url?: string; reason?: string; output?: string }> {
+export async function mergePr(ref: string, cwd?: string): Promise<{ merged: boolean; url?: string; reason?: string; output?: string; approval?: 'auto' | 'user' }> {
   let url = ref.trim();
   if (!cwd) return { merged: false, reason: 'No Workspace repo to check this PR against; refusing to merge.' };
   const scope = await workspaceRepos(cwd);
@@ -331,7 +343,7 @@ export async function mergePr(ref: string, cwd?: string): Promise<{ merged: bool
     const { stdout, stderr } = await run('gh', ['pr', 'merge', url, `--${method}`], { timeout: 60_000, env: { ...process.env, PATH, GH_PROMPT_DISABLED: '1' } });
     prCache.delete(url);
     prMerged.fn?.({ ...pr, state: 'merged' });
-    return { merged: true, url, output: (stdout || stderr).trim() };
+    return { merged: true, url, output: (stdout || stderr).trim(), approval: mergeApproval(pr.base) };
   } catch (err) {
     return { merged: false, url, reason: (err as Error).message.slice(0, 400) };
   }
@@ -1244,6 +1256,7 @@ export class Attention {
     const card = this.find(id);
     const decision = applyDecision(r, kind, note);
     saveRequest(r);
+    if (d.outcome === 'plan') setPlanStatus(r.id, kind === 'approve' ? 'approved' : 'draft');
     // An approval (or a "not now") of a step is logged: who, when and the exact command, in the ledger (the request's
     // decision) and in the card's Cleared history.
     if ((kind === 'approve-step' || kind === 'not-now') && card) {
@@ -1570,9 +1583,9 @@ export class Attention {
       for (const o of ws.orchestrators) {
         const lead = o.agents[0];
         // A cloud Session whose tab dropped its connection: the tab shows this Mac's shell, so no card is read off its
-        // screen. A prompt its hooks captured still gets its card; else the card says what happened to the box.
+        // screen. A prompt its hooks captured still gets its card; the connection itself never does (cloud/link-card.ts).
         if (screenIsStale(o)) {
-          const card = (o.needsYou ? promptCard(ws.id, o) : null) ?? cloudLinkCard(ws.id, o);
+          const card = o.needsYou ? promptCard(ws.id, o) : null;
           if (card) items.push(card);
           continue;
         }

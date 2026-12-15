@@ -17,15 +17,31 @@
  *    with a Reconnect action, and nothing typed.
  * 4. **Attach** (`type`): the foreground is read once more, then Ctrl+C is sent twice. On an empty prompt line each
  *    one draws a fresh prompt, so the two last lines of the screen being the same prompt proves the line is empty
- *    (anything typed on it, mouse-report junk included, is cleared and shows as a difference): the prompt is read
- *    fresh, never remembered. Then the fixed attach line (`attachLine(boxId)`: the provider's argv for
- *    `ATTACH_COMMAND`, never anything from a pane, a box or a request) is typed, and Enter is pressed only when the
- *    line reads exactly "<that prompt> <attach line>"; else Ctrl+U clears it and nothing runs.
+ *    (anything typed on it, mouse-report junk included, is cleared and shows as a difference). Then the fixed attach
+ *    line (`attachLine(boxId)`: the provider's argv for `ATTACH_COMMAND`, never anything from a pane, a box or a
+ *    request) is typed in one send, and Enter is pressed once the whole line shows echoed at the end of the last line
+ *    (the prompt before it is whatever the shell draws, not compared). If it never shows, Ctrl+U clears it,
+ *    nothing runs, and the next attempt follows the backoff. The prompts those clean-ups redraw are read as one prompt
+ *    (`readDrop`), so a failed attempt never turns the tab `detached`.
  *
- * Backoff and cap: after attempt n the next waits `backoffMs[n-1]` (15 s … 5 min); after `maxAttempts` (6) the pane is
- * `detached`, and tried once more every `slowRetryMs` (30 min) with no click, so a long outage heals. A box seen paused
- * or stopped gives the pane a fresh set of attempts for when it runs again. The count starts over once a pane has stayed
- * attached for `resetMs` (10 min), so a box that keeps dropping stops being retyped into.
+ * A `detached` tab is not abandoned. One with a foreground process (`busy`) is never typed into: its link says so and
+ * offers Reconnect. One at its shell with text on the screen waits `detachedGraceMs` (60 s) unchanged, then goes through
+ * the same Attach step on the same backoff, which clears the line first; its link says when and which attempt.
+ * Every pass that makes no attempt says why (`skip`), and a pane herdr can't classify is escalated too.
+ *
+ * Backoff, no cap: after attempt n the next waits `backoffMs[n-1]` (5 s, 15 s, 30 s, 1 min, 2 min, the last repeating), for as long as
+ * the box runs, so every outage heals without a click and nothing asks the user to act. A box seen paused or stopped
+ * starts the attempts over for when it runs again. The count starts over once a pane has stayed attached for `resetMs`
+ * (10 min), so a box that keeps dropping is retried at the slow end of the backoff.
+ *
+ * CPU watchdog (`watchCpu`): a pane that is not attached is sampled every 30 s (cumulative CPU of its shell and
+ * foreground processes, `cpu.ts`). Above 50% of a CPU for 3 min it is held `detached` ("something in this tab is using
+ * a lot of CPU"), nothing is typed into it (not by the pass, not by Reconnect), and one line is logged; the first cool
+ * sample releases it. This is for a loop someone typed into the tab, which no attach line of ours can be.
+ *
+ * Escalation (`onEscalate`, never a user card): a pane down for `escalateAfterMs` (15 min) with its box running is
+ * reported once per episode so the Workspace agent can look into it; a deleted box is reported once, so the agent can
+ * close the Session. `detached` is only the link's state, and has no card.
  */
 import type { CloudLink, CloudLinkState } from '@shephrd/shared';
 import type { PaneProcessInfo } from '../herdr/client.ts';
@@ -111,8 +127,11 @@ const YOURS = 'Something was typed or run in this tab after the connection dropp
 export function readDrop(screen: string, attachLine: string): DropReading {
   const lines = screen
     .split('\n')
-    .map((l) => stripMouseReports(l).trimEnd())
+    .map((l) => stripMouseReports(l).replace(/\^C\s*$/, '').trimEnd())
     .filter((l) => l.trim());
+  // Our own Ctrl+C / Ctrl+U clean-ups (`freshPrompt`, a refused line) leave the same bare prompt drawn again and again:
+  // those repeats are one prompt, not commands you ran, or a failed attempt would hand the tab over for good.
+  while (lines.length > 1 && skeleton(lines.at(-1)!) && !DROP_RE.test(lines.at(-1)!) && isPrompt(lines.at(-2)!, lines.at(-1)!)) lines.splice(-2, 1);
   const no = (why: string, wait = false): DropReading => ({ safe: false, wait, why, tail: lines.slice(-4).join('\n') });
   if (!lines.length) return no('The tab is blank.', true);
   const end = lines.length - 1;
@@ -144,21 +163,19 @@ export function readDrop(screen: string, attachLine: string): DropReading {
 }
 
 /**
- * The bare prompt, read off a line just typed and not yet run ("<prompt> <typed>"). The terminal echoes a long line
- * in pieces, so this looks a few times (up to about a second) for the start of `typed`; null when it never shows or the
- * prompt has no letters or digits to compare.
- */
-export async function promptBefore(readScreen: () => Promise<string>, typed: string, tries = 8, gapMs = 150): Promise<string | null> {
-  const head = typed.slice(0, 40);
+ * Whether the last line of the screen ends with the whole of `typed`, looked for a few times while the echo catches up,
+ * and what precedes it reads as a prompt: the one the empty line showed, or anything ending in a prompt sigil (`$`, `%`,
+ * `❯`, a clock's `]`), never a word that someone typed. */
+export async function echoed(readScreen: () => Promise<string>, typed: string, prompt: string, tries = 20, gapMs = 150): Promise<boolean> {
   for (let i = 0; i < tries; i++) {
-    const at = stripMouseReports(await readScreen().catch(() => '')).split('\n').findLast((l) => l.includes(head));
-    if (at) {
-      const bare = at.slice(0, at.indexOf(head)).trimEnd();
-      return skeleton(bare) ? bare : null;
+    const last = stripMouseReports(await readScreen().catch(() => '')).split('\n').map((l) => l.trimEnd()).findLast((l) => l.trim());
+    if (last?.endsWith(typed)) {
+      const bare = last.slice(0, last.length - typed.length).trimEnd();
+      if (isPrompt(bare, prompt) || (bare && !/[A-Za-z0-9]$/.test(bare))) return true;
     }
     await new Promise((r) => setTimeout(r, gapMs));
   }
-  return null;
+  return false;
 }
 
 /** The herdr calls reattaching needs. `session.ts` passes the real client; tests pass a fake terminal. */
@@ -186,26 +203,53 @@ export interface ReattachDeps {
   onScreen?(boxId: string, text: string): void;
   /** A dropped pane is attached again: herdr's agent state for it can be reported afresh. */
   onAttached?(paneId: string): void;
+  /** A pane that cannot be put back by itself: told once per episode (`stuck`) or once (`deleted`) to the Workspace agent. */
+  onEscalate?(e: MirrorEscalation): void;
+  /** How long a pane with a running box may stay down before it is escalated (15 min). */
+  escalateAfterMs?: number;
   now?: () => number;
   tickMs?: number;
   /** The least time between two reads of an attached pane's screen for `onScreen` (20 s). */
   screenMs?: number;
   /** The wait after each Ctrl+C for the shell to redraw its prompt (250 ms). */
   cancelGapMs?: number;
-  /** How often a pane that used up its attempts is tried once more (30 min). */
-  slowRetryMs?: number;
   /** How long a safe screen must stay unchanged before the attach line is typed (4 s). */
   settleMs?: number;
   /** The wait after attempt n is `backoffMs[n-1]` (the last one repeats). */
   backoffMs?: number[];
-  /** Attach attempts per run of drops; past it the pane is `detached` until Reconnect (6). */
-  maxAttempts?: number;
   /** A pane attached this long has recovered: its attempt count starts over (10 min). */
   resetMs?: number;
   /** How long a pane never yet seen attached may sit at a shell with no drop on screen before it is `detached` (60 s). */
   openGraceMs?: number;
+  /**
+   * How long a dropped tab with text on it (not a bare prompt) must sit unchanged before Shephrd clears the line and
+   * types the attach line itself (60 s). A tab with a foreground process is never typed into, whatever this says.
+   */
+  detachedGraceMs?: number;
+  /** The longest one pane's check may take before the pass moves on, so one hung herdr or Instabox call can't stall every tab (30 s). */
+  paneTimeoutMs?: number;
   /** The least time between two provider lists (30 s, the bridge's own idle check: a paused box is the normal idle state). */
   boxCheckMs?: number;
+  /**
+   * Cumulative CPU seconds a process has used, null when it is gone or unreadable (`cpu.ts`). Without it the CPU
+   * watchdog is off. Only panes that are not attached are sampled, so a healthy tab costs nothing.
+   */
+  cpuSeconds?: (pid: number) => Promise<number | null>;
+  /** The least time between two CPU samples of one pane (30 s). */
+  cpuSampleMs?: number;
+  /** One sample is hot above this share of one CPU, in percent (50). */
+  cpuHotPercent?: number;
+  /** How long every sample must stay hot before the pane is held as `detached` (3 min). */
+  cpuHotMs?: number;
+}
+
+export interface MirrorEscalation {
+  paneId: string;
+  boxId: string;
+  kind: 'stuck' | 'deleted';
+  /** What the link says, and for `stuck` how long it has been down. */
+  detail: string;
+  attempts: number;
 }
 
 /** A refused Reconnect: `status` is the HTTP status, `message` says what to do instead. */
@@ -235,13 +279,28 @@ interface Watch {
   screenAt: number;
   /** When the attach line was last typed. */
   typedAt: number;
+  /** When this episode began (down with its box running); null while attached or while the box is down. */
+  downSince: number | null;
+  /** This episode, or the deletion, was already reported. */
+  escalated: boolean;
+  /** Why the last pass made no attempt, when it had a reason (`skip`): said in the escalation, logged once per change. */
+  skipped: string;
+  /** When herdr first gave nothing to go on for this pane; null while it can say. */
+  unknownSince: number | null;
+  /** The last CPU sample: when, and the cumulative CPU seconds of each process of the pane's shell and foreground. */
+  cpu: { at: number; secs: Map<number, number> } | null;
+  /** Since when every CPU sample has been hot; null while the last one was not. */
+  hotSince: number | null;
+  /** The pane burned CPU for `cpuHotMs`: held `detached`, never typed into, until a sample is cool again. */
+  hot: boolean;
 }
 
-export const DEFAULT_BACKOFF_MS = [15_000, 30_000, 60_000, 120_000, 300_000];
-export const DEFAULT_MAX_ATTEMPTS = 6;
+export const DEFAULT_BACKOFF_MS = [5_000, 15_000, 30_000, 60_000, 120_000];
+const ESCALATE_AFTER_MS = 900_000;
 /** The least time between an attach line and a Reconnect typing another. */
 const RECONNECT_GAP_MS = 10_000;
 
+const HOT = 'Something in this tab has been using a lot of CPU for several minutes (a retry loop, perhaps), so Shephrd will not type into it. Stop it (Ctrl+C) and the tab reconnects by itself.';
 const PAUSED = 'Its cloud box is paused, so the tab is disconnected. Nothing is lost: send it a message to wake the box, and the tab reconnects by itself.';
 const DELETED = 'Its cloud box was deleted (closed, or its 24-hour limit passed), so the tab has nothing to connect to. Work that was pushed is on GitHub; close the Session.';
 
@@ -285,7 +344,7 @@ export class MirrorReattach {
   private watch(p: MirrorPane): Watch {
     let w = this.watches.get(p.paneId);
     if (!w || w.boxId !== p.boxId) {
-      w = { boxId: p.boxId, link: null, attempts: 0, nextAt: 0, tail: null, tailAt: 0, attachedSince: null, firstSeenAt: this.now(), everAttached: false, typedAt: Number.NEGATIVE_INFINITY, screenAt: Number.NEGATIVE_INFINITY };
+      w = { boxId: p.boxId, link: null, attempts: 0, nextAt: 0, tail: null, tailAt: 0, attachedSince: null, firstSeenAt: this.now(), everAttached: false, typedAt: Number.NEGATIVE_INFINITY, downSince: null, escalated: false, skipped: '', unknownSince: null, screenAt: Number.NEGATIVE_INFINITY, cpu: null, hotSince: null, hot: false };
       this.watches.set(p.paneId, w);
     }
     return w;
@@ -314,13 +373,13 @@ export class MirrorReattach {
     if (this.busy) return;
     this.busy = true;
     try {
-      const panes = await this.deps.panes();
+      const panes = await this.within(Promise.resolve(this.deps.panes()), 'listing the mirror panes');
       if (!panes) return;
       const live = new Set(panes.map((p) => p.paneId));
       for (const id of [...this.watches.keys()]) if (!live.has(id)) this.watches.delete(id);
       for (const p of panes) {
         try {
-          await this.tickOne(p, this.watch(p));
+          await this.within(this.tickOne(p, this.watch(p)), `checking ${p.paneId}`);
         } catch (err) {
           console.error(`[cloud] reattach ${p.paneId}:`, redact((err as Error).message));
         }
@@ -330,14 +389,100 @@ export class MirrorReattach {
     }
   }
 
+  /** `work`, or an error after `paneTimeoutMs`: a hung call must not hold `busy` (and every other tab) for good. */
+  private within<T>(work: Promise<T>, what: string): Promise<T> {
+    let t: NodeJS.Timeout;
+    const limit = new Promise<never>((_, no) => {
+      t = setTimeout(() => no(new Error(`timed out ${what}`)), this.deps.paneTimeoutMs ?? 30_000);
+    });
+    return Promise.race([work, limit]).finally(() => clearTimeout(t));
+  }
+
+  /** A pass that made no attempt with a reason: kept for the escalation and logged once per change, never silent. */
+  private skip(p: MirrorPane, w: Watch, why: string) {
+    if (w.skipped === why) return;
+    w.skipped = why;
+    console.error(`[cloud] reattach ${p.paneId}: no attempt: ${why}`);
+  }
+
+  /**
+   * The CPU watchdog: whether this pane is held for burning CPU. A pane that is not attached (its shell, or whatever
+   * runs in front of it, such as a hand-typed retry loop) is sampled every `cpuSampleMs` from the cumulative CPU time
+   * of its shell and foreground processes; `cpuHotMs` of samples all above `cpuHotPercent` of one CPU trips it, one
+   * line is logged, and it holds until a sample is cool. An attached pane is healthy by definition and never sampled.
+   */
+  private async watchCpu(p: MirrorPane, w: Watch, info: PaneProcessInfo | null, fg: Foreground): Promise<boolean> {
+    const cpuSeconds = this.deps.cpuSeconds;
+    if (!cpuSeconds || !info) return w.hot;
+    if (fg === 'attached') {
+      w.cpu = null;
+      w.hotSince = null;
+      w.hot = false;
+      return false;
+    }
+    const now = this.now();
+    if (w.cpu && now - w.cpu.at < (this.deps.cpuSampleMs ?? 30_000)) return w.hot;
+    const pids = [...new Set([info.shell_pid, ...(info.foreground_processes ?? []).map((x) => x.pid)].filter((x): x is number => typeof x === 'number'))];
+    const secs = new Map<number, number>();
+    for (const pid of pids) {
+      const s = await cpuSeconds(pid).catch(() => null);
+      if (s !== null) secs.set(pid, s);
+    }
+    const prev = w.cpu;
+    w.cpu = { at: now, secs };
+    if (!prev || now <= prev.at) return w.hot;
+    // Only processes seen in both samples count: a short-lived child has no earlier reading and adds nothing.
+    let used = 0;
+    let seen = 0;
+    for (const [pid, s] of secs) {
+      const before = prev.secs.get(pid);
+      if (before === undefined) continue;
+      used += Math.max(0, s - before);
+      seen++;
+    }
+    if (!seen) return w.hot;
+    const percent = (used / ((now - prev.at) / 1000)) * 100;
+    if (percent <= (this.deps.cpuHotPercent ?? 50)) {
+      if (w.hot) console.error(`[cloud] reattach ${p.paneId}: the tab's CPU use dropped to ${Math.round(percent)}%; released`);
+      w.hotSince = null;
+      w.hot = false;
+      return false;
+    }
+    w.hotSince ??= prev.at;
+    if (!w.hot && now - w.hotSince >= (this.deps.cpuHotMs ?? 180_000)) {
+      w.hot = true;
+      console.error(`[cloud] reattach ${p.paneId}: something in the tab has used ${Math.round(percent)}% CPU for ${Math.round((now - w.hotSince) / 1000)}s; marked detached, not typing into it`);
+    }
+    return w.hot;
+  }
+
   private async tickOne(p: MirrorPane, w: Watch) {
     const now = this.now();
-    const fg = foreground(await this.deps.herdr.processInfo(p.paneId).catch(() => null), p.boxId);
-    if (fg === 'unknown') return;
+    const info = await this.deps.herdr.processInfo(p.paneId).catch(() => null);
+    const fg = foreground(info, p.boxId);
+    if (fg === 'unknown') {
+      this.skip(p, w, "herdr can't say what the tab is running");
+      w.unknownSince ??= now;
+      if (!w.escalated && now - w.unknownSince >= (this.deps.escalateAfterMs ?? ESCALATE_AFTER_MS)) {
+        w.escalated = true;
+        this.deps.onEscalate?.({ paneId: p.paneId, boxId: p.boxId, kind: 'stuck', detail: `Shephrd can't tell what the tab is running (herdr gave no usable process info). Unknown for ${Math.round((now - w.unknownSince) / 60_000)} min, ${w.attempts} reattach attempts.`, attempts: w.attempts });
+      }
+      return;
+    }
+    w.unknownSince = null;
+    if (await this.watchCpu(p, w, info, fg)) {
+      w.tail = null;
+      w.attachedSince = null;
+      this.skip(p, w, 'something in the tab has been using the CPU for minutes (never typed into)');
+      return this.down(p, w, 'detached', HOT);
+    }
     if (fg === 'attached') {
+      w.skipped = '';
       w.attachedSince ??= now;
       w.everAttached = true;
       w.tail = null;
+      w.downSince = null;
+      w.escalated = false;
       if (this.deps.onScreen && !w.link && now - w.screenAt >= (this.deps.screenMs ?? 20_000)) {
         w.screenAt = now;
         const screen = await this.deps.herdr.readScreen(p.paneId).catch(() => '');
@@ -354,35 +499,52 @@ export class MirrorReattach {
     w.attachedSince = null;
     if (fg === 'busy') {
       w.tail = null;
-      return this.set(p.paneId, w, 'detached', 'The tab lost its connection to the cloud box and something else is running in it now. Stop that, then reconnect.');
+      this.skip(p, w, 'something else is running in the tab (never typed into)');
+      return this.down(p, w, 'detached', 'The tab lost its connection to the cloud box and something else is running in it now. Shephrd will not type into it: stop it (Ctrl+C) and the tab reconnects, or press Reconnect.');
     }
 
     // The pane sits at its shell: the mirror dropped. Is there a running box to go back to?
     const boxes = await this.listBoxes();
+    if (!boxes) this.skip(p, w, "Instabox can't be reached to check the box");
     if (!boxes) return this.set(p.paneId, w, 'reconnecting', "The tab lost its connection to the cloud box. Instabox can't be reached to check on it yet; trying again.");
     const box = boxes.find((b) => b.id === p.boxId);
-    if (!box || box.state === 'gone') return this.set(p.paneId, w, 'deleted', DELETED);
+    if (!box || box.state === 'gone') {
+      w.downSince = null;
+      if (!w.escalated) {
+        w.escalated = true;
+        this.deps.onEscalate?.({ paneId: p.paneId, boxId: p.boxId, kind: 'deleted', detail: DELETED, attempts: w.attempts });
+      }
+      return this.set(p.paneId, w, 'deleted', DELETED);
+    }
     // A box that was down and is back gets a fresh set of attempts: the ones used up before were for a different outage.
     if (box.state === 'paused' || box.state === 'stopped') {
       w.attempts = 0;
       w.nextAt = 0;
       w.tail = null;
+      w.downSince = null;
+      w.escalated = false;
       return this.set(p.paneId, w, 'paused', PAUSED);
     }
     if (box.state !== 'running') return this.set(p.paneId, w, 'reconnecting', 'The tab lost its connection to the cloud box, which is starting up. Reconnecting when it runs.');
 
-    const max = this.deps.maxAttempts ?? DEFAULT_MAX_ATTEMPTS;
     const reading = readDrop(await this.deps.herdr.readScreen(p.paneId).catch(() => ''), this.deps.attachLine(p.boxId));
     // A tab being opened is a stamped shell whose attach line is not typed or not run yet (`openMirror`): not a drop.
-    if (!reading.safe && !w.everAttached && now - w.firstSeenAt < (this.deps.openGraceMs ?? 60_000)) return;
+    if (!reading.safe && !w.everAttached && now - w.firstSeenAt < (this.deps.openGraceMs ?? 60_000)) return this.skip(p, w, 'the tab was just opened, so its attach line may not have run yet');
     if (!reading.safe && !reading.wait) {
-      w.tail = null;
-      return this.set(p.paneId, w, 'detached', `The tab lost its connection to the cloud box. ${reading.why}`);
+      // Text on the prompt line, or a screen that isn't the bare prompt a drop leaves: Shephrd waits for it to sit
+      // unchanged for `detachedGraceMs` (you may still be typing), then retries like any drop. `type` clears the line
+      // and proves the prompt empty before it types, so nothing of yours is run, only cleared.
+      if (reading.tail !== w.tail) {
+        w.tail = reading.tail;
+        w.tailAt = now;
+      }
+      const at = Math.max(w.nextAt, w.tailAt + (this.deps.detachedGraceMs ?? 60_000));
+      const clock = new Date(at).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' });
+      this.down(p, w, 'detached', `The tab lost its connection to the cloud box. ${reading.why} Shephrd will clear the line and reconnect at ${clock} (attempt ${w.attempts + 1}); press Reconnect to do it now.`);
+      if (now < at) return this.skip(p, w, `waiting for the line to sit unchanged, next retry ${clock}`);
+      return this.retry(p, w);
     }
-    // Out of attempts: one more every `slowRetryMs`, so a long outage heals without a click.
-    if (w.attempts >= max && now - w.typedAt >= (this.deps.slowRetryMs ?? 1_800_000)) w.attempts = max - 1;
-    if (w.attempts >= max) return this.set(p.paneId, w, 'detached', `The tab lost its connection to the cloud box and reconnecting failed ${max} times in a row, so Shephrd stopped trying.`);
-    this.set(p.paneId, w, 'reconnecting', w.attempts ? `The tab lost its connection to the cloud box. Reconnecting (attempt ${w.attempts + 1} of ${max}).` : 'The tab lost its connection to the cloud box. Reconnecting.');
+    this.down(p, w, 'reconnecting', w.attempts ? `The tab lost its connection to the cloud box. Reconnecting (attempt ${w.attempts + 1}).` : 'The tab lost its connection to the cloud box. Reconnecting.');
     if (!reading.safe) return;
     if (reading.tail !== w.tail) {
       w.tail = reading.tail;
@@ -390,10 +552,26 @@ export class MirrorReattach {
       return;
     }
     if (now < w.nextAt || now - w.tailAt < (this.deps.settleMs ?? 4000)) return;
-    // The list above may be `boxCheckMs` old, and an ssh could wake a box that paused since: ask again before typing.
+    await this.retry(p, w);
+  }
+
+  /** The list above may be `boxCheckMs` old, and an ssh could wake a box that paused since: ask again before typing. */
+  private async retry(p: MirrorPane, w: Watch) {
     const fresh = (await this.listBoxes(true))?.find((b) => b.id === p.boxId);
-    if (fresh?.state !== 'running') return;
+    if (fresh?.state !== 'running') return this.skip(p, w, 'the box is not running');
+    w.skipped = '';
     await this.type(p, w);
+  }
+
+  /** The pane is down with a box that may be running: set the link, and escalate once when the episode runs long. */
+  private down(p: MirrorPane, w: Watch, state: CloudLinkState, detail: string) {
+    const now = this.now();
+    w.downSince ??= now;
+    this.set(p.paneId, w, state, detail);
+    if (w.escalated || now - w.downSince < (this.deps.escalateAfterMs ?? ESCALATE_AFTER_MS)) return;
+    w.escalated = true;
+    const mins = Math.round((now - w.downSince) / 60_000);
+    this.deps.onEscalate?.({ paneId: p.paneId, boxId: p.boxId, kind: 'stuck', detail: `${detail} Down for ${mins} min, ${w.attempts} reattach attempts.${w.attempts === 0 && w.skipped ? ` No attempt yet: ${w.skipped}.` : ''}`, attempts: w.attempts });
   }
 
   /**
@@ -422,6 +600,7 @@ export class MirrorReattach {
    * exactly "<that prompt> <the attach line>": anything else is cleared with Ctrl+U and nothing runs.
    */
   private async type(p: MirrorPane, w: Watch) {
+    if (w.hot) return false;
     if (foreground(await this.deps.herdr.processInfo(p.paneId).catch(() => null), p.boxId) !== 'shell') return false;
     const backoff = this.deps.backoffMs ?? DEFAULT_BACKOFF_MS;
     w.attempts++;
@@ -436,10 +615,12 @@ export class MirrorReattach {
     if (foreground(await this.deps.herdr.processInfo(p.paneId).catch(() => null), p.boxId) !== 'shell') return true;
     const line = this.deps.attachLine(p.boxId);
     await this.deps.herdr.sendText(p.paneId, line);
-    const bare = await promptBefore(() => this.deps.herdr.readScreen(p.paneId), line);
-    if (bare === null || !isPrompt(bare, prompt)) {
+    // The line was empty (`freshPrompt`), so whatever precedes the echoed attach line is the shell's prompt, however it
+    // is drawn (a clock, two lines, a right-hand segment). Enter needs the whole attach line, echoed, at the end of the
+    // last line after a prompt; a slow echo gets about three seconds.
+    if (!(await echoed(() => this.deps.herdr.readScreen(p.paneId), line, prompt))) {
       await this.deps.herdr.sendKeys(p.paneId, ['ctrl+u']);
-      console.error(`[cloud] reattach ${p.paneId}: the line didn't read as the prompt plus the attach line; cleared it (attempt ${w.attempts})`);
+      console.error(`[cloud] reattach ${p.paneId}: the attach line never showed on the prompt; cleared it, retrying in ${Math.round((w.nextAt - this.now()) / 1000)}s (attempt ${w.attempts})`);
       return true;
     }
     await this.deps.herdr.sendKeys(p.paneId, ['enter']);
@@ -469,6 +650,7 @@ export class MirrorReattach {
     const w = this.watch(p);
     const fg = foreground(await this.deps.herdr.processInfo(paneId).catch(() => null), p.boxId);
     if (fg === 'attached') return { ok: true, already: true };
+    if (w.hot) throw new ReattachError(409, 'Something in this tab is using a lot of CPU. Stop it (Ctrl+C) first, then reconnect.');
     if (fg === 'busy') throw new ReattachError(409, 'Something is running in this tab. Stop it (Ctrl+C) so the tab is back at its shell prompt, then reconnect.');
     if (fg === 'unknown') throw new ReattachError(409, "herdr can't say what this tab is running right now. Try again in a moment.");
     const boxes = await this.listBoxes(true);

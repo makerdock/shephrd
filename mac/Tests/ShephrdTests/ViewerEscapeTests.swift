@@ -37,6 +37,56 @@ final class ViewerEscapeTests: XCTestCase {
         XCTAssertTrue(w.firstResponder is NSTextView, "focus is still in the chat")
     }
 
+
+    // MARK: Real events (through NSApp.sendEvent, so the key monitor runs as in the app)
+
+    /// The loaded viewer over a focused composer field, Esc sent through `NSApp.sendEvent` (so the key-down monitor runs as in
+    /// the app, not `handle` called by hand): it closes. The viewer's own scroll view then closes on a click beside the image
+    /// and not on the image (its `mouseDown`, called directly: a click posted to the test window never reaches SwiftUI's own
+    /// controls here, the × included, so the SwiftUI backdrop's tap can't be driven from a test).
+    func testRealEscapeClosesTheLoadedViewerWhileTheComposerHasFocus() throws {
+        let png = FileManager.default.temporaryDirectory.appendingPathComponent("viewer-\(UUID().uuidString).png")
+        let img = NSImage(size: NSSize(width: 100, height: 100), flipped: false) { r in NSColor.systemTeal.setFill(); r.fill(); return true }
+        let rep = try XCTUnwrap(NSBitmapImageRep(data: try XCTUnwrap(img.tiffRepresentation)))
+        try XCTUnwrap(rep.representation(using: .png, properties: [:])).write(to: png)
+        defer { try? FileManager.default.removeItem(at: png) }
+
+        let store = AppStore(demo: true)
+        store.mediaViewer = ChatMediaViewerState(items: [ChatMedia(src: png.path, alt: "A caption", kind: .image)], index: 0)
+        let w = TestWindow.make(ZStack {
+            TextField("Message", text: .constant("draft")).frame(width: 300)
+            ChatMediaViewerOverlay()
+        }.environment(store), size: NSSize(width: 800, height: 600), key: true)
+        wait { self.all(ViewerScrollView.self, in: w).first?.documentView?.frame.width ?? 0 > 0 }
+        // The loaded image takes key focus for ← → (a main-queue hop after it lands); the composer is focused after it.
+        wait(0.3)
+
+        let scroll = try XCTUnwrap(all(ViewerScrollView.self, in: w).first)
+        let doc = try XCTUnwrap(scroll.documentView)
+        let imageRect = doc.convert(doc.bounds, to: nil)
+        let box = scroll.convert(scroll.bounds, to: nil)
+        let onImage = NSPoint(x: imageRect.midX, y: imageRect.midY)
+        let empty = NSPoint(x: box.maxX - 4, y: box.maxY - 4)
+        XCTAssertFalse(imageRect.contains(empty), "a corner of the scroll view is not the image (image at \(imageRect), view \(box))")
+        var closed = 0
+        scroll.onClose = { closed += 1 }
+        func mouseDown(_ p: NSPoint) {
+            scroll.mouseDown(with: NSEvent.mouseEvent(with: .leftMouseDown, location: p, modifierFlags: [], timestamp: 0,
+                windowNumber: w.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1)!)
+        }
+        mouseDown(onImage)
+        XCTAssertEqual(closed, 0, "a click on the image does not close it")
+        mouseDown(empty)
+        XCTAssertEqual(closed, 1, "a click in the dark area around it does")
+
+        if let field = all(NSTextField.self, in: w).first(where: \.isEditable) { w.makeFirstResponder(field) }
+        wait(0.2)
+        XCTAssertTrue(w.firstResponder is NSTextView, "the composer has focus")
+        NSApp.sendEvent(key(53, in: w))
+        wait(0.5)
+        XCTAssertNil(store.mediaViewer, "Esc through the real monitor, composer focused")
+    }
+
     func testOneMonitorWhileInAWindow() {
         let v = ViewerEscapeView()
         XCTAssertFalse(v.isWatching)

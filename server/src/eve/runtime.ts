@@ -5,6 +5,8 @@ import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
 import { createRequire } from 'node:module';
 import { Client } from 'eve/client';
 import { config } from '../config.ts';
+import { ownChild, processTable, type Proc, type ProcTable } from '../shutdown.ts';
+import net from 'node:net';
 import { eveModelSettings, type EveModelSettings } from './settings.ts';
 
 /**
@@ -43,13 +45,16 @@ function eveBin(): string {
   return path.resolve(path.dirname(pkgPath), bin);
 }
 
-/** Newest mtime under the app's source (agent/, package.json): a build older than it is rebuilt. */
+/**
+ * Newest mtime under the app's source (agent/, package.json): a build older than it is rebuilt. Directories count too:
+ * removing a file changes no remaining file's mtime, only its folder's.
+ */
 function sourceMtime(dir: string): number {
   let newest = 0;
   const walk = (p: string) => {
     const st = fs.statSync(p);
+    newest = Math.max(newest, st.mtimeMs);
     if (st.isDirectory()) for (const e of fs.readdirSync(p)) walk(path.join(p, e));
-    else newest = Math.max(newest, st.mtimeMs);
   };
   walk(path.join(dir, 'agent'));
   newest = Math.max(newest, fs.statSync(path.join(dir, 'package.json')).mtimeMs);
@@ -78,12 +83,48 @@ export function eveEnv(s: EveModelSettings, secret: string, env: NodeJS.ProcessE
     SHEPHRD_EVE_SECRET: secret,
     SHEPHRD_EVE_BASE_URL: s.baseUrl,
     SHEPHRD_EVE_MODEL: s.model,
-    SHEPHRD_EVE_MEMORY_DIR: path.join(config.dataDir, 'eve', 'memory'),
   };
   if (s.apiKey) out.SHEPHRD_EVE_API_KEY = s.apiKey;
   if (s.contextTokens) out.SHEPHRD_EVE_CONTEXT_TOKENS = s.contextTokens;
   for (const k of ['PATH', 'HOME', 'TMPDIR', 'LANG', 'USER', 'SHELL']) if (env[k]) out[k] = env[k]!;
   return out;
+}
+
+/**
+ * This app's eve processes in `table` that aren't `keep`: the `eve start` launcher on our port and the built server it
+ * runs (`.output/server/index.mjs` under `eveDir`), matched by command line only, so another checkout's eve is never
+ * touched. A launcher stopped alone leaves its server holding the port; this finds both.
+ */
+export function staleEve(table: ProcTable, o: { eveDir: string; bin: string; port: number; keep?: ReadonlySet<number> }): Proc[] {
+  const server = path.join(o.eveDir, '.output', 'server', 'index.mjs');
+  const launcher = new RegExp(`(^|\\s)${o.bin.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\s+start\\b.*--port\\s+${o.port}(\\s|$)`);
+  return [...table.values()].filter(
+    (p) => p.pid !== process.pid && !o.keep?.has(p.pid) && (launcher.test(p.command) || p.command.split(/\s+/).includes(server)),
+  );
+}
+
+/** Whether something accepts connections on 127.0.0.1:`port`. */
+function portBusy(port: number): Promise<boolean> {
+  return new Promise((resolve) => {
+    const sock = net.connect({ host: '127.0.0.1', port });
+    sock.setTimeout(1000);
+    sock.once('connect', () => (sock.destroy(), resolve(true)));
+    sock.once('error', () => resolve(false));
+    sock.once('timeout', () => (sock.destroy(), resolve(false)));
+  });
+}
+
+/** SIGTERM (or `sig`) to the group `pid` leads, else to `pid` alone. Never throws. */
+function signalTree(pid: number, sig: NodeJS.Signals = 'SIGTERM') {
+  try {
+    process.kill(-pid, sig);
+  } catch {
+    try {
+      process.kill(pid, sig);
+    } catch {
+      // gone
+    }
+  }
 }
 
 export class EveRuntime {
@@ -147,7 +188,13 @@ export class EveRuntime {
     this.secret = '';
     if (child && child.exitCode === null) {
       child.removeAllListeners('exit');
-      child.kill('SIGTERM');
+      // The launcher (`eve start`) runs the built server as its own child; SIGTERM to the launcher alone left that
+      // server holding the port, so every later start failed with EADDRINUSE. Stop the whole group it leads.
+      const pid = child.pid;
+      if (pid) {
+        signalTree(pid);
+        setTimeout(() => signalTree(pid, 'SIGKILL'), 5000).unref();
+      } else child.kill('SIGTERM');
       for (const fn of this.exitListeners) fn(reason);
     }
     try {
@@ -161,35 +208,45 @@ export class EveRuntime {
     return path.join(config.dataDir, 'eve.pid');
   }
 
-  /** An eve process a previous server run left behind (the server was killed): stop it, so the port and store are ours. */
-  private reapStale() {
-    let pid = 0;
+  /**
+   * Eve processes a previous run left behind (the server was killed, or an older server stopped only the launcher):
+   * the pid file's group, then any of this app's eve processes by command line (`staleEve`). Then waits for the port.
+   */
+  private async reapStale() {
     try {
-      pid = Number(fs.readFileSync(this.pidFile(), 'utf8').trim());
-    } catch {
-      return;
-    }
-    if (!Number.isInteger(pid) || pid <= 1) return;
-    try {
+      const pid = Number(fs.readFileSync(this.pidFile(), 'utf8').trim());
       // Only a process whose command line is this app's eve start: never a pid the OS reused for something else.
-      const cmd = execFileSync('ps', ['-p', String(pid), '-o', 'command='], { encoding: 'utf8' });
-      if (cmd.includes('eve') && cmd.includes(' start')) process.kill(pid, 'SIGTERM');
+      if (Number.isInteger(pid) && pid > 1 && execFileSync('ps', ['-p', String(pid), '-o', 'command='], { encoding: 'utf8' }).includes(' start')) signalTree(pid);
     } catch {
-      // Not running.
+      // No pid file, or not running.
     }
+    const find = () => {
+      const table = processTable();
+      return table ? staleEve(table, { eveDir: EVE_DIR, bin: eveBin(), port: this.port }) : [];
+    };
+    const stale = find();
+    if (stale.length) console.error(`[eve] stopping a leftover eve: ${stale.map((p) => p.pid).join(', ')}`);
+    for (const p of stale) signalTree(p.pid);
+    for (let i = 0; i < 50 && (await portBusy(this.port)); i++) {
+      if (i === 25) for (const p of find()) signalTree(p.pid, 'SIGKILL');
+      await new Promise((r) => setTimeout(r, 200));
+    }
+    if (await portBusy(this.port)) throw new Error(`port ${this.port} is in use by something that isn't this app's eve; set SHEPHRD_EVE_PORT to another port`);
   }
 
   private async launch(settings: EveModelSettings): Promise<void> {
-    this.reapStale();
+    await this.reapStale();
     if (needsBuild()) await this.run(['build'], 'build');
     this.secret = randomBytes(32).toString('base64url');
     fs.mkdirSync(config.dataDir, { recursive: true });
     const log = fs.openSync(path.join(config.dataDir, 'eve.log'), 'a', 0o600);
-    const child = spawn(process.execPath, [eveBin(), 'start', '--host', '127.0.0.1', '--port', String(this.port)], {
+    const child = ownChild(spawn(process.execPath, [eveBin(), 'start', '--host', '127.0.0.1', '--port', String(this.port)], {
       cwd: EVE_DIR,
       env: eveEnv(settings, this.secret),
       stdio: ['ignore', log, log],
-    });
+      // Its own process group, so `stop` reaches the server the launcher starts.
+      detached: true,
+    }));
     fs.closeSync(log);
     this.child = child;
     if (child.pid) fs.writeFileSync(this.pidFile(), String(child.pid), { mode: 0o600 });
@@ -211,7 +268,7 @@ export class EveRuntime {
   private run(args: string[], what: string): Promise<void> {
     return new Promise((resolve, reject) => {
       const log = fs.openSync(path.join(config.dataDir, 'eve.log'), 'a', 0o600);
-      const p = spawn(process.execPath, [eveBin(), ...args], { cwd: EVE_DIR, env: eveEnv(eveModelSettings(), 'build'), stdio: ['ignore', log, log] });
+      const p = ownChild(spawn(process.execPath, [eveBin(), ...args], { cwd: EVE_DIR, env: eveEnv(eveModelSettings(), 'build'), stdio: ['ignore', log, log] }));
       fs.closeSync(log);
       p.once('error', reject);
       p.once('exit', (code) => (code === 0 ? resolve() : reject(new Error(`eve ${what} failed (exit ${code}); see ${path.join(config.dataDir, 'eve.log')}`))));

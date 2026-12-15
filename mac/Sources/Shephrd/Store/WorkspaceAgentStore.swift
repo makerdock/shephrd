@@ -263,6 +263,7 @@ extension AppStore {
         pendingTarget[id] = nil
         autoRetried.remove(id)
         pendingWire[id] = nil
+        pendingSends[id] = nil
     }
 
     /// The chats with a message still waiting for its echo, read again (an event stream reconnect).
@@ -309,6 +310,17 @@ extension AppStore {
         (attention[workspaceId] ?? []).filter { !dismissedAttention.contains($0.id) && optimisticHidden[$0.id] == nil }
     }
 
+    /// Runs `change` (anything that adds or removes cards) and keeps the card on screen: pinned by id, so a card that
+    /// arrives or goes elsewhere in the list never swaps it; only when it is itself gone does the next one (else the
+    /// previous) take its place (`NeedsKeyboard.settle`).
+    func settlingAttention(_ workspaceId: String, _ change: () -> Void) {
+        let before = attentionItems(workspaceId).map(\.id)
+        change()
+        let after = attentionItems(workspaceId).map(\.id)
+        let current = NeedsKeyboard.settle(current: attentionCurrent[workspaceId], before: before, after: after)
+        if attentionCurrent[workspaceId] != current { attentionCurrent[workspaceId] = current }
+    }
+
     func attentionCount(_ workspaceId: String) -> Int { attentionItems(workspaceId).count }
 
     /// Replaces the list, keeping the item on top the same (by id) when it is still there.
@@ -318,15 +330,11 @@ extension AppStore {
         // An answered/replied card: gone from the list → confirmed; still listed after 2 s → show it again.
         let now = Date()
         optimisticHidden = optimisticHidden.filter { id, at in ids.contains(id) && now.timeIntervalSince(at) < 2 }
-        attention[workspaceId] = items
+        settlingAttention(workspaceId) { attention[workspaceId] = items }
         // The feed re-reads its PRs every minute: the freshest status the chat's PR cards can get.
         for pr in items.compactMap(\.pr) {
             prStatus[pr.url] = pr
             prStatusAt[pr.url] = now
-        }
-        if let cur = attentionCurrent[workspaceId], !ids.contains(cur) {
-            // The current one went away (answered, merged): keep the position, show what is now there.
-            attentionCurrent[workspaceId] = nil
         }
         // A reply to a card that went away (answered, merged) is dropped.
         for (pane, d) in replyDrafts where d.item?.workspaceId == workspaceId && !ids.contains(d.ref.id) { replyDrafts[pane] = nil }
@@ -354,18 +362,12 @@ extension AppStore {
 
     func pageAttention(_ workspaceId: String, by delta: Int) {
         let items = attentionItems(workspaceId)
-        guard !items.isEmpty else { return }
-        let i = (currentAttentionIndex(workspaceId) + delta + items.count) % items.count
+        guard let i = NeedsKeyboard.step(from: currentAttentionIndex(workspaceId), by: delta, count: items.count) else { return }
         attentionCurrent[workspaceId] = items[i].id
     }
 
     func dismiss(_ item: AttentionItem) {
-        // Show the next one in place.
-        let items = attentionItems(item.workspaceId)
-        if let i = items.firstIndex(of: item), items.count > 1 {
-            attentionCurrent[item.workspaceId] = items[(i + 1) % items.count].id
-        }
-        dismissedAttention.insert(item.id)
+        settlingAttention(item.workspaceId) { dismissedAttention.insert(item.id) }
         if demo { return }
         Task {
             do { try await api.dismissAttention(id: item.id) } catch {
@@ -377,7 +379,8 @@ extension AppStore {
 
     /// Hides a card the user just acted on (answer, reply) until the server's next list confirms it.
     func hideOptimistically(_ id: String) {
-        optimisticHidden[id] = Date()
+        let ws = attention.first { $0.value.contains { $0.id == id } }?.key
+        if let ws { settlingAttention(ws) { optimisticHidden[id] = Date() } } else { optimisticHidden[id] = Date() }
     }
 
     func unhide(_ id: String) { optimisticHidden[id] = nil }
@@ -448,7 +451,8 @@ extension AppStore {
     func refreshCardPr(_ item: AttentionItem, force: Bool = false) async {
         guard !demo, item.pr != nil else { return }
         let now = Date()
-        if !force, let at = prStatusAskedAt[item.id], now.timeIntervalSince(at) < 5 { return }
+        // A forced read still joins one asked in the last second (the card's .task and the app coming to the front fire together).
+        if let at = prStatusAskedAt[item.id], now.timeIntervalSince(at) < (force ? 1 : 5) { return }
         prStatusAskedAt[item.id] = now
         guard let fresh = try? await api.attentionPrStatus(id: item.id) else { return }
         replaceAttentionItem(fresh)

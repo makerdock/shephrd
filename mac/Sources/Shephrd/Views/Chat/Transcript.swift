@@ -39,7 +39,7 @@ enum ChatItem: Hashable, Identifiable {
     }
 
     /// The Workspace agent's Session tools that become chips; `list_sessions` / `recall` stay as muted rows in blocks.
-    static let sessionTools: Set<String> = ["spawn_session", "send_to_session", "read_session", "close_session"]
+    static let sessionTools: Set<String> = ["spawn_session", "send_to_session", "read_session", "close_session", "reopen_session"]
 
     static func shephrdTool(_ t: ToolCall) -> String? {
         t.name.hasPrefix("mcp__shephrd__") ? String(t.name.dropFirst("mcp__shephrd__".count)) : nil
@@ -130,12 +130,12 @@ struct TranscriptView: View, Equatable {
 
     var body: some View {
         let items = ChatItem.build(messages)
-        let lastWork = items.last { if case .work = $0 { return true } else { return false } }?.id
+        let openWork = ChatItem.openWork(items, working: working)
         VStack(alignment: .leading, spacing: spacing) {
             ForEach(items) { item in
                 TranscriptRow(item: item, orchestratorId: orchestrator?.id, workspaceId: orchestrator?.workspaceId,
-                              live: working && item.id == lastWork && items.last?.id == item.id,
-                              open: working && item.id == lastWork)
+                              live: item.id == openWork && items.last?.id == item.id,
+                              open: item.id == openWork)
             }
         }
     }
@@ -156,7 +156,7 @@ struct TranscriptRow: View {
 
     var body: some View {
         switch item {
-        case .text(let m) where m.id.hasPrefix("local-"):
+        case .text(let m) where m.isLocal:
             // Yours, not back in the chat yet: one that never came back says so, with Retry and Dismiss.
             VStack(alignment: .trailing, spacing: 6) {
                 MessageView(message: m, orchestratorId: orchestratorId, workspaceId: workspaceId, paneId: paneId)
@@ -213,7 +213,7 @@ struct MessageView: View, Equatable {
 
     /// Reply needs a chat, and a message the server knows (not one still waiting for its echo).
     private var canReply: Bool {
-        paneId != nil && !message.id.hasPrefix("local-") && (message.role == .user || message.role == .assistant)
+        paneId != nil && !message.isLocal && (message.role == .user || message.role == .assistant)
     }
 
     private func reply() {
@@ -251,6 +251,10 @@ struct MessageView: View, Equatable {
             let pick = message.replyTo?.pickLabel(text)
             VStack(alignment: .trailing, spacing: 6) {
                 if let r = message.replyTo, pick == nil { ReplyQuoteView(ref: r, paneId: paneId) }
+                if pick != nil, let r = message.replyTo, r.contextLine != nil {
+                    // What the pick answers (the card's question), above the pill: tap to find it.
+                    ReplyQuoteView(ref: r, paneId: paneId, plain: true)
+                }
                 if let pick {
                     Text(pick).font(Theme.font(13, .medium)).foregroundStyle(Theme.onInk)
                         .padding(.horizontal, 14).padding(.vertical, 7)
@@ -296,7 +300,7 @@ struct MessageView: View, Equatable {
                 .frame(maxWidth: .infinity, alignment: .leading)
         case .assistant, .unknown:
             VStack(alignment: .leading, spacing: 12) {
-                if let thinking = message.reasoning, !thinking.isEmpty { ReasoningFold(text: thinking, streaming: message.streaming == true) }
+                if let thinking = message.reasoning, !thinking.isEmpty { ReasoningFold(text: thinking, streaming: message.streaming == true, id: message.id) }
                 if let rich = message.rich, !rich.isEmpty {
                     RichMessageView(segments: rich)
                 } else if !message.text.isEmpty {
@@ -311,6 +315,8 @@ struct MessageView: View, Equatable {
                 ForEach(prLinks, id: \.self) { url in PRCard(url: url, orchestratorId: orchestratorId) }
                 ForEach(store.demoCards[message.id] ?? [], id: \.self) { card in ChatCardView(card: card) }
             }
+            // A streaming reply grows token by token: never animated, so a chat pinned to its end doesn't chase it.
+            .transaction(value: message.text) { $0.animation = nil }
             // Reply sits just outside the text, at the right edge of the turn.
             .overlay(alignment: .topTrailing) {
                 if canReply { ReplyHoverButton(visible: hovered, action: reply).offset(x: 34, y: -3) }

@@ -38,6 +38,12 @@ enum SettingsShellSnapshot {
                                                   ("wC", "levanto-sage"), ("wX", "a"), ("wY", "工作区 — ワークスペース")]
         draw("4-prodwatch-worst", .prodwatch, ProdWatchSettingsView(initial: ProdWatchFixtures.detectOnly(), workspaces: many))
         draw("5-orchestrator-loading", .orchestrator, OrchestratorSettingsView())
+        draw("memory", .memory, MemorySettingsView(preview: MemoryListModel(page: MemoryFixtures.page(MemoryFilter()))))
+        draw("memory-worst", .memory, MemorySettingsView(preview: MemoryListModel(page: MemoryFixtures.worst)))
+        draw("memory-loading", .memory, MemorySettingsView(preview: MemoryListModel(page: nil, phase: .loading)))
+        draw("memory-empty", .memory, MemorySettingsView(preview: MemoryListModel(page: nil), filter: MemoryFilter(kind: .plan, query: "nothing like this")))
+        draw("memory-failed", .memory, MemorySettingsView(preview: MemoryListModel(page: nil, phase: .failed("The server took too long to answer. Try again."))))
+        draw("memory-old-server", .memory, MemorySettingsView(preview: MemoryListModel(page: nil, phase: .unsupported)))
         if let host = try? JSONDecoder().decode(PublicHostStatus.self, from: Data(PublicHostSnapshot.fixtures[1].1.utf8)) {
             draw("6-artifact-host", .artifactHost, PublicHostSettingsView(initial: host))
         }

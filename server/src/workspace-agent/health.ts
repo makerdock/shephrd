@@ -148,6 +148,15 @@ export function redactForeignPrs(text: string, repos: ReadonlySet<string>): stri
   return text.replace(PR_URL, (u) => (prInScope(u, repos) ? u : '[a PR in another repo]'));
 }
 
+/**
+ * How long a Session has been quiet. A missing timestamp (0, as a pane herdr never saw move reports) is not "since 1970":
+ * take the newest real one, else the last check's time, else 0.
+ */
+export function quietSince(stamps: (number | null | undefined)[], since: number | null, now: number): number {
+  const known = stamps.filter((t): t is number => typeof t === 'number' && t > 0 && t <= now);
+  return Math.max(0, now - (known.length ? Math.max(...known) : (since ?? now)));
+}
+
 /** Everything the classification reads about one Session. `since` is the last check's time. */
 export async function gatherFacts(o: Orchestrator, since: number | null, src: FactSources, now = Date.now()): Promise<SessionFacts> {
   const windowMs = Math.max(MINUTE, now - (since ?? now - FIRST_WINDOW_MS));
@@ -181,7 +190,7 @@ export async function gatherFacts(o: Orchestrator, since: number | null, src: Fa
     failedTests: src.failedTests(o.id, windowMs),
     prs: prs.map((p) => ({ url: p.url, number: p.number, state: p.state, checks: p.checks, mergeable: p.mergeable, base: p.base })),
     unsaved: ship.unsaved,
-    quietMs: Math.max(0, now - (lead?.lastActivityAt ?? o.lastActivityAt)),
+    quietMs: quietSince([lead?.lastActivityAt, o.lastActivityAt, lines.at(-1)?.at], since, now),
     lastReply: reply ? tail(reply) : null,
     leadAlive: !!lead,
     outcome: out.outcome,

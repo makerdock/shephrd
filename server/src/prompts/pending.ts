@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { HOST_CLI_TOOL, PROD_MARK } from '../hostcli/policy.ts';
 import type { AttentionItem, Orchestrator, PendingPrompt, PendingPromptAnswer, PendingPromptLayout, PendingPromptOption, PendingPromptQuestion } from '@shephrd/shared';
 
 /**
@@ -24,7 +25,7 @@ import type { AttentionItem, Orchestrator, PendingPrompt, PendingPromptAnswer, P
 export type PromptResolution =
   | { kind: 'question'; picks: ({ options: number[] } | { text: string })[] }
   | { kind: 'question'; dismiss: true }
-  | { kind: 'permission'; behavior: 'allow'; always: boolean }
+  | { kind: 'permission'; behavior: 'allow'; always: boolean; /** Who answered (`user`, `workspace-agent`), when the asker wants to know (host_cli's audit). */ by?: string }
   | { kind: 'permission'; behavior: 'deny'; message: string; interrupt: boolean };
 
 /** The part of a hook's stdin this needs (PreToolUse on AskUserQuestion, or PermissionRequest). */
@@ -148,6 +149,15 @@ export function describeTool(tool: string, input: unknown): { title: string; bod
     case 'ExitPlanMode':
       return { title: 'Approve the plan?', body: cut(str(i.plan) ?? 'Claude is ready to leave plan mode.', MAX_TEXT), command: null };
     // An outward Composio call held by the Composio MCP proxy (composio/proxy.ts), not by a hook: its title is built there.
+    // A cloud Session's host_cli call that changes something, held by hostcli/approve.ts: the exact command and where it runs.
+    case HOST_CLI_TOOL: {
+      const prod = i.prod === true;
+      return {
+        title: `${prod ? `${PROD_MARK}: ` : ''}${str(i.name) ?? 'Run a command'} on the Shephrd server?`,
+        body: `${str(i.effect) ?? 'A cloud Session wants to run this command'} on the Shephrd server, with its own login. Project: ${str(i.project) ?? 'unknown'}.${prod ? ' This can change production: only you can approve it.' : ''}`,
+        command: str(i.detail),
+      };
+    }
     case 'Composio':
       return { title: str(i.title) ?? 'Act in an outside app with Composio?', body: 'Claude wants to act in an outside app through Composio. Nothing is sent until you say yes.', command: str(i.detail) };
   }
@@ -222,6 +232,9 @@ export function resolve(p: PendingPrompt, a: PendingPromptAnswer): PromptResolut
   });
   return { kind: 'question', picks };
 }
+
+/** A host_cli approval for a production change: the Workspace agent may not answer it for the user. */
+export const isProdHostCli = (p: PendingPrompt) => p.tool === HOST_CLI_TOOL && p.title.includes(`${PROD_MARK}:`);
 
 /** An Orchestrator's pending prompt as its Needs-you card (`prompt:<id>`, kind `blocked`), or null when it has none. */
 export function promptCard(workspaceId: string, o: Orchestrator): AttentionItem | null {
@@ -303,11 +316,12 @@ export class PendingPrompts {
    * `PromptError(409)` when it is no longer waiting (answered in the terminal, timed out, interrupted) or the hook
    * didn't collect the answer within a few seconds, and `400` for an answer that doesn't fit the prompt.
    */
-  async answer(id: string, a: PendingPromptAnswer, deliverMs = DELIVER_MS): Promise<{ prompt: PendingPrompt; resolution: PromptResolution }> {
+  async answer(id: string, a: PendingPromptAnswer, deliverMs = DELIVER_MS, by = 'user'): Promise<{ prompt: PendingPrompt; resolution: PromptResolution }> {
     const e = this.live(id);
     if (!e) throw new PromptError(409, 'This prompt is no longer waiting: it was answered in the terminal, timed out, or was interrupted.');
     if (e.resolution) throw new PromptError(409, 'This prompt was already answered.');
     const resolution = resolve(e.prompt, a);
+    if (resolution.kind === 'permission' && resolution.behavior === 'allow') resolution.by = by;
     e.resolution = resolution;
     const taken = new Promise<boolean>((done) => {
       const timer = setTimeout(() => done(false), deliverMs);

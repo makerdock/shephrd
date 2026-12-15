@@ -55,6 +55,8 @@ struct ChatView: View {
     /// The newest row the transcript has already shown (Aqua motion): a row that becomes the newest after it fades in
     /// once (`FreshRow`). Nil until the chat has loaded, so opening a chat animates nothing.
     @State private var settledLast: String?
+    /// What the Workspace agent has queued, in its sheet (AgentActivity.swift).
+    @State private var showQueue = false
 
     private var chat: ChatTarget { target ?? .workspaceAgent(workspaceId) }
     private var key: String { chat.key }
@@ -78,13 +80,21 @@ struct ChatView: View {
     /// The agent is mid-turn: the Workspace agent's status, or the Session's Lead.
     private var working: Bool {
         switch chat {
-        case .workspaceAgent(let ws): return store.agents[ws]?.status == .working
+        case .workspaceAgent(let ws):
+            let status = store.agents[ws]?.status
+            return status == .working || status == .starting
         case .session(let tabId): return store.workspace(workspaceId)?.orchestrators.first { $0.id == tabId }?.status == .working
         case .closed: return false
         // An idea's planning agent has no status on the wire (`Idea` carries only its pane).
         case .idea: return false
         case .supervisor: return store.agents[Supervisor.id]?.status == .working
         }
+    }
+
+    /// The Workspace agent, in its own chat: its activity row has Stop and the queue (AgentActivity.swift).
+    private var workspaceAgent: WorkspaceAgentState? {
+        guard case .workspaceAgent(let ws) = chat else { return nil }
+        return store.agents[ws]
     }
 
     /// The prompt this Session's Lead is waiting on (`Orchestrator.pendingPrompt`), unless just answered here.
@@ -189,7 +199,10 @@ struct ChatView: View {
                             .motionTransition(Motion.item)
                             .id(prompt.id)
                     }
-                    if working {
+                    if working, let agent = workspaceAgent {
+                        AgentActivityRow(workspaceId: workspaceId, state: agent) { showQueue = true }
+                            .motionTransition(Motion.item)
+                    } else if working {
                         HStack(spacing: 8) {
                             AppMarkTile(size: 20)
                             ProgressView().controlSize(.small)
@@ -279,6 +292,8 @@ struct ChatView: View {
             // Gone with text still in it: not "typing" any more for the home's ⌘-arrows.
             .onDisappear { store.setComposer(key, workspaceId: workspaceId, hasText: false) }
             .task(id: key) {
+                // This chat's unsent text (kept across tab switches and relaunches, `ComposerDrafts`).
+                draft = ComposerDrafts.shared.text(key)
                 settledLast = nil
                 bottom.follow()
                 await store.loadChat(chat)
@@ -298,6 +313,7 @@ struct ChatView: View {
         .safeAreaInset(edge: .bottom) {
             if let footer { footer } else { composer }
         }
+        .queuedInputsSheet(workspaceId: workspaceId, isPresented: $showQueue)
         // Agent tools (AgentTools.swift): this agent's MCP servers and skills, as a chip at the head of the chat.
         .safeAreaInset(edge: .top, spacing: 0) {
             if let pane = toolsPane {
@@ -443,6 +459,7 @@ struct ChatView: View {
                         // Mac (`ComposerSend.returnSends`); a newline typed mid-text or pasted stays.
                         .onChange(of: draft) { old, new in
                             store.setComposer(key, workspaceId: workspaceId, hasText: !new.isEmpty)
+                            ComposerDrafts.shared.set(new, for: key)
                             if keyNewline {
                                 keyNewline = false
                             } else if ComposerSend.returnSends(old: old, new: new) {
@@ -712,7 +729,7 @@ struct UserBubble: View {
     let text: String
     let pending: Bool
     /// How the Workspace agent handled it (server-decided, `MessageAck`): a reaction on the bubble once it settles (👍 / !; while it runs, "Seen" in the footer), and for
-    /// a turn that answered with tool calls only, one line saying what it did ("👍 Sent to Feedback tool").
+    /// a turn that answered with tool calls only, one line saying what it did ("Sent to Feedback tool").
     var ack: MessageAck? = nil
     /// The message this one replies to: its quote shows above the bubble.
     var replyTo: ReplyRef? = nil
@@ -767,7 +784,7 @@ struct UserBubble: View {
             if !sent.items.isEmpty {
                 SentAttachmentRow(items: sent.items).frame(maxWidth: .infinity, alignment: .trailing).padding(.leading, 56)
             }
-            // "👍 Sent to …", for a turn that answered with tool calls only (the Mac's `AckLine`).
+            // "Sent to …", for a turn that answered with tool calls only (the Mac's `AckLine`).
             if let ack, let line = Self.line(ack) {
                 Text(line).font(.caption).foregroundStyle(Theme.text2).multilineTextAlignment(.trailing)
             }
@@ -817,11 +834,11 @@ struct UserBubble: View {
         }
     }
 
-    /// The tools-only line ("👍 Sent to Feedback tool") for a turn that wrote no text. Nil otherwise.
+    /// The tools-only line ("Sent to Feedback tool") for a turn that wrote no text. Nil otherwise.
     static func line(_ ack: MessageAck) -> String? {
         guard let verb = ack.lineVerb else { return nil }
         let names = ack.targets.map(\.label)
-        return names.isEmpty ? "👍 \(verb)" : "👍 \(verb) \(names.joined(separator: ", "))"
+        return names.isEmpty ? "\(verb)" : "\(verb) \(names.joined(separator: ", "))"
     }
 }
 

@@ -2,7 +2,7 @@ import SwiftUI
 
 // How the Workspace agent acknowledged a message you sent (`ChatMessage.ack`, decided on the server): a reaction badge
 // on your bubble (… while its turn runs, 👍 once done, ! on error), "Seen" / the error in the footer, and, when the turn
-// wrote no text, one compact line saying what it did: "👍 Sent to <Session>", "👍 Started <Session>", "👍 Noted".
+// wrote no text, one compact line saying what it did: "Sent to <Session>", "Started <Session>", "Noted" (the badge already carries the 👍).
 
 /// The reaction badge on the bubble's corner.
 struct AckBadge: View {
@@ -58,7 +58,7 @@ struct AckFooter: View {
     }
 }
 
-/// "👍 Sent to <Session chip>" under your message, for a turn that answered with tool calls only.
+/// "Sent to <Session chip>" under your message, for a turn that answered with tool calls only.
 struct AckLine: View {
     @Environment(AppStore.self) private var store
     var ack: MessageAck
@@ -82,6 +82,6 @@ struct AckLine: View {
             }
             return t.label
         }
-        return names.isEmpty ? "👍 \(verb)" : "👍 \(verb) \(names.joined(separator: ", "))"
+        return names.isEmpty ? verb : "\(verb) \(names.joined(separator: ", "))"
     }
 }

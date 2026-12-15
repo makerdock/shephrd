@@ -6,15 +6,15 @@ import SwiftUI
 /// the warnings, Pause all / Resume all). Hidden until the server sends a reading (an older server has none).
 struct LoadIndicator: View {
     @Environment(AppStore.self) private var store
-    @State private var showDetails = false
 
     var body: some View {
+        @Bindable var store = store
         if let load = store.systemLoad {
             let machine = LoadStyle.machine(remote: store.isRemote, name: store.serverName)
             // Aqua redesign (the mock's footer, "… · load OK"): while the load is fine it is one muted line and the
             // numbers wait in the tooltip and the popover; the symbol, the colour and the numbers show once it isn't.
             let calm = load.level == .ok && !load.manualPause
-            Button { showDetails.toggle() } label: {
+            Button { store.showLoadDetails.toggle() } label: {
                 HStack(alignment: .firstTextBaseline, spacing: 6) {
                     if !calm {
                         Image(systemName: LoadStyle.symbol(load))
@@ -49,7 +49,7 @@ struct LoadIndicator: View {
             .buttonStyle(.plain)
             .help(load.reasons.isEmpty ? "\(LoadStyle.whose(remote: store.isRemote, name: store.serverName)): \(LoadStyle.stats(load))" : load.reasons.joined(separator: ", "))
             .accessibilityLabel("\(LoadStyle.title(load, machine: machine)). \(LoadStyle.stats(load))")
-            .popover(isPresented: $showDetails, arrowEdge: .trailing) {
+            .popover(isPresented: $store.showLoadDetails, arrowEdge: .trailing) {
                 LoadDetailsView(load: load)
             }
         }

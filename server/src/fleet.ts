@@ -257,13 +257,17 @@ export class Fleet extends EventEmitter implements CheckSource {
    */
   private async screenOf(paneId: string, lines: number, ch?: { kind: string; sessionId: string | null; cwd: string }): Promise<string> {
     if (this.cloudLink?.(paneId)) return this.cloudLastScreen?.(paneId)?.text ?? '';
+    const pane = this.snapshot?.panes.find((p) => p.pane_id === paneId);
+    // A closed pane can never resolve: nothing to read and nothing to count.
+    if (this.snapshot && !pane) return '';
     if (await this.agentExited(paneId)) return AGENT_EXITED;
     const h = this.herdrAgent(paneId);
     const kind = ch?.kind ?? h?.agent;
     const sessionId = ch?.sessionId ?? h?.agent_session?.value ?? null;
     const cwd = ch?.cwd ?? h?.cwd ?? '';
-    stats.fallback(paneId, this.fallbackReason(kind, sessionId, cwd), sessionId, cwd || null);
-    const pane = this.snapshot?.panes.find((p) => p.pane_id === paneId);
+    // A cloud Session's mirror pane shows the box's agent: it has no local transcript by design, so its screen is the chat.
+    const reason = pane?.tokens?.shephrd_runner === 'cloud' ? 'cloud-pane' : this.fallbackReason(kind, sessionId, cwd);
+    stats.fallback(paneId, reason, sessionId, cwd || null);
     const signal = `${pane?.revision ?? ''}:${h?.state_change_seq ?? ''}:${h?.agent_status ?? ''}:${h?.terminal_title_stripped ?? ''}`;
     return this.screens.get(paneId, lines, signal);
   }
