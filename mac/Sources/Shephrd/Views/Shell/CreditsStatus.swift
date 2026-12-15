@@ -1,7 +1,7 @@
 import Charts
 import SwiftUI
 
-// The bottom-right credit and quota status: one aggregate chip (the worst provider wins) that opens a popover with a row
+// The sidebar footer's credit and quota status: one aggregate line (the worst provider wins) that opens a popover with a row
 // per provider: icon, "x of y used", the reset time and a sparkline, and a 24 h / 7 d chart switch. A provider with no
 // key reads "Not connected" with its hint, quietly. No animation beyond the system popover; Reduce Motion is respected
 // (`.motion`), and the tones use the theme's adaptive colours, so dark mode needs nothing extra.
@@ -17,26 +17,17 @@ extension CreditTone {
     }
 }
 
+/// The sidebar footer's credit line (`FleetSummary`, which owns the store and polls it). Not over the page: a floating
+/// chip in the window's corner sat on the side chat's composer. Hidden until the server answers (an older one never does).
 struct CreditsStatus: View {
-    @Environment(AppStore.self) private var app
-    @State private var store: CreditsStore?
+    let store: CreditsStore
     @State private var open = false
 
     var body: some View {
-        Group {
-            if let store, let r = store.response, !app.demo, !r.providers.isEmpty {
-                CreditsChip(response: r, open: $open)
-                    .popover(isPresented: $open, arrowEdge: .top) { CreditsPopover(store: store, response: r) }
-            }
+        if let r = store.response, !r.providers.isEmpty {
+            CreditsChip(response: r, open: $open)
+                .popover(isPresented: $open, arrowEdge: .trailing) { CreditsPopover(store: store, response: r) }
         }
-        .task {
-            if store == nil {
-                let api = app.api
-                store = CreditsStore { range, refresh in try await api.credits(range: range, refresh: refresh) }
-            }
-            store?.start()
-        }
-        .onDisappear { store?.stop() }
     }
 }
 
@@ -46,15 +37,15 @@ struct CreditsChip: View {
 
     var body: some View {
         let chip = CreditsFormatting.chip(response)
+        // Like the load line beside it: one muted line while all is well, the symbol and colour once it isn't.
+        let calm = chip.tone == .ok
         Button { open.toggle() } label: {
-            HStack(spacing: 5) {
-                Image(systemName: chip.symbol).font(.system(size: 11, weight: .semibold))
-                Text(chip.text).font(.system(size: 11, weight: .medium))
+            HStack(alignment: .firstTextBaseline, spacing: 6) {
+                if !calm { Image(systemName: chip.symbol).font(.system(size: 10.5, weight: .semibold)) }
+                Text(chip.text).font(Theme.font(12)).lineLimit(1)
             }
-            .foregroundStyle(chip.tone.color)
-            .padding(.horizontal, 9).padding(.vertical, 5)
-            .background(Capsule().fill(Theme.surface))
-            .overlay(Capsule().strokeBorder(Theme.line))
+            .foregroundStyle(calm ? Theme.text : chip.tone.color)
+            .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .accessibilityLabel("Credits and quota: \(chip.text)")
@@ -94,8 +85,8 @@ struct CreditRow: View {
                 Image(systemName: snapshot.icon).font(.system(size: 11)).foregroundStyle(Theme.text).frame(width: 16)
                 Text(snapshot.label).font(.system(size: 12, weight: .medium)).foregroundStyle(Theme.textStrong)
                 Spacer()
-                if snapshot.state == .warn || snapshot.state == .over {
-                    Text(snapshot.state == .over ? "Over" : "Near limit").font(.system(size: 10, weight: .semibold)).foregroundStyle(tone.color)
+                if let level = CreditsFormatting.level(snapshot) {
+                    Text(level.prefix(1).uppercased() + String(level.dropFirst())).font(.system(size: 10, weight: .semibold)).foregroundStyle(tone.color)
                 }
             }
             if snapshot.state == .notConnected {

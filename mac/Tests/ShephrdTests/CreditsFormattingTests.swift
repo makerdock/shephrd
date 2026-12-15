@@ -20,6 +20,29 @@ final class CreditsFormattingTests: XCTestCase {
         XCTAssertEqual(r.providers[0].history.first?.value, 3)
     }
 
+    /// The range goes in the query: in the path its "?" was encoded and every read was a 404.
+    func testTheRequestURL() {
+        let req = APIClient().request("GET", "credits", query: APIClient.creditsQuery(range: .week, refresh: true))
+        XCTAssertEqual(req.url?.path, "/api/credits")
+        XCTAssertEqual(req.url?.query, "range=7d&refresh=1")
+        XCTAssertEqual(APIClient.creditsQuery(range: .day, refresh: false).map(\.name), ["range"])
+    }
+
+    func testAStaleReadingIsNotOk() {
+        let r = CreditsResponse(providers: [
+            CreditSnapshot(id: "a", label: "A", state: .ok), CreditSnapshot(id: "b", label: "B", state: .ok, stale: true)])
+        XCTAssertEqual(CreditsFormatting.chip(r).text, "B out of date")
+        XCTAssertEqual(CreditsFormatting.chip(r).tone, .quiet)
+    }
+
+    func testABalanceRunsOutRatherThanOverQuota() {
+        func chip(_ s: CreditState) -> String {
+            CreditsFormatting.chip(CreditsResponse(providers: [CreditSnapshot(id: "n", label: "NoMac credit", state: s, balance: 0.8, unit: "usd")])).text
+        }
+        XCTAssertEqual(chip(.over), "NoMac credit almost out")
+        XCTAssertEqual(chip(.warn), "NoMac credit low")
+    }
+
     func testUsageWords() {
         let usd = CreditSnapshot(id: "a", label: "A", state: .ok, used: 12.4, limit: 40, unit: "usd")
         XCTAssertEqual(CreditsFormatting.usage(usd), "$12.40 of $40.00 used")

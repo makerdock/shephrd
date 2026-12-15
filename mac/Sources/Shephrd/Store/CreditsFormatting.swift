@@ -61,18 +61,37 @@ enum CreditsFormatting {
         return "resets in \(max(1, Int((secs / 60).rounded()))) min"
     }
 
-    /// The providers that need a look: warn, over or failing, worst first. Not-connected ones never count.
+    /// The providers that need a look: warn, over or failing, worst first, then those whose refresh failed (`stale`: an
+    /// old "ok" proves nothing now). Not-connected ones never count.
     static func attention(_ r: CreditsResponse) -> [CreditSnapshot] {
-        let rank: [CreditState: Int] = [.over: 3, .warn: 2, .error: 1]
-        return r.providers.filter { rank[$0.state] != nil }.sorted { (rank[$0.state] ?? 0) > (rank[$1.state] ?? 0) }
+        func rank(_ s: CreditSnapshot) -> Int {
+            switch s.state {
+            case .over: 4
+            case .warn: 3
+            case .error: 2
+            default: s.stale ? 1 : 0
+            }
+        }
+        return r.providers.filter { rank($0) > 0 }.sorted { rank($0) > rank($1) }
+    }
+
+    /// The words for warn and over. A provider with only a balance (NoMac) has no quota to be near or over: it runs out.
+    static func level(_ s: CreditSnapshot) -> String? {
+        let balanceOnly = s.limit == nil && s.balance != nil
+        switch s.state {
+        case .over: return balanceOnly ? "almost out" : "over quota"
+        case .warn: return balanceOnly ? "low" : "near quota"
+        default: return nil
+        }
     }
 
     /// The chip: the worst provider's name and amount, or a quiet summary.
     static func chip(_ r: CreditsResponse) -> (text: String, tone: CreditTone, symbol: String) {
         if let w = attention(r).first {
+            // Still "ok" here means a stale reading: quiet, but never the green "Credits ok".
+            guard w.state == .over || w.state == .warn || w.state == .error else { return ("\(w.label) out of date", .quiet, "clock.arrow.circlepath") }
             let symbol = w.state == .warn ? "exclamationmark.triangle.fill" : "exclamationmark.octagon.fill"
-            let what = w.state == .over ? "over quota" : w.state == .warn ? "near quota" : "unavailable"
-            return ("\(w.label) \(what)", tone(w.state), symbol)
+            return ("\(w.label) \(level(w) ?? "unavailable")", tone(w.state), symbol)
         }
         if r.providers.contains(where: { $0.state == .ok }) { return ("Credits ok", .ok, "checkmark.circle") }
         return ("Credits", .quiet, "gauge")

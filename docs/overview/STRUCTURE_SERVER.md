@@ -130,10 +130,10 @@ verified on herdr 0.9.5).
 
 ## Credits and quota (credits/)
 
-`GET /api/credits` (docs/API.md "Credits and quota"): one snapshot per provider for the app's bottom-right status.
+`GET /api/credits` (docs/API.md "Credits and quota"): one snapshot per provider for the app's sidebar footer status.
 - `types.ts`: `CreditProvider` (`id`, `label`, `icon`, `ttlMs`, `timeoutMs`, `fetch(ctx)`), `ProviderContext` (injectable `gh`, `nomac`, `instabox`, `secret`, `fetch`, `now`; tests never call live APIs), `NotConnectedError` (the message is the hint).
 - `registry.ts`: `PROVIDERS`. **Adding a provider = one file in `providers/` plus one line here.**
-- `providers/`: `github.ts`, `llm.ts`, `instabox.ts`, `nomac.ts` (reusing `parseCredit` and `linuxCost`). Keys are read server-side only (`context.ts`) and go in headers; errors carry a status, never a body.
+- `providers/`: `github.ts`, `llm.ts`, `instabox.ts`, `nomac.ts` (reusing `parseCredit` and `linuxCost`). Keys are read server-side only (`context.ts`) and go in headers; errors carry a status, never a body. `github.ts` sums the month's Actions minutes from `/users/{login}/settings/billing/usage` (no included-minutes limit in that report) and calls only a missing `gh`, a sign-in or a scope failure not connected (`ghFailure`).
 - `state.ts`: `stateOf` (warn ≥80%, over >100%, or balance thresholds) and `worstOf`.
 - `service.ts`: `Promise.allSettled` with a per-provider timeout, a TTL cache with in-flight sharing, stale-on-error, redacted errors.
 - `store.ts`: `credit_samples` in `shephrd.db`, one sample per provider per 5 min, pruned at 8 days, thinned on read.

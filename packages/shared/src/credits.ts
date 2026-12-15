@@ -1,6 +1,6 @@
 /**
  * Credits and quota (docs/API.md "Credits and quota"): one snapshot per provider (GitHub Actions, LLM usage, Instabox,
- * NoMac, …) with its history for the bottom-right status. Never a key or a raw upstream error body.
+ * NoMac, …) with its history for the sidebar footer's status. Never a key or a raw upstream error body.
  * Swift mirror: `mac/…/Models/Credits.swift`.
  */
 
