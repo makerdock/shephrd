@@ -119,6 +119,9 @@ targets:
       # The Overview's Slack card (`SlackSummary` and its demo data for `-slackFixture`; Foundation only).
       - path: ../mac/Sources/Shephrd/Models/SlackSummary.swift
         group: Shared
+      # The Action items card's wire types: the phone has no card, but Wire.swift's `ServerEvent.actionItems` needs them (Foundation only).
+      - path: ../mac/Sources/Shephrd/Models/ActionItems.swift
+        group: Shared
       # Idea cards (#90): the idea checklist's approval cards and their answer (Foundation only).
       - path: ../mac/Sources/Shephrd/Models/IdeaCards.swift
         group: Shared
@@ -197,6 +200,9 @@ targets:
       # When a chat transcript is at its end, for the "jump to the newest message" button (SwiftUI only).
       - path: ../mac/Sources/Shephrd/Views/Components/ScrollBottom.swift
         group: Shared
+      # The text of a confirmation that has to be scrolled to its end first (a plan page's decision; SwiftUI only).
+      - path: ../mac/Sources/Shephrd/Views/Components/ReadToEnd.swift
+        group: Shared
       # The wrapping row of prompt and decision buttons (a SwiftUI Layout, no Theme).
       - path: ../mac/Sources/Shephrd/Views/Components/FlowRow.swift
         group: Shared
@@ -208,6 +214,9 @@ targets:
         group: Shared
       # The in-app browser's sandbox (scheme handler + navigation rule), Foundation + WebKit only.
       - path: ../mac/Sources/Shephrd/Models/ArtifactWeb.swift
+        group: Shared
+      # The plan page's bridge (Approve / Request changes): a strict message parser plus the one script message handler.
+      - path: ../mac/Sources/Shephrd/Models/ArtifactBridge.swift
         group: Shared
       # The realtime call engine (OpenAI Realtime over a WebSocket, AVAudioEngine; Foundation + AVFoundation only) and its
       # fakes (`RealtimeCall.demo()`, for `-callFixture`): the call screen (CallScreen.swift) runs the Mac's own engine.

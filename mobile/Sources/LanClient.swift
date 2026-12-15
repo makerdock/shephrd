@@ -617,6 +617,16 @@ final class LanClient: @unchecked Sendable {
         try await send(RunArtifactActionResult.self, "POST", "api/artifact-actions/\(id)", body: RunArtifactActionRequest(index: index, version: version))
     }
 
+    /// `GET /api/artifacts/:id/decision`: the plan this artifact is, for its page's Needs-you band.
+    func artifactDecisionState(_ id: String) async throws -> ArtifactDecisionState {
+        try await send(ArtifactDecisionState.self, "GET", "api/artifacts/\(id)/decision")
+    }
+
+    /// `POST /api/artifacts/:id/decision`: the page's Approve / Request changes; the Mac decides it like the chat card.
+    func decideArtifact(_ id: String, _ request: ArtifactDecisionRequest) async throws -> ArtifactDecisionResult {
+        try await send(ArtifactDecisionResult.self, "POST", "api/artifacts/\(id)/decision", body: request)
+    }
+
     /// The in-app viewer's fetch (`ArtifactSchemeHandler`): one file of an artifact, `api/<path>`, over the pinned
     /// connection. The device token is added here, natively; the page's JavaScript never sees it or the Mac's address.
     func artifactFetch() -> ArtifactSchemeHandler.Fetch {

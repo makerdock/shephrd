@@ -1,3 +1,5 @@
+import type { PlanStatus } from './shephrd.ts';
+
 /**
  * HTML artifacts: self-contained pages an agent publishes (a rich report, a visual plan, a comparison, a mockup, a
  * dashboard) so you can open them in the in-app browser on the Mac or the iPhone. Shephrd copies what the agent wrote into
@@ -97,4 +99,47 @@ export interface PublishArtifactRequest {
 export interface PublishArtifactResult {
   artifact: Artifact;
   replaced: boolean;
+}
+
+/** The bridge's limits, one place for the server, the page and the Swift mirror (`ArtifactBridge`). */
+export const ARTIFACT_DECISION_LIMITS = { note: 4000, answers: 40, text: 2000 } as const;
+
+/** What a plan page can decide from inside the app: only these two travel through the bridge. */
+export type ArtifactDecisionChoice = 'approve' | 'request-changes';
+
+/** One answered (or open) question of the page's Needs-you band; folded into the decision's note. */
+export interface ArtifactDecisionAnswer {
+  id: string;
+  question: string;
+  answer: string;
+}
+
+/** `POST /artifacts/:id/decision`: decide the plan this artifact is, as the chat card's buttons would. */
+export interface ArtifactDecisionRequest {
+  choice: ArtifactDecisionChoice;
+  /** The artifact version the host opened; 409 when it isn't the current one (republished since). */
+  version: number;
+  /** The plan and delivery the user confirmed, as the host read them (`ArtifactDecisionState`) for the prompt, never from the page; 409 when either changed since. */
+  planId: string;
+  deliveredAt: number;
+  /** Required for `request-changes`. */
+  note?: string | null;
+  answers?: ArtifactDecisionAnswer[];
+}
+
+/** `GET /artifacts/:id/decision`: what the host tells the page (`shephrd:context`). `decidable` is true only while the delivered plan waits for a decision. */
+export interface ArtifactDecisionState {
+  planId: string;
+  requestId: string;
+  title: string;
+  status: PlanStatus;
+  decidable: boolean;
+  /** When the plan was last delivered (`OutcomeDelivery.deliveredAt`, ms); the host sends it back with the decision. Null before a delivery. */
+  deliveredAt: number | null;
+}
+
+/** `POST /artifacts/:id/decision` → the plan's status after the decision. */
+export interface ArtifactDecisionResult {
+  ok: true;
+  status: PlanStatus;
 }

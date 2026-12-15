@@ -108,6 +108,8 @@ const FORBIDDEN: [string, string][] = [
   ['POST', '/api/terminals/t1/interrupt'],
   ['POST', '/api/sessions/t1/close'],
   ['POST', '/api/closed-sessions/c1/reopen'],
+  ['GET', '/api/closed-sessions/c1'],
+  ['GET', '/api/workspaces/w1/agent-sessions'],
   // A Session's chat is reachable only through /sessions/:id/{chat,messages}: never its close, a raw pane or a Worker.
   ['GET', '/api/sessions/t1/close-preview'],
   ['GET', '/api/sessions/t1/chat/x'],
@@ -429,7 +431,7 @@ describe('LAN listener', () => {
     assert.ok(!isAllowed('GET', '/api/statex'));
     assert.deepEqual(
       LAN_ALLOWLIST.filter((r) => r.method === 'POST').map((r) => r.path),
-      ['/api/workspaces/:id/agent/messages', '/api/workspaces/:id/agent/interrupt', '/api/workspaces/:id/uploads', '/api/supervisor/messages', '/api/supervisor/uploads', '/api/sessions/:id/messages', '/api/artifact-actions/:id', '/api/workspaces', '/api/github/clone', '/api/attention/outcome', '/api/prompts/:id/answer', '/api/screen-prompts/:id/answer', '/api/secrets/:id/answer', '/api/secrets/:id/file', '/api/attention/merge', '/api/attention/fix', '/api/attention/pr-dismiss', '/api/attention/snooze', '/api/attention/unsnooze', '/api/slack-summary/refresh', '/api/slack-summary/items/:id/work', '/api/slack-summary/items/:id/dismiss', '/api/composio/connect', '/api/calls', '/api/calls/:id/tool', '/api/calls/:id/resume', '/api/calls/:id/end', '/api/lan/push', '/api/ideas', '/api/ideas/uploads', '/api/ideas/notes', '/api/ideas/:id/start', '/api/ideas/:id/agent', '/api/ideas/:id/messages', '/api/system/slots/cancel', '/api/system/slots/move-to-cloud', '/api/ideas/:id/answer', '/api/ideas/:id/pipeline', '/api/ideas/:id/rename', '/api/ideas/:id/suggest-name', '/api/ideas/:id/archive', '/api/ideas/:id/graduate'],
+      ['/api/workspaces/:id/agent/messages', '/api/workspaces/:id/agent/interrupt', '/api/workspaces/:id/uploads', '/api/supervisor/messages', '/api/supervisor/uploads', '/api/sessions/:id/messages', '/api/artifact-actions/:id', '/api/artifacts/:id/decision', '/api/workspaces', '/api/github/clone', '/api/attention/outcome', '/api/prompts/:id/answer', '/api/screen-prompts/:id/answer', '/api/secrets/:id/answer', '/api/secrets/:id/file', '/api/attention/merge', '/api/attention/fix', '/api/attention/pr-dismiss', '/api/attention/snooze', '/api/attention/unsnooze', '/api/slack-summary/refresh', '/api/slack-summary/items/:id/work', '/api/slack-summary/items/:id/dismiss', '/api/composio/connect', '/api/calls', '/api/calls/:id/tool', '/api/calls/:id/resume', '/api/calls/:id/end', '/api/lan/push', '/api/ideas', '/api/ideas/uploads', '/api/ideas/notes', '/api/ideas/:id/start', '/api/ideas/:id/agent', '/api/ideas/:id/messages', '/api/system/slots/cancel', '/api/system/slots/move-to-cloud', '/api/ideas/:id/answer', '/api/ideas/:id/pipeline', '/api/ideas/:id/rename', '/api/ideas/:id/suggest-name', '/api/ideas/:id/archive', '/api/ideas/:id/graduate'],
       "the writes: cloning a GitHub repo by its owner/repo name (the server builds the URL and folder), a message to the Supervisor (and an image for it, as for the Workspace agent), a message to the Workspace agent or to a Session, stopping the Workspace agent's current turn (never the Supervisor's), an image for such a message, an artifact quick action (by index), opening a Workspace on an existing repo, a decision on a delivered outcome, an answer to a hook-held prompt, an answer to a stuck agent's screen prompt (by its card's prompt id), a pasted secret an agent asked for, a card's confirmed Merge, a card's Fix conflicts / Fix checks (its own Session, a fixed message), dismissing a merged or closed PR's card or an agent's feedback card, snoozing and unsnoozing a card, re-reading the Overview's Slack card (reads Slack only, at most once a minute), a voice call's start, tool, resume (a fresh secret for the same call after a dropped socket) and end (its tools only do what this list already allows, after a spoken yes), a Composio sign-in link (it changes nothing until the user signs in on Composio's page), the calling device's own push settings, and for ideas: a new idea from a description (a new folder in the ideas folder, never a Workspace), an image for it, starting its planning agent, a message to that agent, answering an idea card, archiving or unarchiving an idea (a flag in the store; its folder is never touched), and graduating a 4/4 idea to a Workspace; and note ideas (#96): jotting one (no folder) and starting its checklist; and the local-agent queue: cancelling a queued launch or moving it to a cloud box (the limit itself stays on the Mac)",
     );
     // Note ideas (#96): editing and deleting a note are the only PATCH and DELETE over Wi-Fi (a folder idea is refused).
@@ -601,6 +603,9 @@ describe('LAN listener', () => {
   it('artifact quick actions: read and run one by id, nothing wider', () => {
     assert.ok(isAllowed('GET', '/api/artifact-actions/art-0123456789ab'));
     assert.ok(isAllowed('POST', '/api/artifact-actions/art-0123456789ab'));
+    assert.ok(isAllowed('GET', '/api/artifacts/art-0123456789ab/decision'));
+    assert.ok(isAllowed('POST', '/api/artifacts/art-0123456789ab/decision'));
+    assert.ok(!isAllowed('POST', '/api/artifacts/art-0123456789ab/other'));
     assert.ok(!isAllowed('POST', '/api/artifact-actions'));
     assert.ok(!isAllowed('POST', '/api/artifact-actions/art-0123456789ab/x'));
     assert.ok(!isAllowed('POST', '/api/Artifact-actions/art-0123456789ab'));
