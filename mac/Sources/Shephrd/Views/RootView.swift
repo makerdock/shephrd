@@ -89,26 +89,31 @@ struct RootView: View {
                 ZStack {
                     // Under the reader the page stays mounted (chat scroll, tab, draft) but can't be reached.
                     content
-                        .allowsHitTesting(store.viewingArtifact == nil)
-                        .accessibilityHidden(store.viewingArtifact != nil)
+                        .allowsHitTesting(!store.readerOpen)
+                        .accessibilityHidden(store.readerOpen)
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .modifier(PageSwap(route: ShellRoute.of(store)))
-                // The artifact reader: full size over the page area, under the tab strip. Not a sheet.
+                // The artifact reader and the PR viewer: full size over the page area, under the tab strip. Not sheets.
                 .overlay {
                     if let a = store.viewingArtifact {
                         ArtifactViewer(artifact: a, api: store.api, onClose: { store.viewingArtifact = nil })
                             .id(a.id)
                             .motionTransition(Motion.overlay)
+                    } else if let pr = store.viewingPR {
+                        PullRequestViewer(ref: pr, api: store.api, demo: store.demo, onClose: { store.viewingPR = nil })
+                            .id(pr.id)
+                            .motionTransition(Motion.overlay)
                     }
                 }
                 .motion(Motion.standard, value: store.viewingArtifact?.id)
+                .motion(Motion.standard, value: store.viewingPR?.id)
             }
             .frame(minWidth: 0, maxWidth: .infinity)
             .background(Theme.surface)
             .motion(Motion.standard, value: bannerKey)
-            // The reader covers the side chat too; the preference is untouched, so it comes back on close.
-            if layout.sideChatOpen && store.viewingArtifact == nil {
+            // A reader (artifact or PR) covers the side chat too; the preference is untouched, so it comes back on close.
+            if layout.sideChatOpen && !store.readerOpen {
                 // The side chat's slot, now holding the real panel: the selected Workspace's chats (`SideChatPanel`).
                 // On the Overview or an idea page it keeps showing the last selected Workspace's.
                 SideChatContainer { SideChatPanel() }
@@ -118,7 +123,7 @@ struct RootView: View {
         .background(Theme.canvas)
         // The panels open and close at the pace of a page (`Motion.page`), whatever animation asked for it.
         .motion(Motion.page, value: layout.sidebarCollapsed)
-        .motion(Motion.page, value: layout.sideChatOpen && store.viewingArtifact == nil)
+        .motion(Motion.page, value: layout.sideChatOpen && !store.readerOpen)
         // Collapsed: the left edge peeks the sidebar in over the page (its own hover state; the page never relayouts).
         .overlay(alignment: .topLeading) {
             if layout.sidebarCollapsed { SidebarPeek() }
@@ -137,8 +142,8 @@ struct RootView: View {
             get: { store.subagentsFor.map { IdentifiedString(id: $0) } },
             set: { store.subagentsFor = $0?.id }
         )) { item in SubagentsSheet(orchestratorId: item.id) }
-        // Picking another page (tab, Workspace, Overview, idea) leaves the artifact reader (shown over the page area above).
-        .onChange(of: ShellRoute.of(store)) { store.viewingArtifact = nil }
+        // Picking another page (tab, Workspace, Overview, idea) leaves the artifact reader and the PR viewer (shown over the page area above).
+        .onChange(of: ShellRoute.of(store)) { store.viewingArtifact = nil; store.viewingPR = nil }
         .motion(Motion.standard, value: store.showPalette)
         // Keyboard focus goes back to the composer after a switch, when a sheet or the palette closes, and when the
         // app becomes active (each one skipped while another field is being typed into; see `requestComposerFocus`).
@@ -148,7 +153,8 @@ struct RootView: View {
         .onChange(of: store.showBooking) { if !store.showBooking { store.requestComposerFocus(force: true) } }
         .onChange(of: store.showCoverage) { if !store.showCoverage { store.requestComposerFocus(force: true) } }
         .modifier(SideChatOpenRouting(store: store, layout: layout))
-        .onChange(of: store.viewingArtifact?.id) { if store.viewingArtifact == nil { store.requestComposerFocus(force: true) } }
+        .onChange(of: store.viewingArtifact?.id) { if !store.readerOpen { store.requestComposerFocus(force: true) } }
+        .onChange(of: store.viewingPR?.id) { if !store.readerOpen { store.requestComposerFocus(force: true) } }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
             store.requestComposerFocus()
         }

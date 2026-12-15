@@ -462,13 +462,14 @@ struct OverviewProjectHeader: View {
 /// Aqua redesign: a hairline mono chip ("#403"); the state colour is only its small dot. Hover inks the border.
 struct StandupPRChip: View {
     var pr: StandupPr
+    @Environment(AppStore.self) private var store
 
     var body: some View {
         let color: Color = pr.state == "merged" ? Theme.merged : pr.checks == "failing" ? Theme.destructive : pr.state == "draft" ? Theme.textFaint : Theme.ok
         // A `String`, so the number is not grouped ("#2,477") as an interpolated `LocalizedStringKey` would be.
         let label: String = pr.number.map { "#\($0)" } ?? "PR"
         Button {
-            if let u = URL(string: pr.url) { NSWorkspace.shared.open(u) }
+            store.showPR(url: pr.url, workspaceId: nil, orchestratorId: nil)
         } label: {
             HoverWrap { hovering in
                 HStack(spacing: 5) {
@@ -483,6 +484,9 @@ struct StandupPRChip: View {
         }
         .buttonStyle(.plain)
         .fixedSize()
+        .contextMenu {
+            if let u = URL(string: pr.url) { Button { NSWorkspace.shared.open(u) } label: { Label("Open on GitHub", systemImage: "arrow.up.right.square") } }
+        }
         .help("Open the pull request")
     }
 }

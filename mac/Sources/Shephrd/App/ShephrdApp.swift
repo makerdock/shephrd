@@ -43,6 +43,7 @@ import SwiftUI
 /// `--render-supervisor-settings <dir>` renders Settings → Supervisor (mode, caps, the phone's write switch) in two states (fixtures), then exits.
 /// `--render-prodwatch-settings <dir>` renders Settings → Prod watch (detect-only, empty, on) from fixtures, then exits.
 /// `--render-workspace-drawer <dir>` renders the Workspace right column before and after, the drawer chip and the side drawer (all sections, worst case, empty) from fixtures, then exits.
+/// `--render-pr-viewer <dir>` renders the in-app PR viewer over the window (Conversation, Files changed, Checks; light and dark) and a review in progress, from `PRViewerFixtures`, then exits.
 /// `--render-workspace-prs <dir>` renders the right column's Pull requests section (mixed states, empty, ten, worst-case text, one Session) from fixtures, then exits.
 /// `--render-scheduler-logs <dir>` renders the Scheduled run-log sidebar (runs, expanded, empty, loading, failed, worst case) from fixtures, then exits.
 /// `--render-workspace-prodwatch <dir>` renders a Workspace page's Prod watch section (anomalies, detect-only, empty, off) from fixtures, then exits.
@@ -166,6 +167,7 @@ struct ShephrdApp: App {
         if let i = args.firstIndex(of: "--render-workspace-prodwatch"), i + 1 < args.count { WorkspaceProdWatchSnapshot.renderAndExit(to: args[i + 1]) }
         if let i = args.firstIndex(of: "--render-workspace-drawer"), i + 1 < args.count { WorkspaceDrawerSnapshot.renderAndExit(to: args[i + 1]) }
         if let i = args.firstIndex(of: "--render-workspace-prs"), i + 1 < args.count { WorkspacePullRequestsSnapshot.renderAndExit(to: args[i + 1]) }
+        if let i = args.firstIndex(of: "--render-pr-viewer"), i + 1 < args.count { PRViewerSnapshot.renderAndExit(to: args[i + 1]) }
         if let i = args.firstIndex(of: "--render-scheduler-logs"), i + 1 < args.count { SchedulerLogsSnapshot.renderAndExit(to: args[i + 1]) }
         if let i = args.firstIndex(of: "--render-workspace-sessions"), i + 1 < args.count { WorkspaceSessionsSnapshot.renderAndExit(to: args[i + 1]) }
         if let i = args.firstIndex(of: "--render-workspace-artifacts"), i + 1 < args.count { WorkspaceArtifactsSnapshot.renderAndExit(to: args[i + 1]) }

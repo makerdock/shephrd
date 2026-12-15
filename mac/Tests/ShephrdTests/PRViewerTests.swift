@@ -1,0 +1,168 @@
+import AppKit
+import SwiftUI
+import WebKit
+import XCTest
+@testable import Shephrd
+
+/// The PR viewer is a pane over the page area (`RootView`), like the artifact reader: it covers the page and the side
+/// chat, leaves the sidebar and tab strip, and picking another page closes it. Its diff page (@pierre/diffs, bundled)
+/// loads offline and draws the fixture's files and threads; the page's messages and the write answers are read right.
+@MainActor
+final class PRViewerTests: XCTestCase {
+    private let suite = "PRViewerTests"
+    override func tearDown() { TestWindow.closeAll(); UserDefaults().removePersistentDomain(forName: suite) }
+
+    private let url = "https://github.com/acme/app/pull/412"
+
+    private func fixture(chat: Bool) -> (AppStore, LayoutPrefs) {
+        let p = UserDefaults(suiteName: suite)!
+        p.removePersistentDomain(forName: suite)
+        let store = AppStore(demo: true, prefs: p)
+        DemoData.load(into: store)
+        store.connection = .demo
+        store.showOverview = false
+        store.select(tab: .workspaceAgent)
+        let layout = LayoutPrefs(defaults: p)
+        layout.sideChatOpen = chat
+        return (store, layout)
+    }
+
+    private func settle(_ w: NSWindow, _ s: TimeInterval = 0.4) {
+        RunLoop.main.run(until: Date().addingTimeInterval(s))
+        w.contentView?.layoutSubtreeIfNeeded()
+    }
+
+    // MARK: The pane
+
+    func testViewerCoversThePageAndLeavesThePreferenceAlone() {
+        let (store, layout) = fixture(chat: true)
+        let window = TestWindow.make(RootView().environment(store).environment(layout), size: NSSize(width: 1100, height: 700))
+        settle(window)
+        store.showPR(url: url, workspaceId: store.selectedWorkspace?.id, orchestratorId: nil)
+        settle(window)
+        XCTAssertEqual(store.viewingPR?.number, 412)
+        XCTAssertTrue(store.readerOpen)
+        XCTAssertTrue(layout.sideChatOpen, "the preference is untouched, so the side chat is back on close")
+        store.viewingPR = nil
+        settle(window)
+        XCTAssertFalse(store.readerOpen)
+        XCTAssertTrue(layout.sideChatOpen)
+    }
+
+    func testPickingAnotherPageClosesTheViewer() {
+        let (store, layout) = fixture(chat: false)
+        let window = TestWindow.make(RootView().environment(store).environment(layout), size: NSSize(width: 1100, height: 700))
+        settle(window)
+        store.showPR(url: url, workspaceId: nil, orchestratorId: nil)
+        settle(window)
+        XCTAssertNotNil(store.viewingPR, "opening from the page does not change the route")
+        store.showOverview = true
+        settle(window)
+        XCTAssertNil(store.viewingPR)
+    }
+
+    func testOpeningAPRClosesTheArtifactReader() {
+        let (store, _) = fixture(chat: false)
+        store.viewingArtifact = Artifact(id: "art-a1b2c3d4e5f6", workspaceId: "wA", orchestratorId: nil, ownerName: "Workspace agent", title: "Plan",
+                                         kind: .plan, format: .html, summary: nil, files: 1, bytes: 1, version: 1, createdAt: 0, updatedAt: 0,
+                                         path: "/api/artifacts/art-a1b2c3d4e5f6/")
+        store.showPR(url: url + "/files", workspaceId: "wA", orchestratorId: "wA:t1")
+        XCTAssertNil(store.viewingArtifact)
+        XCTAssertEqual(store.viewingPR?.repo, "acme/app")
+        XCTAssertEqual(store.viewingPR?.workspaceId, "wA")
+        XCTAssertEqual(store.viewingPR?.orchestratorId, "wA:t1")
+    }
+
+    // MARK: Pure pieces
+
+    func testParsesPRLinks() {
+        XCTAssertEqual(PRRef.parse("https://github.com/acme/app/pull/412")?.repo, "acme/app")
+        XCTAssertEqual(PRRef.parse("https://github.com/acme/app/pull/412/files#diff-1")?.number, 412)
+        XCTAssertNil(PRRef.parse("https://github.com/acme/app/issues/412"))
+        XCTAssertNil(PRRef.parse("https://example.com/acme/app/pull/412"))
+        XCTAssertNil(PRRef.parse("https://github.com/acme/app/pull/x"))
+    }
+
+    func testReadsThePagesMessages() {
+        let c = PRDiffMessage.parse(["type": "comment", "key": "k", "path": "a.ts", "line": 12, "side": "LEFT", "startLine": 10, "startSide": "LEFT",
+                                     "body": "hi", "mode": "review"])
+        XCTAssertEqual(c, .comment(key: "k", comment: PrLineComment(path: "a.ts", line: 12, side: "LEFT", startLine: 10, startSide: "LEFT", body: "hi"), mode: "review"))
+        let single = PRDiffMessage.parse(["type": "comment", "key": "k", "path": "a.ts", "line": 3, "side": "RIGHT", "startLine": NSNull(), "body": "x", "mode": "single"])
+        XCTAssertEqual(single, .comment(key: "k", comment: PrLineComment(path: "a.ts", line: 3, side: "RIGHT", startLine: nil, startSide: nil, body: "x"), mode: "single"))
+        XCTAssertNil(PRDiffMessage.parse(["type": "comment", "key": "k", "path": "a.ts", "line": 3, "body": "   "]), "an empty comment is dropped")
+        XCTAssertEqual(PRDiffMessage.parse(["type": "reply", "threadId": "T", "commentId": 7, "body": "ok"]), .reply(threadId: "T", commentId: 7, body: "ok"))
+        XCTAssertEqual(PRDiffMessage.parse(["type": "resolve", "threadId": "T", "resolve": false]), .resolve(threadId: "T", resolve: false))
+        XCTAssertNil(PRDiffMessage.parse(["type": "open", "url": "file:///etc/passwd"]), "only web links open")
+        XCTAssertEqual(PRDiffMessage.parse(["type": "diffStyle", "style": "unified"]), .diffStyle("unified"))
+        XCTAssertNil(PRDiffMessage.parse("nope"))
+    }
+
+    func testSaysWhereAWriteWent() {
+        let s = PRViewerModel.deliveryText(PrDelivery(to: "session", orchestratorId: "o", reopened: false, error: nil), posted: "Comment posted", sessionName: "Price alerts")
+        XCTAssertEqual(s.0, "Comment posted and sent to Price alerts")
+        let r = PRViewerModel.deliveryText(PrDelivery(to: "session", orchestratorId: "o", reopened: true, error: nil), posted: "Approved", sessionName: "Billing")
+        XCTAssertEqual(r.0, "Approved. Reopened Billing and sent it")
+        let f = PRViewerModel.deliveryText(PrDelivery(to: nil, orchestratorId: nil, reopened: false, error: "tab gone"), posted: "Reply posted", sessionName: nil)
+        XCTAssertTrue(f.1)
+        XCTAssertTrue(f.0.contains("tab gone"))
+        XCTAssertEqual(PRViewerModel.deliveryText(nil, posted: "Comment posted", sessionName: "X").0, "Comment posted")
+    }
+
+    func testFixtureTimelineAndRules() {
+        let d = PRViewerFixtures.detail()
+        XCTAssertEqual(d.files.count, 5)
+        XCTAssertEqual(d.threads.filter(\.isResolved).count, 1)
+        let items = PRConversationView.items(d)
+        // Two comments, two reviews (the empty "commented" one is only its threads' container), three threads.
+        XCTAssertEqual(items.count, 7)
+        XCTAssertFalse(items.contains { if case .review(let r) = $0 { return r.id == "r1" }; return false })
+        XCTAssertEqual(items.map(\.at), items.map(\.at).sorted(), "oldest first")
+
+        let ref = PRRef(url: url, repo: "acme/app", number: 412, workspaceId: "wA", orchestratorId: nil)
+        let m = PRViewerModel(ref: ref, api: APIClient(), demo: true, detail: d)
+        XCTAssertTrue(m.canMerge)
+        m.reviewEvent = .comment
+        XCTAssertFalse(m.canSubmitReview, "a comment review needs a summary or a line comment")
+        m.pending = [PrLineComment(path: "a", line: 1, side: "RIGHT", startLine: nil, startSide: nil, body: "x")]
+        XCTAssertTrue(m.canSubmitReview)
+        m.pending = []
+        m.reviewEvent = .approve
+        XCTAssertTrue(m.canSubmitReview)
+        var draft = d
+        draft.draft = true
+        XCTAssertFalse(PRViewerModel(ref: ref, api: APIClient(), demo: true, detail: draft).canMerge)
+        var conflict = d
+        conflict.mergeable = false
+        XCTAssertFalse(PRViewerModel(ref: ref, api: APIClient(), demo: true, detail: conflict).canMerge)
+    }
+
+    // MARK: The diff page
+
+    /// The bundled page loads offline (its scheme, its CSP), says ready, and draws the fixture: five files, the binary and
+    /// too-large ones as rows, the open and the resolved thread on their lines and the outdated one above its file.
+    func testDiffPageDrawsTheFixture() async throws {
+        XCTAssertNotNil(PRDiffResources.directory, "Resources/PRDiff is in the build")
+        let ref = PRRef(url: url, repo: "acme/app", number: 412, workspaceId: "wA", orchestratorId: nil)
+        let m = PRViewerModel(ref: ref, api: APIClient(), demo: true, detail: PRViewerFixtures.detail())
+        let window = TestWindow.make(PRDiffWebView(webView: m.diff.webView).frame(width: 1100, height: 2400), size: NSSize(width: 1100, height: 2400))
+        m.pushToDiff()
+        var stats: [String: Int] = [:]
+        let deadline = Date().addingTimeInterval(20)
+        while Date() < deadline {
+            settle(window, 0.25)
+            stats = await m.diff.stats()
+            if stats["files"] == 5 && (stats["rendered"] ?? 0) >= 3 && (stats["annotations"] ?? 0) >= 3 { break }
+        }
+        XCTAssertTrue(m.diff.ready, "the page said ready")
+        XCTAssertNil(m.diff.failure)
+        XCTAssertEqual(stats["files"], 5, "\(stats)")
+        XCTAssertGreaterThanOrEqual(stats["rendered"] ?? 0, 3, "\(stats)")
+        XCTAssertGreaterThanOrEqual(stats["annotations"] ?? 0, 3, "\(stats)")
+    }
+
+    /// Renders for review: `SNAPSHOT_DIR=… swift test --filter PRViewerTests/testRenders` (the same shots as `--render-pr-viewer`).
+    func testRenders() throws {
+        guard let dir = ProcessInfo.processInfo.environment["SNAPSHOT_DIR"] else { throw XCTSkip("no SNAPSHOT_DIR") }
+        XCTAssertTrue(PRViewerSnapshot.render(to: URL(fileURLWithPath: dir, isDirectory: true).appending(path: "pr-viewer")))
+    }
+}

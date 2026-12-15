@@ -194,7 +194,7 @@ struct NeedsYouCard: View {
                     .help(item.isIdeaCard ? "Open the idea" : "Reply to this in the Workspace agent's chat")
                 }
                 if item.group == nil, let refs = item.chat?.refs, !refs.isEmpty { ChatRefChips(refs: refs) }
-                if let pr = item.pr { PRMiniCard(pr: pr) }
+                if let pr = item.pr { PRMiniCard(pr: pr, workspaceId: item.workspaceId, orchestratorId: item.orchestratorId) }
                 // What an agent did about this card's failed action, and what is left for you (RecoveryViews.swift).
                 if let r = item.recovery { RecoveryBlock(recovery: r) }
                 if let media = item.media, !media.isEmpty { CardMediaView(media: media) }
@@ -339,7 +339,10 @@ struct NeedsYouCard: View {
                 } else {
                 Button("Reply") { store.startReply(to: item) }
                 if store.canOpenSession(item) { Button(store.openLabel(item)) { store.openAttention(item) } }
-                if let url = item.pr?.url, let u = URL(string: url) { Button("Open the pull request") { NSWorkspace.shared.open(u) } }
+                if let url = item.pr?.url {
+                    Button("Open the pull request") { store.showPR(url: url, workspaceId: item.workspaceId, orchestratorId: item.orchestratorId) }
+                    if let u = URL(string: url) { Button("Open on GitHub") { NSWorkspace.shared.open(u) } }
+                }
                 Menu("Snooze") {
                     ForEach(SnoozePreset.allCases) { p in
                         Button(p.label) { store.snooze(item, until: p.date()) }
@@ -642,9 +645,13 @@ struct DismissSplitButton: View {
 /// The PR inside a card: title, then `owner/repo#n · +a −d · author`, checks and draft badges.
 struct PRMiniCard: View {
     var pr: AttentionPr
+    /// The card's Workspace and Session, for the PR viewer (`AppStore.showPR`).
+    var workspaceId: String? = nil
+    var orchestratorId: String? = nil
+    @Environment(AppStore.self) private var store
 
     var body: some View {
-        Button { if let u = URL(string: pr.url) { NSWorkspace.shared.open(u) } } label: {
+        Button { store.showPR(url: pr.url, workspaceId: workspaceId, orchestratorId: orchestratorId) } label: {
             VStack(alignment: .leading, spacing: 7) {
                 Text(pr.title).font(Theme.font(13, .semibold)).foregroundStyle(Theme.textStrong)
                     .multilineTextAlignment(.leading).fixedSize(horizontal: false, vertical: true)
@@ -670,6 +677,7 @@ struct PRMiniCard: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(RowButtonStyle(radius: Theme.radiusLg))
+        .contextMenu { if let u = URL(string: pr.url) { Button { NSWorkspace.shared.open(u) } label: { Label("Open on GitHub", systemImage: "arrow.up.right.square") } } }
         .help(pr.url)
     }
 
