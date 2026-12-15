@@ -612,7 +612,8 @@ export interface CloudSessionInfo {
  * - `paused`: the box is paused or stopped, so nothing is retyped; a message to the Session wakes it.
  * - `deleted`: the box is gone (closed, or its 24-hour limit passed).
  * - `detached`: the connection dropped and Shephrd won't type into the tab (you typed or ran something there, or
- *   reconnecting failed too many times). `POST /agents/:paneId/reconnect` reattaches it.
+ *   something in it is burning CPU). Reconnecting never gives up by itself while the box runs (backoff, no cap).
+ *   `POST /agents/:paneId/reconnect` reattaches it.
  */
 export type CloudLinkState = 'reconnecting' | 'paused' | 'deleted' | 'detached';
 
