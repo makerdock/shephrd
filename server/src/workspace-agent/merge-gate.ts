@@ -141,3 +141,14 @@ export function pickCardPr(prs: readonly AttentionPr[]): AttentionPr | null {
 export function mergeChoice(choices: readonly ChatChoice[] | undefined | null): string {
   return (choices ?? []).find((c) => /\bmerge\b/.test(norm(`${c.key} ${c.label}`)))?.key ?? 'reply';
 }
+
+/**
+ * Who approves a PR merge (docs/approval-policy.md). A ticket PR into a fleet root branch (`fleet/…`) is non-destructive
+ * and proceeds without asking the user (the Workspace agent approves on their behalf); a merge into main/master (or the
+ * repo's default branch) is a hard rule and waits for the user. Unknown bases ask: the safe side.
+ */
+export function mergeApproval(base: string | null | undefined, defaultBranch = 'main'): 'auto' | 'user' {
+  const b = (base ?? '').trim().replace(/^refs\/heads\//, '');
+  if (!b || b === 'main' || b === 'master' || b === defaultBranch) return 'user';
+  return /^fleet\/[\w./-]+$/.test(b) ? 'auto' : 'user';
+}

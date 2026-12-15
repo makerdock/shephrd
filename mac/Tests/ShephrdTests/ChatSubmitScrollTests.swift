@@ -79,6 +79,8 @@ final class ChatSubmitScrollTests: XCTestCase {
     /// Read up first (a hand scroll away from the end, then a send): the jump back down crosses rows the lazy stack has
     /// only estimated.
     func testSubmittingAfterScrollingUpFindsTheEnd() throws { try submitKeepsEnd(count: 150, pane: "agent:wA", varied: true, scrollUp: 4000) }
+    /// A short way up the jump back down glides (animated `scrollTo`) and still ends on the newest row.
+    func testSubmittingAfterScrollingJustUpGlidesToTheEnd() throws { try submitKeepsEnd(count: 150, scrollUp: 300) }
     func testSubmittingAfterScrollingFarUpFindsTheEnd() throws { try submitKeepsEnd(count: 400, scrollUp: 12000) }
 
     private func submitKeepsEnd(count: Int, pane: String = "submit-chat", varied: Bool = false, scrollUp: CGFloat = 0) throws {

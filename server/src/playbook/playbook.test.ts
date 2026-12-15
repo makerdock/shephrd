@@ -230,6 +230,7 @@ test('7. the hard rules still apply even if the playbook says otherwise', () => 
   assert.equal(guardDecision('Write', { file_path: '/x', content: 'a' })?.decision, 'deny');
   // Unchanged behaviour for everything else.
   assert.deepEqual(guardDecision('Bash', { command: 'git status' }), { decision: 'allow', reason: 'read-only command' });
-  assert.deepEqual(guardDecision('Bash', { command: 'npm test' }), { decision: 'allow', reason: 'yolo mode' });
+  assert.deepEqual(guardDecision('Bash', { command: 'npm test' }), { decision: 'allow', reason: 'read-only command' }); // test/build runs are allowlisted (shell-rules.ts)
+  assert.deepEqual(guardDecision('Bash', { command: 'npm install' }), { decision: 'allow', reason: 'yolo mode' });
   assert.equal(guardDecision('Read', { file_path: '/x' }), null);
 });
