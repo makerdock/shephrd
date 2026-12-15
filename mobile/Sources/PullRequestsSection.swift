@@ -49,9 +49,12 @@ struct PullRequestsSection: View {
                     }
                     .card(radius: Theme.Radius.card)
                 }
-                // The repo's other live PRs, read-only and collapsed.
+                // The rest of the repo, read-only and collapsed: other open PRs, then the ones merged or closed in the last 14 days.
                 if let others = store.workspaceRepoPrs[workspaceId], !others.isEmpty {
-                    RepoPullRequestsGroup(prs: others)
+                    let open = others.filter { !$0.isSettled }
+                    let settled = others.filter { $0.isSettled }
+                    if !open.isEmpty { RepoPullRequestsGroup(prs: open) }
+                    if !settled.isEmpty { RepoPullRequestsGroup(prs: settled, title: "Merged or closed") }
                 }
             }
             // The first read lands, a PR opens or merges, "Show all": rows enter, leave and move through `Motion`.
@@ -69,6 +72,7 @@ struct RepoPullRequestsGroup: View {
     @State private var open = false
     @State private var all = false
     let prs: [RepoPr]
+    var title = "Other open PRs"
     static let collapsedCount = 8
 
     private func detail(_ pr: RepoPr) -> String {
@@ -82,14 +86,14 @@ struct RepoPullRequestsGroup: View {
             Button { withAnimation(Motion.standard) { open.toggle() } } label: {
                 HStack(spacing: 8) {
                     Image(systemName: "chevron.right").font(.caption.weight(.semibold)).foregroundStyle(Theme.text3).rotationEffect(.degrees(open ? 90 : 0))
-                    Text("Other open PRs").font(.subheadline.weight(.semibold)).foregroundStyle(Theme.text)
+                    Text(title).font(.subheadline.weight(.semibold)).foregroundStyle(Theme.text)
                     Text("\(prs.count)").font(.caption.weight(.medium)).foregroundStyle(Theme.text2).monospacedDigit()
                     Spacer(minLength: 0)
                 }
                 .frame(minHeight: 44).contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .accessibilityLabel("Other open pull requests, \(prs.count)")
+            .accessibilityLabel("\(title), \(prs.count) pull request\(prs.count == 1 ? "" : "s")")
             .accessibilityHint(open ? "Collapses the list" : "Shows the list")
             if open {
                 VStack(spacing: 0) {

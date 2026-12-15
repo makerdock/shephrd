@@ -137,6 +137,12 @@ export const LAN_ALLOWLIST: readonly AllowedRoute[] = [
   route('GET', '/api/attention/summary'),
   // The Pull requests list of one Workspace (what its Sessions raised, open or merged), read-only.
   route('GET', '/api/workspaces/:id/pull-requests'),
+  // The PR viewer's reads (workspace-agent/pr-review.ts): one PR of the Workspace's own repo in full, and its raw diff;
+  // a PR outside that repo is refused before `gh` is asked. The number is digits only. Its writes (comments, reviews,
+  // resolve, merge) are not here: they post to GitHub as the server's login and type into Sessions, and unlike
+  // `/attention/merge` a viewer merge is not held to merge-gate.ts, so they stay on the Mac.
+  { method: 'GET', path: '/api/workspaces/:id/pull-requests/:number', pattern: new RegExp(`^/api/workspaces/${seg}/pull-requests/\\d{1,9}/?$`) },
+  { method: 'GET', path: '/api/workspaces/:id/pull-requests/:number/diff', pattern: new RegExp(`^/api/workspaces/${seg}/pull-requests/\\d{1,9}/diff/?$`) },
   // The Workspace's combined todo list: every live Session's open todos, PR chips and the Needs-you rows, read-only.
   route('GET', '/api/workspaces/:id/todos'),
   // A delivered plan/ops/answer card's decision (approve / request changes, done / retry, got it): recorded on its

@@ -25,7 +25,11 @@ import { MigrationQueue } from './migration-queue.ts';
 import { migrationHarness, migrationsFor } from './migration.ts';
 import { setAgentApprover } from '../composio/routes.ts';
 import { composio } from '../composio/service.ts';
-import { Attention, MergeError, onPrMerged, prInfo } from './attention.ts';
+import { Attention, MergeError, onPrMerged, prInfo, prMerged } from './attention.ts';
+import { PrReview, prReviewRouter } from './pr-review.ts';
+import { PrGithub } from '../github/pr-detail.ts';
+import { messageLead } from '../http/session-chat.ts';
+import { deliverWhenReady } from '../herdr/client.ts';
 import { buildWorkspaceTodos } from './workspace-todos.ts';
 import { listPlans, registerPlan } from './plan-registry.ts';
 import { serveSummary, trackIdeaCards } from './summary.ts';
@@ -200,7 +204,9 @@ export function workspaceAgentRouter(fleet: Fleet, prompts: PromptParser) {
     return [...l.queue, ...l.slots.queue];
   };
   onPrMerged((pr, merged) => recordMergedPr(pr.url, merged.at));
-  fleet.agentSessions = (id, orchestrators) => agentSessionRows(id, orchestrators, queuedSpawns(), STATE_ROWS);
+  // The Session history's PR chips join the Pull requests list and the PR caches: a state build never calls `gh`.
+  const historyJoin = (id: string) => ({ lookupPr: (u: string) => attention.lookupPr(id, u), prsOf: (o: string) => attention.sessionPrUrls(id, o) });
+  fleet.agentSessions = (id, orchestrators) => agentSessionRows(id, orchestrators, queuedSpawns(), STATE_ROWS, historyJoin(id));
   fleet.scheduled = (id) => scheduledItems(id);
   // Long-term memory: a playbook rule added is a standing preference, one removed is forgotten; upkeep every 6 h.
   onPlaybookChange((_ws, change) => learnPlaybookChange(change));
@@ -515,6 +521,45 @@ export function workspaceAgentRouter(fleet: Fleet, prompts: PromptParser) {
     }
   });
 
+  // The PR viewer (pr-review.ts): one PR of the Workspace's repo in full, its diff, and the review writes, each comment
+  // also sent to the Session that owns the PR (its chat path; a closed one is reopened, as the app's Reopen does) or,
+  // with none, to the Workspace agent. The reads are also on the LAN; the writes are not.
+  r.use(
+    prReviewRouter(
+      new PrReview({
+        github: new PrGithub(),
+        workspaceRoot: (id) => {
+          const w = fleet.state.workspaces.find((x) => x.id === id);
+          return w ? (w.root ?? null) : undefined;
+        },
+        repos: workspaceRepos,
+        session: (id, url, head) => attention.prSession(id, url, head),
+        toSession: async (orchestratorId, text) => {
+          const o = fleet.orchestrators().find((x) => x.id === orchestratorId && x.level !== 'workspace');
+          if (!o) throw new Error('its tab is gone');
+          await messageLead(fleet, o, text, { answersDecision: false });
+        },
+        reopen: async (closedId, text) => {
+          const out = await reopenSession(fleet, closedId);
+          deliverWhenReady(out.paneId, text);
+          markActed(out.tabId);
+          fleet.publishStateSoon();
+          return { tabId: out.tabId, paneId: out.paneId };
+        },
+        toReopened: (tab, text) => deliverWhenReady(tab.paneId, text),
+        toWorkspaceAgent: (id, text) => {
+          agents.get(id).send(text);
+        },
+        afterMerge: (url) =>
+          void prInfo(url, 0)
+            .then((pr) => {
+              if (pr?.state === 'merged') prMerged.fn?.(pr);
+            })
+            .catch(() => {}),
+      }),
+    ),
+  );
+
   // The Workspace's combined todo list (workspace-todos.ts): every live Session's open todos grouped by Session, with the PR
   // chips the Pull requests list already knows (cached `prInfo`: no GitHub poll of its own) and the open Needs-you cards
   // as rows (the same `attention.list` cards). Read-only; also on the LAN.
@@ -742,11 +787,11 @@ export function workspaceAgentRouter(fleet: Fleet, prompts: PromptParser) {
     res.json(listClosed(w.id, Number(req.query.limit ?? 25)));
   });
 
-  // The Session tracker: every Session the Workspace agent started (live, queued, done, closed, archived), uncapped.
+  // The Session history: every Session (live, queued, done, closed, archived), uncapped, with live PR state.
   r.get('/workspaces/:id/agent-sessions', (req, res) => {
     const w = ws(req, res);
     if (!w) return;
-    const rows = agentSessionRows(w.id, w.orchestrators, queuedSpawns());
+    const rows = agentSessionRows(w.id, w.orchestrators, queuedSpawns(), undefined, historyJoin(w.id));
     const limit = Number(req.query.limit);
     res.json({ total: rows.length, sessions: Number.isFinite(limit) && limit > 0 ? rows.slice(0, limit) : rows });
   });

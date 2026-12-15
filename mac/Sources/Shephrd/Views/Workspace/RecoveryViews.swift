@@ -93,7 +93,8 @@ struct RecoveringItemRow: View {
             }
             Spacer(minLength: 4)
             if let url = item.pr.flatMap({ URL(string: $0.url) }) {
-                Button("PR") { NSWorkspace.shared.open(url) }
+                Button("PR") { store.showPR(url: url.absoluteString, workspaceId: item.workspaceId, orchestratorId: item.orchestratorId) }
+                    .contextMenu { Button { NSWorkspace.shared.open(url) } label: { Label("Open on GitHub", systemImage: "arrow.up.right.square") } }
                     .buttonStyle(.plain).font(Theme.font(11.5, .medium)).foregroundStyle(ink.muted).fixedSize()
                     .help("Open the pull request")
             }

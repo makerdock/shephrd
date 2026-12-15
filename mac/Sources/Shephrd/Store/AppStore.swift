@@ -96,13 +96,20 @@ final class AppStore {
     var artifacts: [String: [Artifact]] = [:]
     /// The artifact open in the in-app viewer sheet.
     var viewingArtifact: Artifact?
+    /// The PR open in the in-app PR viewer (`Store/PRViewer.swift`, `Views/PullRequests/`), over the page like the artifact reader.
+    var viewingPR: PRRef?
+    /// Per PR URL: the review, comment and replies written in its viewer and not sent yet (`PRReviewDraft`). Outlives the
+    /// viewer, so closing it or a page change doesn't lose them.
+    @ObservationIgnored var prDrafts: [String: PRReviewDraft] = [:]
     @ObservationIgnored var artifactsLoadedAt: [String: Date] = [:]
     /// The artifact `openArtifact` is reading the list for; a later open replaces it.
     @ObservationIgnored var openingArtifact: String?
     /// Per Workspace: the PRs its Sessions raised, open first (`GET /workspaces/:id/pull-requests`). `WorkspacePrs.swift`. Absent until the first read.
     var workspacePrs: [String: [SessionPr]] = [:]
-    /// Per Workspace: the repo's other live PRs, from the same read (`WorkspacePrs.repoPrs`).
+    /// Per Workspace: the rest of the repo's PRs (other open, then recently merged or closed), from the same read (`WorkspacePrs.repoPrs`).
     var workspaceRepoPrs: [String: [RepoPr]] = [:]
+    /// Per Workspace: how many quick re-reads were spent waiting for the server's first repo read (`repoPrsPending`).
+    @ObservationIgnored var workspaceRepoPrsRetries: [String: Int] = [:]
     @ObservationIgnored var workspacePrsLoadedAt: [String: Date] = [:]
     // MARK: Coverage
     /// The JSON of the latest `state` event, for the self-check's raw counts.
@@ -1458,10 +1465,13 @@ extension AppStore {
         prStatusAt = [:]
         artifacts = [:]
         viewingArtifact = nil
+        viewingPR = nil
+        prDrafts = [:]
         openingArtifact = nil
         artifactsLoadedAt = [:]
         workspacePrs = [:]
         workspaceRepoPrs = [:]
+        workspaceRepoPrsRetries = [:]
         workspacePrsLoadedAt = [:]
         lastStateJSON = nil
         rawWorkspaceCounts = nil

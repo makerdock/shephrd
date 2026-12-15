@@ -387,7 +387,8 @@ struct MergeErrorLine: View {
     }
 }
 
-/// A PR under a chat message: `PRDetail`, then Open on GitHub and (open and green, with a Needs-you item) Merge.
+/// A PR under a chat message: `PRDetail`, then Review (the in-app viewer, `showPR`), Open on GitHub and (open and green,
+/// with a Needs-you item) Merge.
 /// Re-reads its status when it appears and every minute while it is on screen.
 struct PRCard: View {
     @Environment(AppStore.self) private var store
@@ -403,6 +404,14 @@ struct PRCard: View {
             PRDetail(pr: pr)
             MergeErrorLine(item: pr.mergeItem)
             HStack(spacing: 8) {
+                Button { store.showPR(url: url, workspaceId: nil, orchestratorId: orchestratorId) } label: {
+                    HStack(spacing: 5) {
+                        Image(systemName: "text.bubble").font(.system(size: 11))
+                        Text("Review")
+                    }
+                }
+                .buttonStyle(ChatButtonStyle(kind: .ink, size: 12.5))
+                .help("Open it in the PR viewer: diff, comments, checks")
                 Button { if let u = URL(string: url) { NSWorkspace.shared.open(u) } } label: {
                     HStack(spacing: 5) {
                         Image(systemName: "arrow.up.right.square").font(.system(size: 11))

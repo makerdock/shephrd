@@ -29,11 +29,15 @@ function sessionTab(fleet: Fleet, id: string): Orchestrator | undefined {
   return fleet.orchestrators().find((o) => o.id === id && o.level !== 'workspace');
 }
 
-/** Types `text` into an Orchestrator's Lead agent and logs it in the Group chat as yours (`/orchestrators/:id/message`). */
-export async function messageLead(fleet: Fleet, o: Orchestrator, text: string): Promise<void> {
+/**
+ * Types `text` into an Orchestrator's Lead agent and logs it in the Group chat as yours (`/orchestrators/:id/message`).
+ * `answersDecision: false` (the PR viewer's comments, workspace-agent/pr-review.ts) keeps it from answering a decision
+ * the Session asked: it is about the PR, not a reply.
+ */
+export async function messageLead(fleet: Fleet, o: Orchestrator, text: string, opts: { answersDecision?: boolean } = {}): Promise<void> {
   await promptPane(o.leadPaneId, text);
   // A reply in the Session's own chat answers a decision it asked, in your own words or a tapped choice (chat-ask.ts).
-  replyToDecision(fleet, o.workspaceId, text, o.leadPaneId, o.level === 'project');
+  if (opts.answersDecision !== false) replyToDecision(fleet, o.workspaceId, text, o.leadPaneId, o.level === 'project');
   markActed(o.id);
   const post = addPost({ workspaceId: o.workspaceId, kind: 'message', paneId: o.leadPaneId, orchestratorId: o.id, author: 'You', role: 'you', text, detail: null });
   fleet.emit('event', { type: 'feed', post });

@@ -1,0 +1,102 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="light">
+<head>
+<meta charset="utf-8">
+<meta name="color-scheme" content="light dark">
+<title>Files changed</title>
+<style>
+  /* The app's palette (mac/Sources/Shephrd/Theme/Theme.swift), so the page sits in the viewer like native UI. */
+  :root {
+    --bg: #F7F9F9; --raised: #E2E8E8; --sheet: #FFFFFF; --line: #DDE3E3; --ink2: rgba(10,17,18,.06); --ink3: rgba(10,17,18,.09);
+    --text: #5F6A6B; --strong: #0A1112; --faint: #6F7A7B; --accent: #1B7B80; --on-accent: #FFFFFF;
+    --ok: #0F8A5F; --warn: #B45309; --bad: #D1343A; --merged: #8250DF;
+  }
+  html[data-theme="dark"] {
+    --bg: #090C0D; --raised: #1B2324; --sheet: #131A1B; --line: #252E2F; --ink2: rgba(255,255,255,.07); --ink3: rgba(255,255,255,.10);
+    --text: #94A0A1; --strong: #F0F4F4; --faint: #6F7B7C; --accent: #85CED1; --on-accent: #06181A;
+    --ok: #34D399; --warn: #F59E0B; --bad: #FF6467; --merged: #A371F7;
+  }
+  html, body { margin: 0; background: var(--bg); color: var(--strong); font: 13px/1.45 -apple-system, BlinkMacSystemFont, "Helvetica Neue", sans-serif; }
+  body { padding: 0 20px 40px; }
+  button { font: inherit; cursor: pointer; }
+  .muted { color: var(--faint); }
+  .add { color: var(--ok); font-variant-numeric: tabular-nums; }
+  .del { color: var(--bad); font-variant-numeric: tabular-nums; }
+  #summary { position: sticky; top: 0; z-index: 5; display: flex; align-items: center; gap: 12px; padding: 12px 0; background: var(--bg); border-bottom: 1px solid var(--line); margin-bottom: 14px; }
+  .summary-text { font-weight: 600; white-space: nowrap; }
+  .hint { font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+  .spacer { flex: 1; }
+  .seg { display: inline-flex; border: 1px solid var(--line); border-radius: 999px; padding: 2px; background: var(--sheet); flex: none; }
+  .seg button { border: 0; background: transparent; color: var(--text); padding: 3px 11px; border-radius: 999px; font-size: 12px; }
+  .seg button.on { background: var(--strong); color: var(--bg); }
+  button.small { border: 1px solid var(--line); background: var(--sheet); color: var(--strong); border-radius: 999px; padding: 2px 10px; font-size: 12px; flex: none; white-space: nowrap; }
+  button.small:hover { background: var(--ink2); }
+  button.link { border: 0; background: none; color: var(--accent); padding: 0 4px; font-size: 12px; }
+  button.plain { border: 0; background: none; color: var(--text); padding: 4px 10px; border-radius: 999px; }
+  button.primary { border: 0; background: var(--strong); color: var(--bg); padding: 4px 12px; border-radius: 999px; font-weight: 600; }
+  button.secondary { border: 1px solid var(--line); background: var(--sheet); color: var(--strong); padding: 3px 12px; border-radius: 999px; }
+  button:disabled { opacity: .55; cursor: default; }
+  .file { border: 1px solid var(--line); border-radius: 10px; margin-bottom: 14px; overflow: hidden; background: var(--sheet); }
+  .file-head { display: flex; align-items: center; gap: 8px; padding: 8px 12px; cursor: pointer; user-select: none; position: sticky; top: 49px; z-index: 4; background: var(--sheet); border-bottom: 1px solid var(--line); }
+  .file.collapsed .file-head { border-bottom: 0; }
+  .file.collapsed .file-body { display: none; }
+  .chevron { display: inline-block; width: 12px; color: var(--faint); transform: rotate(90deg); transition: transform .12s ease-out; font-size: 15px; line-height: 1; text-align: center; }
+  .file.collapsed .chevron { transform: none; }
+  .status { font: 600 10px/16px ui-monospace, Menlo, monospace; width: 16px; text-align: center; border-radius: 4px; flex: none; }
+  .status-A { background: color-mix(in srgb, var(--ok) 18%, transparent); color: var(--ok); }
+  .status-D { background: color-mix(in srgb, var(--bad) 18%, transparent); color: var(--bad); }
+  .status-M, .status-C { background: var(--ink3); color: var(--text); }
+  .status-R { background: color-mix(in srgb, var(--merged) 18%, transparent); color: var(--merged); }
+  .file-name { font: 12.5px ui-monospace, "SF Mono", Menlo, monospace; flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; direction: rtl; text-align: left; }
+  .file-threads { font-size: 12px; color: var(--accent); white-space: nowrap; }
+  .file-stat { font-size: 12px; white-space: nowrap; }
+  .file-body { min-height: 40px; }
+  .diff-holder { overflow: hidden; }
+  .no-patch { display: flex; align-items: center; gap: 12px; padding: 14px 16px; color: var(--text); }
+  .outdated-list { padding: 10px 12px 2px; border-bottom: 1px solid var(--line); }
+  .outdated-list .thread { margin: 0 0 10px; }
+  /* Annotations: threads, pending review comments and comment boxes, on their lines. */
+  .thread, .draft { margin: 8px 12px; border: 1px solid var(--line); border-radius: 10px; background: var(--sheet); font: 13px/1.45 -apple-system, BlinkMacSystemFont, sans-serif; color: var(--strong); white-space: normal; max-width: 860px; }
+  .thread.resolved { opacity: .85; }
+  .thread.pending { border-style: dashed; padding-bottom: 8px; }
+  .thread-head { display: flex; align-items: center; gap: 8px; padding: 7px 10px; border-bottom: 1px solid var(--line); }
+  .thread.resolved .thread-head:only-child { border-bottom: 0; }
+  .thread-head.clickable { cursor: pointer; }
+  .thread-title { flex: 1; min-width: 0; display: flex; gap: 6px; align-items: center; overflow: hidden; }
+  .thread-who { color: var(--text); font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .thread-actions { display: flex; gap: 6px; align-items: center; flex: none; }
+  .tag { font-size: 10.5px; font-weight: 600; padding: 1px 7px; border-radius: 999px; flex: none; }
+  .tag-resolved { background: color-mix(in srgb, var(--merged) 16%, transparent); color: var(--merged); }
+  .tag-outdated { background: color-mix(in srgb, var(--warn) 16%, transparent); color: var(--warn); }
+  .tag-pending { background: color-mix(in srgb, var(--accent) 18%, transparent); color: var(--accent); }
+  .hunk-quote { margin: 8px 10px 0; padding: 6px 8px; font: 11.5px/1.4 ui-monospace, Menlo, monospace; background: var(--ink2); border-radius: 6px; color: var(--text); overflow-x: auto; }
+  .comment { display: flex; gap: 9px; padding: 9px 10px 4px; }
+  .avatar { width: 22px; height: 22px; border-radius: 50%; flex: none; display: grid; place-items: center; font-size: 11px; font-weight: 700; color: #fff; background: hsl(var(--hue, 180) 38% 46%); }
+  .comment-main { min-width: 0; flex: 1; }
+  .comment-meta { font-size: 12px; margin-bottom: 2px; }
+  .md p { margin: 0 0 6px; overflow-wrap: anywhere; }
+  .md code { font: 12px ui-monospace, Menlo, monospace; background: var(--ink2); padding: 1px 4px; border-radius: 4px; }
+  .md a { color: var(--accent); text-decoration: none; }
+  .md-code { margin: 4px 0 8px; padding: 8px 10px; background: var(--ink2); border-radius: 6px; overflow-x: auto; font: 12px/1.45 ui-monospace, Menlo, monospace; }
+  .md-code code { background: none; padding: 0; }
+  .md-code.suggestion { border-left: 3px solid var(--ok); }
+  .md-code-label { font: 600 11px -apple-system, sans-serif; color: var(--ok); margin-bottom: 4px; }
+  .thread.pending .md { padding: 8px 12px 0; }
+  .reply { padding: 6px 10px 10px 41px; }
+  .reply-fake { width: 100%; text-align: left; border: 1px solid var(--line); border-radius: 8px; background: var(--bg); color: var(--faint); padding: 6px 10px; }
+  textarea { width: 100%; box-sizing: border-box; resize: vertical; border: 1px solid var(--line); border-radius: 8px; background: var(--bg); color: var(--strong); padding: 7px 10px; font: 13px/1.45 -apple-system, sans-serif; outline: none; }
+  textarea:focus { border-color: var(--accent); }
+  .draft { padding: 10px; }
+  .draft-label { font-size: 12px; color: var(--text); margin-bottom: 6px; }
+  .box-actions { display: flex; gap: 6px; justify-content: flex-end; margin-top: 7px; }
+  .error { color: var(--bad); font-size: 12px; margin-top: 5px; }
+  #empty { padding: 60px 0; text-align: center; color: var(--faint); }
+</style>
+</head>
+<body>
+<div id="summary"></div>
+<div id="empty" hidden>No files changed.</div>
+<div id="files"></div>
+<script src="pr-diff.js"></script>
+</body>
+</html>

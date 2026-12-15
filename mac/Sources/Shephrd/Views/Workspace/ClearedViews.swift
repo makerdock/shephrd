@@ -75,6 +75,7 @@ struct ClearedRow: View {
 }
 
 struct ClearedItemRow: View {
+    @Environment(AppStore.self) private var store
     @Environment(\.onNeedsField) private var onField
     var item: AttentionCleared
 
@@ -86,8 +87,8 @@ struct ClearedItemRow: View {
                 Text("\(item.label) · \(Fmt.agoLong(item.at))").font(Theme.font(11)).foregroundStyle(ink.muted).lineLimit(1)
             }
             Spacer(minLength: 4)
-            if let pr = item.prs.last, let url = URL(string: pr.url) {
-                Link("Open PR", destination: url)
+            if let pr = item.prs.last, URL(string: pr.url) != nil {
+                Button("Open PR") { store.showPR(url: pr.url, workspaceId: item.workspaceId, orchestratorId: nil) }
                     .buttonStyle(.plain)
                     .font(Theme.font(11.5, .medium))
                     .foregroundStyle(onField ? Theme.onField : Theme.accent)

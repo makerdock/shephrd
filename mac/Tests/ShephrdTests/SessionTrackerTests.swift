@@ -82,4 +82,27 @@ final class SessionTrackerTests: XCTestCase {
         XCTAssertEqual(WorkspaceAccordionSection.sessions.title, "Sessions")
         XCTAssertEqual(WorkspaceAccordionSection(rawValue: "sessions"), .sessions)
     }
+
+    func testNeedsYouAndBlockedAreActiveAndDistinct() throws {
+        let json = #"[{"id":"a","title":"T","state":"needs-you","startedAt":1,"archived":false,"cloud":false,"harness":"codex","prs":[{"url":"u","number":1,"state":"open","checks":"failing","title":"t"}]}]"#
+        let row = try XCTUnwrap(try JSONDecoder().decode([AgentSessionRow].self, from: Data(json.utf8)).first)
+        XCTAssertEqual(row.state, .needsYou)
+        XCTAssertTrue(row.state.isActive)
+        XCTAssertTrue(AgentSessionState.blocked.isActive)
+        XCTAssertEqual(SessionTracker.label(.needsYou), "Needs you")
+        XCTAssertEqual(SessionTracker.label(.blocked), "Blocked")
+        XCTAssertEqual(row.harness, "codex")
+        XCTAssertEqual(row.prs.first?.checks, "failing")
+    }
+
+    func testChipToneFollowsTheLiveState() {
+        XCTAssertEqual(SessionTracker.chipTone(S.pr(1, "merged")), .merged)
+        XCTAssertEqual(SessionTracker.chipTone(S.pr(1, "closed")), .closed)
+        XCTAssertEqual(SessionTracker.chipTone(S.pr(1, "open", checks: "failing")), .failing)
+        XCTAssertEqual(SessionTracker.chipTone(S.pr(1, "open", checks: "pending")), .pending)
+        XCTAssertEqual(SessionTracker.chipTone(S.pr(1, "draft")), .draft)
+        XCTAssertEqual(SessionTracker.chipTone(S.pr(1, "open")), .open)
+        XCTAssertEqual(SessionTracker.chipTone(S.pr(1, nil)), .unknown, "a PR no read has seen yet")
+        XCTAssertTrue(SessionTracker.chipText(S.pr(1, nil)).contains("State not read yet"))
+    }
 }

@@ -382,18 +382,12 @@ extension AppStore {
         }
     }
 
-    /// Opens a `shephrd://pr` link: its Needs-you card when one is open, else the PR on GitHub, else its Project.
+    /// Opens a `shephrd://pr` link: the PR in the in-app viewer (`showPR`, over the page, so the chat stays where it
+    /// was), else its Project. A PR's Needs-you card stays reachable from Needs you; the viewer has the review and merge.
     func openPR(_ url: URL) {
         let q = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? []
         func v(_ k: String) -> String? { q.first { $0.name == k }?.value }
-        let pr = v("url")
-        if let pr, let ws = v("workspace"),
-           let item = attentionItems(ws).first(where: { $0.pr?.url == pr }) {
-            openWorkspaceAgent(ws)
-            attentionCurrent[ws] = item.id
-            return
-        }
-        if let pr, let u = URL(string: pr) { NSWorkspace.shared.open(u); return }
+        if let pr = v("url"), !pr.isEmpty { showPR(url: pr, workspaceId: v("workspace"), orchestratorId: v("orchestrator")); return }
         if let o = v("orchestrator"), orchestrator(o) != nil { jump(to: o); return }
         toast = "No link for that PR"
     }

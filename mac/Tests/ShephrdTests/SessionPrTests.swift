@@ -25,12 +25,33 @@ final class SessionPrTests: XCTestCase {
         XCTAssertTrue(r.prs[1].isSettled)
         XCTAssertEqual(r.prs[1].worker, "api")
         // The repo's other PRs ride in the same read.
-        let others = try XCTUnwrap(r.repoPrs)
-        XCTAssertEqual(others.map(\.number), [8, 9])
-        XCTAssertEqual(others[0].asSessionPr.statusText, "Draft")
-        XCTAssertEqual([others[0].checksText, others[0].reviewText], ["Checks failing", "Changes requested"])
-        XCTAssertEqual(others[1].asSessionPr.statusText, "Ready to merge")
-        XCTAssertNil(others[1].checksText)
+        let repo = try XCTUnwrap(r.repoPrs)
+        XCTAssertEqual(repo.map(\.number), [8, 9])
+        XCTAssertEqual(repo[0].asSessionPr.statusText, "Draft")
+        XCTAssertEqual([repo[0].checksText, repo[0].reviewText], ["Checks failing", "Changes requested"])
+        XCTAssertEqual(repo[1].asSessionPr.statusText, "Ready to merge")
+        XCTAssertNil(repo[1].checksText)
+    }
+
+    func testAListFromAnOlderServerWithNoRepoRowsStillDecodes() throws {
+        let r = try decode(#"{"workspaceId":"w1","prs":[]}"#)
+        XCTAssertNil(r.repoPrs)
+        XCTAssertNil(r.repoPrsPending)
+    }
+
+    func testRecentRowsSplitFromOpenOnesAndCarryWhenTheySettled() throws {
+        let r = try decode("""
+        {"workspaceId":"w1","prs":[],"repoPrsPending":false,"repoPrs":[
+          {"url":"https://github.com/a/b/pull/8","number":8,"repo":"a/b","title":"o","author":null,"state":"open","checks":null,"mergeable":null,
+           "reviewDecision":null,"ready":false,"blocker":null,"additions":null,"deletions":null,"head":null,"createdAt":null,"updatedAt":null},
+          {"url":"https://github.com/a/b/pull/7","number":7,"repo":"a/b","title":"m","author":null,"state":"merged","checks":null,"mergeable":null,
+           "reviewDecision":null,"ready":false,"blocker":null,"additions":null,"deletions":null,"head":null,"createdAt":null,"updatedAt":null,"mergedAt":5,"closedAt":5}]}
+        """)
+        let split = RepoPrsGroup.split(try XCTUnwrap(r.repoPrs))
+        XCTAssertEqual(split.open.map(\.number), [8])
+        XCTAssertEqual(split.settled.map(\.number), [7])
+        XCTAssertEqual(split.settled[0].mergedAt, 5)
+        XCTAssertEqual(split.settled[0].asSessionPr.mergedAt, 5)
     }
 
     /// A server older than `repoPrs` still gives the Sessions' own list.

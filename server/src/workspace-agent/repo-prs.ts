@@ -5,37 +5,70 @@ import { readyBlocker } from './merge-gate.ts';
 import { prRepo, workspaceRepos } from './scope.ts';
 
 /**
- * Every PR of the Workspace's repo, not only the ones its Sessions raised: the "Other open PRs" sub-section of the Pull
- * requests section and the orchestrators' `pr_list` tool. One `gh pr list` per repo and state, cached, so the sidebar's
- * existing refresh (`GET /workspaces/:id/pull-requests`) and the tool share the same read; nothing polls on its own.
+ * Every PR of the Workspace's repo, not only the ones its Sessions raised: the repo rows of the Pull requests list (every
+ * other open PR, then the ones merged or closed in the last 14 days) and the orchestrators' `pr_list` tool. One
+ * `gh pr list` per repo and state, cached 60 s, so the list's refresh (`GET /workspaces/:id/pull-requests`) and the tool
+ * share the same read; nothing polls on its own. The list never waits on `gh` (`peekRepoPrs` serves the cache and
+ * refreshes it in the background); a failed read keeps the last good list and backs off (30 s doubling to 10 min).
  */
 
 const run = promisify(execFile);
 const PATH = `${process.env.PATH ?? ''}:/opt/homebrew/bin:/usr/local/bin`;
 const TTL_MS = 60_000;
+/** A failed read waits this long before the next try, doubling per failure up to `MAX_BACKOFF_MS`. */
+const BACKOFF_MS = 30_000;
+const MAX_BACKOFF_MS = 10 * 60_000;
 /** Most PRs one read returns (`gh pr list --limit`). */
 const READ_LIMIT = 100;
-/** Most other PRs the sidebar carries. */
+/** Most other open PRs the Pull requests list carries. */
 export const MAX_REPO_PRS = 60;
+/** How far back the list's "recently merged or closed" group reaches. */
+export const RECENT_DAYS = 14;
+/** Most recently merged or closed PRs the list carries. */
+export const MAX_RECENT_PRS = 100;
 
 const FIELDS = 'number,title,author,isDraft,state,reviewDecision,mergeable,mergeStateStatus,statusCheckRollup,additions,deletions,headRefName,baseRefName,createdAt,updatedAt,url';
+/** A settled PR's read leaves out the checks and mergeability: they no longer matter, and the rollup is the heavy part. */
+const SETTLED_FIELDS = 'number,title,author,isDraft,state,reviewDecision,additions,deletions,headRefName,baseRefName,createdAt,updatedAt,mergedAt,closedAt,url';
 
-export type PrListState = 'open' | 'closed' | 'merged' | 'all';
+/**
+ * `recent` is the list's own read: every PR merged or closed in the last `RECENT_DAYS` (`gh pr list --state closed`
+ * includes merged ones), newest first. The others are `gh pr list --state`.
+ */
+export type PrListState = 'open' | 'closed' | 'merged' | 'all' | 'recent';
 
 /** The `gh` call, replaced by tests (`setRepoPrRunnerForTest`). Resolves to `gh`'s stdout. */
 type GhList = (repo: string, state: PrListState) => Promise<string>;
-const realGh: GhList = async (repo, state) =>
-  (await run('gh', ['pr', 'list', '--repo', repo, '--state', state, '--limit', String(READ_LIMIT), '--json', FIELDS], { timeout: 30_000, env: { ...process.env, PATH, GH_PROMPT_DISABLED: '1' } })).stdout;
+const realGh: GhList = async (repo, state) => {
+  const since = new Date(Date.now() - RECENT_DAYS * 86_400_000).toISOString().slice(0, 10);
+  const args =
+    state === 'recent'
+      ? ['--state', 'closed', '--search', `closed:>=${since} sort:updated-desc`, '--json', SETTLED_FIELDS]
+      : ['--state', state, '--json', state === 'open' ? FIELDS : `${FIELDS},mergedAt,closedAt`];
+  return (await run('gh', ['pr', 'list', '--repo', repo, '--limit', String(READ_LIMIT), ...args], { timeout: 30_000, env: { ...process.env, PATH, GH_PROMPT_DISABLED: '1' } })).stdout;
+};
 let gh: GhList = realGh;
-const cache = new Map<string, { at: number; prs: Promise<RepoPr[]> }>();
-/** The last list each `repo|state` read returned: what `repoPrsSoon` answers with when GitHub is slow. */
-const lastRead = new Map<string, RepoPr[]>();
+
+/**
+ * One repo and state's read. `prs` is the last good read (kept through failures, so a flaky `gh` serves the old list);
+ * `at` when it landed; `fails` and `retryAt` are the backoff after failed reads; `inflight` is a read under way.
+ */
+interface Entry {
+  prs: RepoPr[] | null;
+  at: number;
+  fails: number;
+  retryAt: number;
+  inflight: Promise<RepoPr[]> | null;
+}
+const cache = new Map<string, Entry>();
+/** Every PR any read returned, by URL (lower case): the Session tracker's PR chips read state from here and from `prInfo`. */
+const byUrl = new Map<string, RepoPr>();
 
 /** Replace the `gh pr list` call (and forget what was read); no argument restores it. */
 export function setRepoPrRunnerForTest(fn?: GhList): void {
   gh = fn ?? realGh;
   cache.clear();
-  lastRead.clear();
+  byUrl.clear();
 }
 
 interface GhPr {
@@ -54,6 +87,8 @@ interface GhPr {
   baseRefName?: string;
   createdAt?: string;
   updatedAt?: string;
+  mergedAt?: string | null;
+  closedAt?: string | null;
   url?: string;
 }
 
@@ -69,8 +104,8 @@ export function checksOf(rollup: GhPr['statusCheckRollup']): AttentionPr['checks
 }
 
 /**
- * One `gh pr list` row as a `RepoPr`; null for a row without a number or URL. Its repo is the one in its URL: a renamed
- * repo's old name still answers, with URLs under the new name. `asked` (the name queried) is only the fallback.
+ * One `gh pr list` row as a `RepoPr`; null for a row without a number or URL. Its `repo` is the one in its URL (`gh`
+ * answers a renamed repo's old name with the new one's PRs), `repo` (the name asked for) only when the URL has none.
  */
 export function toRepoPr(j: GhPr, asked: string): RepoPr | null {
   if (typeof j.number !== 'number' || !j.url) return null;
@@ -88,69 +123,170 @@ export function toRepoPr(j: GhPr, asked: string): RepoPr | null {
     url: j.url, number: j.number, repo, title: gate.title, author: gate.author, state, checks, mergeable, reviewDecision: gate.reviewDecision,
     ready: state === 'open' && blocker === null, blocker, additions: gate.additions, deletions: gate.deletions, head: gate.head ?? null,
     createdAt: ms(j.createdAt), updatedAt: ms(j.updatedAt),
+    mergedAt: state === 'merged' ? ms(j.mergedAt ?? undefined) : null,
+    closedAt: state === 'merged' || state === 'closed' ? ms(j.closedAt ?? undefined) : null,
   };
 }
 
 /** Newest activity first. */
 const byRecent = (a: RepoPr, b: RepoPr) => (b.updatedAt ?? 0) - (a.updatedAt ?? 0) || b.number - a.number;
 
-/** One repo's PRs in `state`, newest update first. Cached 60 s; concurrent reads share one `gh` call; a failure is `[]` and not cached. */
-export function readRepoPrs(repo: string, state: PrListState = 'open'): Promise<RepoPr[]> {
+/** When a settled PR settled (merged, else closed), else its last update: the recent group's order. */
+const settledAt = (p: RepoPr) => p.mergedAt ?? p.closedAt ?? p.updatedAt ?? 0;
+const bySettled = (a: RepoPr, b: RepoPr) => settledAt(b) - settledAt(a) || b.number - a.number;
+
+/** Start a read of one repo and state (or join the one under way). Lands in the cache; a failure keeps the last good list. */
+function refresh(repo: string, state: PrListState): Promise<RepoPr[]> {
   const key = `${repo}|${state}`;
-  const hit = cache.get(key);
-  if (hit && Date.now() - hit.at < TTL_MS) return hit.prs;
-  const prs = gh(repo, state)
+  const e: Entry = cache.get(key) ?? { prs: null, at: 0, fails: 0, retryAt: 0, inflight: null };
+  cache.set(key, e);
+  if (e.inflight) return e.inflight;
+  // `.catch` after `.then`: an unreadable answer (not JSON) is a failure too, never a rejection.
+  const read = gh(repo, state)
     .then((out) => {
-      const read = (JSON.parse(out) as GhPr[]).flatMap((j) => toRepoPr(j, repo) ?? []).sort(byRecent);
-      lastRead.set(key, read);
-      return read;
+      const prs = (JSON.parse(out) as GhPr[]).flatMap((j) => toRepoPr(j, repo) ?? []).sort(state === 'recent' ? bySettled : byRecent);
+      Object.assign(e, { prs, at: Date.now(), fails: 0, retryAt: 0 });
+      for (const p of prs) byUrl.set(p.url.toLowerCase(), p);
+      return prs;
     })
-    .catch(() => {
-      cache.delete(key);
-      return [] as RepoPr[];
+    .catch((err: Error) => {
+      e.fails += 1;
+      e.retryAt = Date.now() + Math.min(BACKOFF_MS * 2 ** (e.fails - 1), MAX_BACKOFF_MS);
+      console.error(`[repo-prs] gh pr list ${repo} ${state} failed (${e.fails}x, next try in ${Math.round((e.retryAt - Date.now()) / 1000)} s):`, err.message?.split('\n')[0]);
+      return e.prs ?? [];
     });
-  cache.set(key, { at: Date.now(), prs });
-  return prs;
-}
-
-/** Several reads as one list, newest update first, each PR once: a renamed repo is read under both of its names. */
-const merged = (lists: RepoPr[][]): RepoPr[] => [...new Map(lists.flat().map((p) => [p.url.toLowerCase(), p])).values()].sort(byRecent);
-
-/** Every PR in `state` across the Workspace's repos; none when the repo is unknown (no GitHub remote). */
-export async function workspaceRepoPrs(root: string | null | undefined, state: PrListState = 'open'): Promise<RepoPr[]> {
-  const repos = await workspaceRepos(root);
-  return merged(await Promise.all([...repos].map((r) => readRepoPrs(r, state))));
-}
-
-/** How long the sidebar's read waits for `gh pr list`: the Sessions' own PRs are in the same reply. */
-const SOON_MS = 4_000;
-
-/**
- * The open ones for the sidebar, within `waitMs`: when GitHub is slower, the last list read (empty before the first). The
- * read goes on and is cached, so the next refresh has it.
- */
-export async function repoPrsSoon(root: string | null | undefined, waitMs = SOON_MS): Promise<RepoPr[]> {
-  const repos = [...(await workspaceRepos(root))];
-  let timer: NodeJS.Timeout | undefined;
-  const late = new Promise<RepoPr[]>((resolve) => {
-    timer = setTimeout(() => resolve(merged(repos.map((r) => lastRead.get(`${r}|open`) ?? []))), waitMs);
+  e.inflight = read.finally(() => {
+    e.inflight = null;
   });
-  return Promise.race([workspaceRepoPrs(root), late]).finally(() => clearTimeout(timer));
+  return e.inflight;
+}
+
+/** Whether an entry should be read again now: stale, and not waiting out a failure's backoff. */
+const due = (e: Entry | undefined) => !e || (Date.now() - e.at >= TTL_MS && Date.now() >= e.retryAt);
+
+/**
+ * One repo's PRs in `state`, newest update first (`recent`: newest merged or closed first). Cached 60 s; concurrent reads
+ * share one `gh` call. A failed read serves the last good list (or `[]`) and is not tried again until its backoff ends.
+ */
+export function readRepoPrs(repo: string, state: PrListState = 'open'): Promise<RepoPr[]> {
+  const e = cache.get(`${repo}|${state}`);
+  if (e?.inflight) return e.inflight;
+  if (!due(e)) return Promise.resolve(e!.prs ?? []);
+  return refresh(repo, state);
 }
 
 /**
- * The sub-section's rows: the live repo PRs that are not one of the Session's own, so a PR is never in both groups.
- * Matched by URL, and by repo and number (a PR's URL may differ in case). `names` (`workspaceRepos`) are the names of one
- * repo, so a PR raised before a rename (`old#5`) is the same one GitHub lists now (`new#5`).
+ * The cached read, never waiting on `gh`: the last good list (however old), or null before the first read has landed.
+ * A stale or missing entry starts a read in the background, so the next ask has it. The Pull requests route uses this,
+ * so a cold `gh pr list` never holds up its own Session PRs.
+ */
+export function peekRepoPrs(repo: string, state: PrListState = 'open'): RepoPr[] | null {
+  const e = cache.get(`${repo}|${state}`);
+  if (due(e) && !e?.inflight) void refresh(repo, state);
+  // A first read that failed is an empty list (not "still loading"), so the apps stop waiting for it.
+  return e?.prs ?? (e && e.fails > 0 ? [] : null);
+}
+
+/** A PR as the last repo read saw it, by URL; undefined when no read listed it. Never calls `gh`. */
+export const cachedRepoPr = (url: string): RepoPr | undefined => byUrl.get(url.toLowerCase());
+
+/**
+ * The repo to list a Workspace's PRs from: what `gh` resolved the remote to (added last), else the remote as written.
+ * One name, never both: a renamed repo's two names list the same PRs. Empty when there is no GitHub remote.
+ */
+export async function listedRepos(root: string | null | undefined): Promise<string[]> {
+  const last = [...(await workspaceRepos(root))].at(-1);
+  return last ? [last] : [];
+}
+
+/** Every PR in `state` across the Workspace's repo; none when the repo is unknown (no GitHub remote). */
+export async function workspaceRepoPrs(root: string | null | undefined, state: PrListState = 'open'): Promise<RepoPr[]> {
+  const repos = await listedRepos(root);
+  return (await Promise.all(repos.map((r) => readRepoPrs(r, state)))).flat().sort(byRecent);
+}
+
+/**
+ * A PR's identity across reads: repo and number (a PR's URL may differ in case), else its URL. `names` (`workspaceRepos`)
+ * are the names of one repo, so a PR raised before a rename (`old#5`) is the same one GitHub lists now (`new#5`).
+ */
+const prKeyIn = (names: ReadonlySet<string>) => (p: { url: string; number: number | null; repo: string | null }) => {
+  if (p.number == null || !p.repo) return p.url.toLowerCase();
+  const repo = p.repo.toLowerCase();
+  return `${names.has(repo) ? '' : repo}#${p.number}`;
+};
+
+/**
+ * The open rows: the live repo PRs that are not one of the Session's own, so a PR is never in both groups.
+ * Matched by URL, and by repo and number (`prKeyIn`, rename-aware with `names`).
  */
 export function otherPrs(own: readonly Pick<SessionPr, 'url' | 'number' | 'repo'>[], all: readonly RepoPr[], names: ReadonlySet<string> = new Set(), limit = MAX_REPO_PRS): RepoPr[] {
-  const key = (p: { url: string; number: number | null; repo: string | null }) => {
-    if (p.number == null || !p.repo) return p.url.toLowerCase();
-    const repo = p.repo.toLowerCase();
-    return `${names.has(repo) ? '' : repo}#${p.number}`;
-  };
+  const key = prKeyIn(names);
   const mine = new Set(own.flatMap((p) => [key(p), p.url.toLowerCase()]));
   return all.filter((p) => (p.state === 'open' || p.state === 'draft') && !mine.has(key(p)) && !mine.has(p.url.toLowerCase())).slice(0, limit);
+}
+
+/** A Session a PR's head branch names: the tracker's rows (live, closed) by branch. */
+export type SessionByBranch = ReadonlyMap<string, SessionPr['session']>;
+/** Branches that are never one Session's own (a Project on the primary checkout reports these). */
+const SHARED_BRANCHES = new Set(['main', 'master', 'develop', 'trunk', 'dev']);
+
+/** A repo PR as a Session's own row: what the list shows for a PR whose branch is a Session's but no ledger, plan or transcript linked. */
+export function repoAsSessionPr(p: RepoPr, session: SessionPr['session']): SessionPr {
+  return {
+    url: p.url, number: p.number, repo: p.repo, title: p.title, state: p.state, checks: p.checks, ready: p.ready, blocker: p.blocker,
+    additions: p.additions, deletions: p.deletions, session, worker: null, mergedAt: p.mergedAt ?? null, updatedAt: p.updatedAt,
+  };
+}
+
+/**
+ * The Pull requests list's repo groups, after the Session PRs (`own`):
+ * - `owned`: repo PRs whose head branch is a Session's (`sessions`), not already in `own`: they join the Session PRs, tagged;
+ * - `repoPrs`: every other open PR (newest update first, at most `MAX_REPO_PRS`), then every other PR merged or closed in
+ *   the last `RECENT_DAYS` (newest first, at most `MAX_RECENT_PRS`). Never a PR that is in `own` or `owned`.
+ */
+export function repoGroups(
+  own: readonly Pick<SessionPr, 'url' | 'number' | 'repo'>[],
+  open: readonly RepoPr[],
+  recent: readonly RepoPr[],
+  sessions: SessionByBranch = new Map(),
+  now = Date.now(),
+  names: ReadonlySet<string> = new Set(),
+): { owned: SessionPr[]; repoPrs: RepoPr[] } {
+  const prKey = prKeyIn(names);
+  const mine = new Set(own.flatMap((p) => [prKey(p), p.url.toLowerCase()]));
+  const owned: SessionPr[] = [];
+  const rest = (list: readonly RepoPr[]) =>
+    list.filter((p) => {
+      const k = prKey(p);
+      if (mine.has(k) || mine.has(p.url.toLowerCase())) return false;
+      mine.add(k);
+      mine.add(p.url.toLowerCase());
+      const s = p.head && !SHARED_BRANCHES.has(p.head) ? sessions.get(p.head) : undefined;
+      if (s) owned.push(repoAsSessionPr(p, s));
+      return !s;
+    });
+  const since = now - RECENT_DAYS * 86_400_000;
+  const openRows = rest(open.filter((p) => p.state === 'open' || p.state === 'draft')).slice(0, MAX_REPO_PRS);
+  const recentRows = rest(recent.filter((p) => (p.state === 'merged' || p.state === 'closed') && settledAt(p) >= since)).slice(0, MAX_RECENT_PRS);
+  return { owned, repoPrs: [...openRows, ...recentRows] };
+}
+
+/**
+ * The Workspace's open and recent repo PRs from the cache, never waiting on `gh` (`peekRepoPrs`); `pending` while a
+ * repo's first read is still out (the apps ask again shortly).
+ */
+export async function cachedWorkspaceRepoPrs(root: string | null | undefined): Promise<{ open: RepoPr[]; recent: RepoPr[]; pending: boolean }> {
+  const repos = await listedRepos(root);
+  let pending = false;
+  const take = (state: PrListState) =>
+    repos.flatMap((r) => {
+      const got = peekRepoPrs(r, state);
+      if (!got) pending = true;
+      return got ?? [];
+    });
+  const open = take('open').sort(byRecent);
+  const recent = take('recent').sort(bySettled);
+  return { open, recent, pending };
 }
 
 export interface PrListFilter {
@@ -193,8 +329,8 @@ export interface PrListResult {
 
 /** `pr_list` / `GET /mcp/prs`: the Workspace's repo PRs in `state` (default open), filtered. */
 export async function listPrs(root: string | null | undefined, f: PrListFilter): Promise<PrListResult> {
-  const repos = [...(await workspaceRepos(root))];
-  const all = await workspaceRepoPrs(root, f.state ?? 'open');
+  const repos = await listedRepos(root);
+  const all = (await Promise.all(repos.map((r) => readRepoPrs(r, f.state ?? 'open')))).flat().sort(byRecent);
   return { repos, total: filterPrs(all, { ...f, limit: 100 }).length, prs: filterPrs(all, f) };
 }
 

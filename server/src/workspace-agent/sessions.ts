@@ -32,6 +32,10 @@ import type { Activity } from './activity.ts';
 import { askHaiku } from './cheap-model.ts';
 import { firstMessageArgs, launchArgs, rolePreamble, setupWarning, trustWorktreeFolder, unattendedArgs, writePromptFile } from '../hierarchy/harness.ts';
 import { armSession } from './liveness.ts';
+import { recordSpawn } from './session-starts.ts';
+import { closedPrsOf, openedPrUrls } from './session-prs.ts';
+import { cachedPr } from './attention.ts';
+import { prInScope, workspaceRepos } from './scope.ts';
 import { closingScratch } from '../scratch/live.ts';
 import { hasCommits, refuseWorkspaceRoot } from '../worktrees/primary-guard.ts';
 import { inFlightFor, inFlightNote } from '../handoff/store.ts';
@@ -429,6 +433,7 @@ async function startSession(ws: Workspace, opts: SpawnOpts): Promise<Spawned> {
   req.outcome = outcome;
   req.status = 'in-progress';
   req.sessions.push({ orchestratorId: tab.tabId, paneId: tab.paneId, label: opts.title });
+  recordSpawn(tab.tabId, ws.id);
   saveRequest(req);
   recordOpened({ id: tab.tabId, workspaceId: ws.id, title: opts.title, shortName: opts.shortName, branch, requestId: req.id });
   remember({
@@ -474,6 +479,7 @@ async function spawnCloudSession(ws: Workspace, opts: { title: string; shortName
   req.outcome = outcome;
   req.status = 'in-progress';
   req.sessions.push({ orchestratorId: out.tabId, paneId: out.paneId, label: opts.title });
+  recordSpawn(out.tabId, ws.id);
   saveRequest(req);
   recordOpened({ id: out.tabId, workspaceId: ws.id, title: opts.title, shortName: opts.shortName, branch, requestId: req.id });
   remember({
@@ -614,6 +620,9 @@ async function closeNow(
     if (!box.closed) return { closed: false, reason: `"${o.name}": ${box.reason}` };
   }
   const kept: string[] = shared ? ['another tab is in it'] : [];
+  // A close from the app or the agent passes no PRs (only auto-close does): keep the ones it raised, from its request,
+  // its last plan and the PRs its harness opened, so the closed Session still links to them.
+  const prs = opts.prs ?? (await closingPrs(fleet, o).catch(() => []));
   const closedId = recordClosed({
     workspaceId: o.workspaceId,
     name: o.name,
@@ -629,7 +638,7 @@ async function closeNow(
     kept,
     requestId: o.session?.requestId ?? null,
     kind: o.session?.kind ?? null,
-    prs: opts.prs ?? [],
+    prs,
     reason: opts.reason,
     auto: !!opts.auto,
   });
@@ -665,6 +674,18 @@ async function closeNow(
     remember({ kind: 'note', ref: req.id, workspaceId: req.workspaceId, text: `Session "${o.name}" closed${opts.auto ? ' automatically' : ''} (${opts.reason}); request ${req.id} is ${req.status}.` });
   }
   return { closed: true, closedId, removedWorktree, kept };
+}
+
+/** The PRs a Session raised, as its closed record keeps them: request, last plan, opened by its lead or Workers; this repo only. */
+async function closingPrs(fleet: Fleet, o: Orchestrator): Promise<ClosedSession['prs']> {
+  const req = o.session?.requestId ? getRequest(o.session.requestId) : null;
+  const opened: string[] = [];
+  for (const paneId of [o.leadPaneId, ...o.spawned.map((w) => w.paneId)]) {
+    const content = await fleet.content(paneId).catch(() => null);
+    if (content?.mode === 'transcript') opened.push(...openedPrUrls(content.messages));
+  }
+  const scope = await workspaceRepos(fleet.state.workspaces.find((w) => w.id === o.workspaceId)?.root ?? null);
+  return closedPrsOf(req?.prs ?? [], o.plan?.pullRequests ?? [], opened, cachedPr).filter((p) => prInScope(p.url, scope));
 }
 
 /**

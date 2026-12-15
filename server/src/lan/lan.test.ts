@@ -468,6 +468,13 @@ describe('LAN listener', () => {
     assert.ok(!isAllowed('GET', '/api/github/owners/acme/repos/x'));
     assert.ok(isAllowed('GET', '/api/workspaces/w1/attention'));
     assert.ok(isAllowed('GET', '/api/workspaces/w1/pull-requests'));
+    assert.ok(isAllowed('GET', '/api/workspaces/w1/pull-requests/455'), "the PR viewer's detail, read-only");
+    assert.ok(isAllowed('GET', '/api/workspaces/w1/pull-requests/455/diff'));
+    assert.ok(!isAllowed('GET', '/api/workspaces/w1/pull-requests/455/x'));
+    assert.ok(!isAllowed('GET', '/api/workspaces/w1/pull-requests/45a'));
+    for (const w of ['comments', 'review-comments', 'review-comments/9/replies', 'reviews', 'threads/T_1/resolve', 'threads/T_1/unresolve', 'merge']) {
+      assert.ok(!isAllowed('POST', `/api/workspaces/w1/pull-requests/455/${w}`), `the viewer's ${w} write stays on the Mac`);
+    }
     assert.ok(isAllowed('GET', '/api/workspaces/w1/attention/recovering'), 'what agents are fixing, read-only');
     assert.ok(!isAllowed('POST', '/api/workspaces/w1/attention/recovering'));
     assert.ok(isAllowed('POST', '/api/attention/merge'), "a card's Merge, after the phone's confirm");
