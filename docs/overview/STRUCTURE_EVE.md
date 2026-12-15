@@ -52,6 +52,16 @@ process per directory — don't run `eve dev` here while the server runs eve. Lo
 
 **Memory**: the app has no memory slot, and eve adds none by itself. What the agent remembers is Shephrd's: long-term memory (`server/src/memory/`, recalled into each turn's `<shephrd-context>`) and the playbook, the same on every driver. An install that ran the earlier file memory may still have the `eve_scope_memory` table or files in `~/.shephrd/eve/memory`; nothing creates, reads or deletes them now.
 
+## Skills
+
+eve has no skill loader of its own; it gets the Workspace agent's skills from the server, through the same catalog the composer's `/` list reads
+(`server/src/capabilities/skill-catalog.ts`; no second list). Only on the eve driver (`OrchestratorToolContext.fileSkills`, `buildAgentContext({fileSkills})`):
+
+- **In context**: the per-turn `<shephrd-context>` has a "Skills (N)" block, name, `(source)` and one line each (80 at most, then "N more: skill_list"): the project, user and plugin skills the Claude orchestrator has (the inventory's, minus the Workspace's denied ones) and the taught ones.
+- **On demand**: `skill_list` lists them all and `skill_get <name>` returns the body (a folder skill's SKILL.md without its frontmatter, with its `folder`; a taught skill's live version). Claude-driver orchestrators keep their own Skill tool and see only taught skills here.
+- **`/skill-name [args]`**: a message that starts with it, for a skill the catalog has, gets that skill's body and the arguments in the turn's context (`skillInvocationBlock`), so the model follows it with no `skill_get` round trip; the chat still shows the message as typed (the block is in the stripped context). An unknown `/name` is an ordinary message. A taught skill loads this way on every driver; a folder skill only on eve.
+- Tests: `server/src/capabilities/skill-catalog.test.ts` (the context block, the `/skill` turn, `skill_list` / `skill_get`).
+
 ## Reply evals (opt-in, call the real model)
 
 `npm run eval -w @shephrd/eve-agent` (Node 24; `eve eval` flags pass through: `npm run eval -w @shephrd/eve-agent -- ask-decision --repeat 3`) runs `eve-agent/evals/` against the model in `SHEPHRD_EVE_BASE_URL` / `SHEPHRD_EVE_MODEL` / `SHEPHRD_EVE_API_KEY` (SubQ by default). It is never part of `npm test` (lint typechecks it, nothing more): it costs tokens and a model can fail a case one run in ten, so read a red case before blaming the change, and `--repeat 3` to see how often. About 8 short model calls per run.
