@@ -14,7 +14,7 @@ struct WorkspaceView: View {
     var body: some View {
         if let ws = store.workspace(workspaceId) {
             let groups = Self.groups(ws)
-            let needs = groups.first { $0.title == "Needs you" }
+            let needs = groups.first { $0.title == "Inbox" }
             // The project's Needs-you cards (the attention feed): the aqua field at the top of the page.
             let cards = store.needsYou(workspaceId)
             // The Mac's "Closed & archived" (ClosedArchived.entries): every closed Session plus the live ones that
@@ -25,14 +25,9 @@ struct WorkspaceView: View {
             ScrollViewReader { proxy in
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 22) {
-                    // Aqua: the Workspace's name set large and tight, and one status sentence under it.
-                    VStack(alignment: .leading, spacing: 4) {
-                        PageTitle(ws.displayName)
-                        StatusSentence(Self.sentence(ws), needs: cards.count,
-                                       trailing: Self.agentWords((store.agents[workspaceId] ?? ws.workspaceAgent)?.status ?? .off))
-                    }
+                    // No title or subtitle: the header says which Workspace.
                     // Aqua: what needs you is the full-width aqua field: the count, the current card as a paper card,
-                    // then the queue. Nothing waiting: no field, no aqua.
+                    // then the queue. Nothing waiting: no field, no aqua. From the live feed (SSE), not the todos route.
                     if !cards.isEmpty {
                         NeedsField(count: cards.count) {
                             Button("See all", action: showInbox).buttonStyle(OnNeedsButtonStyle())
@@ -42,17 +37,22 @@ struct WorkspaceView: View {
                         .padding(.horizontal, -Theme.Space.margin)
                         .motionTransition(Motion.item)
                     }
-                    if groups.isEmpty {
+                    // "Needs you" is a card of its own, first: whose turn it is matters more than anything below it.
+                    if let needs { NeedsYouCard(items: needs.items, highlight: highlight).motionTransition(Motion.item) }
+                    // One combined todo list: each live Session's todos with its PR chips (WorkspaceTodoList.swift).
+                    // Nothing until the first read, or from a server without the route: the Session groups below stay.
+                    if let todos = store.workspaceTodos[workspaceId], !todos.sessions.isEmpty {
+                        WorkspaceTodoList(todos: todos).motionTransition(Motion.item)
+                    }
+                    if groups.isEmpty && store.workspaceTodos[workspaceId]?.sessions.isEmpty != false {
                         Text("No open Sessions. Ask the Workspace agent in Chat to start one.")
                             .font(.callout).foregroundStyle(Theme.text2)
                             .padding(.top, 24)
                             .motionTransition(Motion.item)
                     }
-                    // "Needs you" is a card of its own, first: whose turn it is matters more than anything below it.
-                    if let needs { NeedsYouCard(items: needs.items, highlight: highlight).motionTransition(Motion.item) }
                     // What the Sessions raised, open or merged (PullRequestsSection.swift): right under what needs you.
                     PullRequestsSection(workspaceId: workspaceId)
-                    ForEach(groups.filter { $0.title != "Needs you" }, id: \.title) { g in
+                    ForEach(groups.filter { $0.title != "Inbox" }, id: \.title) { g in
                         VStack(alignment: .leading, spacing: 8) {
                             SectionHeader(title: g.title, count: g.items.count)
                             VStack(spacing: 0) {
@@ -102,14 +102,17 @@ struct WorkspaceView: View {
                 .padding(.bottom, 20)
             }
             .background(Theme.bg)
-            .refreshable { await store.refresh(); await store.loadWorkspacePrs(workspaceId) }
+            .refreshable { await store.refresh(); await store.loadWorkspacePrs(workspaceId); await store.loadWorkspaceTodos(workspaceId) }
             // Once a minute while the page is up; the server answers from its cache.
             .task(id: workspaceId) {
                 while !Task.isCancelled {
                     await store.loadWorkspacePrs(workspaceId)
+                    await store.loadWorkspaceTodos(workspaceId)
                     try? await Task.sleep(for: .seconds(60))
                 }
             }
+            // A Session's list changed: read the combined list again (SSE carries the Sessions, not this view).
+            .task(id: Self.signature(ws)) { await store.loadWorkspaceTodos(workspaceId) }
             // The inbox's Open: take the Session to scroll to and hand `focus` back...
             .onChange(of: store.focus?.token, initial: true) { _, _ in
                 guard let f = store.focus, f.workspaceId == workspaceId, f.mode == .todo else { return }
@@ -134,6 +137,15 @@ struct WorkspaceView: View {
     }
 
     struct Group { var title: String; var items: [Orchestrator] }
+
+    /// Changes whenever a live Session's todos do.
+    static func signature(_ ws: Workspace) -> String {
+        let lists = ws.orchestrators.map { (o: Orchestrator) -> String in
+            let items = o.todos.map { (t: SessionTodo) -> String in t.id + t.status.rawValue + t.title }
+            return o.id + ":" + items.joined(separator: ";")
+        }
+        return lists.joined(separator: ",")
+    }
 
     /// The status sentence's first part: "10 Sessions, 2 working." ("none working" when idle, "No open Sessions.").
     static func sentence(_ ws: Workspace) -> String {
@@ -163,7 +175,7 @@ struct WorkspaceView: View {
         let rest = sessions.filter { $0.completedAt == nil && !needs.contains($0) && !working.contains($0) && !review.contains($0) }
         let done = sessions.filter { $0.completedAt != nil }
         return [
-            Group(title: "Needs you", items: needs),
+            Group(title: "Inbox", items: needs),
             Group(title: "Working", items: working),
             Group(title: "Ready for review", items: review),
             Group(title: "Idle", items: rest),
@@ -330,7 +342,7 @@ struct NeedsYouCard: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 8) {
-                Text("Needs you").font(.headline.weight(.bold)).tracking(-0.3).foregroundStyle(Theme.text)
+                Text("Inbox").font(.headline.weight(.bold)).tracking(-0.3).foregroundStyle(Theme.text)
                 Text("\(items.count)")
                     .font(.footnote.weight(.bold).monospacedDigit())
                     .padding(.horizontal, 7)

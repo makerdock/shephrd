@@ -290,6 +290,18 @@ td small{display:block;color:var(--text)}
 .ask input[type=text]{width:100%;min-height:40px;font:16px var(--sans);border:1px solid var(--line);border-radius:10px;padding:6px 10px;background:var(--page);color:var(--strong)}
 .ask.done{opacity:.62}
 .needs .foot{display:flex;flex-wrap:wrap;gap:10px;align-items:center;justify-content:space-between;margin-top:16px;font-size:13px;color:var(--on-field-muted)}
+.needs .decide{margin-top:12px;display:grid;gap:10px}
+.needs .decide[hidden],.needs .decide [hidden]{display:none}
+.needs .decide .note,.needs .copybox{width:100%;font:16px var(--sans);border:1px solid var(--line);border-radius:12px;padding:10px 12px;background:var(--page);color:var(--strong);resize:vertical}
+.needs .copybox{margin-top:12px;font:13px var(--mono)}
+.needs .decide .row{display:flex;flex-wrap:wrap;gap:8px;align-items:center;justify-content:flex-end}
+.needs .decide .state{flex:1 1 200px;font-size:13px;color:var(--on-field-muted)}
+.needs .decide .btn{min-height:44px;padding:0 20px;border-radius:999px;font-weight:650;font-size:15px;border:1px solid var(--on-field);background:transparent;color:var(--on-field);transition:transform .12s ease,opacity .12s ease}
+.needs .decide .btn.go{background:var(--on-field);color:var(--field)}
+.needs .decide .btn:active{transform:scale(.97)}
+.needs .decide .btn:disabled{opacity:.5;transform:none}
+@media (prefers-reduced-motion:reduce){.needs .decide .btn{transition:none}.needs .decide .btn:active{transform:none}}
+.needs .copy[hidden]{display:none}
 .needs .copy{background:var(--on-field);color:var(--field);border-color:var(--on-field)}
 footer.end{margin-top:56px;padding-top:16px;border-top:1px solid var(--line);font-size:12.5px;color:var(--faint)}
 
@@ -301,4 +313,4 @@ footer.end{margin-top:56px;padding-top:16px;border-top:1px solid var(--line);fon
   .stack td::before{content:attr(data-l);float:inline-start;width:7.5em;margin-inline-start:-8em;color:var(--faint);font-size:12px}
 }
 @media(prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important}}
-@media print{.btns,.needs .copy{display:none}}
+@media print{.btns,.needs .copy,.needs .decide{display:none}}

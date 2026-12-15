@@ -62,7 +62,7 @@ extension ScrollBottomState {
     private var nearEnd: Bool { markerBuilt && markerTop - height < height * 1.5 }
 
     /// Following, and no hand on the scroll view.
-    var resting: Bool { following && !userScrolling }
+    var resting: Bool { anchorsToEnd }
 
     /// Every scroll the chat makes is decided here.
     mutating func move(for event: ChatScrollEvent) -> ChatScrollMove? {

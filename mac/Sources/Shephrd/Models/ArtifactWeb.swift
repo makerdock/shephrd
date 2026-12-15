@@ -6,7 +6,8 @@ import WebKit
 // through `ArtifactSchemeHandler`, which fetches the bytes natively (the Mac from localhost, the phone over the pinned LAN
 // connection with its device token). So the page never sees the API's origin, a token, or a cookie:
 //
-// - the web view has a non-persistent data store and no script message handlers (no bridge into the app);
+// - the web view has a non-persistent data store and at most one script message handler, `shephrd` (ArtifactBridge.swift:
+//   a plan page's Approve / Request changes, a strict allowlist; no other way into the app);
 // - the handler answers only for its own artifact id, and passes the server's CSP through (no network, no forms);
 // - `ArtifactWeb.decide` keeps navigation inside the artifact: a link to another site opens in the system browser,
 //   anything else (a script redirect, a `data:` page) is cancelled.
@@ -43,15 +44,16 @@ enum ArtifactWeb {
         return .cancel
     }
 
-    /// A web view configuration for one artifact: its scheme handler, nothing persisted, no bridge.
+    /// A web view configuration for one artifact: its scheme handler, nothing persisted, and the plan bridge when given one.
     @MainActor
-    static func configuration(handler: ArtifactSchemeHandler) -> WKWebViewConfiguration {
+    static func configuration(handler: ArtifactSchemeHandler, bridge: ArtifactBridgeHost? = nil) -> WKWebViewConfiguration {
         let c = WKWebViewConfiguration()
         c.websiteDataStore = .nonPersistent()
         c.setURLSchemeHandler(handler, forURLScheme: scheme)
         c.preferences.javaScriptCanOpenWindowsAutomatically = false
         c.defaultWebpagePreferences.allowsContentJavaScript = true
         c.userContentController = WKUserContentController()
+        if let bridge { c.userContentController.add(bridge, name: ArtifactBridge.handlerName) }
         return c
     }
 

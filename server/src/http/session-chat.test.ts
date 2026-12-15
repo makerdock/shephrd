@@ -138,8 +138,29 @@ describe('Session chat routes', () => {
     assert.equal(r.body.mode, 'transcript');
     assert.deepEqual(r.body.messages.map((m: ChatMessage) => m.text), ['fix the bug', 'Opened PR #9.']);
 
+    const one = await get(port, `/closed-sessions/${id}`);
+    assert.equal(one.status, 200);
+    assert.deepEqual([one.body.id, one.body.workspaceId, one.body.orchestratorId], [id, 'w1', 'w1:gone']);
+    assert.equal((await get(port, '/closed-sessions/cs_unknown')).status, 404);
+
     const noSession = recordClosed({ ...base, orchestratorId: 'w1:nosession', agentSessionId: null });
     assert.equal((await get(port, `/closed-sessions/${noSession}/content`)).status, 404);
     assert.equal((await get(port, '/closed-sessions/cs_unknown/content')).status, 404);
+  });
+
+  it('GET /session-records names live-recorded, closed, legacy and unknown ids', async () => {
+    const { recordOpened, recordClosedAs } = await import('../store/session-records.ts');
+    recordOpened({ id: 'w1:t64', workspaceId: 'w1', title: 'Image viewer: caption, Esc, tap-out', branch: 'feat/iv', requestId: null });
+    recordClosedAs({ id: 'w1:t64', workspaceId: 'w1', title: 'x', branch: null, requestId: null, closedId: 'cs_iv', closedAt: 7, prs: [] });
+    // Closed before records existed: only its closed-session row.
+    const legacy = recordClosed({ workspaceId: 'w1', name: 'Draft persistence across restarts', orchestratorId: 'w1:t5', agentKind: 'claude', agentSessionId: null, cwd: '/x', branch: 'feat/dp', isWorktree: false, worktreeKept: false, kept: [], requestId: null, kind: 'feature', prs: [{ url: 'https://github.com/o/r/pull/3', number: 3, state: 'merged' }], reason: 'merged', auto: true });
+    const r = await get(port, `/session-records?ids=${encodeURIComponent(`w1:t64,cs_iv,w1:t5,${legacy},w1:t999`)}`);
+    assert.equal(r.status, 200);
+    assert.equal(r.body.records['w1:t64'].shortName, 'Image viewer');
+    assert.equal(r.body.records['cs_iv'].closedAt, 7);
+    assert.equal(r.body.records['w1:t5'].shortName, 'Draft persistence across restarts'.split(' ').slice(0, 3).join(' '));
+    assert.equal(r.body.records['w1:t5'].prs[0].number, 3);
+    assert.equal(r.body.records[legacy].id, 'w1:t5');
+    assert.equal(r.body.records['w1:t999'], undefined);
   });
 });

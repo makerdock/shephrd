@@ -296,8 +296,8 @@ struct NeedsYouFieldHeader: View {
                     }
                     .buttonStyle(FieldIconButtonStyle(ink: ink))
                     .focusEffectDisabled()
-                    .help("Collapse Needs you (⌥⌘N)")
-                    .accessibilityLabel("Collapse Needs you")
+                    .help("Collapse Inbox (⌥⌘N)")
+                    .accessibilityLabel("Collapse Inbox")
                 }
             }
         }

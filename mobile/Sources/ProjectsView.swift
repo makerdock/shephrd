@@ -419,6 +419,7 @@ struct ProjectPage: View {
     /// Opens this project's Standup sheet (the header's Standup button).
     var showStandup: () -> Void = {}
     @AppStorage private var mode: ProjectMode
+    @State private var logoTaps = 0
 
     init(workspaceId: String, showAll: Binding<Bool>, showStandup: @escaping () -> Void = {}, showInbox: @escaping () -> Void = {}) {
         self.workspaceId = workspaceId
@@ -442,16 +443,12 @@ struct ProjectPage: View {
         .background(Theme.bg)
         .safeAreaInset(edge: .top, spacing: 0) {
             VStack(spacing: 8) {
-                let needs = store.needsYou(workspaceId).count
-                // Aqua: in Todo the page itself opens with the aqua field (`WorkspaceView`), so the strip is for Chat
-                // and Artifacts only.
-                if needs > 0, mode != .todo { NeedsYouStrip(count: needs, action: showInbox).motionTransition(Motion.item) }
+                // No "N need you" bar: the header block opens the Needs-you sheet, and Todo opens with the aqua field.
                 ModeSwitch(mode: $mode, badge: todoBadge, artifactCount: store.artifacts[workspaceId]?.count ?? 0)
                 if store.error != nil || store.serverNotice != nil { ConnectionErrorView(compact: true).motionTransition(Motion.item) }
             }
             .padding(.horizontal, Theme.Space.margin).padding(.top, 2).padding(.bottom, 10)
             .background(Theme.bg)
-            .motion(value: needs(mode))
             .motion(value: store.error != nil)
             .motion(value: store.serverNotice)
         }
@@ -468,9 +465,13 @@ struct ProjectPage: View {
         }
         .toolbar {
             // One centred block: the project's name over "● Live · Agent working" (amber only when it waits on you).
-            // Aqua: in Todo the page opens with the name set large (`WorkspaceView`'s `PageTitle`), so the bar's block
-            // fades out there rather than say it twice.
+            // It shows in every mode: Todo no longer sets the name large on the page, so this is where it says which project.
+            // Tapping it opens the Needs-you sheet (empty or not: its own "Nothing needs you" state).
             ToolbarItem(placement: .principal) {
+                Button {
+                    logoTaps += 1
+                    showInbox()
+                } label: {
                 VStack(spacing: 1) {
                     HStack(spacing: 5) {
                         Text(store.workspace(workspaceId)?.displayName ?? "").font(.headline).foregroundStyle(Theme.text).lineLimit(1)
@@ -486,10 +487,11 @@ struct ProjectPage: View {
                     }
                     .font(.caption)
                 }
-                .opacity(mode == .todo ? 0 : 1)
-                .motion(Motion.quick, value: mode)
                 .accessibilityElement(children: .combine)
-                .accessibilityHidden(mode == .todo)
+                }
+                .buttonStyle(PressFadeButtonStyle())
+                .accessibilityHint("Shows the Inbox")
+                .sensoryFeedback(.impact(weight: .light), trigger: logoTaps)
             }
             // A call with this Workspace's agent (CallIntents.swift).
             ToolbarItem(placement: .topBarTrailing) { CallWorkspaceButton(workspaceId: workspaceId) }
@@ -498,9 +500,6 @@ struct ProjectPage: View {
             ToolbarItem(placement: .topBarTrailing) { ConnectionMenu(showAll: $showAll, inToolbar: true) }
         }
     }
-
-    /// Whether the strip shows in `mode` (what its appearing and leaving animates on).
-    private func needs(_ mode: ProjectMode) -> Bool { mode != .todo && !store.needsYou(workspaceId).isEmpty }
 
     /// The Todo badge: how many Sessions need you (amber), else how many are open (neutral), else none.
     /// Aqua: the "need you" badge is the aqua one.
