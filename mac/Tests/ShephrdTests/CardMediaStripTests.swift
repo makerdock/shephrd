@@ -19,6 +19,52 @@ final class CardMediaStripTests: XCTestCase {
         XCTAssertEqual(MediaLayout.stripSize(pixels: CGSize(width: 100, height: 4000)).width, MediaLayout.stripMinWidth)
     }
 
+    /// The strip grows with the card lane, within bounds, and its width cap grows with it.
+    func testStripHeightFollowsTheLane() {
+        XCTAssertEqual(MediaLayout.stripHeight(lane: 200), MediaLayout.stripHeight)
+        XCTAssertEqual(MediaLayout.stripHeight(lane: 390), 260)
+        XCTAssertEqual(MediaLayout.stripHeight(lane: 900), MediaLayout.stripMaxHeight)
+        XCTAssertEqual(MediaLayout.stripMaxWidth(for: MediaLayout.stripHeight), MediaLayout.stripMaxWidth)
+        XCTAssertEqual(MediaLayout.stripSize(pixels: nil, height: 260).width, MediaLayout.stripMaxWidth(for: 260))
+        // The next tile peeks in: the widest one is narrower than the lane, at the Needs-you panel's width and wider.
+        for lane in stride(from: MediaLayout.cardLane, through: 600, by: 12) {
+            XCTAssertLessThanOrEqual(MediaLayout.stripMaxWidth(for: MediaLayout.stripHeight(lane: lane)), lane - 20)
+        }
+    }
+
+    /// A single card image fills the lane (small images too), aspect kept, capped in height.
+    func testSingleCardImageFillsTheLane() {
+        let lane = MediaLayout.cardLane, cap = MediaLayout.cardMaxHeight
+        XCTAssertEqual(MediaLayout.size(pixels: CGSize(width: 400, height: 200), maxWidth: lane, maxHeight: cap, fill: true),
+                       CGSize(width: lane, height: 162))
+        // Tall: the height cap wins and the width follows the aspect.
+        let tall = MediaLayout.size(pixels: CGSize(width: 1000, height: 4000), maxWidth: lane, maxHeight: cap, fill: true)
+        XCTAssertEqual(tall, CGSize(width: 70, height: cap))
+        XCTAssertEqual(MediaLayout.size(pixels: nil, maxWidth: lane, maxHeight: cap, fill: true), CGSize(width: lane, height: 182))
+    }
+
+    /// The measured lane shrinks to the card's real width: a single wide image starting wider than its column must not
+    /// push the column out (the frame read the tile's own width back, so it stayed at the starting value).
+    func testASingleImageNeverWidensItsCard() throws {
+        let media = [AttentionMedia(kind: "image", url: "/tmp/shephrd-lane-test.png", caption: "Wide", width: 1600, height: 900, source: "pr")]
+        // An image in the cache, or a file that isn't there draws its one-line placeholder instead of the tile.
+        ChatMediaCache.shared.seed(NSImage(size: NSSize(width: 16, height: 9)), for: try XCTUnwrap(ChatMedia.card(media).first))
+        let column: CGFloat = MediaLayout.cardLane - 60
+        var measured = CGSize.zero
+        let card = CardMediaView(media: media)
+            .onGeometryChange(for: CGSize.self) { $0.size } action: { measured = $0 }
+            .frame(width: column, height: 500, alignment: .topLeading)
+            .environment(AppStore(demo: true))
+        let host = NSHostingView(rootView: card)
+        _ = TestWindow.make(host: host, size: NSSize(width: column, height: 500))
+        defer { TestWindow.closeAll() }
+        host.layoutSubtreeIfNeeded()
+        RunLoop.main.run(until: Date().addingTimeInterval(0.3))
+        XCTAssertEqual(measured.width, column, accuracy: 0.5)
+        // The tile follows: its height (and the caption's line) is for the real width, not the starting one.
+        XCTAssertEqual(measured.height, (column * 9 / 16).rounded() + 5 + MediaLayout.captionHeight, accuracy: 1)
+    }
+
     /// A card lane (vertical) holding a strip of five phone screenshots, in a real window, fed synthetic trackpad
     /// scroll events over the strip: a sideways swipe moves only the strip, a vertical one only the lane.
     func testTrackpadScrollsTheStripNotThePage() throws {
