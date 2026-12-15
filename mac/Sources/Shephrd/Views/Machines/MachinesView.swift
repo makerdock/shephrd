@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// The Machines page (sidebar "Machines", ⌘⇧M): the starting place for machine management. Servers this Mac holds,
+/// The Machines page (the sidebar header's server name, ⌘⇧M): the starting place for machine management. Servers this Mac holds,
 /// then, for the server this window shows (named in every heading), its paired devices, Instabox boxes and NoMac, and a
 /// footer to add one. Data and polling are `MachinesStore`'s; the page polls only while it is on screen. The Settings
 /// sheets (Phone, Instabox, Setup) stay the detail views behind these rows. Costs are estimates and say so.
