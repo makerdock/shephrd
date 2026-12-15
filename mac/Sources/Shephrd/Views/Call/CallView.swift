@@ -351,7 +351,7 @@ private struct CallRailView: View {
 
     private var content: some View {
         VStack(alignment: .leading, spacing: 22) {
-            section("Needs you", count: rail.needsYou.count) {
+            section("Inbox", count: rail.needsYou.count) {
                 if rail.needsYou.isEmpty { empty("Nothing is waiting on you.") }
                 ForEach(rail.needsYou) { item in
                     // (Aqua redesign: the needs-you mark is the aqua round check, not a warning glyph.)
