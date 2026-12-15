@@ -249,6 +249,12 @@ struct APIClient: Sendable {
         return try await send(Screen.self, "GET", "agents/\(paneId)/screen", query: [URLQueryItem(name: "lines", value: String(lines))]).text ?? ""
     }
 
+    /// `GET /stats/transcripts`: how chats were read since the server started. Only the fallbacks are decoded.
+    func transcriptFallbacks() async throws -> TranscriptFallbacks {
+        struct Stats: Decodable { var fallbacks: TranscriptFallbacks }
+        return try await send(Stats.self, "GET", "stats/transcripts").fallbacks
+    }
+
     func panePrompt(paneId: String) async throws -> PanePrompt {
         try await send(PanePrompt.self, "GET", "agents/\(paneId)/prompt")
     }

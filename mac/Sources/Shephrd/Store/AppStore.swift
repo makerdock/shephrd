@@ -1024,6 +1024,12 @@ final class AppStore {
         }
     }
 
+    /// `GET /stats/transcripts` fallbacks, for the line under a cloud chat that fell back to its screen; nil when unreadable.
+    func transcriptFallbacks() async -> TranscriptFallbacks? {
+        if demo { return nil }
+        return try? await api.transcriptFallbacks()
+    }
+
     func screen(paneId: String) async -> String {
         if demo { return "(demo) no terminal" }
         do { return try await api.screen(paneId: paneId) } catch { return "Couldn't read the screen: \(error.localizedDescription)" }
