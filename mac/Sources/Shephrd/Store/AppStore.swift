@@ -878,6 +878,13 @@ final class AppStore {
         takeovers[paneId] = nil
     }
 
+    /// The selected tab is a Session whose terminal is taken over (`TakeoverStage`): the View menu's Toggle Details applies.
+    var isTakenOverTabSelected: Bool {
+        guard let ws = selectedWorkspace, case .project(let id) = selectedTab,
+              let o = ws.orchestrators.first(where: { $0.id == id }) else { return false }
+        return takeovers[chatPane(for: o)] != nil
+    }
+
     /// Lead plus Workers that are working right now.
     func runningAgents(in o: Orchestrator) -> Int {
         (o.status == .working ? 1 : 0) + o.spawned.filter { $0.status == .working }.count

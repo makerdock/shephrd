@@ -93,7 +93,7 @@ enum ChatContentLoads {
 
 /// One agent's conversation, ovis-style: text turns, work blocks folding tool calls, inline cards, the blocked
 /// agent's question as a card at the end, and the composer. Never a raw terminal for Claude Code / OpenCode: before
-/// their session exists the chat shows an empty state, with the screen behind "Show terminal".
+/// their session exists the chat shows an empty state, with the screen behind "Show screen".
 struct ChatView: View {
     @Environment(AppStore.self) private var store
     /// The pane whose transcript this is, and where messages go by default.
