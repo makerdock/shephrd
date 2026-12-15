@@ -45,10 +45,15 @@
  * starts the attempts over for when it runs again. The count starts over once a pane has stayed attached for `resetMs`
  * (10 min), so a box that keeps dropping is retried at the slow end of the backoff.
  *
- * CPU watchdog (`watchCpu`): a pane that is not attached is sampled every 30 s (cumulative CPU of its shell and
- * foreground processes, `cpu.ts`). Above 50% of a CPU for 3 min it is held `detached` ("something in this tab is using
- * a lot of CPU"), nothing is typed into it (not by the pass, not by Reconnect), and one line is logged; the first cool
- * sample releases it. This is for a loop someone typed into the tab, which no attach line of ours can be.
+ * CPU watchdog (`watchCpu`): every mirror pane is sampled every 30 s (cumulative CPU of its shell and foreground
+ * processes, reaped children included, `cpu.ts`). Above 50% of a CPU for 3 min it trips: held `detached`, never typed
+ * into (not by the pass, not by Reconnect), reported to the Workspace agent at once (`onEscalate`, kind `cpu`), and
+ * stopped: SIGTERM to its foreground processes and SIGINT to its shell (what Ctrl+C does, which ends a loop run at the
+ * prompt; an interactive shell survives it), then from 30 s on SIGKILL to the foreground processes on every hot
+ * sample. The pane's own shell is never killed: it is the Session's tab. 10 min after the heat began Shephrd gives up,
+ * says so once, and sends nothing more. The first cool sample releases it.
+ * A foreground of `instabox ssh` does not clear the heat: a reconnect loop shows exactly that, with a new ssh every
+ * round. Only a real attachment does, the same mirror ssh alive in two samples running, whatever its CPU.
  *
  * Escalation (`onEscalate`, never a user card): a pane down for `escalateAfterMs` (15 min) with its box running is
  * reported once per episode so the Workspace agent can look into it; a deleted box is reported once, so the agent can
@@ -94,17 +99,27 @@ export function foreground(info: PaneProcessInfo | null | undefined, boxId: stri
     const group = info.foreground_process_group_id ?? null;
     return procs.length === 1 && group === shell && SHELL_RE.test(base(p.argv0) || p.name) ? 'shell' : 'unknown';
   }
-  // `instabox ssh` execs the system ssh (`… <box>@ssh.instabox.sh …`); either one in the foreground, naming this box,
-  // is the mirror. An ssh to anywhere else, another box included, is something you ran.
-  const mirrors = others.filter((p) => {
-    const name = base(p.argv0) || p.name;
-    return (name === 'ssh' || name === 'instabox') && cmdOf(p).includes(boxId);
-  });
-  if (!mirrors.length) return 'busy';
   // The mirror runs `tmux new-session -A -s agent`. One naming another session is attached to the box but not to the
   // agent: `-A` made that session up. A command line that names no session is read as before, attached.
+  const mirrors = others.filter((p) => isMirror(p, boxId));
+  if (!mirrors.length) return 'busy';
   const sessions = mirrors.map((p) => tmuxSession(cmdOf(p)));
   return sessions.every((n) => n !== null && n !== TMUX_SESSION) ? 'stray' : 'attached';
+}
+
+/**
+ * Whether a foreground process is this box's mirror. `instabox ssh` execs the system ssh (`… <box>@ssh.instabox.sh
+ * …`); either one in the foreground, naming this box, is the mirror. An ssh to anywhere else, another box included, is
+ * something you ran.
+ */
+const isMirror = (p: { name: string; argv0?: string | null; cmdline?: string | null; argv?: string[] | null }, boxId: string) => {
+  const name = base(p.argv0) || p.name;
+  return (name === 'ssh' || name === 'instabox') && cmdOf(p).includes(boxId);
+};
+
+/** The pids of this box's mirror processes in the pane's foreground (`isMirror`), never its shell. */
+export function mirrorPids(info: PaneProcessInfo | null | undefined, boxId: string): number[] {
+  return (info?.foreground_processes ?? []).filter((p) => p.pid !== info?.shell_pid && isMirror(p, boxId)).map((p) => p.pid);
 }
 
 /** What ssh (or the network) prints when a session is cut, anywhere on a line: the old TUI's text may sit beside it. */
@@ -280,21 +295,28 @@ export interface ReattachDeps {
   boxCheckMs?: number;
   /**
    * Cumulative CPU seconds a process has used, null when it is gone or unreadable (`cpu.ts`). Without it the CPU
-   * watchdog is off. Only panes that are not attached are sampled, so a healthy tab costs nothing.
+   * watchdog is off. Every mirror pane is sampled (a few `ps`-sized reads per 30 s).
    */
   cpuSeconds?: (pid: number) => Promise<number | null>;
   /** The least time between two CPU samples of one pane (30 s). */
   cpuSampleMs?: number;
   /** One sample is hot above this share of one CPU, in percent (50). */
   cpuHotPercent?: number;
-  /** How long every sample must stay hot before the pane is held as `detached` (3 min). */
+  /** How long every sample must stay hot before the pane is held as `detached`, reported and stopped (3 min). */
   cpuHotMs?: number;
+  /** Signal one of the pane's processes (`cpu.ts` `signalProcess`); false when it is gone. Without it nothing is stopped. */
+  signal?: (pid: number, signal: 'SIGTERM' | 'SIGKILL' | 'SIGINT') => boolean;
+  /** After the SIGTERM, how long before SIGKILL (30 s). */
+  cpuKillGraceMs?: number;
+  /** From the first hot sample, when Shephrd stops signalling and gives up (10 min). */
+  cpuGiveUpMs?: number;
 }
 
 export interface MirrorEscalation {
   paneId: string;
   boxId: string;
-  kind: 'stuck' | 'deleted';
+  /** `cpu`: something in the tab burned CPU for minutes; said once when it trips and once if Shephrd gives up. */
+  kind: 'stuck' | 'deleted' | 'cpu';
   /** What the link says, and for `stuck` how long it has been down. */
   detail: string;
   attempts: number;
@@ -337,12 +359,16 @@ interface Watch {
   skipped: string;
   /** When herdr first gave nothing to go on for this pane; null while it can say. */
   unknownSince: number | null;
-  /** The last CPU sample: when, and the cumulative CPU seconds of each process of the pane's shell and foreground. */
-  cpu: { at: number; secs: Map<number, number> } | null;
+  /** The last CPU sample: when, the cumulative CPU seconds of each process of the pane's shell and foreground, and the mirror ssh pids in front. */
+  cpu: { at: number; secs: Map<number, number>; mirror: number[] } | null;
   /** Since when every CPU sample has been hot; null while the last one was not. */
   hotSince: number | null;
   /** The pane burned CPU for `cpuHotMs`: held `detached`, never typed into, until a sample is cool again. */
   hot: boolean;
+  /** When it tripped and the SIGTERM went out; null while not hot. */
+  termAt: number | null;
+  /** Shephrd stopped signalling this hot episode and said so. */
+  gaveUp: boolean;
 }
 
 export const DEFAULT_BACKOFF_MS = [5_000, 15_000, 30_000, 60_000, 120_000];
@@ -355,7 +381,8 @@ export const RESET_AFTER = 5;
 /** What one attach attempt did (`type`). */
 export type AttemptResult = 'typed' | 'not-empty' | 'not-echoed' | 'not-shell' | 'hot';
 
-const HOT = 'Something in this tab has been using a lot of CPU for several minutes (a retry loop, perhaps), so Shephrd will not type into it. Stop it (Ctrl+C) and the tab reconnects by itself.';
+const HOT = 'Something in this tab has been using a lot of CPU for several minutes (a retry loop, perhaps), so Shephrd will not type into it and is stopping it. Once it stops, the tab reconnects by itself.';
+const HOT_GAVE_UP = 'Something in this tab has been using a lot of CPU for 10 minutes and Shephrd could not stop it, so it gave up and will not type into the tab. Stop it (Ctrl+C) or close the tab.';
 const PAUSED = 'Its cloud box is paused, so the tab is disconnected. Nothing is lost: send it a message to wake the box, and the tab reconnects by itself.';
 const STRAY = "The tab is connected to its cloud box, but to a tmux session other than the agent's, so it shows an empty shell. Type exit in the tab and Shephrd reconnects it to the agent.";
 const UNREADABLE = "Shephrd can't read the tab's prompt line (the screen holds what the dropped connection left), so nothing was typed. Reset tab clears the tab's screen and reconnects.";
@@ -405,7 +432,7 @@ export class MirrorReattach {
   private watch(p: MirrorPane): Watch {
     let w = this.watches.get(p.paneId);
     if (!w || w.boxId !== p.boxId) {
-      w = { boxId: p.boxId, link: null, attempts: 0, nextAt: 0, tail: null, tailAt: 0, attachedSince: null, firstSeenAt: this.now(), everAttached: false, typedAt: Number.NEGATIVE_INFINITY, blank: 0, downSince: null, escalated: false, skipped: '', unknownSince: null, screenAt: Number.NEGATIVE_INFINITY, cpu: null, hotSince: null, hot: false };
+      w = { boxId: p.boxId, link: null, attempts: 0, nextAt: 0, tail: null, tailAt: 0, attachedSince: null, firstSeenAt: this.now(), everAttached: false, typedAt: Number.NEGATIVE_INFINITY, blank: 0, downSince: null, escalated: false, skipped: '', unknownSince: null, screenAt: Number.NEGATIVE_INFINITY, cpu: null, hotSince: null, hot: false, termAt: null, gaveUp: false };
       this.watches.set(p.paneId, w);
     }
     return w;
@@ -467,20 +494,15 @@ export class MirrorReattach {
   }
 
   /**
-   * The CPU watchdog: whether this pane is held for burning CPU. A pane that is not attached (its shell, or whatever
-   * runs in front of it, such as a hand-typed retry loop) is sampled every `cpuSampleMs` from the cumulative CPU time
-   * of its shell and foreground processes; `cpuHotMs` of samples all above `cpuHotPercent` of one CPU trips it, one
-   * line is logged, and it holds until a sample is cool. An attached pane is healthy by definition and never sampled.
+   * The CPU watchdog: whether this pane is held for burning CPU. Every pane is sampled every `cpuSampleMs` from the
+   * cumulative CPU time of its shell and foreground processes (reaped children included, so a loop's short-lived ssh
+   * runs count); `cpuHotMs` of samples all above `cpuHotPercent` of one CPU trips it (`trip`), and it holds until a
+   * sample is cool. An `attached` foreground alone proves nothing: a reconnect loop is an ssh in front most of the time.
+   * Only the same mirror ssh alive in two samples running is a real attachment, and that releases it.
    */
   private async watchCpu(p: MirrorPane, w: Watch, info: PaneProcessInfo | null, fg: Foreground): Promise<boolean> {
     const cpuSeconds = this.deps.cpuSeconds;
     if (!cpuSeconds || !info) return w.hot;
-    if (fg === 'attached') {
-      w.cpu = null;
-      w.hotSince = null;
-      w.hot = false;
-      return false;
-    }
     const now = this.now();
     if (w.cpu && now - w.cpu.at < (this.deps.cpuSampleMs ?? 30_000)) return w.hot;
     const pids = [...new Set([info.shell_pid, ...(info.foreground_processes ?? []).map((x) => x.pid)].filter((x): x is number => typeof x === 'number'))];
@@ -489,10 +511,13 @@ export class MirrorReattach {
       const s = await cpuSeconds(pid).catch(() => null);
       if (s !== null) secs.set(pid, s);
     }
+    const mirror = fg === 'attached' ? mirrorPids(info, p.boxId) : [];
     const prev = w.cpu;
-    w.cpu = { at: now, secs };
+    w.cpu = { at: now, secs, mirror };
+    if (prev && mirror.some((pid) => prev.mirror.includes(pid))) return this.release(p, w, 'it is attached to its box again');
     if (!prev || now <= prev.at) return w.hot;
-    // Only processes seen in both samples count: a short-lived child has no earlier reading and adds nothing.
+    // Only processes seen in both samples count: a short-lived child has no earlier reading, and its CPU shows in its
+    // parent's reaped-children time once it ends.
     let used = 0;
     let seen = 0;
     for (const [pid, s] of secs) {
@@ -503,18 +528,72 @@ export class MirrorReattach {
     }
     if (!seen) return w.hot;
     const percent = (used / ((now - prev.at) / 1000)) * 100;
-    if (percent <= (this.deps.cpuHotPercent ?? 50)) {
-      if (w.hot) console.error(`[cloud] reattach ${p.paneId}: the tab's CPU use dropped to ${Math.round(percent)}%; released`);
-      w.hotSince = null;
-      w.hot = false;
-      return false;
-    }
+    if (percent <= (this.deps.cpuHotPercent ?? 50)) return this.release(p, w, `its CPU use dropped to ${Math.round(percent)}%`);
     w.hotSince ??= prev.at;
-    if (!w.hot && now - w.hotSince >= (this.deps.cpuHotMs ?? 180_000)) {
-      w.hot = true;
-      console.error(`[cloud] reattach ${p.paneId}: something in the tab has used ${Math.round(percent)}% CPU for ${Math.round((now - w.hotSince) / 1000)}s; marked detached, not typing into it`);
-    }
+    if (!w.hot && now - w.hotSince >= (this.deps.cpuHotMs ?? 180_000)) this.trip(p, w, percent, await this.deps.herdr.processInfo(p.paneId).catch(() => null));
+    else if (w.hot) await this.stopHot(p, w, percent);
     return w.hot;
+  }
+
+  /** Cool, or attached for real: no longer held. A new episode starts, so a long reattach failure after it is reported again. */
+  private release(p: MirrorPane, w: Watch, why: string): false {
+    if (w.hot) {
+      console.error(`[cloud] reattach ${p.paneId}: released from the CPU hold: ${why}`);
+      w.downSince = null;
+      w.escalated = false;
+    }
+    w.hotSince = null;
+    w.hot = false;
+    w.termAt = null;
+    w.gaveUp = false;
+    return false;
+  }
+
+  /** Hot for `cpuHotMs`: hold it, tell the Workspace agent at once, and send the first, gentle signals. */
+  private trip(p: MirrorPane, w: Watch, percent: number, info: PaneProcessInfo | null) {
+    const now = this.now();
+    w.hot = true;
+    w.termAt = now;
+    // This report stands for the episode: the generic "not reattached" one after 15 min would say less.
+    w.escalated = true;
+    const secs = Math.round((now - w.hotSince!) / 1000);
+    console.error(`[cloud] reattach ${p.paneId}: something in the tab has used ${Math.round(percent)}% CPU for ${secs}s; marked detached, not typing into it, stopping it`);
+    const sent = this.sendStop('SIGTERM', info);
+    this.deps.onEscalate?.({ paneId: p.paneId, boxId: p.boxId, kind: 'cpu', attempts: w.attempts, detail: `Something in the tab has used ${Math.round(percent)}% CPU for ${Math.round(secs / 60)} min (a reconnect or retry loop, perhaps). Shephrd holds the tab and types nothing into it. It sent ${sent || 'nothing (no process to signal)'} and will SIGKILL the tab's foreground processes from ${Math.round((this.deps.cpuKillGraceMs ?? 30_000) / 1000)}s on, giving up ${Math.round((this.deps.cpuGiveUpMs ?? 600_000) / 60_000)} min after the heat began. The pane's shell is never killed.` });
+  }
+
+  /** Still hot after the trip: SIGKILL once the grace has passed, on every hot sample, until `cpuGiveUpMs`; then say so once and stop. */
+  private async stopHot(p: MirrorPane, w: Watch, percent: number) {
+    const now = this.now();
+    if (w.gaveUp) return;
+    if (now - w.hotSince! >= (this.deps.cpuGiveUpMs ?? 600_000)) {
+      w.gaveUp = true;
+      const mins = Math.round((now - w.hotSince!) / 60_000);
+      console.error(`[cloud] reattach ${p.paneId}: still at ${Math.round(percent)}% CPU after ${mins} min; gave up stopping it`);
+      this.deps.onEscalate?.({ paneId: p.paneId, boxId: p.boxId, kind: 'cpu', attempts: w.attempts, detail: `Shephrd gave up: something in the tab is still at ${Math.round(percent)}% CPU after ${mins} min, through SIGTERM and SIGKILL of its foreground processes and SIGINT to its shell. It sends nothing more and types nothing into the tab. Look at what runs in it (read the pane), or close the tab and reopen the Session's mirror.` });
+      return;
+    }
+    if (w.termAt !== null && now - w.termAt >= (this.deps.cpuKillGraceMs ?? 30_000)) {
+      // Fresh, so a pid that ended since the sample is not signalled under someone else's name.
+      const sent = this.sendStop('SIGKILL', await this.deps.herdr.processInfo(p.paneId).catch(() => null));
+      if (sent) console.error(`[cloud] reattach ${p.paneId}: still at ${Math.round(percent)}% CPU; sent ${sent}`);
+    }
+  }
+
+  /**
+   * `sig` to each of the pane's foreground processes but its shell, and SIGINT to the shell (what Ctrl+C does: it ends
+   * a loop running at the prompt, and an interactive shell survives it). The shell is the Session's tab: never killed.
+   * Returns what was sent, for the log and the report.
+   */
+  private sendStop(sig: 'SIGTERM' | 'SIGKILL', info: PaneProcessInfo | null): string {
+    const signal = this.deps.signal;
+    if (!signal || !info) return '';
+    const shell = info.shell_pid ?? null;
+    const hit = (info.foreground_processes ?? []).map((x) => x.pid).filter((pid) => pid !== shell && signal(pid, sig));
+    const parts: string[] = [];
+    if (hit.length) parts.push(`${sig} to ${hit.join(', ')}`);
+    if (shell !== null && signal(shell, 'SIGINT')) parts.push(`SIGINT to the shell ${shell}`);
+    return parts.join(' and ');
   }
 
   private async tickOne(p: MirrorPane, w: Watch) {
@@ -535,7 +614,7 @@ export class MirrorReattach {
       w.tail = null;
       w.attachedSince = null;
       this.skip(p, w, 'something in the tab has been using the CPU for minutes (never typed into)');
-      return this.down(p, w, 'detached', HOT);
+      return this.down(p, w, 'detached', w.gaveUp ? HOT_GAVE_UP : HOT);
     }
     if (fg === 'attached') {
       w.skipped = '';
@@ -724,8 +803,9 @@ export class MirrorReattach {
     if (!p) throw new ReattachError(404, 'That is not a cloud Session tab.');
     const w = this.watch(p);
     const fg = foreground(await this.deps.herdr.processInfo(paneId).catch(() => null), p.boxId);
-    if (fg === 'attached') return { ok: true, already: true };
+    // Before `attached`: a reconnect loop shows an ssh in front, and is not "already attached".
     if (w.hot) throw new ReattachError(409, 'Something in this tab is using a lot of CPU. Stop it (Ctrl+C) first, then reconnect.');
+    if (fg === 'attached') return { ok: true, already: true };
     if (fg === 'stray') throw new ReattachError(409, STRAY);
     if (fg === 'busy') throw new ReattachError(409, 'Something is running in this tab. Stop it (Ctrl+C) so the tab is back at its shell prompt, then reconnect.');
     if (fg === 'unknown') throw new ReattachError(409, "herdr can't say what this tab is running right now. Try again in a moment.");

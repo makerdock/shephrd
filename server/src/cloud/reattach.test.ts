@@ -8,7 +8,7 @@ import { InstaboxProvider } from './instabox.ts';
 import { screenIsStale } from './link-card.ts';
 import { ATTACH_COMMAND } from './prework.ts';
 import { FakeProvider } from './provider.ts';
-import { parseCpuTime } from './cpu.ts';
+import { parseCpuTime, parseProcStat } from './cpu.ts';
 import { spawnSync } from 'node:child_process';
 import { DEFAULT_BACKOFF_MS, type MirrorEscalation, MirrorReattach, RESET_AFTER, ReattachError, foreground, readDrop, screenLines } from './reattach.ts';
 import { RESET_TERMINAL_MODES, attachLine, mirrorPanes } from './session.ts';
@@ -34,7 +34,7 @@ const sshInfo = (): PaneProcessInfo => ({
 const vimInfo = (): PaneProcessInfo => ({ pane_id: PANE, shell_pid: SHELL_PID, foreground_process_group_id: 90001, foreground_processes: [{ pid: 90001, name: 'vim', argv0: 'vim', cmdline: 'vim notes.md' }] });
 
 /** A fake pane: a screen, a foreground, and a shell that "runs" what is typed when Enter arrives. */
-function harness(opts: { attachWorks?: boolean | (() => boolean); backoffMs?: number[]; escalateAfterMs?: number; panes?: () => { paneId: string; boxId: string }[] | null; stuck?: boolean; cpu?: (pid: number, nowMs: number) => number | null } = {}) {
+function harness(opts: { attachWorks?: boolean | (() => boolean); backoffMs?: number[]; escalateAfterMs?: number; panes?: () => { paneId: string; boxId: string }[] | null; stuck?: boolean; cpu?: (pid: number, nowMs: number) => number | null; onSignal?: (pid: number, sig: string) => void } = {}) {
   const p = new FakeProvider();
   p.boxes.set(BOX, { id: BOX, name: 'shephrd-r1', state: 'running', meta: { shephrd: '1' } });
   const line = attachLine(p, BOX);
@@ -44,6 +44,7 @@ function harness(opts: { attachWorks?: boolean | (() => boolean); backoffMs?: nu
   const changes: string[] = [];
   const attached: string[] = [];
   const escalations: MirrorEscalation[] = [];
+  const signals: [number, string][] = [];
     let now = 1_000_000;
   const works = () => (typeof opts.attachWorks === 'function' ? opts.attachWorks() : (opts.attachWorks ?? true));
   const w = new MirrorReattach({
@@ -78,6 +79,11 @@ function harness(opts: { attachWorks?: boolean | (() => boolean); backoffMs?: nu
     attachLine: (boxId) => attachLine(p, boxId),
     cancelGapMs: 0,
     cpuSeconds: opts.cpu ? async (pid) => opts.cpu!(pid, now) : undefined,
+    signal: (pid, sig) => {
+      signals.push([pid, sig]);
+      opts.onSignal?.(pid, sig);
+      return true;
+    },
     escalateAfterMs: opts.escalateAfterMs,
     onEscalate: (e) => void escalations.push(e),
     openGraceMs: 60_000,
@@ -95,6 +101,7 @@ function harness(opts: { attachWorks?: boolean | (() => boolean); backoffMs?: nu
     changes,
     attached,
     escalations,
+    signals,
     line,
     advance: (ms: number) => (now += ms),
     /** The ssh session ends again: back at the shell, with ssh's goodbye and a prompt. */
@@ -695,13 +702,85 @@ test('a held tab is released by the first cool sample and then reconnects as usu
   assert.ok(h.typed.length > held, 'reconnecting resumed');
 });
 
-test('an attached tab is never sampled, however hot its ssh', async () => {
-  let reads = 0;
-  const h = harness({ cpu: () => (reads++, 1e9) });
+test('a tab really attached (the same ssh in every sample) is never held or signalled, however hot its ssh', async () => {
+  const h = harness({ cpu: (pid, nowMs) => (nowMs / 1000) * 5 });
   h.term.info = sshInfo();
-  for (let i = 0; i < 20; i++) await h.pass(30_000);
-  assert.equal(reads, 0);
+  for (let i = 0; i < 30; i++) await h.pass(30_000);
   assert.equal(h.w.link(PANE), null);
+  assert.deepEqual(h.signals, []);
+  assert.deepEqual(h.escalations, []);
+});
+
+/** The incident: `while :; do instabox ssh …; done` at the prompt. Every look sees an ssh for this box, a new one each round. */
+const loopInfo = (pid: number): PaneProcessInfo => ({ ...sshInfo(), foreground_process_group_id: pid, foreground_processes: [{ ...sshInfo().foreground_processes![0]!, pid }] });
+
+test('regression: a reconnect loop (ssh in the foreground, a new one each round) at high CPU is detected, reported, stopped, and given up on at 10 min', async () => {
+  let pid = 200_000;
+  // The shell's CPU, reaped ssh children included, grows at 62% of a CPU, as in the incident.
+  const h = harness({ cpu: (p, nowMs) => (p === SHELL_PID ? (nowMs / 1000) * 0.62 : 0.01), attachWorks: false });
+  const logs: string[] = [];
+  const err = console.error;
+  console.error = (...a: unknown[]) => void logs.push(a.join(' '));
+  const at = (ms: number) => ({ link: h.w.link(PANE), signals: h.signals.length, reports: h.escalations.length, ms });
+  const trace: ReturnType<typeof at>[] = [];
+  try {
+    for (let i = 1; i <= 28; i++) {
+      h.term.info = loopInfo(pid++); // what every 30 s look sees: an ssh for this box, never the same one
+      await h.pass(30_000);
+      trace.push(at(i * 30_000));
+    }
+  } finally {
+    console.error = err;
+  }
+  // Not reset by the ssh in front: held at 3.5 min (the 3 min window from the first hot sample at 30 s).
+  assert.equal(trace[5]!.link?.detail.includes('CPU') ?? false, false, 'not before the window');
+  assert.match(trace[6]!.link?.detail ?? '', /CPU/, 'held at 3.5 min');
+  assert.equal(h.w.link(PANE)?.state, 'detached');
+  // Reported at once, then once more on giving up; never the generic report.
+  assert.deepEqual(h.escalations.map((e) => e.kind), ['cpu', 'cpu']);
+  assert.equal(trace[6]!.reports, 1, 'reported the moment it tripped');
+  assert.match(h.escalations[0]!.detail, /SIGTERM to 200006 and SIGINT to the shell 68100/);
+  assert.match(h.escalations[1]!.detail, /gave up/);
+  assert.equal(trace[20]!.reports, 2, 'gave up at 10.5 min: 10 min after the heat began');
+  // SIGTERM first, SIGKILL from 30 s on, the shell only ever SIGINTed, and nothing at all after giving up.
+  assert.deepEqual(h.signals.slice(0, 2), [[200006, 'SIGTERM'], [SHELL_PID, 'SIGINT']]);
+  assert.deepEqual(h.signals.slice(2, 4), [[200007, 'SIGKILL'], [SHELL_PID, 'SIGINT']]);
+  assert.ok(h.signals.every(([p, sig]) => p !== SHELL_PID || sig === 'SIGINT'), 'the shell is never killed');
+  assert.equal(trace[27]!.signals, trace[20]!.signals, 'nothing sent after giving up');
+  assert.match(h.w.link(PANE)!.detail, /gave up/);
+  assert.deepEqual(h.typed, [], 'never typed into');
+  await assert.rejects(h.w.reconnect(PANE), (e: ReattachError) => e.status === 409 && /CPU/.test(e.message));
+  assert.equal(logs.filter((l) => /marked detached/.test(l)).length, 1);
+});
+
+test('a reconnect loop that the signals stop is released, and the tab reconnects by itself', async () => {
+  let pid = 300_000;
+  let stopped = false;
+  let secs = 0;
+  let last = 0;
+  const h = harness({
+    cpu: (p, nowMs) => {
+      if (p !== SHELL_PID) return 0;
+      secs += ((nowMs - last) / 1000) * (stopped ? 0.01 : 0.9);
+      last = nowMs;
+      return secs;
+    },
+    // The SIGINT to the shell ends a loop run at the prompt: back at the bare prompt the drop left.
+    onSignal: (p, sig) => {
+      if (p === SHELL_PID && sig === 'SIGINT') stopped = true;
+    },
+  });
+  for (let i = 0; i < 7; i++) {
+    h.term.info = loopInfo(pid++);
+    await h.pass(30_000);
+  }
+  assert.equal(h.escalations[0]?.kind, 'cpu');
+  assert.ok(stopped);
+  h.term.info = shellInfo();
+  for (let i = 0; i < 6; i++) await h.pass(30_000);
+  assert.ok(!h.w.link(PANE)?.detail.includes('CPU'), 'released');
+  assert.ok(h.typed.length > 0, 'reconnecting resumed');
+  assert.ok(h.signals.every(([, sig]) => sig !== 'SIGKILL'), 'no SIGKILL once it stopped');
 });
 
 test('a hot tab running a command (a typed retry loop) is held with the CPU message, not the generic one', async () => {
@@ -723,6 +802,12 @@ test('a pane that closed is forgotten, and a deleted box is never typed into', a
   for (let i = 0; i < 10; i++) await h.pass(30_000);
   assert.deepEqual(h.typed, []);
   assert.equal(h.w.link(PANE)?.state, 'deleted');
+});
+
+test('parseProcStat reads own and reaped-children CPU, whatever the command name holds', () => {
+  // pid (comm) state ppid pgrp session tty tpgid flags minflt cminflt majflt cmajflt utime stime cutime cstime …
+  assert.equal(parseProcStat('4242 (a) b (c)) S 1 4242 4242 0 -1 4194560 100 0 0 0 150 50 400 3 20 0 1 0 1 0 0'), 6.03);
+  assert.equal(parseProcStat('garbage'), null);
 });
 
 test('parseCpuTime reads macOS and Linux ps formats', () => {
