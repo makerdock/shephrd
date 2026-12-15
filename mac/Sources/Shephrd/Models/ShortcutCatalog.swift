@@ -67,7 +67,7 @@ enum ShortcutCatalog {
         Shortcut(action: .nextTabTyping, key: .rightArrow, modifiers: [.command, .option], title: "Next Tab"),
         Shortcut(action: .send, key: .return, modifiers: .command, title: "Send"),
         // The Mac collapses its floating Needs-you bar; the phone opens the Needs-you inbox.
-        Shortcut(action: .needsYou, key: "n", modifiers: [.option, .command], title: "Needs You"),
+        Shortcut(action: .needsYou, key: "n", modifiers: [.option, .command], title: "Inbox"),
         // The Mac's ⌘, comes from its Settings scene; the phone binds it to ⋯ → Settings.
         Shortcut(action: .settings, key: ",", modifiers: .command, title: "Settings"),
 

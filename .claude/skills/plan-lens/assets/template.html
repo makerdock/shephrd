@@ -1,0 +1,144 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>PLAN NAME</title>
+<meta name="claude:search" content="Two to four plain sentences: what the plan is, what the page shows (an interactive architecture diagram, a comparison grid, small charts, phase tickets, open questions), and other names for it (design doc, RFC, engineering plan).">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<!-- plan-lens:css -->
+</head>
+<body>
+<div class="shell">
+<main class="main">
+
+  <!-- HERO. Left: status chip, title, counts (the open-question count links to #decide), conclusion. Right: date, doc location, section links. Keep it short so the diagram starts in the first screen. -->
+  <header class="hero">
+    <div>
+      <span class="chip">Plan · for approval</span>
+      <h1>Plan name</h1>
+      <p class="status"><b>N tickets in N phases.</b> N options compared. <a class="need" href="#decide"><span data-open-count>N</span> need you.</a></p>
+      <p class="lede">Conclusion first: what to do, in what order, what it costs.</p>
+    </div>
+    <aside>
+      <p class="meta">Written YYYY-MM-DD. Full doc: <code>path</code> on <code>branch</code>, commit <code>sha</code>.</p>
+      <ul class="links">
+        <li><a href="#options">Options</a></li>
+        <li><a href="#charts">How it behaves</a></li>
+        <li><a href="#tickets">Tickets</a></li>
+        <li><a href="#decide">Needs you</a></li>
+      </ul>
+    </aside>
+  </header>
+
+  <!-- LENS. Fill the JSON; the runtime draws it. See SKILL.md §1. -->
+  <section class="sec" id="architecture">
+    <header>
+      <p class="kick">Architecture</p>
+      <h2>A sentence that states how the system works</h2>
+      <p>Solid cards are new; outlined cards already exist, amber ones change, dashed ones come later. The aqua card is the gate and the aqua line is the main path. Press <b>Walk through</b>, pick a step, or click a card.</p>
+    </header>
+    <div class="lens" id="arch">
+      <div class="lens-bar">
+        <div class="legend"><span><i class="new"></i>New</span><span><i class="exists"></i>Exists</span><span><i class="changed"></i>Changed</span><span><i class="later"></i>Later</span><span><i class="gate"></i>Gate</span><span><i class="hero"></i>Main path</span></div>
+        <div class="btns"><button class="btn ink" data-act="play">▶ Walk through</button><button class="btn" data-act="all">Show all</button><button class="btn" data-act="fit">Fit</button></div>
+      </div>
+      <div class="lens-body"><div class="stage"></div><ol class="steps"></ol></div>
+      <div class="detail" aria-live="polite"></div>
+      <script type="application/json" class="lens-data">
+{
+  "title": "System name",
+  "lanes": [
+    {"id": "client", "label": "Client", "sub": "where it runs"},
+    {"id": "api", "label": "API", "sub": "module"},
+    {"id": "ext", "label": "Vendor", "sub": "external"}
+  ],
+  "nodes": [
+    {"id": "a", "lane": "client", "row": 0, "title": "Entry", "sub": "one fact", "delta": "existing", "detail": "What it does."},
+    {"id": "b", "lane": "api", "row": 0, "title": "New service", "sub": "one fact", "delta": "new", "detail": "What it does."},
+    {"id": "c", "lane": "ext", "row": 0, "title": "Vendor API", "sub": "one fact", "delta": "existing", "badge": "EXTERNAL", "detail": "What it does."}
+  ],
+  "edges": [
+    {"from": "a", "to": "b", "label": "request", "kind": "hero"},
+    {"from": "b", "to": "c", "label": "call", "kind": "hero"}
+  ],
+  "steps": [
+    {"title": "Step one", "body": " What happens.", "nodes": ["a", "b"]},
+    {"title": "Step two", "body": " What happens next.", "nodes": ["b", "c"]}
+  ]
+}
+      </script>
+    </div>
+  </section>
+
+  <!-- MATRIX. One track per column; shade one key column l3..l0; .pick on the recommended name + key cell. -->
+  <section class="sec" id="options">
+    <header><p class="kick">Options</p><h2>The recommended option and why, in one sentence</h2></header>
+    <div class="scroll">
+      <div class="matrix" style="grid-template-columns:minmax(180px,1.2fr) repeat(3,minmax(140px,1fr))">
+        <div class="h first">Option</div><div class="h">Key attribute<small>shaded</small></div><div class="h">Cost</div><div class="h">Notes</div>
+        <div class="c name pick">Option A<small>recommended</small></div><div class="c pick">Best<small>detail</small></div><div class="c">cost</div><div class="c">note</div>
+        <div class="c name">Option B</div><div class="c l1">Weak</div><div class="c">cost</div><div class="c">note</div>
+      </div>
+    </div>
+    <div class="mlegend"><b>KEY ATTRIBUTE</b><span><i class="l3"></i>Best</span><span><i class="l2"></i>Good</span><span><i class="l1"></i>Weak</span><span><i class="l0"></i>None</span><span><i class="pick"></i>Recommended</span></div>
+  </section>
+
+  <!-- SMALL CHARTS. 3–6 cards, each one point. Mermaid classes: :::new :::changed :::removed :::later :::pick :::stop -->
+  <section class="sec" id="charts">
+    <header><p class="kick">How it behaves</p><h2>The behaviour in one sentence</h2></header>
+    <div class="charts">
+      <article class="chart wide">
+        <p class="kick">Sequence · one request</p>
+        <h3>The point of this chart</h3>
+        <div class="fig wide"><pre class="mermaid">sequenceDiagram
+  participant A as Client
+  participant B as Service
+  A->>B: request
+  B-->>A: response</pre></div>
+        <p class="cap">What the chart can't show.</p>
+      </article>
+      <article class="chart">
+        <p class="kick">Cost · estimate</p>
+        <h3>The point of this chart</h3>
+        <div class="fig"><div class="bars">
+          <div class="bar"><span>Label</span><div class="track"><div class="fill" style="width:40%"></div></div><b>value</b></div>
+        </div></div>
+        <p class="cap">Assumptions and scale.</p>
+      </article>
+    </div>
+  </section>
+
+  <!-- PHASE TICKETS. Strip to scale (flex = days); cards per phase. -->
+  <section class="sec" id="tickets">
+    <header><p class="kick">Tickets · S ≤ 1 d, M 2–3 d, L 4–5 d</p><h2>What ships first and how long the whole thing takes</h2></header>
+    <div class="timeline" aria-label="Effort by phase, to scale"><div class="p1" style="flex:4">Phase 1 · ~4 d</div><div style="flex:10">Phase 2 · ~2 weeks</div></div>
+    <div class="phases">
+      <div class="phase first"><header><h3>Phase 1</h3><span>ship first</span></header><p class="why">Why this phase.</p>
+        <div class="tk"><span class="id">T1</span><span>Ticket title</span><span class="sz">M</span></div></div>
+      <div class="phase later"><header><h3>Later</h3><span>unsized</span></header>
+        <div class="tk"><span class="id">T9</span><span>Ticket title</span><span class="sz none">–</span></div></div>
+    </div>
+    <p class="note">How the strip was scaled.</p>
+  </section>
+
+  <!-- NEEDS YOU. The only aqua on the page. First card = the main ask. -->
+  <section class="sec needs" id="decide" aria-labelledby="decide-title">
+    <div class="nh">
+      <div><h2 id="decide-title">Needs you</h2><p>The plan waits on these. Answers stay in this browser; copy them into the PR or thread when you're done.</p></div>
+      <div class="big"><strong data-open-count>2</strong><span>need<br>you</span></div>
+    </div>
+    <ol>
+      <li class="ask" data-id="0"><span class="n">Plan</span><b>Approve the plan?</b><p class="prop">Scope and estimate.</p><div class="opts"><button class="yes">Approve</button><button>Changes needed</button></div></li>
+      <li class="ask" data-id="1"><span class="n">Q1</span><b>A question with no proposal?</b><p class="prop">No proposal: who knows.</p><input type="text" aria-label="Answer"></li>
+    </ol>
+    <div class="foot"><span>Proposals come from the plan; nothing here is decided yet.</span><button class="btn copy">Copy my answers</button></div>
+  </section>
+
+  <!-- SUPPORTING DETAIL: exists vs missing (.grid .card), data (table.stack), risks (.risks .risk), verification (ul.checks), sources (ul.sources). See the example. -->
+
+  <footer class="end">Made with plan-lens.</footer>
+</main>
+</div>
+<!-- plan-lens:js -->
+</body>
+</html>

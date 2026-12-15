@@ -10,6 +10,8 @@ const screens = { reads: 0, cacheHits: 0, coalesced: 0, bytes: 0 };
 const byPane = new Map<string, { reason: FallbackReason; count: number; sessionId: string | null; cwd: string | null; lastAt: number }>();
 const byReason: Partial<Record<FallbackReason, number>> = {};
 let fallbacks = 0;
+/** Fallbacks that are by design (a cloud mirror pane has no local transcript), kept apart from real misses. */
+const EXPECTED: ReadonlySet<FallbackReason> = new Set(['cloud-pane']);
 
 export const stats = {
   transcriptPoll(bytes: number) {
@@ -44,6 +46,7 @@ export const stats = {
       screens: { ...screens },
       fallbacks: {
         total: fallbacks,
+        expected: Object.entries(byReason).reduce((n, [r, c]) => n + (EXPECTED.has(r as FallbackReason) ? c : 0), 0),
         byReason: { ...byReason },
         byPane: [...byPane].map(([paneId, p]) => ({ paneId, ...p })).sort((a, b) => b.count - a.count),
       },
@@ -52,12 +55,16 @@ export const stats = {
   /** One line for the log. */
   summary(): string {
     const s = this.snapshot();
-    const reasons = Object.entries(s.fallbacks.byReason).map(([r, n]) => `${r} ${n}`).join(', ') || 'none';
-    const top = s.fallbacks.byPane.slice(0, 3).map((p) => `${p.paneId} ${p.count} (${p.reason})`).join(', ');
+    const list = (entries: [string, number][]) => entries.map(([r, n]) => `${r} ${n}`).join(', ') || 'none';
+    const reasons = Object.entries(s.fallbacks.byReason) as [FallbackReason, number][];
+    const misses = reasons.filter(([r]) => !EXPECTED.has(r));
+    const expected = reasons.filter(([r]) => EXPECTED.has(r));
+    const missTotal = s.fallbacks.total - s.fallbacks.expected;
+    const top = s.fallbacks.byPane.filter((p) => !EXPECTED.has(p.reason)).slice(0, 3).map((p) => `${p.paneId} ${p.count} (${p.reason})`).join(', ');
     return (
       `[stats] transcripts: ${s.transcripts.polls} polls (${s.transcripts.unchanged} unchanged), ${(s.transcripts.bytesRead / 1e6).toFixed(1)} MB parsed, ` +
       `${s.transcripts.trackersCreated} trackers made · screens: ${s.screens.reads} reads, ${s.screens.cacheHits} cached, ${s.screens.coalesced} joined · ` +
-      `fallbacks: ${s.fallbacks.total} (${reasons})${top ? `; top ${top}` : ''}`
+      `fallbacks: ${missTotal} misses (${list(misses)})${top ? `; top ${top}` : ''}; ${s.fallbacks.expected} expected (${list(expected)})`
     );
   },
 };

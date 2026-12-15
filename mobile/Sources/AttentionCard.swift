@@ -2,7 +2,7 @@ import SwiftUI
 
 /// "Needs you" on the phone as the Mac's right-panel card (`NeedsYouCard` in mac/…/NeedsYouView.swift; here `AttentionCard`,
 /// since `NeedsYouCard` is the Todo view's card of blocked Sessions), one at a time:
-/// `NeedsYouDeck` pages through the items sideways, with page dots and the card's own "Needs you i/N". The inbox, a
+/// `NeedsYouDeck` pages through the items sideways, with a "‹ 3 / 8 ›" pager and the card's own "Inbox i/N". The inbox, a
 /// project page's strip (through the inbox sheet) and the Overview all show this deck.
 ///
 /// The card's parts are the ones the phone already shares with the Mac: `OutcomeRowDetail` (a delivered plan/ops/answer
@@ -132,10 +132,10 @@ struct AttentionCard: View {
 
     private var headline: String { item.cardHeadline }
 
-    /// "Needs you  2/5" (the Mac card's header), the project when the deck mixes them, and ⋯.
+    /// "Inbox  2/5" (the Mac card's header), the project when the deck mixes them, and ⋯.
     private var header: some View {
         HStack(spacing: 8) {
-            Text("Needs you").font(.subheadline.weight(.semibold)).foregroundStyle(Theme.text)
+            Text("Inbox").font(.subheadline.weight(.semibold)).foregroundStyle(Theme.text)
             Text("\(index + 1)/\(count)").font(.footnote.monospaced()).foregroundStyle(Theme.text3)
                 .contentTransition(.numericText())
             Spacer(minLength: 6)
@@ -378,7 +378,8 @@ struct PRSummary: View {
 
 /// The items one card at a time, swiped sideways (snapping to whole cards), with a "‹ 3 / 8 ›" pager above them. A light haptic
 /// on each page change; the card adds one on Open / Reply. The deck is as tall as its tallest card, cards top-aligned.
-/// Aqua: the deck always sits on the aqua field (`NeedsField`), so its dots and its queue are drawn in `onNeeds`.
+/// Each card rests on the field's leading margin with the next one peeking in on the right, and nothing draws past the deck.
+/// Aqua: the deck always sits on the aqua field (`NeedsField`), so its pager and its queue are drawn in `onNeeds`.
 /// `showsQueue` adds the queue under the card, as in the Mac's column: up to `queueLimit` items as one line each
 /// (title, how long it has waited), the one on screen marked; tapping a line swipes the deck to that card.
 struct NeedsYouDeck: View {
@@ -402,8 +403,17 @@ struct NeedsYouDeck: View {
     @State private var flashing: String?
 
     private var current: String? {
-        items.min { abs(lefts[$0.id] ?? .infinity) < abs(lefts[$1.id] ?? .infinity) }?.id ?? items.first?.id
+        items.min { abs((lefts[$0.id] ?? .infinity) - Self.margin) < abs((lefts[$1.id] ?? .infinity) - Self.margin) }?.id ?? items.first?.id
     }
+
+    /// The aqua field's side margin: the deck runs edge to edge across the field and each card rests on this margin.
+    static let margin = Theme.Space.margin
+    /// How much of the next card shows on the right (past the margin, less the gap), so the deck reads as a row that
+    /// starts at the left.
+    static let peek: CGFloat = 20
+    /// The space after the card on screen: the margin, plus the peek when there is a next card. The same for every card
+    /// (the last one too), so each one rests on the leading margin, never centred.
+    private var trailingMargin: CGFloat { items.count > 1 ? Self.margin + Self.peek : Self.margin }
 
     var body: some View {
         ScrollViewReader { proxy in
@@ -412,7 +422,9 @@ struct NeedsYouDeck: View {
                 ScrollView(.horizontal) {
                     // Not lazy: a lazy stack measured only the card on screen, so a taller card further on spilled out of
                     // the deck over what's under it. There are only ever a few cards.
-                    HStack(alignment: .top, spacing: 10) {
+                    // The gap is the margin: the card before the one on screen ends exactly at the field's edge, so no
+                    // sliver of it shows on the left.
+                    HStack(alignment: .top, spacing: Self.margin) {
                         ForEach(Array(items.enumerated()), id: \.element.id) { i, item in
                             AttentionCard(item: item, index: i, count: items.count, showsProject: showsProject) {
                                 store.jump(to: item)
@@ -439,14 +451,23 @@ struct NeedsYouDeck: View {
                     .scrollTargetLayout()
                 }
                 .scrollTargetBehavior(.viewAligned)
+                // Edge to edge across the aqua field, each card resting on its leading margin with the next one peeking
+                // in on the right. Clipped to the field: cards used to draw past the deck (slivers at both edges, cut off
+                // at the field's edge, and a taller card's foot beside the queue under it).
+                .contentMargins(.leading, Self.margin, for: .scrollContent)
+                .contentMargins(.trailing, trailingMargin, for: .scrollContent)
+                // On the scroll view itself (before the padding): a card at rest is at `margin` here.
                 .coordinateSpace(name: "needsYouDeck")
                 .scrollIndicators(.hidden)
-                .scrollClipDisabled()
                 // The card on screen sets the height; until it's measured, the tallest card does (the stack's own height).
                 .frame(height: current.flatMap { heights[$0] }, alignment: .top)
+                // A taller card next to it stops at the deck's foot instead of drawing over what's under it. Clipped
+                // before the padding, so the clip is the field's full width.
+                .clipped()
+                .padding(.horizontal, -Self.margin)
                 .motion(value: current)
                 .sensoryFeedback(.selection, trigger: current)
-                                if showsQueue, items.count > 1 { queue(proxy).motionTransition(Motion.item) }
+                if showsQueue, items.count > 1 { queue(proxy).motionTransition(Motion.item) }
             }
             .motion(value: items.count > 1)
             // An item that's gone (decided on the Mac) shouldn't leave the deck on nothing.

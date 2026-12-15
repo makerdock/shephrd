@@ -251,6 +251,9 @@ struct MachinesView: View {
                         Text(owner.caption()).font(.footnote).foregroundStyle(Theme.text2).lineLimit(2)
                     }
                     Text(Self.boxDetail(b)).font(.footnote).foregroundStyle(Theme.text2)
+                    if !b.capChips.isEmpty {
+                        Text(b.capChips.joined(separator: " · ")).font(.caption).foregroundStyle(Theme.text2)
+                    }
                 }
                 .padding(14)
                 .frame(maxWidth: .infinity, alignment: .leading)

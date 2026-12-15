@@ -73,6 +73,9 @@ struct RootView: View {
         } else if ProcessInfo.processInfo.arguments.contains("-chatStreamFixture") {
             // `-chatStreamFixture -selectedWorkspace fx0`: a reply streaming into a fixture chat, then a reconnect (ChatStreamFixture.swift).
             ChatStreamFixtureScreen()
+        } else if ProcessInfo.processInfo.arguments.contains("-agentActivityFixture") {
+            // `-agentActivityFixture [old-server|no-list] -selectedWorkspace fx0`: the Workspace agent working, with Stop and queued inputs (AgentActivity.swift).
+            AgentActivityFixtureScreen()
         } else if ProcessInfo.processInfo.arguments.contains("-unpairFixture") {
             // `-unpairFixture [confirm|unreachable]`: the Unpair confirmation, or "Forget anyway", on a fixture server (UnpairDialogs.swift).
             UnpairFixtureScreen()
@@ -200,7 +203,7 @@ struct SlackFixtureScreen: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 26) {
                 if empty {
-                    placeholder("Needs you", "Nothing needs you right now.")
+                    placeholder("Inbox", "Nothing needs you right now.")
                     SlackSummarySection(fixture: SlackSummary(state: "ready", windowStart: demo.windowStart, generatedAt: demo.generatedAt, source: "model", error: nil, team: nil))
                     placeholder("Projects", "The standups follow here: no Slack section, since nothing in Slack needs triage.")
                 } else {

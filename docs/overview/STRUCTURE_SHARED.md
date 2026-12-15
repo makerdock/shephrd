@@ -37,7 +37,7 @@ PA's `send_revive_request` tool both send it, so it lives here once. Keep its te
 | `FeedbackReport` / `FeedbackCategory` / `FeedbackVerdict` | `submit_feedback` (docs/API.md "Agent tools"): a problem a Session or Worker flagged to the Workspace agent (`stuck` / `failing` / `weird` / `other`), its `status` (`new`, then `triaged-<verdict>`), the triage note and the fix Session for a valid one. Server-stored (`feedback_reports`); the wire never carries it — it reaches the apps as a `report` "Needs you" card (`AttentionItem.kind` includes `report`, the informational feedback card). |
 | `FeedPost` / `FeedKind` | Group chat (#fleet-updates) Updates, keyed by `workspaceId`, naming their Orchestrator in `orchestratorId` (null on older rows). Posted kinds: `needs-you`, `run-done`, `progress`, `pr`, and the PA's announcements (`role: 'pa'`, with `origin`): `pa-command` (a fallback shell / herdr CLI command, in `detail`) and `pa-action` (a Message or Revive request it sent), and `message` (`role: 'you'`: your `@name` Message to one Orchestrator from the Group chat, #12). The rest only render older rows. |
 | `ServerEvent` | The SSE union: `state`, `messages`, `feed`, and the PA's `pa-status`, `pa-message` (whole message, new or replaced) and `pa-delta` (text appended to a streaming reply). |
-| `FallbackReason` | Why a chat was read from the screen (`TranscriptStats.fallbacks`): `codex-not-found` / `devin-not-found` / `opencode-not-found` for a harness whose transcript isn't found yet, `no-transcript-harness` for one Shephrd reads none for. |
+| `FallbackReason` | Why a chat was read from the screen (`TranscriptStats.fallbacks`): `codex-not-found` / `devin-not-found` / `opencode-not-found` for a harness whose transcript isn't found yet, `no-transcript-harness` for one Shephrd reads none for, `cloud-pane` for a cloud Session's mirror pane (expected: `fallbacks.expected`). |
 | `PaAgent` | The PA's harness: `claude` or `codex`. |
 | `PaMessage` | One PA chat turn (`user`, `assistant`, or `system`), with the `workspaceId` it was sent from, and the `streaming` / `error` flags. A reply carries its `tools` (`PaToolUse[]`: name, hint, `fallback`, status) and its turn's `origin`. `via: 'group-chat'` marks a turn typed in `workspaceId`'s Group chat (and its reply), which that Group chat shows too; `endedAt` is when a reply finished. |
 | `PaOrigin` | `prompted` (you asked) or `unprompted` (Fleet HQ woke the PA). Tags PA replies and the PA's Group chat posts. |
@@ -103,8 +103,9 @@ Server setup (docs/API.md "Server setup"), re-exported from `index.ts`: `SetupSt
 
 ## update.ts
 
-Updates (docs/API.md "Updates"), re-exported from `index.ts`: `UpdateStatus`, `UpdateTarget`, `UpdateState`, `UpdateChange`.
-Swift mirror: `mac/…/Models/Updates.swift` (Mac only).
+Updates (docs/API.md "Updates"), re-exported from `index.ts`: `UpdateStatus`, `UpdateTarget`, `UpdateState`, `UpdateChange`,
+and `ServerLifecycleEvent` (the `server-lifecycle` member of `ServerEvent`: the server updating or about to restart).
+Swift mirror: `mac/…/Models/Updates.swift` (also compiled into the iPhone app: `Wire.swift` needs `ServerLifecycle`).
 
 ## instabox.ts
 
@@ -175,7 +176,7 @@ The file is the fleet run's shared contract: change it only together with its Sw
 
 Shephrd's own wire types, re-exported from `index.ts` (`export type *`): `AgentLevel`, `ProjectPlan` / `Wave` / `Todo` /
 `PullRequest`, `Meeting` / `NewMeetingRequest` / `MeetingKind`, `Alignment` / `AlignmentQuestion`, `OrbState`, `WorkerContent`,
-and `ShephrdEvent` (`plan`, `meetings`, `alignment`), which is part of `ServerEvent`. `Orchestrator` gained `level` and `plan`;
+and `ShephrdEvent` (`plan`, `meetings`, `alignment`), which is part of `ServerEvent`. `AttentionSummary` / `AttentionSummaryItem` / `AttentionVerb` are the widgets' one-request Needs-you (`GET /api/attention/summary`); Swift mirror `mac/…/Models/AttentionSummary.swift` (Foundation only). `Orchestrator` gained `level` and `plan`;
 `Workspace` gained `workspaceAgentId`; `TabAgentKind` gained `opencode`. The Mac app mirrors these as Codable structs
 (`mac/`, see STRUCTURE_MAC.md), so change both sides together. The routes are in `docs/API.md`.
 
@@ -250,8 +251,9 @@ Reminders + Session health check: `ReminderSchedule` (`once` `{at}` | `every` `{
 
 Long-term memory (server `memory/`): `MemoryKind` (raw events `request` | `report` | `pr` | `plan` | `reply` | `note`, and
 the distilled durable kinds `preference` | `decision` | `fact` | `outcome`) and `MemoryHit` (`GET /recall`, `/mcp/recall`,
-the `recall` tools; `score` is relevance × recency × importance, optional `importance` 0–1). No Swift mirror: the apps
-don't read it.
+the `recall` tools; `score` is relevance × recency × importance, optional `importance` 0–1). No Swift mirror of `MemoryHit`:
+the apps don't read it. Settings → Memory reads `MemoryEntry` / `MemoryPage` (`GET /memory`) and `MemoryDeleteResult`
+(`DELETE /memory/:id`), mirrored in `Models/Memory.swift` with `MemoryKind`.
 `Workspace.scheduled: ScheduledItems` (index.ts) is always present (`{reminders: [], routines: []}` from `herdr/model.ts`)
 and filled by `Fleet`'s `scheduled` hook, like `closedSessions`. All four, `Routine` included, now have Swift mirrors in
 `Wire.swift`.
@@ -373,7 +375,7 @@ cards, scope `"system"`; an orphan card adds the action `stop`). Swift mirror: `
 
 The Machines page (docs/API.md "Machines", server `src/machines/`), re-exported from `index.ts`: `MachineKind` (`server` |
 `device` | `box` | `nomac` | `ssh`, the last reserved), `MachineStatus`, `MachineAction` (only actions with a route:
-`revoke`, `stop`, `resume`, `delete`), `MachineActionRequest` / `MachineActionRefusal` (box stop / delete), `MachineCost` (always `estimated: true`), the per-kind blocks `MachineServerInfo`, `MachineDeviceInfo`,
+`revoke`, `stop`, `resume`, `delete`), `MachineActionRequest` / `MachineActionRefusal` (box stop / delete), `MachineCost` (always `estimated: true`), `MachineCaps` / `MachineCapacity` / `MachineHealth` (optional `caps`, `capacity`, `health` on `Machine`), `NEEDS` / `Need` (`spawn_session` `needs`), the per-kind blocks `MachineServerInfo`, `MachineDeviceInfo`,
 `MachineBoxInfo` (`orphan`, `ownerSessionId`, `worker`), `MachineNomacInfo`, `Machine` and `MachineList` (`GET
 /api/machines`: `machines`, `spend` for the whole Instabox account, `notes` for sources that couldn't be read). Swift mirror:
 `mac/…/Models/Machines.swift` (lenient decoding). Tests: `mac/Tests/ShephrdTests/MachinesDecodingTests.swift`.

@@ -10,7 +10,7 @@ struct SchedulerLogTarget: Hashable {
     var detail: String
 }
 
-/// The run-log sidebar: the Workspace drawer's content swaps to it when a Scheduled row's Logs is clicked (Esc or the back
+/// The run-log sidebar: the Workspace drawer's content swaps to it when a Automations row's Logs is clicked (Esc or the back
 /// chevron returns to the list). Each run is a row (time, duration, status pill, one line of result); a click expands
 /// the full result or error. It re-reads when the item's newest run changes (`lastRunId`, live with the `state` event).
 struct SchedulerLogsPanel: View {
@@ -67,13 +67,16 @@ struct SchedulerLogsPanel: View {
                 Button(action: back) {
                     HStack(spacing: 5) {
                         Image(systemName: "chevron.left").font(.system(size: 10, weight: .semibold))
-                        Text("Scheduled").font(Theme.font(12.5, .medium))
+                        Text("Automations").font(Theme.font(12.5, .medium))
                     }
                 }
                 .buttonStyle(OutlineCapsuleButtonStyle(horizontal: 11))
-                .help("Back to Scheduled (Esc)")
-                .accessibilityLabel("Back to Scheduled")
+                .help("Back to Automations (Esc)")
+                .accessibilityLabel("Back to Automations")
                 Spacer(minLength: 4)
+                if let model, !model.runs.isEmpty {
+                    CopyAllButton(count: model.runs.count) { SchedulerRunText.lines(model.runs, expanded: expanded) }
+                }
                 Button(action: close) { Image(systemName: "xmark").font(.system(size: 11, weight: .semibold)).frame(width: 26, height: 26) }
                     .buttonStyle(CardIconButtonStyle())
                     .help("Close")
@@ -134,6 +137,8 @@ struct SchedulerLogsPanel: View {
                         if expanded.contains(run.id) { expanded.remove(run.id) } else { expanded.insert(run.id) }
                     }
                 }
+                .modifier(CopyLineMenu(line: { SchedulerRunText.line(run, open: expanded.contains(run.id)) },
+                                       all: { SchedulerRunText.lines(model.runs, expanded: expanded) }))
                 Rectangle().fill(Theme.line).frame(height: 1)
             }
             footer(model)
@@ -235,7 +240,7 @@ private struct SchedulerRunRow: View {
         VStack(alignment: .leading, spacing: 8) {
             resultBlock
             HStack(spacing: 6) {
-                Text([SchedulerRunText.trigger(run.trigger), run.truncated ? SchedulerRunText.truncatedNote : nil].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · "))
+                Text(SchedulerRunText.note(run))
                     .font(Theme.font(11.5)).foregroundStyle(Theme.textFaint).lineLimit(1)
                 Spacer(minLength: 4)
                 if let text = self.text {

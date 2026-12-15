@@ -12,10 +12,11 @@ import { forget, GLOBAL, remember } from './memory.ts';
  * Never throws: memory is best effort and must not break what it records.
  */
 
-function write(workspaceId: string, ref: string, d: Distilled | null): number | null {
+/** `said`: the user's own words just now, so a wording they deleted before may be learned again (memory.ts). */
+function write(workspaceId: string, ref: string, d: Distilled | null, said = false): number | null {
   if (!d) return null;
   try {
-    return remember({ kind: d.kind, ref, workspaceId, text: d.text, importance: d.importance });
+    return remember({ kind: d.kind, ref, workspaceId, text: d.text, importance: d.importance, said });
   } catch {
     return null;
   }
@@ -24,7 +25,7 @@ function write(workspaceId: string, ref: string, d: Distilled | null): number | 
 /** The user's message to the Workspace agent: keep its preferences, decisions and project facts. */
 export function learnFromMessage(workspaceId: string, text: string, ref = 'chat'): number {
   let n = 0;
-  for (const d of distilMessage(text)) if (write(workspaceId, ref, d) !== null) n++;
+  for (const d of distilMessage(text)) if (write(workspaceId, ref, d, true) !== null) n++;
   return n;
 }
 
@@ -33,7 +34,7 @@ export function learnDecision(r: RequestRecord): number | null {
   const chat = r.chat;
   if (chat?.kind !== 'decision' || !chat.chosen) return null;
   const label = chat.choices?.find((c) => c.key === chat.chosen)?.label ?? null;
-  return write(r.workspaceId, r.id, decisionMemory(chat.question ?? r.text, chat.chosen, label));
+  return write(r.workspaceId, r.id, decisionMemory(chat.question ?? r.text, chat.chosen, label), true);
 }
 
 /** A playbook change: an added rule is a standing preference; a removed one is forgotten (marked stale). */
@@ -43,7 +44,7 @@ export function learnPlaybookChange(change: Pick<PlaybookChange, 'id' | 'op' | '
   const d = playbookMemory(change.rule, change.section);
   if (!d) return null;
   try {
-    if (change.op === 'append-rule') return write(ws, `playbook:${change.id}`, d);
+    if (change.op === 'append-rule') return write(ws, `playbook:${change.id}`, d, true);
     if (change.op === 'remove-rule') return forget(ws, 'preference', d.text);
   } catch {
     // best effort
