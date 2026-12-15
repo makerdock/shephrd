@@ -288,3 +288,9 @@ test('the env and npm ci script parts are valid bash and export the env', () => 
 test('both briefs tell the agent to check df /tmp when lint shows missing tsc or 0-byte files', () => {
   for (const f of [CLOUD_FOOTER, cloudWorkerFooter('p', 'main')]) assert.match(f, /missing tsc or 0-byte package files, check `df \/tmp` first/);
 });
+
+test('the Session handover names the shell tool and the shephrd MCP prefix; the Worker footer does not', () => {
+  assert.match(CLOUD_FOOTER, /shell work is `Bash` \(capital B; there is no lowercase `bash`\)/);
+  assert.match(CLOUD_FOOTER, /`mcp__plugin_shephrd_shephrd__\*`/);
+  assert.doesNotMatch(cloudWorkerFooter('p', 'main'), /mcp__plugin_shephrd_shephrd__/);
+});

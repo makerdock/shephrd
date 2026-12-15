@@ -20,7 +20,7 @@ function box() {
   fs.mkdirSync(dir, { recursive: true });
   const file = path.join(dir, 'sess.jsonl');
   const p = new FakeProvider();
-  p.boxes.set(BOX, { id: BOX, name: 'b', state: 'running', meta: {} });
+  p.boxes.set(BOX, { id: BOX, name: 'b', state: 'running', meta: { shephrd: '1' } });
   const scripts: string[] = [];
   const fail = { on: false, hang: false };
   p.handlers.push({
@@ -116,6 +116,90 @@ test('reads are rate capped per box: 2 s working, 15 s idle, one at a time, none
   assert.equal(t.get(BOX).messages.length, 1, 'and keeps what it had');
 });
 
+test('a box not known to be running is never exec-ed, whatever the caller thinks: an exec would wake it', async () => {
+  const b = box();
+  const c = clock();
+  fs.writeFileSync(b.file, line('u1', 'user', 'hi'));
+  const t = new BoxTranscripts(b.p, { now: c.now });
+  const execs = () => b.p.calls.filter((x) => x.op === 'exec').length;
+  // No link (the ssh lingers, or the server just started), so the caller says running; the box has idle-paused.
+  b.p.boxes.get(BOX)!.state = 'paused';
+  for (let i = 0; i < 4; i++) {
+    await t.read(BOX, { working: i % 2 === 1, running: true });
+    c.tick(15_000);
+  }
+  assert.equal(execs(), 0);
+  assert.equal(b.p.boxes.get(BOX)!.state, 'paused', 'still asleep');
+  assert.equal(t.get(BOX).status, 'paused');
+  // Something else woke it (a message): read again, and an idle box is asked for before each read, not from a cached answer.
+  b.p.boxes.get(BOX)!.state = 'running';
+  await t.read(BOX, { working: false, running: true });
+  assert.deepEqual([execs(), t.get(BOX).messages.length], [1, 1]);
+  b.p.boxes.get(BOX)!.state = 'paused';
+  c.tick(15_000);
+  await t.read(BOX, { working: false, running: true });
+  assert.deepEqual([execs(), t.get(BOX).status, t.get(BOX).messages.length], [1, 'paused', 1], 'asleep again, its messages kept');
+  // The list fails: not known, so not read.
+  b.p.boxes.get(BOX)!.state = 'running';
+  const list = b.p.list.bind(b.p);
+  b.p.list = async () => Promise.reject(new Error('offline'));
+  c.tick(15_000);
+  await t.read(BOX, { working: true, running: true });
+  assert.deepEqual([execs(), t.get(BOX).status], [1, 'failed']);
+  // Gone from the list: deleted.
+  b.p.list = list;
+  b.p.boxes.delete(BOX);
+  c.tick(15_000);
+  await t.read(BOX, { working: true, running: true });
+  assert.deepEqual([execs(), t.get(BOX).status], [1, 'deleted']);
+});
+
+test('a new transcript file, or one rewritten in place, is another session id', async () => {
+  const b = box();
+  const c = clock();
+  fs.writeFileSync(b.file, line('u1', 'user', 'old one') + line('a1', 'assistant', 'old reply'));
+  const t = new BoxTranscripts(b.p, { now: c.now });
+  const read = async () => {
+    c.tick(2500);
+    await t.read(BOX, { working: true, running: true });
+  };
+  await read();
+  const first = t.get(BOX).sessionId;
+  assert.equal(first, `box:${BOX}:sess`);
+  const next = path.join(path.dirname(b.file), 'next.jsonl');
+  fs.writeFileSync(next, line('u2', 'user', 'after a clear'));
+  t.notePath(BOX, next);
+  await read();
+  await read();
+  const second = t.get(BOX);
+  assert.deepEqual(second.messages.map((m) => m.text), ['after a clear']);
+  assert.notEqual(second.sessionId, first);
+  fs.writeFileSync(next, line('u3', 'user', 'x'));
+  await read();
+  await read();
+  assert.deepEqual(t.get(BOX).messages.map((m) => m.text), ['x']);
+  assert.notEqual(t.get(BOX).sessionId, second.sessionId);
+});
+
+test('one slow box does not hold up another cloud chat', async () => {
+  const sent: string[] = [];
+  let version = 1;
+  const fleet = Object.assign(Object.create(Fleet.prototype), {
+    cloudShown: new Map(),
+    activity: new Map(),
+    orchestrators: () => ['slow', 'fast'].map((id) => ({ leadPaneId: id, status: 'working', session: { cloud: { box: id } } })),
+    emitEvent: (e: { paneIds: string[] }) => void sent.push(...e.paneIds),
+    cloudTranscript: (pane: string) =>
+      pane === 'slow' ? new Promise(() => {}) : Promise.resolve({ messages: [{ id: `m${version}`, role: 'assistant', text: 'x', ts: 1 }], sessionId: 's', status: 'ok', readAt: 1, failures: 0, nextReadAt: null, version }),
+  }) as { pollCloudChats(): Promise<void> };
+  void fleet.pollCloudChats();
+  await new Promise((r) => setImmediate(r));
+  version++;
+  void fleet.pollCloudChats();
+  await new Promise((r) => setImmediate(r));
+  assert.deepEqual(sent, ['fast']);
+});
+
 test('a failed or slow read keeps the messages, backs off, and recovers by itself', async () => {
   const b = box();
   const c = clock();
@@ -190,12 +274,15 @@ test('each empty state of a cloud Session chat has its own reason', () => {
   assert.equal(reason(chat({ status: 'unread', readAt: null })), 'no-transcript');
   assert.equal(reason(chat(), 'paused'), 'box-paused');
   assert.equal(reason(chat(), 'deleted'), 'box-deleted');
+  // The provider's list can know before the mirror's link does.
+  assert.equal(reason(chat({ status: 'paused' })), 'box-paused');
+  assert.equal(reason(chat({ status: 'deleted' }), 'reconnecting'), 'box-deleted');
   assert.equal(reason(chat()), 'idle-empty');
   assert.equal(reason(chat({ status: 'failed', failures: 3, nextReadAt: 9 })), 'reading-failed');
   // Messages showing normally: no reason. With the mirror down they keep showing, with the reason alongside.
   assert.equal(reason(chat({ messages: msg, status: 'ok' })), undefined);
   assert.equal(reason(chat({ messages: msg, status: 'ok' }), 'reconnecting'), 'mirror-down');
-  assert.deepEqual(chatState({ chat: chat({ messages: msg, status: 'ok' }), linkState: null, screenAt: 7 }), { source: 'transcript', readAt: 5, screenAt: 7 });
+  assert.deepEqual(chatState({ chat: chat({ messages: msg, status: 'ok' }), linkState: null, screenAt: 7 }), { source: 'transcript', screenAt: 7 });
   assert.equal(chatState({ chat: chat(), linkState: 'detached', screenAt: 7 }).source, 'screen');
   assert.equal(chatState({ chat: chat(), linkState: 'detached', screenAt: null }).source, 'none');
   assert.deepEqual(chatState({ chat: chat({ status: 'failed', failures: 2, nextReadAt: 99 }), linkState: null, screenAt: null }), { source: 'none', reason: 'reading-failed', readAt: 5, failures: 2, nextReadAt: 99 });

@@ -138,7 +138,7 @@ export class Fleet extends EventEmitter implements CheckSource {
   workspaceAgentState: ((workspaceId: string) => Workspace['workspaceAgent']) | null = null;
   /** Set by the Workspace agent routes: recently closed Projects and Sessions of a Workspace (reopenable). */
   closedSessions: ((workspaceId: string) => Workspace['closedSessions']) | null = null;
-  /** Set by the reminders routes: a Workspace's active reminders and routines (the app's Scheduled section). */
+  /** Set by the reminders routes: a Workspace's active reminders and routines (the app's Automations section). */
   scheduled: ((workspaceId: string) => Workspace['scheduled']) | null = null;
   /** Set by the Workspace agent routes: attaches the decisions asked in a pane's chat to their messages (chat-decisions.ts). */
   decorateMessages: ((paneId: string, messages: ChatMessage[]) => ChatMessage[]) | null = null;
@@ -198,6 +198,7 @@ export class Fleet extends EventEmitter implements CheckSource {
     // Safety net: herdr does not emit an event for every agent status flip.
     setInterval(() => this.scheduleRefresh(0), 5000);
     this.pollTranscripts();
+    this.pollCloud();
     this.statusChecks.start(config.statusCheckMs, config.statusCheckFirstMs);
   }
 
@@ -788,14 +789,14 @@ export class Fleet extends EventEmitter implements CheckSource {
 
   /** Read each cloud Session's chat over exec (capped per box) and push what changed, as a local tracker's messages are. */
   private async pollCloudChats() {
-    if (!this.cloudTranscript) return;
-    for (const o of this.orchestrators()) {
-      if (!o.session?.cloud) continue;
+    const read = this.cloudTranscript;
+    if (!read) return;
+    const one = async (o: Orchestrator) => {
       const paneId = o.leadPaneId;
-      const chat = await this.cloudTranscript(paneId, o.status === 'working').catch(() => null);
-      if (!chat) continue;
+      const chat = await read(paneId, o.status === 'working').catch(() => null);
+      if (!chat) return;
       const prev = this.cloudShown.get(paneId);
-      if (prev?.version === chat.version) continue;
+      if (prev?.version === chat.version) return;
       const sent = new Map<string, string>();
       const changed: ChatMessage[] = [];
       for (const m of chat.messages) {
@@ -804,11 +805,21 @@ export class Fleet extends EventEmitter implements CheckSource {
         if (prev && prev.sent.get(m.id) !== j) changed.push(m);
       }
       this.cloudShown.set(paneId, { version: chat.version, sent });
-      if (!changed.length) continue;
+      if (!changed.length) return;
       this.activity.set(paneId, Date.now());
       const shown = this.decorateMessages ? this.decorateMessages(paneId, changed) : changed;
       this.emitEvent({ type: 'messages', paneIds: [paneId], sessionId: chat.sessionId, messages: shown });
-    }
+    };
+    await Promise.all(this.orchestrators().filter((o) => o.session?.cloud).map(one));
+  }
+
+  /** The cloud chats' own loop, beside `pollTranscripts`: a slow box must not hold up the local agents' chats. */
+  private pollCloud() {
+    const loop = () =>
+      this.pollCloudChats()
+        .catch((err) => console.error('[fleet] cloud chat poll failed:', err.message))
+        .finally(() => setTimeout(loop, config.transcriptPollMs));
+    loop();
   }
 
   /** Poll transcripts of live claude, opencode, codex and devin agents and push new messages to viewers. */
@@ -844,7 +855,6 @@ export class Fleet extends EventEmitter implements CheckSource {
           }
         }
       }
-      await this.pollCloudChats();
       // Drop trackers for sessions that no longer have a pane and that nobody else has read lately, to bound memory.
       // Not every tracker without a pane: Workspace agents and Workers hold theirs too (see `pruneTrackers`).
       pruneTrackers(new Set(bySession.keys()));
