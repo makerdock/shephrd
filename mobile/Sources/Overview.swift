@@ -174,15 +174,9 @@ struct OverviewPage: View {
         // current card as a paper card, then the queue. With nothing waiting there is no aqua: one quiet line.
         VStack(alignment: .leading, spacing: 10) {
             if groups.isEmpty && ideaCards.isEmpty && supervisorCards.isEmpty {
-                HStack(spacing: 10) {
-                    Image(systemName: "checkmark.circle").foregroundStyle(Theme.done)
-                    Text("Nothing needs you right now.").font(.subheadline).foregroundStyle(Theme.text2)
-                    Spacer()
-                }
-                .padding(14)
-                .card(radius: Theme.Radius.card)
-                .padding(.horizontal, Theme.Space.margin)
-                .motionTransition(Motion.item)
+                NothingNeedsYouRow()
+                    .padding(.horizontal, Theme.Space.margin)
+                    .motionTransition(Motion.item)
             } else {
                 NeedsField(count: total) {
                     NavigationLink(value: OverviewRoute.needsYou) { Text("See all") }
@@ -200,8 +194,6 @@ struct OverviewPage: View {
                 RecoveringSection(showsProject: true)
                 // Snoozed cards across every project, folded (SnoozeViews.swift).
                 SnoozedSection(showsProject: true)
-                // Cards that cleared themselves (merged PRs, ended requests), folded (ClearedViews.swift).
-                ClearedSection(showsProject: true)
             }
             .padding(.horizontal, Theme.Space.margin)
         }

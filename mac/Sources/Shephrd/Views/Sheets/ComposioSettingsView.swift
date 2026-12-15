@@ -76,6 +76,7 @@ struct ComposioSettingsView: View {
 
     @ViewBuilder private var content: some View {
             section("Composio") { keySection }
+            section("Meetings & dictation") { ActionItemSourcesSettings() }
 
             if let s = status, s.configured {
                 SettingsSection(title: "Connected apps", detail: "\(s.connections.count)") { connectedSection(s) }

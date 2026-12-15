@@ -4,45 +4,29 @@ import SwiftUI
 // (every PR it covers), or a question whose request was done or cancelled. They leave the deck live with the
 // `attention` event; the history comes with the same event (`cleared`) and is listed here, folded, so nothing is lost.
 
-/// "Cleared (n)" under the Needs-you deck: folded; each card with why it went and a link to its PR. Absent when nothing
-/// has cleared.
-struct ClearedSection: View {
+/// The cleared history as its own page, reached from the inbox's ⋯ menu: each card with why it went and a link to its
+/// PR. One project's cleared cards, or every project's.
+struct ClearedList: View {
     @Environment(MobileStore.self) private var store
-    /// One project's cleared cards, or every project's.
     var workspaceId: String? = nil
     var showsProject = false
-    @State private var open = false
 
     var body: some View {
         let items = store.clearedItems(workspaceId)
-        if !items.isEmpty {
-            VStack(alignment: .leading, spacing: 0) {
-                Button { withAnimation(Motion.standard) { open.toggle() } } label: {
-                    HStack(spacing: 8) {
-                        Image(systemName: "checkmark.circle").font(.footnote.weight(.semibold))
-                        Text("Cleared (\(items.count))").font(.subheadline.weight(.medium)).contentTransition(.numericText())
-                        Spacer()
-                        // Aqua: one chevron that turns as the section opens (`Motion.standard`).
-                        Image(systemName: "chevron.right").font(.caption.weight(.semibold))
-                            .rotationEffect(.degrees(open ? 90 : 0))
-                    }
-                    .foregroundStyle(Theme.text2)
-                    .padding(.horizontal, 14).padding(.vertical, 12)
-                    .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                if open {
-                    ForEach(items) { item in
-                        Rectangle().fill(Theme.line).frame(height: Theme.hairline)
-                        ClearedRow(item: item, showsProject: showsProject).motionTransition(Motion.item)
-                    }
+        ScrollView {
+            LazyVStack(spacing: 0) {
+                ForEach(items) { item in
+                    if item.id != items.first?.id { Rectangle().fill(Theme.line).frame(height: Theme.hairline) }
+                    ClearedRow(item: item, showsProject: showsProject)
                 }
             }
             .card(radius: Theme.Radius.card)
-            // Rows come and go as cards change state on the server; the section itself fades in and out.
-            .motion(value: items.map(\.id))
-            .motionTransition(Motion.item)
+            .padding(Theme.Space.margin)
         }
+        .background(Theme.sheet)
+        .navigationTitle("Cleared (\(items.count))")
+        .navigationBarTitleDisplayMode(.inline)
+        .overlay { if items.isEmpty { ContentUnavailableView("Nothing cleared", systemImage: "checkmark.circle") } }
     }
 }
 
