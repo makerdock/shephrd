@@ -10,7 +10,7 @@ enum TakeoverSnapshot {
     private static func sgr(_ codes: String, _ text: String) -> String { "\(e)[\(codes)m\(text)\(e)[0m" }
 
     /// What Claude Code's TUI looks like at a permission prompt, as the server would send it.
-    private static var claude: [String] {
+    static var claude: [String] {
         [
             sgr("38;5;209", "╭───────────────────────────────────────────────────────────────────────────────────╮"),
             sgr("38;5;209", "│ ") + sgr("1", "✻ Welcome to Claude Code") + sgr("38;5;209", "                                                          │"),
@@ -36,7 +36,7 @@ enum TakeoverSnapshot {
         ]
     }
 
-    private static let cursor = TakeoverCursor(x: 14, y: 16, visible: true)
+    static let cursor = TakeoverCursor(x: 14, y: 16, visible: true)
 
     private static func worst() -> [String] {
         var rows = [String(repeating: "x", count: 400), "日本語のファイル名 🚀 …  " + "\(e)]0;evil title\u{7}" + "\(e)[2J\(e)[10;10H" + "after-escapes", sgr("1;4;7;38;2;255;0;128;48;5;21", "all the attributes"),

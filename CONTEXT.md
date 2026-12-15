@@ -75,7 +75,7 @@ _Avoid_: deliverable type, task type (a Session's feature/bug **kind** is a diff
 What you asked the Workspace agent, logged in the ledger with its refined prompt, the Session(s) it went to and the PRs
 that came out.
 
-**Needs you**:
+**Needs you** (titled **Inbox** in both apps):
 The right column of the Workspace agent tab: approvals, blocked agents, PRs to review, delivered plans to approve, ops
 steps to do or results to check, answers to read, and Projects that ended a turn asking you something, one card at a
 time, kept current by the server. A delivered Outcome stays until you decide on it.

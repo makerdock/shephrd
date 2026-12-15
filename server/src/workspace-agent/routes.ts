@@ -24,7 +24,8 @@ import { MigrationQueue } from './migration-queue.ts';
 import { migrationHarness, migrationsFor } from './migration.ts';
 import { setAgentApprover } from '../composio/routes.ts';
 import { composio } from '../composio/service.ts';
-import { Attention, MergeError, prInfo } from './attention.ts';
+import { Attention, MergeError, onPrMerged, prInfo } from './attention.ts';
+import { buildWorkspaceTodos } from './workspace-todos.ts';
 import { listPlans, registerPlan } from './plan-registry.ts';
 import { serveSummary, trackIdeaCards } from './summary.ts';
 import { listRequests, memoriesOf, newRequest, recallAsync, remember, requestForSession, saveRequest } from './ledger.ts';
@@ -36,6 +37,7 @@ import { OutcomeError, applyDelivery, outcomeOf, readDelivery } from './outcomes
 import { getArtifact } from '../artifacts/store.ts';
 import { setCommentDelivery } from '../public-host/delivery.ts';
 import { publishAndAnnounce, publisherFor } from '../artifacts/routes.ts';
+import { artifactDecisionRouter } from '../artifacts/decision.ts';
 import { ArtifactSuggestions, SUGGEST_MODEL, artifactActionRouter } from '../artifacts/actions.ts';
 import { promptPane } from '../cloud/prompt.ts';
 import { askHaiku } from './cheap-model.ts';
@@ -50,6 +52,9 @@ import { mergeMedia, readMedia } from '../media/media.ts';
 import { UploadError, attachmentPaths, withAttachments } from '../uploads/uploads.ts';
 import { withReply } from '../transcripts/reply.ts';
 import { listClosed, reopenSession } from './archive.ts';
+import { STATE_ROWS, agentSessionRows } from './session-tracker.ts';
+import { recordMergedPr } from '../store/merged-prs.ts';
+import { loadGuard } from '../system/live.ts';
 import { archiveItem, unarchiveItem } from '../store/list-items.ts';
 import { getTodos, unfinishedMessage } from '../store/session-todos.ts';
 import { closeFromApp, closePreview, readAgentText, sendToSession } from './sessions.ts';
@@ -188,6 +193,13 @@ export function workspaceAgentRouter(fleet: Fleet, prompts: PromptParser) {
   watchDecisions(fleet);
   fleet.sessionPhase = (o) => attention.phase(o);
   fleet.closedSessions = (id) => listClosed(id);
+  // Session launches still waiting: for the load to drop, then for a local-agent slot (system/launchers.ts).
+  const queuedSpawns = () => {
+    const l = loadGuard.snapshot();
+    return [...l.queue, ...l.slots.queue];
+  };
+  onPrMerged((pr, merged) => recordMergedPr(pr.url, merged.at));
+  fleet.agentSessions = (id, orchestrators) => agentSessionRows(id, orchestrators, queuedSpawns(), STATE_ROWS);
   fleet.scheduled = (id) => scheduledItems(id);
   // Long-term memory: a playbook rule added is a standing preference, one removed is forgotten; upkeep every 6 h.
   onPlaybookChange((_ws, change) => learnPlaybookChange(change));
@@ -200,6 +212,13 @@ export function workspaceAgentRouter(fleet: Fleet, prompts: PromptParser) {
       toSession: (paneId, text) => promptPane(paneId, text),
       toWorkspaceAgent: (workspaceId, text) => agents.get(workspaceId).send(text),
       hasWorkspace: (id) => fleet.state.workspaces.some((w) => w.id === id),
+    }),
+  );
+  // A plan page decides itself from inside the app (artifacts/decision.ts): same ledger path as `/attention/outcome`.
+  r.use(
+    artifactDecisionRouter({
+      hasWorkspace: (id) => fleet.state.workspaces.some((w) => w.id === id),
+      decide: (id, kind, note) => attention.decide(id, kind, note),
     }),
   );
   // The built-in Session health check (health.ts): classify every active Session, wake the agent only with changes.
@@ -495,6 +514,21 @@ export function workspaceAgentRouter(fleet: Fleet, prompts: PromptParser) {
     }
   });
 
+  // The Workspace's combined todo list (workspace-todos.ts): every live Session's open todos grouped by Session, with the PR
+  // chips the Pull requests list already knows (cached `prInfo`: no GitHub poll of its own) and the open Needs-you cards
+  // as rows (the same `attention.list` cards). Read-only; also on the LAN.
+  r.get('/workspaces/:id/todos', async (req, res) => {
+    const id = feedOf(req, res);
+    if (!id) return;
+    try {
+      const prs = await attention.workspacePrs(id).then((p) => p.prs, () => []);
+      const orchestrators = fleet.state.workspaces.find((w) => w.id === id)?.orchestrators ?? [];
+      res.json(buildWorkspaceTodos(id, orchestrators, prs, attention.list(id)));
+    } catch (err) {
+      res.status(500).json({ error: (err as Error).message });
+    }
+  });
+
   // Snoozed cards (snooze.ts): the "Snoozed (n)" row. Live through SSE `attention` `snoozed`. Also on the LAN.
   r.get('/workspaces/:id/attention/snoozed', (req, res) => {
     const id = feedOf(req, res);
@@ -705,6 +739,15 @@ export function workspaceAgentRouter(fleet: Fleet, prompts: PromptParser) {
     const w = ws(req, res);
     if (!w) return;
     res.json(listClosed(w.id, Number(req.query.limit ?? 25)));
+  });
+
+  // The Session tracker: every Session the Workspace agent started (live, queued, done, closed, archived), uncapped.
+  r.get('/workspaces/:id/agent-sessions', (req, res) => {
+    const w = ws(req, res);
+    if (!w) return;
+    const rows = agentSessionRows(w.id, w.orchestrators, queuedSpawns());
+    const limit = Number(req.query.limit);
+    res.json({ total: rows.length, sessions: Number.isFinite(limit) && limit > 0 ? rows.slice(0, limit) : rows });
   });
 
   r.post('/closed-sessions/:id/reopen', async (req, res) => {

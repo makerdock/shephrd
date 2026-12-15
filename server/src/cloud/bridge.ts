@@ -37,6 +37,8 @@ export interface BridgeDeps {
   /** A request to this server's own API as the mirror pane (`session.ts` `loopback`). Hooks and calls both use it. */
   loopback: Loopback;
   reportState(paneId: string, state: PaneAgentState): Promise<void>;
+  /** A hook named the box-side path of the session's transcript (`transcript_path`): `cloud/transcript.ts` reads it over exec. */
+  transcriptPath?(boxId: string, path: string): void;
   offsets?: { load(boxId: string): number; save(boxId: string, offset: number): void };
   now?: () => number;
   pollMs?: number;
@@ -351,6 +353,7 @@ export class CloudBridge {
       }
     }
     if (e.kind === 'hook') {
+      if (typeof body.transcript_path === 'string' && body.transcript_path) this.deps.transcriptPath?.(t.boxId, body.transcript_path);
       t.lastSignalAt = this.now();
       const next = stateForHook(body.event);
       if (next && next !== t.state) await this.setState(t, next);

@@ -99,6 +99,7 @@ enum SelfCheckRunner {
                             switch content {
                             case .transcript: summary.contents["transcript", default: 0] += 1
                             case .terminal: summary.contents["terminal", default: 0] += 1
+                            case .offline: summary.contents["offline", default: 0] += 1
                             }
                         } catch APIClient.APIError.decoding(let line) {
                             summary.contents["failed", default: 0] += 1

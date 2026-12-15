@@ -112,6 +112,10 @@ export const LAN_ALLOWLIST: readonly AllowedRoute[] = [
   // (`/api/public-host/artifacts`, the Mac's Workspace list with comment counts and public links, is full scope only: not here.)
   route('GET', '/api/artifact-actions/:id'),
   route('POST', '/api/artifact-actions/:id'),
+  // A plan artifact's own decision (approve / request changes, answers in the note): the plan is found from the artifact id
+  // and decided exactly as `/api/attention/outcome` would; only those two choices, only while the plan is a draft.
+  route('GET', '/api/artifacts/:id/decision'),
+  route('POST', '/api/artifacts/:id/decision'),
   // Skills, read-only: the registry overview and a Workspace's project skills. Every write stays on localhost.
   route('GET', '/api/skills'),
   route('GET', '/api/workspaces/:id/skills'),
@@ -133,6 +137,8 @@ export const LAN_ALLOWLIST: readonly AllowedRoute[] = [
   route('GET', '/api/attention/summary'),
   // The Pull requests list of one Workspace (what its Sessions raised, open or merged), read-only.
   route('GET', '/api/workspaces/:id/pull-requests'),
+  // The Workspace's combined todo list: every live Session's open todos, PR chips and the Needs-you rows, read-only.
+  route('GET', '/api/workspaces/:id/todos'),
   // A delivered plan/ops/answer card's decision (approve / request changes, done / retry, got it): recorded on its
   // request and passed to its Session, as a message would be. Nothing merges, discards or force-closes.
   route('POST', '/api/attention/outcome'),

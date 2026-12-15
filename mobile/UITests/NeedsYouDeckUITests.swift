@@ -9,7 +9,7 @@ final class NeedsYouDeckUITests: XCTestCase {
             let app = XCUIApplication()
             app.launchArguments = ["-supervisorFixture"] + (segment == "standup" ? ["-overviewSegment", "standup"] : [])
             app.launch()
-            let header = app.staticTexts["Needs you"].firstMatch
+            let header = app.staticTexts["Inbox"].firstMatch
             XCTAssertTrue(header.waitForExistence(timeout: 10))
             sleep(2)
             shot("\(segment)-rest")

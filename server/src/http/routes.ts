@@ -29,7 +29,9 @@ import { capabilitiesRouter, forwardCapabilities } from '../capabilities/routes.
 import { skillsRouter, type SkillsRouterOptions } from '../skills/routes.ts';
 import { workspaceSkillsRouter } from '../skills/workspace-routes.ts';
 import { taughtSkillsRouter } from '../taught-skills/routes.ts';
+import { actionItemsRouter, hiddenFromDevice } from '../action-items/routes.ts';
 import { slackSummaryRouter } from '../slack/routes.ts';
+import { creditsRouter } from '../credits/routes.ts';
 import { checkImages, saveImages } from '../tabs/new-tab.ts';
 import { RootError, ghForCaller, openWorkspaceRequest } from '../workspaces/open.ts';
 import { which } from '../pa/acpx.ts';
@@ -123,7 +125,10 @@ export function apiRouter(fleet: Fleet, skills: Pick<SkillsRouterOptions, 'servi
       Connection: 'keep-alive',
       'X-Accel-Buffering': 'no',
     });
-    const send = (ev: ServerEvent) => res.write(sseFrame(ev));
+    const device = res.locals.device as { scope?: string } | undefined;
+    const send = (ev: ServerEvent) => {
+      if (!hiddenFromDevice(ev, device)) res.write(sseFrame(ev));
+    };
     send({ type: 'state', state: fleet.state });
     const ping = setInterval(() => res.write(': ping\n\n'), 20_000);
     fleet.on('event', send);
@@ -506,6 +511,8 @@ export function apiRouter(fleet: Fleet, skills: Pick<SkillsRouterOptions, 'servi
   // Skills: the registry (import → review → enable), the content store, the harness folders (skills/). Never under `/mcp`.
   r.use(skillsRouter(fleet, { emit, ...skills }));
   r.use(slackSummaryRouter(fleet));
+  r.use(actionItemsRouter(fleet));
+  r.use(creditsRouter());
   // The load guard (system/): `GET /system/load`, Pause all / Resume all, the app's thermal relay, the `system` cards.
   // Before the Workspace agent router: it takes `POST /attention/dismiss` for `system:` ids and passes the rest on.
   r.use(systemRouter(loadGuard, localSlots, userLimit));
