@@ -7,6 +7,7 @@ import path from 'node:path';
 import { after, before, describe, it } from 'node:test';
 import express from 'express';
 import type { ComposerSkills, Workspace } from '@shephrd/shared';
+import { config } from '../config.ts';
 import type { Fleet } from '../fleet.ts';
 import { saveVersion } from '../taught-skills/store.ts';
 import { skillGet, skillList } from '../taught-skills/tools.ts';
@@ -42,6 +43,8 @@ const ws = { id: WS, root };
 const opts = { home, dataDir: tmp };
 
 before(() => {
+  // Its own policy file: routes.test.ts writes the shared data dir's at the same time, and one write loses the other's.
+  config.dataDir = path.join(tmp, 'data');
   clearInventoryCache();
   saveVersion({ scope: WS, name: 'standup', description: 'When the user asks for the standup summary', body: 'List what each Session did since yesterday.', createdBy: 'test' });
   setPolicy(WS, { mcp: { deny: [], optIn: [] }, skills: { deny: ['secret-sauce'] } });
