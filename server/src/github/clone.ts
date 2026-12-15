@@ -102,6 +102,8 @@ export interface CloneDeps {
   codeDir: () => string;
   /** Open (or find open) a Workspace on `root` → its id. */
   open: (root: string) => Promise<string>;
+  /** The Workspace open now that has `owner/repo`, wherever its folder is: it is the answer, and nothing is cloned. */
+  openRepo?: (fullName: string) => Promise<{ workspaceId: string; root: string } | null>;
   /** The URL `owner/repo` clones from (gh.ts `Gh.cloneUrl`). */
   url: (fullName: string) => Promise<string>;
   /** Absolute path of `gh`, or null when it isn't installed. */
@@ -166,6 +168,12 @@ export class Clones {
   }
 
   private async run(job: GithubCloneJob, codeDir: string) {
+    const here = await this.deps.openRepo?.(job.fullName);
+    if (here) {
+      Object.assign(job, { state: 'done', percent: 100, dest: here.root, reused: true, workspaceId: here.workspaceId });
+      this.deps.onSettled?.(job);
+      return;
+    }
     for (let tries = 1; ; tries++) {
       const { dest, reuse } = await destinationFor(codeDir, job.fullName, this.deps.origin);
       job.dest = dest;

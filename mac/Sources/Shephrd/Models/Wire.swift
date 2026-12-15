@@ -571,7 +571,8 @@ struct OpenWorkspaceRequest: Codable, Hashable, Sendable {
     }
 }
 
-/// The 409 body of a repo that already has a Workspace (`code == "duplicate_repo"`).
+/// The 409 body of a repo that already has a Workspace. `code`: `duplicate_repo` ("Open anyway" works) or
+/// `inside_open_repo` (a subfolder or linked worktree: it doesn't).
 struct DuplicateRepoError: Codable, Hashable, Sendable {
     var error: String
     var code: String

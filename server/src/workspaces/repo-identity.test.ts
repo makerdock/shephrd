@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
-import { RootError, checkDuplicateRepo } from './open.ts';
+import { RootError, checkDuplicateRepo, openWorkspaceRequest } from './open.ts';
 import { normalizeOrigin } from './repo-identity.ts';
 
 describe('one Workspace per git repo', () => {
@@ -49,7 +49,8 @@ describe('one Workspace per git repo', () => {
     fs.mkdirSync(sub);
     const err = await refusal(sub, live(a));
     assert.equal(err?.code, 'duplicate_repo');
-    assert.deepEqual(err?.existing, { name: 'Shephrd', root: a });
+    assert.equal(err?.workspaceId, 'w1');
+    assert.ok(err!.message.includes(a));
   });
 
   it('refuses the same root without any origin', async () => {
@@ -71,5 +72,17 @@ describe('one Workspace per git repo', () => {
     const b = repo('i', 'https://github.com/o/h');
     assert.ok(await refusal(b, live(a)));
     assert.equal(await refusal(b, live(a), true), null);
+  });
+
+  it('refuses a URL before cloning it, so "Open anyway" can clone the same URL', async () => {
+    const a = repo('j', 'git@github.com:o/j.git');
+    let clones = 0;
+    const send = (body: object) =>
+      openWorkspaceRequest({ repoUrl: 'https://github.com/O/j', parentDir: base, ...body }, async (root) => ({ workspaceId: 'w2', root: root as string }),
+        async () => { clones++; return path.join(base, 'j-clone'); }, null, live(a));
+    await assert.rejects(send({}), (err: unknown) => err instanceof RootError && err.status === 409 && err.code === 'duplicate_repo' && err.workspaceId === 'w1');
+    assert.equal(clones, 0);
+    assert.equal((await send({ allowDuplicateRepo: true })).workspaceId, 'w2');
+    assert.equal(clones, 1);
   });
 });

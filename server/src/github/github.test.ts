@@ -342,6 +342,14 @@ describe('clone', () => {
     fs.rmSync(dir, { recursive: true, force: true });
   });
 
+  it('opens the Workspace that has the repo on another folder, without cloning', async () => {
+    const dir = tmpDir();
+    const clones = new Clones({ ...base(dir), open: async () => assert.fail('no open'), clone: async () => assert.fail('no clone'), openRepo: async () => ({ workspaceId: 'ws-sub', root: '/code/web/app' }) });
+    const done = await settle(clones, clones.start('acme/web').id);
+    assert.deepEqual([done.state, done.reused, done.workspaceId, done.dest], ['done', true, 'ws-sub', '/code/web/app']);
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+
   it('clones next to a folder that holds something else, never into it', async () => {
     const dir = tmpDir();
     fs.mkdirSync(path.join(dir, 'web'));

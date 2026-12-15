@@ -83,6 +83,16 @@ export async function findDuplicateRepo(candidate: string, live: LiveWorkspace[]
   return null;
 }
 
+/** The live Workspace whose repo has this origin, or null: the check for a URL, before anything is cloned. */
+export async function findOpenOrigin(url: string, live: LiveWorkspace[]): Promise<DuplicateRepo | null> {
+  const origin = normalizeOrigin(url);
+  if (!origin) return null;
+  for (const ws of live) {
+    if (ws.root && (await repoIdentity(ws.root))?.origin === origin) return { workspace: ws, reason: 'same-origin' };
+  }
+  return null;
+}
+
 /** The message a refused add carries. */
 export function duplicateMessage(dup: DuplicateRepo): string {
   const { name, root } = dup.workspace;

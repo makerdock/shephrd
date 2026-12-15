@@ -4,6 +4,7 @@ import type { Fleet } from '../fleet.ts';
 import { projectsDirSetting, resolveProjectsDir } from '../ideas/graduate.ts';
 import { which } from '../pa/acpx.ts';
 import { RootError } from '../workspaces/open.ts';
+import { findOpenOrigin } from '../workspaces/repo-identity.ts';
 import { Clones, originOf, type CloneDeps } from './clone.ts';
 import { Gh, GithubError, matches, parseFullName } from './gh.ts';
 
@@ -18,7 +19,9 @@ export interface GithubHost {
   open: () => { id: string; root: string | null }[];
   known: () => { root: string }[];
   /** Opens a Workspace on `root` (or finds the one open there) → its id. */
-  openWorkspace: (root: string) => Promise<string>;
+  openWorkspace: (root: string, opts?: { allowDuplicateRepo?: boolean }) => Promise<string>;
+  /** The open Workspace that has `owner/repo`, also one on a subfolder of its clone. */
+  openRepo?: CloneDeps['openRepo'];
   /** The code folder's real path (made when missing). */
   codeDir: () => string;
   /** The code folder as configured, without making it (what `GET /github/owners` shows). */
@@ -30,14 +33,18 @@ export function fleetHost(fleet: Fleet): GithubHost {
   return {
     open: () => fleet.state.workspaces.map((ws) => ({ id: ws.id, root: ws.root })),
     known: () => fleet.knownWorkspaces(),
-    openWorkspace: async (root) => {
+    openWorkspace: async (root, opts) => {
       try {
-        return (await fleet.openWorkspace(root)).workspaceId;
+        return (await fleet.openWorkspace(root, opts)).workspaceId;
       } catch (err) {
-        // Already open: the Workspace there is the answer.
-        if (err instanceof RootError && err.status === 409 && err.workspaceId) return err.workspaceId;
+        // Already open: the Workspace there is the answer. One on another folder (`code`) is not: it isn't on `root`.
+        if (err instanceof RootError && err.status === 409 && err.workspaceId && !err.code) return err.workspaceId;
         throw err;
       }
+    },
+    openRepo: async (fullName) => {
+      const ws = (await findOpenOrigin(`https://github.com/${fullName}`, fleet.state.workspaces))?.workspace;
+      return ws?.root ? { workspaceId: ws.id, root: ws.root } : null;
     },
     codeDir: () => resolveProjectsDir(projectsDirSetting()),
     codeDirSetting: () => projectsDirSetting(),
@@ -69,6 +76,7 @@ export function githubRouter(host: GithubHost, services: GithubServices = {}) {
   const clones = new Clones({
     codeDir: host.codeDir,
     open: host.openWorkspace,
+    openRepo: host.openRepo,
     url: (fullName) => gh.cloneUrl(fullName),
     gh: () => which('gh'),
     log: (l) => console.log(l),

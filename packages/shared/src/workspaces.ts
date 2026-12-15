@@ -31,12 +31,15 @@ export type OpenWorkspaceRequest = (
   allowDuplicateRepo?: boolean;
 };
 
-/** The body of a 409 `duplicate_repo` refusal: `error` is the message to show, `workspaceId` the Workspace that has the repo. */
+/**
+ * The body of a 409 for a repo another live Workspace has: `error` is the message to show (it names that Workspace and its
+ * path), `workspaceId` that Workspace. `duplicate_repo` can be overridden with `allowDuplicateRepo`; `inside_open_repo` (a
+ * subfolder or linked worktree, which no Workspace opens on) can't. Strings only: the apps read `error` from a string map.
+ */
 export interface DuplicateRepoError {
   error: string;
-  code: 'duplicate_repo';
+  code: 'duplicate_repo' | 'inside_open_repo';
   workspaceId: string;
-  existing: { name: string; root: string };
 }
 
 export interface OpenWorkspaceResult {

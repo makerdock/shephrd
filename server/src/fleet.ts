@@ -569,8 +569,9 @@ export class Fleet extends EventEmitter implements CheckSource {
     try {
       root = checkRoot(input, { open: this.openRoots() });
     } catch (err) {
-      // A subfolder of a repo is "not a git repo" to checkRoot: name the Workspace that has the repo instead.
-      if (err instanceof RootError && err.status === 422) await checkDuplicateRepo(input, live, opts.allowDuplicateRepo);
+      // A subfolder of a repo is "not a git repo" to checkRoot: name the Workspace that has the repo instead. No override:
+      // a Workspace can't open there either way.
+      if (err instanceof RootError && err.status === 422) await checkDuplicateRepo(input, live, false, 'inside_open_repo');
       throw err;
     }
     await checkDuplicateRepo(root, live, opts.allowDuplicateRepo);
