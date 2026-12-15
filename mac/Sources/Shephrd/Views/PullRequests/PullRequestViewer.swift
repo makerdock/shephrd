@@ -433,21 +433,28 @@ enum PRCheckStyle: Equatable {
         }
     }
 
-    var rank: Int { switch self { case .failing: 0; case .running: 1; case .passing: 2; case .skipped: 3 } }
+    var rank: Int {
+        switch self {
+        case .failing: return 0
+        case .running: return 1
+        case .passing: return 2
+        case .skipped: return 3
+        }
+    }
     var symbol: String {
         switch self {
-        case .failing: "xmark.circle.fill"
-        case .running: "clock"
-        case .passing: "checkmark.circle.fill"
-        case .skipped: "minus.circle"
+        case .failing: return "xmark.circle.fill"
+        case .running: return "clock"
+        case .passing: return "checkmark.circle.fill"
+        case .skipped: return "minus.circle"
         }
     }
     var color: Color {
         switch self {
-        case .failing: Theme.destructive
-        case .running: Theme.warning
-        case .passing: Theme.ok
-        case .skipped: Theme.textFaint
+        case .failing: return Theme.destructive
+        case .running: return Theme.warning
+        case .passing: return Theme.ok
+        case .skipped: return Theme.textFaint
         }
     }
     func word(_ c: PrCheck) -> String {

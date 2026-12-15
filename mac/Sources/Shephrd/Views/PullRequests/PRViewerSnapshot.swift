@@ -7,7 +7,7 @@ import WebKit
 /// conversation comments and checks. Decoded from JSON, as the server sends it, so it also checks the Swift mirror.
 enum PRViewerFixtures {
     /// The tab a demo viewer opens on (renders pick it).
-    @MainActor static var startTab: PRViewerModel.Tab = .conversation
+    nonisolated(unsafe) static var startTab: PRViewerModel.Tab = .conversation
 
     static func detail(url: String = "https://github.com/acme/app/pull/412", now: Double = Date().timeIntervalSince1970 * 1000) -> PullRequestDetail {
         let m = 60_000.0

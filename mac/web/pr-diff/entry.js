@@ -169,19 +169,30 @@ function threadsOf(path) {
   return state.threads.filter((t) => t.path === path);
 }
 
+/** pierre redraws an annotation when its metadata object changes (it compares by identity): keep the same object while
+ * nothing about it changed, so an open comment box keeps its focus and caret across a refresh. */
+const metaCache = new Map();
+function meta(m) {
+  const key = `${m.kind}:${m.id ?? m.key ?? m.index}`;
+  const hit = metaCache.get(key);
+  if (hit && hit.v === m.v && hit.index === m.index) return hit;
+  metaCache.set(key, m);
+  return m;
+}
+
 function annotationsFor(path) {
   const out = [];
   for (const t of threadsOf(path)) {
     if (t.line == null || t.isOutdated) continue;
-    out.push({ side: annotationSide(t.side), lineNumber: t.line, metadata: { kind: 'thread', id: t.id, v: threadVersion(t) } });
+    out.push({ side: annotationSide(t.side), lineNumber: t.line, metadata: meta({ kind: 'thread', id: t.id, v: threadVersion(t) }) });
   }
   state.pending.forEach((c, index) => {
     if (c.path !== path) return;
-    out.push({ side: annotationSide(c.side), lineNumber: c.line, metadata: { kind: 'pending', index, v: `${c.body}` } });
+    out.push({ side: annotationSide(c.side), lineNumber: c.line, metadata: meta({ kind: 'pending', index, v: `${c.path}|${c.line}|${c.body}` }) });
   });
   for (const [key, d] of state.drafts) {
     if (d.path !== path) continue;
-    out.push({ side: annotationSide(d.side), lineNumber: d.line, metadata: { kind: 'draft', key, v: `${d.sending}|${d.error || ''}` } });
+    out.push({ side: annotationSide(d.side), lineNumber: d.line, metadata: meta({ kind: 'draft', key, v: `${d.sending}|${d.error || ''}` }) });
   }
   return out;
 }
@@ -615,6 +626,10 @@ window.prDiff = {
     const t = state.threads.find((x) => x.id === threadId);
     if (t) refreshFile(t.path);
     if (error) post('error', { message: error });
+  },
+  /** Opens a comment box as the gutter's + does (`range` as pierre gives it: start, end, side, endSide). For tests and renders. */
+  openDraft(path, range) {
+    openDraft(path, range);
   },
   /** For tests and renders: how many files are drawn, and how many annotations are on screen. */
   stats() {

@@ -83,17 +83,19 @@ final class PRViewerTests: XCTestCase {
         XCTAssertNil(PRRef.parse("https://github.com/acme/app/pull/x"))
     }
 
+    private func p(_ d: [String: Any]) -> PRDiffMessage? { PRDiffMessage.parse(d) }
+
     func testReadsThePagesMessages() {
-        let c = PRDiffMessage.parse(["type": "comment", "key": "k", "path": "a.ts", "line": 12, "side": "LEFT", "startLine": 10, "startSide": "LEFT",
+        let c = p(["type": "comment", "key": "k", "path": "a.ts", "line": 12, "side": "LEFT", "startLine": 10, "startSide": "LEFT",
                                      "body": "hi", "mode": "review"])
         XCTAssertEqual(c, .comment(key: "k", comment: PrLineComment(path: "a.ts", line: 12, side: "LEFT", startLine: 10, startSide: "LEFT", body: "hi"), mode: "review"))
-        let single = PRDiffMessage.parse(["type": "comment", "key": "k", "path": "a.ts", "line": 3, "side": "RIGHT", "startLine": NSNull(), "body": "x", "mode": "single"])
+        let single = p(["type": "comment", "key": "k", "path": "a.ts", "line": 3, "side": "RIGHT", "startLine": NSNull(), "body": "x", "mode": "single"])
         XCTAssertEqual(single, .comment(key: "k", comment: PrLineComment(path: "a.ts", line: 3, side: "RIGHT", startLine: nil, startSide: nil, body: "x"), mode: "single"))
-        XCTAssertNil(PRDiffMessage.parse(["type": "comment", "key": "k", "path": "a.ts", "line": 3, "body": "   "]), "an empty comment is dropped")
-        XCTAssertEqual(PRDiffMessage.parse(["type": "reply", "threadId": "T", "commentId": 7, "body": "ok"]), .reply(threadId: "T", commentId: 7, body: "ok"))
-        XCTAssertEqual(PRDiffMessage.parse(["type": "resolve", "threadId": "T", "resolve": false]), .resolve(threadId: "T", resolve: false))
-        XCTAssertNil(PRDiffMessage.parse(["type": "open", "url": "file:///etc/passwd"]), "only web links open")
-        XCTAssertEqual(PRDiffMessage.parse(["type": "diffStyle", "style": "unified"]), .diffStyle("unified"))
+        XCTAssertNil(p(["type": "comment", "key": "k", "path": "a.ts", "line": 3, "body": "   "]), "an empty comment is dropped")
+        XCTAssertEqual(p(["type": "reply", "threadId": "T", "commentId": 7, "body": "ok"]), .reply(threadId: "T", commentId: 7, body: "ok"))
+        XCTAssertEqual(p(["type": "resolve", "threadId": "T", "resolve": false]), .resolve(threadId: "T", resolve: false))
+        XCTAssertNil(p(["type": "open", "url": "file:///etc/passwd"]), "only web links open")
+        XCTAssertEqual(p(["type": "diffStyle", "style": "unified"]), .diffStyle("unified"))
         XCTAssertNil(PRDiffMessage.parse("nope"))
     }
 
