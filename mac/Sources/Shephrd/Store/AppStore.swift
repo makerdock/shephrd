@@ -69,6 +69,8 @@ final class AppStore {
     @ObservationIgnored var newSession: [String: [(String, [ChatMessage])]] = [:]
     /// Raw terminal text for panes without a structured transcript.
     var terminals: [String: String] = [:]
+    /// Panes whose agent is gone and whose transcript the server could not read (`ChannelContent.offline`).
+    var offlinePanes: Set<String> = []
     /// Latest plan per Orchestrator from `plan` events; overrides `Orchestrator.plan` until the next `state`.
     var plans: [String: ProjectPlan] = [:]
     var meetings: [Meeting] = []
@@ -95,6 +97,8 @@ final class AppStore {
     /// The artifact open in the in-app viewer sheet.
     var viewingArtifact: Artifact?
     @ObservationIgnored var artifactsLoadedAt: [String: Date] = [:]
+    /// The artifact `openArtifact` is reading the list for; a later open replaces it.
+    @ObservationIgnored var openingArtifact: String?
     /// Per Workspace: the PRs its Sessions raised, open first (`GET /workspaces/:id/pull-requests`). `WorkspacePrs.swift`. Absent until the first read.
     var workspacePrs: [String: [SessionPr]] = [:]
     /// Per Workspace: the repo's other live PRs, from the same read (`WorkspacePrs.repoPrs`).
@@ -172,6 +176,12 @@ final class AppStore {
     var systemLoad: SystemLoad?
     /// The sidebar load popover (what is heavy, what is queued): a queued Session row in the chat opens it.
     var showLoadDetails = false
+    /// Closed Sessions read one by one (`GET /closed-sessions/:id`): ones past the cap of `Workspace.closedSessions`.
+    var fetchedClosed: [String: ClosedSession] = [:]
+    /// Session records by id (`GET /session-records`), asked for by the chat's Session rows; see `SessionNames.swift`.
+    var sessionRecords: [String: SessionRecord] = [:]
+    /// Ids already asked for, so a row that scrolls in and out asks once.
+    var sessionRecordsAsked: Set<String> = []
     /// Pause all / Resume all is in flight.
     var loadActionBusy = false
     @ObservationIgnored var thermalObserver: NSObjectProtocol?
@@ -222,6 +232,9 @@ final class AppStore {
     var agentCapabilities: [String: AgentCapabilities] = [:]
     /// The Skills registry (`GET /skills`, then SSE `skills`; `SkillsStore.swift`, Settings → Skills).
     var skillsOverview: SkillsOverview?
+    /// The composer's `/` list per Workspace (`GET /workspaces/:id/composer-skills`; `ComposerSkillsStore.swift`), and when each was read.
+    var composerSkills: [String: ComposerSkills] = [:]
+    var composerSkillsReadAt: [String: Date] = [:]
     /// The Overview's Slack card (`GET /slack-summary`, then `slack-summary` events; `SlackSummaryStore.swift`).
     var slackSummary: SlackSummary?
     /// The Overview's subtab (`OverviewPage`); the Supervisor opens first.
@@ -233,6 +246,12 @@ final class AppStore {
     var prodWatchState: ProdWatchState?
     /// A `GET /slack-summary` or a Refresh is in flight.
     var loadingSlackSummary = false
+    /// The Overview's Action items card (`GET /action-items`, then `action-items` events; `ActionItemsStore.swift`).
+    var actionItems: ActionItemsSummary?
+    var loadingActionItems = false
+    /// The Wispr reader's loop and its last problem, if any (`WisprReader.swift`).
+    var wisprReaderTask: Task<Void, Never>?
+    var wisprReaderState: String?
     /// The main area shows the Overview page (the sidebar's first entry) instead of the selected Workspace.
     /// Every assignment is a navigation (the Overview, or back to a Workspace), so it also leaves an open idea page.
     var showOverview = false {
@@ -453,6 +472,8 @@ final class AppStore {
             Task { await loadSupervisorCards() }
             // The load guard (`LoadStore.swift`): its reading and system cards, and this Mac's thermal state.
             Task { await loadSystemLoad() }
+            // `artifact` events sent while the stream was down are gone too: a republished plan would stay at its old version.
+            Task { await reloadArtifacts() }
             // `messages` events sent while the stream was down are gone: read the open chats again, and those with a
             // message still waiting for its echo.
             Task { await reloadOpenChats() }
@@ -628,6 +649,8 @@ final class AppStore {
             standups[wsId] = list.first
         case .slackSummary(let s):
             slackSummary = s
+        case .actionItems(let s):
+            actionItems = s
         case .notify(let n):
             MacNotifications.shared.post(n, serverId: serverId)
         case .ideas(let list):
@@ -638,6 +661,7 @@ final class AppStore {
             // Now they do (#135): Settings → Agent tools and the chat-header chip (`AgentToolsChip.swift`) read this, and
             // the event replaces that agent's capabilities whole.
             agentCapabilities[caps.paneId] = caps
+            composerSkillsReadAt = [:]
         case .load(let l):
             if systemLoad != l { systemLoad = l }
         case .supervisor(let agent, let state):
@@ -647,6 +671,7 @@ final class AppStore {
             if prodWatchState != state { prodWatchState = state }
         case .skills(let o):
             skillsOverview = o
+            composerSkillsReadAt = [:]
         case .serverLifecycle(let l):
             applyLifecycle(l)
         case .unknown:
@@ -860,6 +885,13 @@ final class AppStore {
         takeovers[paneId] = nil
     }
 
+    /// The selected tab is a Session whose terminal is taken over (`TakeoverStage`): the View menu's Toggle Details applies.
+    var isTakenOverTabSelected: Bool {
+        guard let ws = selectedWorkspace, case .project(let id) = selectedTab,
+              let o = ws.orchestrators.first(where: { $0.id == id }) else { return false }
+        return takeovers[chatPane(for: o)] != nil
+    }
+
     /// Lead plus Workers that are working right now.
     func runningAgents(in o: Orchestrator) -> Int {
         (o.status == .working ? 1 : 0) + o.spawned.filter { $0.status == .working }.count
@@ -1011,19 +1043,30 @@ final class AppStore {
         guard !demo else { return }
         if let ws = AppStore.workspaceId(ofAgentPane: paneId) { await loadAgent(workspaceId: ws); return }
         do {
-            let (content, page) = try await api.content(paneId: paneId, limit: Self.chatPageSize, before: nil)
+            let (content, page, offline) = try await api.content(paneId: paneId, limit: Self.chatPageSize, before: nil)
             recordSkipped(type: "GET /agents/\(paneId)/content")
             switch content {
             case .transcript(let sessionId, let messages):
                 terminals[paneId] = nil
+                if offline { offlinePanes.insert(paneId) } else { offlinePanes.remove(paneId) }
                 applyNewestPage(messages, sessionId: sessionId, page: page, into: paneId)
+            case .offline:
+                if terminals[paneId] != nil { terminals[paneId] = nil }
+                offlinePanes.insert(paneId)
             case .terminal(let text):
+                offlinePanes.remove(paneId)
                 // Re-read every few seconds while open: an unchanged screen isn't written (it would redraw the view).
                 if terminals[paneId] != text { terminals[paneId] = text }
             }
         } catch {
             report(error)
         }
+    }
+
+    /// `GET /stats/transcripts` fallbacks, for the line under a cloud chat that fell back to its screen; nil when unreadable.
+    func transcriptFallbacks() async -> TranscriptFallbacks? {
+        if demo { return nil }
+        return try? await api.transcriptFallbacks()
     }
 
     func screen(paneId: String) async -> String {
@@ -1403,6 +1446,7 @@ extension AppStore {
         olderFailed = []
         newSession = [:]
         terminals = [:]
+        offlinePanes = []
         plans = [:]
         meetings = []
         alignments = [:]
@@ -1414,6 +1458,7 @@ extension AppStore {
         prStatusAt = [:]
         artifacts = [:]
         viewingArtifact = nil
+        openingArtifact = nil
         artifactsLoadedAt = [:]
         workspacePrs = [:]
         workspaceRepoPrs = [:]
@@ -1452,6 +1497,10 @@ extension AppStore {
         standupFor = nil
         slackSummary = nil
         loadingSlackSummary = false
+        actionItems = nil
+        loadingActionItems = false
+        wisprReaderTask?.cancel()
+        wisprReaderTask = nil
         showOverview = false
         ideas = []
         selectedIdeaId = nil

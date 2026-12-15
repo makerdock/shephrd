@@ -26,14 +26,34 @@ extension AppStore {
         showSidebarTab(.workspaces)
     }
 
+    /// A closed Session by id: from `state`, else one read on its own (`loadClosed`).
     func closedSession(_ id: String) -> ClosedSession? {
+        listedClosed(id) ?? fetchedClosed[id]
+    }
+
+    private func listedClosed(_ id: String) -> ClosedSession? {
         workspaces.lazy.flatMap(\.closedSessions).first { $0.id == id }
+    }
+
+    /// Reads a closed Session `state` doesn't list (its list is capped), so its transcript can show. One the server no
+    /// longer has (reopened since) says so, and its Workspace goes back to the Workspace agent.
+    func loadClosed(_ id: String, workspaceId: String) async {
+        guard !demo, listedClosed(id) == nil else { return }
+        do {
+            fetchedClosed[id] = try await api.closedSession(id: id)
+        } catch {
+            if case .http(let status, _)? = error as? APIClient.APIError, status == 404 { fetchedClosed[id] = nil }
+            guard closedSession(id) == nil, tabByWorkspace[workspaceId] == .closed(id) else { return }
+            tabByWorkspace[workspaceId] = .workspaceAgent
+            toast = "Couldn't open that Session: \(error.localizedDescription)"
+        }
     }
 
     /// Reopens it (a new tab, same folder, same conversation) and goes to that tab, which shows once `state` has it.
     /// `go`: go there even when its transcript isn't the tab on screen (the sidebar's "Closed & archived" Reopen).
     func reopen(_ closed: ClosedSession, go: Bool = false) async throws {
         let tabId = try await api.reopenClosed(id: closed.id)
+        fetchedClosed[closed.id] = nil
         if let tabId { landReopened(closed, tabId: tabId, go: go) }
     }
 

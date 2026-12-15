@@ -203,7 +203,7 @@ struct JumpSheet: View {
         candidates.insert(PaletteSearch.Candidate(id: OverviewPage.id, name: "Overview", visitedAt: recents[OverviewPage.id],
                                                   archived: false), at: 0)
         var rows: [Row] = PaletteSearch.workspaces(candidates, current: current, query: q).compactMap { id in
-            if id == OverviewPage.id { return Row(target: .overview, kind: .overview, title: "Overview", subtitle: "Needs you and standups") }
+            if id == OverviewPage.id { return Row(target: .overview, kind: .overview, title: "Overview", subtitle: "Inbox and standups") }
             guard let ws = workspaces.first(where: { $0.id == id }) else { return nil }
             let needs = store.needsYou(ws.id).count
             return Row(target: .workspace(ws.id), kind: .workspace, title: ws.displayName,

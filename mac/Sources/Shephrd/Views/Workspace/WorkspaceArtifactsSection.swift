@@ -142,7 +142,7 @@ struct WorkspaceArtifactRow: View {
 
     private func open() {
         if missing { store.toast = "This artifact's page is missing from disk"; return }
-        store.viewingArtifact = artifact
+        store.openArtifact(artifact.id)
     }
 
     private var subtitle: String {

@@ -96,6 +96,11 @@ also read-only on the LAN listener: `configured`, `keySource`, `userId`, `apps: 
 `ComposioWorkspaceRequest`. `ComposioStatus` also has `envFile` and `keySource: 'env-file'`; connections carry `name`/`logo`. None carries the API key.
 The Swift mirror is `mac/…/Models/Composio.swift`, compiled into both the Mac app and the iOS app.
 
+## credits.ts
+
+Credits and quota (docs/API.md "Credits and quota"), re-exported from `index.ts`: `CreditsResponse`, `CreditSnapshot`, `CreditPoint`, `CreditState`, `CreditRange`. Swift mirror: `mac/…/Models/Credits.swift` (lenient: unknown states read as `.unknown`, a bad provider is skipped).
+
+
 ## setup.ts
 
 Server setup (docs/API.md "Server setup"), re-exported from `index.ts`: `SetupStatus`, `SetupTool` (`SetupToolId`,
@@ -140,7 +145,12 @@ Workspace's checkout, per `.claude|.agents|.devin|.cognition/skills` dir with it
 `WorkspaceSkills` (`GET /api/workspaces/:id/skills`), `CatalogSkill` / `CatalogResult` / `CatalogDetail` (skills.sh), `SkillReview`, the
 requests `SkillImportRequest` / `SkillEnableRequest` / `SkillUpdateRequest` / `SkillCopyRequest`, `SkillCopyResult`, and `SkillsEvent`
 (SSE `skills`, in the `ServerEvent` union). Swift mirror: `mac/…/Models/Skills.swift` (compiled into both apps); change both together.
+
+## agent-instructions.ts
+
+The ⋯ menu's read-only views (docs/API.md "Agent instructions"): `AgentInstructions` (`files: InstructionFile[]`, `playbook`, `brief: BriefSection[]`), `AgentSkillList` / `AgentSkillEntry` / `AgentSkillContent`. Types only, re-exported from `index.ts`. Swift mirror: `mac/…/Models/AgentInstructions.swift`; change both together.
 Later tickets add optional fields only.
+`ComposerSkills` / `ComposerSkill` / `ComposerCommand` / `ComposerSkillSource` (`GET /api/workspaces/:id/composer-skills`, the composer's `/` autocomplete; Swift mirror `Models/SlashSuggest.swift`, Mac and iPhone).
 
 Taught skills (docs/API.md "Taught skills"; the skills the user teaches the Workspace agent in chat, kept in `shephrd.db`):
 `TaughtSkillVersion` (one version, never overwritten: `version`, `description`, `body`, `status: 'published' | 'draft' | 'rejected'`,
@@ -186,7 +196,10 @@ list: the window's start (the earlier of local midnight and 12 h ago), its state
 `not-connected` / `error`), and `items` newest first, each `{id, kind: bug|feature|ask, summary, who, channel,
 channelKind, at, permalink, messages, addressed, work}`; `work` (after "Work on it") is the ledger request it became,
 with its live status and Session. `ShephrdEvent` has `slack-summary` `{summary}`. Swift mirror:
+
 `mac/Sources/Shephrd/Models/SlackSummary.swift` (shared into the iPhone app).
+
+`ActionItemsSummary` / `ActionItem` / `ActionItemSource` / `ActionItemSourceStatus` / `ActionItemWork` / `ActionItemWorkRequest` / `ActionItemResult` / `WisprEntry` / `WisprIngestRequest` / `WisprIngestResult` (`actionItems.ts`): the Overview's Action items card (`GET /api/action-items`): to-dos pulled from Granola meetings and Wispr dictation (`items` newest first, `sources` with each source's state; only extracted lines, never source text). `ServerEvent` has `action-items` `{summary}`. Swift mirror: `mac/Sources/Shephrd/Models/ActionItems.swift` (compiled into the iPhone app too, for `ServerEvent`; only the Mac has the card).
 
 `Standup` / `StandupPr`: one project's (Workspace's) standup for the Overview page (`GET /api/standups`), written about
 the project as a whole: `done` (last 24 h: merged PRs and delivered work), `doing`, `blocked` (needs you), `next` (string
@@ -218,6 +231,8 @@ Since the feature/bug Sessions change: `WorkKind` (`feature` | `bug`) on `Sessio
 
 `AttentionPr` is also the PR status the app's chat PR cards and chips read (`GET /prs`). Optional fields added for them:
 `RepoPr` (a live PR of the repo no Session here raised: `WorkspacePrs.repoPrs`, and `pr_list`'s rows; author, draft, checks, mergeable, reviewDecision, ready/blocker, head, createdAt) and `SessionPr` / `WorkspacePrs` (`GET /workspaces/:id/pull-requests`): the Pull requests list on the Mac's right column and the iPhone's Todo page — an `AttentionPr`-shaped PR (`state`, `checks`) with `ready` / `blocker`, the raising `session` and `worker`, `mergedAt`. Swift mirrors: `SessionPr`, `WorkspacePrs` in `Wire.swift`.
+
+`WorkspaceTodos` (`GET /workspaces/:id/todos`): the Workspace's combined todo list: `needsYou: WorkspaceTodoNeeds[]` (an open card as a row, `id` = `AttentionItem.id`) and `sessions: WorkspaceTodoGroup[]` (`items` / `done` as `WorkspaceTodoItem`, `prs` as `TodoPr`). Swift mirrors in `Wire.swift` (compiled into the iPhone app too).
 
 `head` (the branch it merges from), `checkCounts` (`{passing, failing, pending}`, null without checks; `checks` summarises
 it), and `updatedAt` (ms epoch). Mirrored in `mac/Sources/Shephrd/Models/Wire.swift`.
@@ -325,6 +340,8 @@ Add a Workspace from GitHub (`/api/github/*`, docs/API.md "GitHub"): `GithubOwne
 `GithubCloneJob` (cloning | opening | done | failed). Swift mirrors in `mac/Sources/Shephrd/Models/Wire.swift`.
 
 ## artifacts.ts
+
+Plan-page decisions (docs/API.md "Artifact bridge"): `ARTIFACT_DECISION_LIMITS` (the one value export: note 4000, 40 answers, text 2000), `ArtifactDecisionChoice` (`approve` | `request-changes`), `ArtifactDecisionAnswer`, `ArtifactDecisionRequest` (with the `planId` and `deliveredAt` of the state the user confirmed), `ArtifactDecisionState`, `ArtifactDecisionResult`. Swift mirrors in `Models/Wire.swift`.
 
 HTML artifacts (docs/API.md "Artifacts"), re-exported from `index.ts`: `Artifact` (`id` `art-` + 12 hex, `workspaceId`,
 `orchestratorId` (null for the Workspace agent), `ownerName`, `title`, `kind`, `format`, `summary`, `files`, `bytes`,

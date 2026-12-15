@@ -2,7 +2,7 @@ import SwiftUI
 
 /// "Needs you" on the phone as the Mac's right-panel card (`NeedsYouCard` in mac/…/NeedsYouView.swift; here `AttentionCard`,
 /// since `NeedsYouCard` is the Todo view's card of blocked Sessions), one at a time:
-/// `NeedsYouDeck` pages through the items sideways, with page dots and the card's own "Needs you i/N". The inbox, a
+/// `NeedsYouDeck` pages through the items sideways, with a "‹ 3 / 8 ›" pager and the card's own "Inbox i/N". The inbox, a
 /// project page's strip (through the inbox sheet) and the Overview all show this deck.
 ///
 /// The card's parts are the ones the phone already shares with the Mac: `OutcomeRowDetail` (a delivered plan/ops/answer
@@ -132,10 +132,10 @@ struct AttentionCard: View {
 
     private var headline: String { item.cardHeadline }
 
-    /// "Needs you  2/5" (the Mac card's header), the project when the deck mixes them, and ⋯.
+    /// "Inbox  2/5" (the Mac card's header), the project when the deck mixes them, and ⋯.
     private var header: some View {
         HStack(spacing: 8) {
-            Text("Needs you").font(.subheadline.weight(.semibold)).foregroundStyle(Theme.text)
+            Text("Inbox").font(.subheadline.weight(.semibold)).foregroundStyle(Theme.text)
             Text("\(index + 1)/\(count)").font(.footnote.monospaced()).foregroundStyle(Theme.text3)
                 .contentTransition(.numericText())
             Spacer(minLength: 6)
@@ -376,10 +376,10 @@ struct PRSummary: View {
     }
 }
 
-/// The items one card at a time, swiped sideways (snapping to whole cards), with page dots under them. A light haptic
+/// The items one card at a time, swiped sideways (snapping to whole cards), with a "‹ 3 / 8 ›" pager above them. A light haptic
 /// on each page change; the card adds one on Open / Reply. The deck is as tall as its tallest card, cards top-aligned.
 /// Each card rests on the field's leading margin with the next one peeking in on the right, and nothing draws past the deck.
-/// Aqua: the deck always sits on the aqua field (`NeedsField`), so its dots and its queue are drawn in `onNeeds`.
+/// Aqua: the deck always sits on the aqua field (`NeedsField`), so its pager and its queue are drawn in `onNeeds`.
 /// `showsQueue` adds the queue under the card, as in the Mac's column: up to `queueLimit` items as one line each
 /// (title, how long it has waited), the one on screen marked; tapping a line swipes the deck to that card.
 struct NeedsYouDeck: View {
@@ -418,6 +418,7 @@ struct NeedsYouDeck: View {
     var body: some View {
         ScrollViewReader { proxy in
             VStack(spacing: 10) {
+                if items.count > 1 { pager(proxy).motionTransition(Motion.item) }
                 ScrollView(.horizontal) {
                     // Not lazy: a lazy stack measured only the card on screen, so a taller card further on spilled out of
                     // the deck over what's under it. There are only ever a few cards.
@@ -466,7 +467,6 @@ struct NeedsYouDeck: View {
                 .padding(.horizontal, -Self.margin)
                 .motion(value: current)
                 .sensoryFeedback(.selection, trigger: current)
-                if items.count > 1 { dots.motionTransition(Motion.item) }
                 if showsQueue, items.count > 1 { queue(proxy).motionTransition(Motion.item) }
             }
             .motion(value: items.count > 1)
@@ -533,23 +533,34 @@ struct NeedsYouDeck: View {
         return AttentionCard.title(item, session: store.sessionName(item))
     }
 
-    /// One dot per card, at most 8 (then "i of N"), the current one in the accent.
-    /// Aqua: on the field the current dot is `onNeeds` and the others `onNeedsLine`.
-    @ViewBuilder private var dots: some View {
+    /// "‹ 3 / 8 ›", top right above the card as on the Mac's Needs-you field: the arrows swipe to the neighbour, and the
+    /// swipe itself stays. Drawn in `onNeeds` on the aqua field.
+    private func pager(_ proxy: ScrollViewProxy) -> some View {
         let i = items.firstIndex { $0.id == current } ?? 0
-        if items.count <= 8 {
-            HStack(spacing: 6) {
-                ForEach(items.indices, id: \.self) { n in
-                    Circle().fill(n == i ? Theme.onNeeds : Theme.onNeedsLine).frame(width: 6, height: 6)
-                }
+        func step(_ d: Int, _ symbol: String, _ label: String) -> some View {
+            let to = i + d
+            return Button {
+                guard items.indices.contains(to) else { return }
+                withAnimation(Motion.page) { proxy.scrollTo(items[to].id, anchor: .leading) }
+            } label: {
+                Image(systemName: symbol).font(.system(size: 14, weight: .semibold))
+                    .frame(width: 44, height: 44).contentShape(Rectangle())
             }
-            .motion(Motion.quick, value: i)
-            .accessibilityElement()
-            .accessibilityLabel("Card \(i + 1) of \(items.count)")
-        } else {
-            Text("\(i + 1) of \(items.count)").font(.caption.monospacedDigit()).foregroundStyle(Theme.onNeedsMuted)
-                .contentTransition(.numericText())
-                .motion(Motion.quick, value: i)
+            .buttonStyle(PressFadeButtonStyle())
+            .disabled(!items.indices.contains(to))
+            .opacity(items.indices.contains(to) ? 1 : 0.35)
+            .accessibilityLabel(label)
         }
+        return HStack(spacing: 0) {
+            Spacer(minLength: 0)
+            step(-1, "chevron.left", "Previous card")
+            Text("\(i + 1) / \(items.count)").font(.subheadline.weight(.semibold).monospacedDigit())
+                .contentTransition(.numericText(value: Double(i)))
+                .accessibilityLabel("Card \(i + 1) of \(items.count)")
+            step(1, "chevron.right", "Next card")
+        }
+        .foregroundStyle(Theme.onNeeds)
+        .padding(.vertical, -8)
+        .motion(Motion.quick, value: i)
     }
 }

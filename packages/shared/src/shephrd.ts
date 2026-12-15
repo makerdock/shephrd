@@ -7,6 +7,7 @@ import type { ProdWatchEvent } from './prodwatch.ts';
 import type { AgentStatus, ChatMessage } from './index.ts';
 import type { Artifact } from './artifacts.ts';
 import type { OrchestratorHarness } from './orchestrator-harness.ts';
+import type { ActionItemsSummary } from './actionItems.ts';
 import type { SlackSummary } from './slack.ts';
 import type { OrphanProcess, SystemLoad } from './system.ts';
 
@@ -267,6 +268,7 @@ export type ShephrdEvent =
   | { type: 'standups'; workspaceId: string; standups: Standup[] }
   /** The Overview's Slack summary changed (a refresh finished, or started: `summary.refreshing`). Replaces it whole. */
   | { type: 'slack-summary'; summary: SlackSummary }
+  | { type: 'action-items'; summary: ActionItemsSummary }
   /** A Needs-you card appeared for the first time (server `notify/notifier.ts`): the Mac posts a notification for it. */
   | { type: 'notify'; notification: AttentionNotification }
   /** The load guard's reading changed (level, pauses, queue, or the numbers moved): replaces `GET /api/system/load` whole. */
@@ -550,6 +552,28 @@ export interface SessionInfo {
   /** Why it runs where it does (`shephrd_runner_reason` stamp) and who decided (`shephrd_runner_by`); absent on Sessions from before M7. */
   runnerReason?: string | null;
   runnerBy?: RunnerChosenBy | null;
+  /** Its name in 2–4 words ("Image viewer"), as the Workspace agent gave it or Shephrd shortened the title (`shephrd_short_name` stamp); absent on Sessions from before short names. */
+  shortName?: string | null;
+}
+
+/**
+ * What Shephrd remembers of a Session by tab id after the tab closes (`GET /api/session-records`, server/src/store/
+ * session-records.ts): the chat's Session rows name it from this once it has left live state.
+ */
+export interface SessionRecord {
+  /** The tab id it had (`w1:t64`). */
+  id: string;
+  workspaceId: string;
+  title: string;
+  /** 2–4 words. */
+  shortName: string;
+  branch: string | null;
+  requestId: string | null;
+  /** Set once closed: its `ClosedSession` id (`cs_…`), when, and the PRs it ended with. */
+  closedId: string | null;
+  closedAt: number | null;
+  prs: { url: string; number: number | null; title: string | null }[];
+  openedAt: number;
 }
 
 /** Where a Session runs: `local` (a git worktree on this Mac, the default) or `cloud` (its own sandbox box). */
@@ -604,6 +628,32 @@ export interface CloudSessionInfo {
    * absent when attached. The box and its agent keep running through a drop. Server: `cloud/reattach.ts`.
    */
   link?: CloudLink;
+  /** Where this Session's chat comes from and why it may be empty (`server/src/cloud/transcript.ts`). Absent before the first read. */
+  chat?: CloudChatState;
+}
+
+/**
+ * Why a cloud Session's chat shows what it shows. The chat is the box's own Claude transcript, read over exec
+ * (`transcript`); only when that has nothing is it the mirror's last screen (`screen`) or empty (`none`).
+ * `reason` is set unless messages are showing normally:
+ * - `mirror-down`: the mirror dropped and Shephrd is reattaching (the link carries `attempt` and `nextAt`).
+ * - `reading-failed`: the box did not answer the transcript read; the last messages stay on screen and the read retries.
+ * - `no-transcript`: the box has no transcript yet (its Claude has not started a session).
+ * - `box-paused` / `box-deleted`: the box is not running, so nothing is read.
+ * - `idle-empty`: the box answers, the transcript exists and holds no messages.
+ */
+export type CloudChatReason = 'mirror-down' | 'reading-failed' | 'no-transcript' | 'box-paused' | 'box-deleted' | 'idle-empty';
+
+export interface CloudChatState {
+  source: 'transcript' | 'screen' | 'none';
+  reason?: CloudChatReason;
+  /** When the transcript was last read successfully (epoch ms). Only with `reading-failed`. */
+  readAt?: number;
+  /** When the cached mirror screen was taken (epoch ms), if one is kept. */
+  screenAt?: number;
+  /** Reads in a row that failed (0 when the last one worked) and when the next is due (epoch ms). */
+  failures?: number;
+  nextReadAt?: number;
 }
 
 /**
@@ -625,6 +675,10 @@ export interface CloudLink {
   canReconnect: boolean;
   /** When the tab entered this state (epoch ms). */
   since: number;
+  /** How many reattach attempts Shephrd has made since the tab last recovered (0: none yet). */
+  attempt?: number;
+  /** When the next reattach attempt is due (epoch ms), while one is scheduled. */
+  nextAt?: number;
 }
 
 // ---- Media: QA screenshots and recordings on cards and in chat ------------------------------
@@ -1058,7 +1112,86 @@ export interface WorkspacePrs {
   repoPrs: RepoPr[];
 }
 
+// ---- The Workspace's combined todo list -----------------------------------------------
+
+/** A PR as the todo list draws its chip: number, link and the state/checks that pick its colour and icon. */
+export interface TodoPr {
+  number: number;
+  url: string;
+  state: AttentionPr['state'];
+  checks: AttentionPr['checks'];
+}
+
+/** One open or done item of a Session's list, with the PR its title names (`#123` or a PR link) when the Workspace knows it. */
+export interface WorkspaceTodoItem {
+  id: string;
+  title: string;
+  status: 'pending' | 'in_progress' | 'done';
+  /** Subtasks carry their parent's id; they are listed right after it. Null too when the parent is not in the same list. */
+  parentId: string | null;
+  pr: TodoPr | null;
+}
+
+/** One live Session's todos: its open items (in progress first), a `done` fold and the PRs it raised. */
+export interface WorkspaceTodoGroup {
+  orchestratorId: string;
+  /** The Session's name (its title). */
+  name: string;
+  /** Open items: in progress, then pending, each oldest first. */
+  items: WorkspaceTodoItem[];
+  /** Finished items (declined ones are not listed), newest first, behind a "Done (N)" fold. */
+  done: WorkspaceTodoItem[];
+  /** The PRs the Session raised: open ones first, newest update first. */
+  prs: TodoPr[];
+}
+
+/** A Needs-you card as a todo row: the same card (`AttentionItem.id`), so answering it anywhere clears it here. */
+export interface WorkspaceTodoNeeds {
+  /** `AttentionItem.id`. */
+  id: string;
+  kind: AttentionItem['kind'];
+  title: string;
+  at: number;
+  orchestratorId: string | null;
+  pr: TodoPr | null;
+}
+
+/** `GET /api/workspaces/:id/todos`: Needs-you rows first, then every live Session with a list, newest Session first. */
+export interface WorkspaceTodos {
+  workspaceId: string;
+  needsYou: WorkspaceTodoNeeds[];
+  sessions: WorkspaceTodoGroup[];
+}
+
 // ---- Closed Sessions: closing is reversible ----------------------------------------------
+
+/** Where a tracked Session stands (`AgentSessionRow.state`). `done` and `closed` both stay in the list, struck out. */
+export type AgentSessionState = 'queued' | 'running' | 'blocked' | 'done' | 'closed';
+
+/**
+ * One row of the Workspace agent's Session tracker (server `workspace-agent/session-tracker.ts`): a Session the
+ * Workspace agent started, live, closed or only in the request ledger. Nothing hides: archived and closed Sessions are
+ * rows too. Newest first inside two groups: active (`queued`/`running`/`blocked`), then ended (`done`/`closed`).
+ */
+export interface AgentSessionRow {
+  /** The Session's orchestrator (tab) id: the row key. A `queued` one has no tab yet: its queue record's id. */
+  id: string;
+  requestId: string | null;
+  title: string;
+  branch: string | null;
+  state: AgentSessionState;
+  outcome: SessionOutcome | null;
+  prs: { url: string; number: number | null; state: AttentionPr['state'] | null }[];
+  /** ms: when its request was made (else when it was queued or closed). */
+  startedAt: number;
+  /** ms: when it finished or was closed; null while active. */
+  endedAt: number | null;
+  /** The `ClosedSession.id` to open its transcript with, when it was closed. */
+  closedId: string | null;
+  archived: boolean;
+  /** Runs in its own cloud box. */
+  cloud: boolean;
+}
 
 /**
  * A Project or Session that was closed (by you, the Workspace agent, or automatically once its PR merged to main).

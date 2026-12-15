@@ -10,7 +10,8 @@ import { formatAt } from './schedule.ts';
 import { agentMemoryBlock } from '../memory/inject.ts';
 import { learnFromMessage } from '../memory/learn.ts';
 import { playbookTurnBlock } from '../playbook/compose.ts';
-import { skillsContextBlock } from '../taught-skills/context.ts';
+import { resolveSlash } from '../capabilities/skill-catalog.ts';
+import { skillInvocationBlock, skillsContextBlock } from '../taught-skills/context.ts';
 import { redact } from '../redact.ts';
 import type { Activity } from './activity.ts';
 
@@ -21,8 +22,15 @@ import type { Activity } from './activity.ts';
  * appended here and the caller keeps the new fingerprint. Learning (memory/learn.ts) is a side effect of building,
  * exactly as in the hook.
  */
-export async function buildAgentContext(opts: { ws: Workspace; activity: Activity | null; prompt: string | undefined; playbookSeen: string | null }): Promise<{ text: string; playbookSeen: string | null }> {
-  const { ws, activity, prompt, playbookSeen } = opts;
+export async function buildAgentContext(opts: {
+  ws: Workspace;
+  activity: Activity | null;
+  prompt: string | undefined;
+  playbookSeen: string | null;
+  /** An orchestrator with no skills of its own (eve): the Workspace's folder skills are listed and `/name` loads one. */
+  fileSkills?: boolean;
+}): Promise<{ text: string; playbookSeen: string | null }> {
+  const { ws, activity, prompt, playbookSeen, fileSkills = false } = opts;
   let seen = playbookSeen;
   // Only this Workspace's Sessions, and only PRs in its own repo (scope.ts): a tab can mention any PR.
   const sessions = ws.orchestrators.filter((o) => o.level === 'project' && o.workspaceId === ws.id);
@@ -67,8 +75,11 @@ export async function buildAgentContext(opts: { ws: Workspace; activity: Activit
       lines.push(`- ${r.id} "${r.title}"${r.builtin ? ' (built-in)' : ''} — ${r.when} · ${next}${target}${r.lastResult ? ` · last: ${r.lastResult}` : ''}`);
     }
   }
-  const skills = skillsContextBlock(ws.id);
+  const skills = skillsContextBlock(ws.id, fileSkills ? { id: ws.id, root: ws.root } : undefined);
   if (skills) lines.push('', skills);
+  // `/skill-name [args]`: load that skill now, so the model follows it without a skill_get round trip.
+  const invoked = prompt ? resolveSlash({ id: ws.id, root: ws.root }, prompt, {}, fileSkills) : null;
+  if (invoked) lines.push('', skillInvocationBlock(invoked.skill, invoked.args));
   // Long-term memory (memory/inject.ts): standing preferences plus what's relevant to this message, ~450 tokens at most.
   // Read before learning from the message, so it never recalls itself.
   const memory = prompt ? await agentMemoryBlock(prompt, ws.id).catch(() => '') : '';

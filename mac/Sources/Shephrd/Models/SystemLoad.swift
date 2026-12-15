@@ -204,7 +204,7 @@ struct OrphanStopResult: Codable, Sendable {
 /// A Session or Project launch the guard is holding back.
 struct QueuedSpawn: Codable, Hashable, Sendable, Identifiable {
     var id: String
-    /// `session` or `project`.
+    /// `session`, `project` or `worker`.
     var kind: String
     var label: String
     var workspaceId: String?

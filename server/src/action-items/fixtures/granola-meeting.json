@@ -1,0 +1,12 @@
+{
+  "notes": [
+    {
+      "id": "not_demo_1",
+      "title": "Pricing sync with Maya",
+      "created_at": "2026-12-14T09:00:00Z",
+      "updated_at": "2026-12-14T09:50:00Z",
+      "summary_markdown": "## Pricing\n- Decided to keep the Team plan at $20.\n\n## Action items\n- I will send Maya the pricing deck by Friday.\n- Maya will check the invoice template.\n- Follow up with legal about the DPA.\n"
+    }
+  ],
+  "cursor": null
+}
