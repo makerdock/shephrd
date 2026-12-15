@@ -24,7 +24,7 @@ import { systemTurn } from '../transcripts/notice.ts';
 import { QueryError, prodwatchQuery } from '../prodwatch/query.ts';
 import { requestForSession } from '../workspace-agent/ledger.ts';
 import { handoffRouter } from '../handoff/routes.ts';
-import { runTelemetryOp } from '../telemetry/api.ts';
+import { runTelemetryOp, telemetryScope } from '../telemetry/api.ts';
 import { TelemetryQueryError } from '../telemetry/query.ts';
 
 /**
@@ -178,13 +178,13 @@ export function mcpRouter(fleet: Fleet, interviews: Interviews, scheduler: Sched
   });
 
   /**
-   * `telemetry_*`: query the recorded history of Sessions in the caller's own Workspace (telemetry/). Read-only; a caller
-   * never names a project, so it can't read another Workspace's record.
+   * `telemetry_*`: query the recorded history of what the caller may read (telemetry/, `telemetryScope`): the Workspace agent
+   * its Workspace, a Project or Session agent its own, a Worker its own pane. Read-only; a caller never names its scope.
    */
   r.post('/telemetry/:op', (req, res) => {
     try {
       const c = caller(fleet, req);
-      res.json(runTelemetryOp(req.params.op, req.body ?? {}, { project: c.workspace.name }));
+      res.json(runTelemetryOp(req.params.op, req.body ?? {}, telemetryScope(c)));
     } catch (err) {
       fail(res, err);
     }

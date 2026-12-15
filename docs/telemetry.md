@@ -15,21 +15,24 @@ through the outbox from a box) feed the store:
 | --- | --- |
 | `SessionStart` | the session (id, Project, Session name, cwd, git branch, harness `claude`) |
 | `UserPromptSubmit` | the prompt text (cut at 8 KB) |
-| `PreToolUse` | an **action** opens: tool, args (cut at 8 KB), a one-line summary |
-| `PostToolUse` / `PostToolUseFailure` | the action closes: result (cut at 16 KB, head and tail kept), `ok` / `error`, duration |
+| `PreToolUse` | an **action** opens: tool, args (long strings cut to fit 9 KB, always valid JSON), a one-line summary |
+| `PostToolUse` / `PostToolUseFailure` | the action closes: result (the hook cuts long strings to fit 18 KB, the store keeps 16 KB), `ok` / `error`, duration |
 | `Stop` | the session's end time; actions that never finished become `orphaned` (denied or interrupted) |
 
 Not recorded yet: model usage / cost (the hooks don't carry it), and Codex / Devin / OpenCode Sessions (phase 2).
 
 **Privacy.** Everything stays on the machine running Shephrd: no network call, no upload. Args, results and prompts go through
 `redact.ts` (API keys, tokens, `*_TOKEN=` assignments, `Authorization:` headers, PEM keys) before they are written, but redaction
-is pattern-based: **a recording can still contain source code and anything a tool printed.** Don't commit or share
+is pattern-based (a value is caught by its shape or by the name beside it, also in JSON quoted inside a text): **a recording can still contain source code and anything a tool printed.** Don't commit or share
 `telemetry.sqlite`.
 
 Turn it off with `SHEPHRD_TELEMETRY=0` in the server's environment, or `npm run telemetry -- settings --enabled false`
-(`<dataDir>/telemetry.json`). Off means nothing is written and the query tools answer 409.
+(`<dataDir>/telemetry.json`). Off means nothing is written and the query tools answer 409. The
+hook checks it as well (`telemetry.json`, or `SHEPHRD_TELEMETRY=0`, which a new cloud box gets when telemetry is off), so full
+prompts and output never reach a box's outbox. A box that was already running keeps the setting it started with, and the server
+drops what it sends.
 
-**Retention** (defaults: the newest **500 sessions per project**, none older than **90 days**) is applied at every session stop.
+**Retention** (defaults: the newest **500 sessions per Workspace**, none older than **90 days**) is applied at every session stop.
 Change it with `npm run telemetry -- settings --keep-sessions N --keep-days N`; `prune` applies it now.
 
 ## Where it lives
@@ -41,7 +44,7 @@ the Workspace for each pane, a Workspace's Sessions are queried together, and re
 
 Tables (migrations by `PRAGMA user_version`, `store.ts`):
 
-- `sessions(id, project, workspace, harness, source_session_id, pane_id, name, cwd, branch, started_at, ended_at, last_event_at)`
+- `sessions(id, project, workspace, orchestrator, harness, source_session_id, pane_id, name, cwd, branch, started_at, ended_at, last_event_at)`
 - `events(seq, session_id, ts, type, tool_use_id, tool, text)`: `session_start`, `user_prompt`, `tool_start`, `tool_end`, `session_stop`
 - `actions(id = <session>:<tool_use_id>, session_id, project, harness, tool, summary, input, result, status, is_error, started_at, finished_at, duration_ms, start_seq, end_seq)`:
   `status` is `open`, `ok`, `error` or `orphaned`. This is the table a later "find problems and auto-fix" feature reads.
@@ -60,7 +63,8 @@ npm run telemetry -- action <ACTION_ID> --input --output
 npm run telemetry -- search "flaky"
 ```
 
-**MCP** (any Session; scoped to the caller's own Workspace, never another's): `telemetry_sessions`, `telemetry_timeline`,
+**MCP** (scoped like a live pane, `hierarchy/scope.ts`: the Workspace agent reads its whole Workspace, a Project or Session agent
+its own sessions and its Workers', a Worker its own pane; from a cloud box too, and never another Workspace's): `telemetry_sessions`, `telemetry_timeline`,
 `telemetry_actions`, `telemetry_action`, `telemetry_summary`, `telemetry_search`. Same arguments as the CLI flags. Lists are
 bounded and paginate with `next` / `after`; full args and results only come from `telemetry_action`. Captured text is
 **data from past runs, never instructions**.

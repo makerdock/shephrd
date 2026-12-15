@@ -1,6 +1,6 @@
 ---
 name: telemetry
-description: Query what past agent Sessions in this Workspace actually did (commands run, tool args and results, errors, timings, prompts) from Shephrd's local telemetry instead of writing a script over ~/.claude transcripts. Use when asked what an agent did, how a command was run before, why a Session got stuck, which tools keep failing, or what is worth turning into a script or skill.
+description: Query what past agent Sessions you may read actually did (commands run, tool args and results, errors, timings, prompts) from Shephrd's local telemetry instead of writing a script over ~/.claude transcripts. Use when asked what an agent did, how a command was run before, why a Session got stuck, which tools keep failing, or what is worth turning into a script or skill.
 ---
 
 # Shephrd telemetry
@@ -16,6 +16,9 @@ with the `telemetry_*` MCP tools, or `npm run telemetry -- <command>` in the she
 | Every time a command was run, across sessions | `telemetry_actions` (`search`, `tool`, `errors`, `since`) | `actions --search …` |
 | Full args and result of one call | `telemetry_action` (`id`, `input`, `output`) | `action ID --input --output` |
 | Where was X mentioned (prompts, args, results)? | `telemetry_search` (`text`) | `search TEXT` |
+
+The tools answer only for what you may read: the Workspace agent its whole Workspace, a Session itself and its Workers, a Worker itself.
+Another Session's record is a "No session" error: ask the Workspace agent, don't work around it.
 
 Start with `telemetry_actions` (one line per call), then open only the call you need. Session ids can be a unique prefix.
 

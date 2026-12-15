@@ -62,7 +62,7 @@ code { font: 12px ui-monospace, SFMono-Regular, Menlo, monospace; background: va
 <tr><td><code>cancel_reminder</code></td><td><code>POST /api/mcp/reminders/:id/cancel</code></td><td>one-way (POST, reply back)</td><td class="ok">✓</td><td>Workspace-level caller; a fresh reminder each way.</td></tr>
 <tr><td><code>snooze_reminder</code></td><td><code>POST /api/mcp/reminders/:id/snooze</code></td><td>one-way (POST, reply back)</td><td class="ok">✓</td><td>Workspace-level caller; a fresh reminder each way.</td></tr>
 <tr><td><code>recall</code></td><td><code>GET /api/mcp/recall</code></td><td>request/response</td><td class="ok">✓</td><td></td></tr>
-<tr><td><code>telemetry_sessions</code></td><td><code>POST /api/mcp/telemetry/sessions</code></td><td>one-way (POST, reply back)</td><td class="ok">✓</td><td>Read-only; scoped to the caller's Workspace.</td></tr>
+<tr><td><code>telemetry_sessions</code></td><td><code>POST /api/mcp/telemetry/sessions</code></td><td>one-way (POST, reply back)</td><td class="ok">✓</td><td>Read-only; scoped to what the caller may read.</td></tr>
 <tr><td><code>telemetry_timeline</code></td><td><code>POST /api/mcp/telemetry/timeline</code></td><td>one-way (POST, reply back)</td><td class="ok">✓</td><td>No such session: a 404 both ways (the queries are in telemetry/telemetry.test.ts).</td></tr>
 <tr><td><code>telemetry_actions</code></td><td><code>POST /api/mcp/telemetry/actions</code></td><td>one-way (POST, reply back)</td><td class="ok">✓</td><td></td></tr>
 <tr><td><code>telemetry_action</code></td><td><code>POST /api/mcp/telemetry/action</code></td><td>one-way (POST, reply back)</td><td class="ok">✓</td><td>No such action: a 404 both ways.</td></tr>

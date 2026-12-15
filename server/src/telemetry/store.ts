@@ -70,6 +70,11 @@ const MIGRATIONS: string[] = [
   CREATE INDEX actions_project ON actions(project, start_seq DESC);
   CREATE INDEX actions_tool ON actions(tool);
   `,
+  // Who a session belongs to, so a query can be held to what its caller may read (query.ts `Scope`).
+  `
+  ALTER TABLE sessions ADD COLUMN orchestrator TEXT NOT NULL DEFAULT '';
+  CREATE INDEX sessions_workspace ON sessions(workspace, orchestrator);
+  `,
 ];
 
 export type ActionStatus = 'open' | 'ok' | 'error' | 'orphaned';
@@ -80,7 +85,10 @@ export interface HookRecord {
   sessionId: string;
   ts?: number;
   project: string;
+  /** The Workspace's id: what queries and retention go by (two Workspaces can share a name). */
   workspace?: string;
+  /** The Project or Session (an Orchestrator id) the pane belongs to. */
+  orchestrator?: string;
   harness?: string;
   paneId?: string;
   name?: string;
@@ -108,6 +116,26 @@ const asText = (v: unknown): string => {
   if (v === undefined || v === null) return '';
   return typeof v === 'string' ? v : JSON.stringify(v);
 };
+
+/**
+ * `redact`, also for JSON quoted inside a text (a transcript line, a shell command): there `"password":"x"` reads
+ * `\"password\":\"x\"`, which the named-value rules don't match. Unquoted only when that finds a secret.
+ */
+export function redactText(text: string): string {
+  const clean = redact(text);
+  if (!clean.includes('\\"')) return clean;
+  const plain = clean.replace(/\\+"/g, '"');
+  const redacted = redact(plain);
+  return redacted === plain ? clean : redacted;
+}
+
+/** `redactText` over every string in a JSON value. */
+function redactStrings(v: unknown): unknown {
+  if (typeof v === 'string') return redactText(v);
+  if (Array.isArray(v)) return v.map(redactStrings);
+  if (v && typeof v === 'object') return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, redactStrings(x)]));
+  return v;
+}
 
 /** One line saying what a tool call was about: the command, the file, the pattern, the subagent's job. */
 export function summarize(tool: string, input: unknown): string {
@@ -166,15 +194,15 @@ export class TelemetryStore {
   ensureSession(r: HookRecord, ts: number) {
     this.db
       .prepare(
-        `INSERT INTO sessions (id, project, workspace, harness, source_session_id, pane_id, name, cwd, branch, started_at, last_event_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        `INSERT INTO sessions (id, project, workspace, orchestrator, harness, source_session_id, pane_id, name, cwd, branch, started_at, last_event_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
          ON CONFLICT(id) DO UPDATE SET
            last_event_at = MAX(last_event_at, excluded.last_event_at),
            branch = CASE WHEN branch = '' THEN excluded.branch ELSE branch END,
            name = CASE WHEN name = '' THEN excluded.name ELSE name END,
            ended_at = NULL`,
       )
-      .run(r.sessionId, r.project, r.workspace ?? '', r.harness ?? 'claude', r.sessionId, r.paneId ?? '', r.name ?? '', r.cwd ?? '', r.branch ?? '', ts, ts);
+      .run(r.sessionId, r.project, r.workspace ?? '', r.orchestrator ?? '', r.harness ?? 'claude', r.sessionId, r.paneId ?? '', r.name ?? '', r.cwd ?? '', r.branch ?? '', ts, ts);
   }
 
   /**
@@ -194,7 +222,7 @@ export class TelemetryStore {
           break;
         case 'UserPromptSubmit': {
           this.ensureSession(r, ts);
-          this.addEvent(r.sessionId, ts, 'user_prompt', '', '', cap(redact(r.prompt ?? ''), PROMPT_CAP));
+          this.addEvent(r.sessionId, ts, 'user_prompt', '', '', cap(redactText(r.prompt ?? ''), PROMPT_CAP));
           break;
         }
         case 'PreToolUse': {
@@ -253,13 +281,13 @@ export class TelemetryStore {
   }
 
   private summaryOf(r: HookRecord): string {
-    return redact(r.summary ?? summarize(r.tool ?? '', r.toolInput)).replace(/\s+/g, ' ').slice(0, 300);
+    return redactText(r.summary ?? summarize(r.tool ?? '', r.toolInput)).replace(/\s+/g, ' ').slice(0, 300);
   }
 
-  /** The action this finish belongs to: by `tool_use_id`, else the newest open one of the same tool (a hook without ids). */
+  /** The action this finish belongs to: by `tool_use_id` (also one a Stop already orphaned: it did finish), else the newest open one of the same tool (a hook without ids). */
   private findOpen(sessionId: string, tool: string, toolUseId?: string): { id: string; tool_use_id: string } | undefined {
     if (toolUseId) {
-      return this.db.prepare(`SELECT id, tool_use_id FROM actions WHERE session_id = ? AND tool_use_id = ? AND status = 'open'`).get(sessionId, toolUseId) as
+      return this.db.prepare(`SELECT id, tool_use_id FROM actions WHERE session_id = ? AND tool_use_id = ? AND status IN ('open', 'orphaned')`).get(sessionId, toolUseId) as
         | { id: string; tool_use_id: string }
         | undefined;
     }
@@ -270,11 +298,11 @@ export class TelemetryStore {
 
   /** Redact, serialize and cap a tool's args or result. */
   private clean(v: unknown, max: number): string {
-    return cap(redact(asText(redactDeep(v))), max);
+    return cap(redact(asText(redactStrings(redactDeep(v)))), max);
   }
 
   /**
-   * Retention: per project, keep the newest `keepSessions` sessions and drop any whose last event is older than `keepDays`;
+   * Retention: per Workspace (per project for imported history, which has none), keep the newest `keepSessions` sessions and drop any whose last event is older than `keepDays`;
    * their events and actions go with them. Returns the number of sessions removed.
    */
   prune(now = Date.now(), limits = readTelemetrySettings()): number {
@@ -284,7 +312,7 @@ export class TelemetryStore {
         `SELECT id FROM sessions WHERE last_event_at < ?
          UNION
          SELECT id FROM (
-           SELECT id, ROW_NUMBER() OVER (PARTITION BY project ORDER BY last_event_at DESC, id DESC) AS rn FROM sessions
+           SELECT id, ROW_NUMBER() OVER (PARTITION BY CASE WHEN workspace = '' THEN 'project:' || project ELSE workspace END ORDER BY last_event_at DESC, id DESC) AS rn FROM sessions
          ) WHERE rn > ?`,
       )
       .all(cutoff, limits.keepSessions) as { id: string }[];

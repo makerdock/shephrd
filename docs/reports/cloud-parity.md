@@ -43,7 +43,7 @@ A tool is ✓ when, called from a cloud box (plugin with `SHEPHRD_CLOUD=1` → o
 | `cancel_reminder` | `POST /api/mcp/reminders/:id/cancel` | one-way (POST, reply back) | ✓ | Workspace-level caller; a fresh reminder each way. |
 | `snooze_reminder` | `POST /api/mcp/reminders/:id/snooze` | one-way (POST, reply back) | ✓ | Workspace-level caller; a fresh reminder each way. |
 | `recall` | `GET /api/mcp/recall` | request/response | ✓ |  |
-| `telemetry_sessions` | `POST /api/mcp/telemetry/sessions` | one-way (POST, reply back) | ✓ | Read-only; scoped to the caller's Workspace. |
+| `telemetry_sessions` | `POST /api/mcp/telemetry/sessions` | one-way (POST, reply back) | ✓ | Read-only; scoped to what the caller may read. |
 | `telemetry_timeline` | `POST /api/mcp/telemetry/timeline` | one-way (POST, reply back) | ✓ | No such session: a 404 both ways (the queries are in telemetry/telemetry.test.ts). |
 | `telemetry_actions` | `POST /api/mcp/telemetry/actions` | one-way (POST, reply back) | ✓ |  |
 | `telemetry_action` | `POST /api/mcp/telemetry/action` | one-way (POST, reply back) | ✓ | No such action: a 404 both ways. |

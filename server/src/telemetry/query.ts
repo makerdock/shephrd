@@ -61,8 +61,7 @@ export interface ActionRow {
   seq: number;
 }
 
-export interface ActionFilter {
-  project?: string;
+export interface ActionFilter extends Scope {
   session?: string;
   tool?: string;
   search?: string;
@@ -74,16 +73,44 @@ export interface ActionFilter {
   limit?: number;
 }
 
-/** Scope of a query: the project(s) the caller may read. `undefined` = every project (the local CLI). */
+/**
+ * What a caller may read: every field given must match. Nothing = everything (the local CLI); `project` is a display name
+ * (the CLI's `--project`). An agent is held to ids, as in hierarchy/scope.ts (`telemetryScope`, api.ts).
+ */
 export interface Scope {
   project?: string;
+  /** Workspace id. */
+  workspace?: string;
+  /** Orchestrator id: one Project or Session, with its Workers. */
+  orchestrator?: string;
+  /** One agent's pane. */
+  pane?: string;
+}
+
+/** `scope` as a condition on the sessions table's columns (`alias.` first, when given), and its values. */
+function scopeSql(scope: Scope, alias = ''): { where: string[]; args: string[] } {
+  const where: string[] = [];
+  const args: string[] = [];
+  for (const [column, value] of [['project', scope.project], ['workspace', scope.workspace], ['orchestrator', scope.orchestrator], ['pane_id', scope.pane]] as const) {
+    // `undefined` only: an empty id must match nothing it shouldn't, never drop the limit.
+    if (value !== undefined) (where.push(`${alias}${column} = ?`), args.push(value));
+  }
+  return { where, args };
+}
+
+/** The same for rows that only carry a `session_id`. */
+function inScope(scope: Scope): { where: string[]; args: string[] } {
+  const s = scopeSql(scope);
+  return s.where.length ? { where: [`session_id IN (SELECT id FROM sessions WHERE ${s.where.join(' AND ')})`], args: s.args } : s;
 }
 
 /** Resolve a full session id, or a unique prefix of one. */
 export function resolveSession(store: TelemetryStore, ref: string, scope: Scope = {}): string {
+  const s = scopeSql(scope);
+  // The exact id first: LIMIT must not cut it behind longer ids it is a prefix of.
   const rows = store.db
-    .prepare(`SELECT id FROM sessions WHERE (id = ? OR id LIKE ? ESCAPE '\\') ${scope.project ? 'AND project = ?' : ''} LIMIT 3`)
-    .all(...([ref, `${ref.replace(/[\\%_]/g, (c) => `\\${c}`)}%`, ...(scope.project ? [scope.project] : [])] as SQLInputValue[])) as { id: string }[];
+    .prepare(`SELECT id FROM sessions WHERE ${[`(id = ? OR id LIKE ? ESCAPE '\\')`, ...s.where].join(' AND ')} ORDER BY length(id) LIMIT 3`)
+    .all(ref, `${ref.replace(/[\\%_]/g, (c) => `\\${c}`)}%`, ...s.args) as { id: string }[];
   const exact = rows.find((r) => r.id === ref);
   if (exact) return exact.id;
   if (rows.length === 0) throw new TelemetryQueryError(404, `No session "${ref}"${scope.project ? ` in ${scope.project}` : ''}.`);
@@ -92,9 +119,9 @@ export function resolveSession(store: TelemetryStore, ref: string, scope: Scope 
 }
 
 export function sessions(store: TelemetryStore, o: Scope & { limit?: number; before?: string | number; id?: string } = {}): SessionRow[] {
-  const where: string[] = [];
-  const args: SQLInputValue[] = [];
-  if (o.project) (where.push('s.project = ?'), args.push(o.project));
+  const s = scopeSql(o, 's.');
+  const where: string[] = [...s.where];
+  const args: SQLInputValue[] = [...s.args];
   if (o.before) (where.push('s.started_at < ?'), args.push(typeof o.before === 'number' ? o.before : (parseSince(o.before) ?? 0)));
   if (o.id) (where.push('s.id = ?'), args.push(o.id));
   const rows = store.db
@@ -170,10 +197,10 @@ const actionRow = (r: Record<string, unknown>): ActionRow => ({
 
 /** Actions across sessions, newest first. `search` is a literal, case-insensitive substring of the args or the summary. */
 export function actions(store: TelemetryStore, f: ActionFilter = {}): { actions: ActionRow[]; next: number | null } {
-  const where: string[] = [];
-  const args: SQLInputValue[] = [];
-  if (f.project) (where.push('project = ?'), args.push(f.project));
-  if (f.session) (where.push('session_id = ?'), args.push(resolveSession(store, f.session, { project: f.project })));
+  const s = inScope(f);
+  const where: string[] = [...s.where];
+  const args: SQLInputValue[] = [...s.args];
+  if (f.session) (where.push('session_id = ?'), args.push(resolveSession(store, f.session, f)));
   if (f.tool) (where.push('tool = ? COLLATE NOCASE'), args.push(f.tool));
   if (f.errors) where.push('is_error = 1');
   if (f.since) (where.push('started_at >= ?'), args.push(f.since));
@@ -196,7 +223,8 @@ export interface ActionDetail extends ActionRow {
 
 /** One action. Args and result are only included when asked for; the result is cut to `outputLimit` characters. */
 export function action(store: TelemetryStore, id: string, o: Scope & { input?: boolean; output?: boolean; outputLimit?: number } = {}): ActionDetail {
-  const r = store.db.prepare(`SELECT * FROM actions WHERE id = ? ${o.project ? 'AND project = ?' : ''}`).get(...([id, ...(o.project ? [o.project] : [])] as SQLInputValue[])) as
+  const s = inScope(o);
+  const r = store.db.prepare(`SELECT * FROM actions WHERE ${['id = ?', ...s.where].join(' AND ')}`).get(id, ...s.args) as
     | Record<string, unknown>
     | undefined;
   if (!r) throw new TelemetryQueryError(404, `No action "${id}".`);
@@ -262,20 +290,20 @@ export function search(store: TelemetryStore, text: string, o: Scope & { limit?:
   if (!text.trim()) throw new TelemetryQueryError(400, 'text is required');
   const limit = limitOf(o.limit, 30);
   const p = like(text);
-  const proj = o.project ? 'AND s.project = ?' : '';
-  const projArgs = o.project ? [o.project] : [];
+  const s = inScope(o);
+  const scoped = s.where.length ? `AND ${s.where.join(' AND ')}` : '';
   const prompts = store.db
     .prepare(
-      `SELECT e.session_id, e.ts, e.seq, e.text FROM events e JOIN sessions s ON s.id = e.session_id
-       WHERE e.type = 'user_prompt' AND e.text LIKE ? ESCAPE '\\' ${proj} ORDER BY e.seq DESC LIMIT ?`,
+      `SELECT e.session_id, e.ts, e.seq, e.text FROM events e
+       WHERE e.type = 'user_prompt' AND e.text LIKE ? ESCAPE '\\' ${scoped} ORDER BY e.seq DESC LIMIT ?`,
     )
-    .all(...([p, ...projArgs, limit] as SQLInputValue[])) as { session_id: string; ts: number; seq: number; text: string }[];
+    .all(p, ...s.args, limit) as { session_id: string; ts: number; seq: number; text: string }[];
   const acts = store.db
     .prepare(
       `SELECT id, session_id, started_at, summary FROM actions a
-       WHERE (a.input LIKE ? ESCAPE '\\' OR a.result LIKE ? ESCAPE '\\') ${o.project ? 'AND a.project = ?' : ''} ORDER BY a.start_seq DESC LIMIT ?`,
+       WHERE (a.input LIKE ? ESCAPE '\\' OR a.result LIKE ? ESCAPE '\\') ${scoped} ORDER BY a.start_seq DESC LIMIT ?`,
     )
-    .all(...([p, p, ...projArgs, limit] as SQLInputValue[])) as { id: string; session_id: string; started_at: number | null; summary: string }[];
+    .all(p, p, ...s.args, limit) as { id: string; session_id: string; started_at: number | null; summary: string }[];
   const hits: SearchHit[] = [
     ...prompts.map((r): SearchHit => ({ kind: 'prompt', sessionId: r.session_id, at: iso(r.ts)!, ref: String(r.seq), text: r.text.slice(0, 200) })),
     ...acts.map((r): SearchHit => ({ kind: 'action', sessionId: r.session_id, at: iso(r.started_at) ?? '', ref: r.id, text: r.summary })),

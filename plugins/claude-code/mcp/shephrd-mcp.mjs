@@ -721,7 +721,7 @@ const TOOLS = [
   {
     name: 'telemetry_sessions',
     description:
-      "Recorded history of this Workspace's Sessions (what each agent actually did, kept locally by Shephrd): list recent sessions, newest first, with action / error / prompt counts. Use it before writing a script over transcripts. Times are ISO. Page with `before` (an ISO time from `startedAt`).",
+      "Recorded history of the Sessions you may read (the Workspace agent: its whole Workspace; a Session: itself and its Workers; a Worker: itself), kept locally by Shephrd: list recent sessions, newest first, with action / error / prompt counts. Use it before writing a script over transcripts. Times are ISO. Page with `before` (an ISO time from `startedAt`).",
     inputSchema: { type: 'object', properties: { limit: { type: 'number', description: 'Default 20, at most 500.' }, before: { type: 'string', description: 'Only sessions started before this ISO time or span back from now (2h, 7d).' } } },
     call: (a) => api('POST', '/telemetry/sessions', a),
   },
@@ -738,7 +738,7 @@ const TOOLS = [
   {
     name: 'telemetry_actions',
     description:
-      'Tool calls (start and finish paired: tool, one-line summary, status ok / error / orphaned, duration) across sessions of this Workspace, newest first. `search` is a literal case-insensitive substring of the call\'s args, e.g. search "python3 -c" finds every disposable script. Use `telemetry_action` for one call\'s full args and result. Page with `after`.',
+      'Tool calls (start and finish paired: tool, one-line summary, status ok / error / orphaned, duration) across the sessions you may read, newest first. `search` is a literal case-insensitive substring of the call\'s args, e.g. search "python3 -c" finds every disposable script. Use `telemetry_action` for one call\'s full args and result. Page with `after`.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -771,7 +771,7 @@ const TOOLS = [
   },
   {
     name: 'telemetry_search',
-    description: 'Literal, case-insensitive search across this Workspace\'s recorded prompts and tool calls (args and results). Returns where it was found; open a hit with `telemetry_action` or `telemetry_timeline`.',
+    description: 'Literal, case-insensitive search across the recorded prompts and tool calls (args and results) you may read. Returns where it was found; open a hit with `telemetry_action` or `telemetry_timeline`.',
     inputSchema: { type: 'object', properties: { text: { type: 'string' }, limit: { type: 'number', description: 'Default 30, at most 500.' } }, required: ['text'] },
     call: (a) => api('POST', '/telemetry/search', a),
   },

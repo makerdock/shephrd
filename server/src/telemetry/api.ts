@@ -1,10 +1,11 @@
+import type { Caller } from '../hierarchy/scope.ts';
 import { readTelemetrySettings } from './settings.ts';
 import { action, actions, parseSince, search, sessions, summary, timeline, TelemetryQueryError, type Scope } from './query.ts';
 import { telemetryStore } from './store.ts';
 
 /**
  * The six telemetry queries as the MCP tools expose them (`telemetry_sessions` … `telemetry_search`, via `POST
- * /api/mcp/telemetry/:op`). `scope.project` pins the caller to its own Workspace's project; args are loose JSON from a model,
+ * /api/mcp/telemetry/:op`). `telemetryScope` holds the caller to what hierarchy/scope.ts lets it read; args are loose JSON from a model,
  * so each is coerced here and a bad one is a 400, not a throw.
  */
 
@@ -18,6 +19,17 @@ const need = (v: unknown, name: string): string => {
   if (!t) throw new TelemetryQueryError(400, `${name} is required`);
   return t;
 };
+
+/**
+ * What `c` may read of the record, by the same rule as a live pane (`canRead`): the Workspace agent its whole Workspace, a
+ * Project or Session agent its own work and its Workers', a Worker its own pane. Raw prompts and tool output are in there, and
+ * a cloud box's agent asks through the same route.
+ */
+export function telemetryScope(c: Caller): Scope {
+  if (c.level === 'workspace') return { workspace: c.workspace.id };
+  if (c.level === 'worker') return { workspace: c.workspace.id, orchestrator: c.orchestrator.id, pane: c.paneId };
+  return { workspace: c.workspace.id, orchestrator: c.orchestrator.id };
+}
 
 export function runTelemetryOp(op: string, a: Record<string, unknown>, scope: Scope): unknown {
   if (!readTelemetrySettings().enabled) throw new TelemetryQueryError(409, 'Telemetry capture is off (SHEPHRD_TELEMETRY=0 or enabled:false in telemetry.json); nothing is recorded or queryable.');

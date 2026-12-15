@@ -54,6 +54,7 @@ export function recordHook(fleet: Fleet, paneId: string, b: Record<string, unkno
       ts: typeof b.ts === 'number' && Number.isFinite(b.ts) ? b.ts : undefined,
       project: w?.name ?? o.workspaceId,
       workspace: o.workspaceId,
+      orchestrator: o.id,
       harness: 'claude',
       paneId,
       name: o.name,
@@ -67,7 +68,9 @@ export function recordHook(fleet: Fleet, paneId: string, b: Record<string, unkno
       summary: str(b.input, 400),
     };
     telemetryStore().ingest(rec);
-    if (event === 'SessionStart' || event === 'UserPromptSubmit') fillBranch(sessionId, rec.cwd);
+    // A cloud Session's cwd is a path in its box, never one to run git in here.
+    const inBox = !!o.session?.cloud || o.spawned.some((w) => w.paneId === paneId && w.runner === 'cloud');
+    if (!inBox && (event === 'SessionStart' || event === 'UserPromptSubmit')) fillBranch(sessionId, rec.cwd);
     return true;
   } catch (err) {
     console.error('[telemetry] record failed:', (err as Error).message);

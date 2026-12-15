@@ -6,7 +6,9 @@ import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
+import { spawnSync } from 'node:child_process';
 import { after, before, describe, it } from 'node:test';
+import { fileURLToPath } from 'node:url';
 import express from 'express';
 
 process.env.SHEPHRD_DATA_DIR = mkdtempSync(path.join(tmpdir(), 'shephrd-telemetry-'));
@@ -18,6 +20,8 @@ const { readTelemetrySettings, writeTelemetrySettings } = await import('./settin
 const { recordHook } = await import('./record.ts');
 const { mcpRouter } = await import('../http/mcp-routes.ts');
 const { telemetryStore } = await import('./store.ts');
+const { runTelemetryOp, telemetryScope } = await import('./api.ts');
+const { resolveCaller } = await import('../hierarchy/scope.ts');
 
 const SECRET = 'sk-ant-api03-FAKEFAKEFAKEFAKEFAKE0123';
 const T0 = Date.parse('2026-12-10T10:00:00Z');
@@ -103,6 +107,143 @@ describe('store: what is written', () => {
     s.ingest({ event: 'PreToolUse', sessionId: 's', project: '', tool: 'Bash' });
     assert.equal(q.sessions(s).length, 0);
   });
+});
+
+/** Run the real hook in a box's environment and return the one line it wrote to the outbox. */
+function boxHook(input: Record<string, unknown>, env: Record<string, string> = {}, settings?: object): { body: Record<string, any>; line: string } {
+  const home = mkdtempSync(path.join(tmpdir(), 'tel-box-'));
+  fs.mkdirSync(path.join(home, '.shephrd'), { recursive: true });
+  if (settings) fs.writeFileSync(path.join(home, '.shephrd/telemetry.json'), JSON.stringify(settings));
+  const script = fileURLToPath(new URL('../../../plugins/claude-code/hooks/activity.mjs', import.meta.url));
+  const r = spawnSync(process.execPath, [script], { input: JSON.stringify(input), env: { PATH: process.env.PATH, HOME: home, SHEPHRD_CLOUD: '1', ...env }, encoding: 'utf8' });
+  assert.equal(r.status, 0, r.stderr);
+  const line = fs.readFileSync(path.join(home, '.shephrd/outbox.jsonl'), 'utf8').trim();
+  return { line, body: JSON.parse(line).body };
+}
+
+describe('from the hook to the database', () => {
+  const o = { id: 'wh:t1', workspaceId: 'wh', name: 'Hook', level: 'project', spawned: [], agents: [] };
+  const hookFleet = { orchestratorOf: () => o, workspaceOf: () => ({ id: 'wh', name: 'hook-ws' }) };
+  /** Pass a hook's body through `recordHook` and return everything the database then holds for that session. */
+  const stored = (session: string, bodies: Record<string, any>[]) => {
+    for (const b of bodies) assert.equal(recordHook(hookFleet as never, 'wh:p1', b), true);
+    const db = telemetryStore().db;
+    return JSON.stringify([...db.prepare('SELECT * FROM actions WHERE session_id = ?').all(session), ...db.prepare('SELECT * FROM events WHERE session_id = ?').all(session)]);
+  };
+  const call = (session: string, tool_response: unknown, tool_input: unknown = { command: 'cat config' }) =>
+    boxHook({ hook_event_name: 'PostToolUse', session_id: session, tool_name: 'Bash', tool_use_id: 't', tool_input, tool_response }).body;
+
+  const PASSWORDS = ['hunter2hunter2', 'correcthorse99', 'plainvalue77'];
+  const CONFIG = `{"database_password": "hunter2hunter2"}\nDB_PASSWORD="correcthorse99"\npassword: 'plainvalue77'\n`;
+
+  it('quoted passwords in a result too long to keep whole are redacted', () => {
+    const body = call('h-long', { stdout: CONFIG + 'some output line\n'.repeat(4000), stderr: '' });
+    assert.ok(Buffer.byteLength(body.toolResponse) <= 18_000);
+    assert.match(JSON.parse(body.toolResponse).stdout, /chars cut\]$/, 'the strings are cut, the JSON still parses');
+    const dump = stored('h-long', [body]);
+    for (const p of PASSWORDS) assert.ok(!dump.includes(p), p);
+    assert.ok(dump.includes('some output line'));
+  });
+
+  it('a password in JSON quoted inside a string is redacted, in args, results and prompts', () => {
+    const quoted = JSON.stringify({ line: CONFIG });
+    const prompt = boxHook({ hook_event_name: 'UserPromptSubmit', session_id: 'h-quoted', prompt: `use ${quoted}` }).body;
+    const dump = stored('h-quoted', [prompt, call('h-quoted', { stdout: quoted }, { command: `curl -d ${JSON.stringify(quoted)} localhost` })]);
+    for (const p of PASSWORDS) assert.ok(!dump.includes(p), p);
+  });
+
+  it('a token or a private key at the cut never reaches the database in part', () => {
+    for (let pad = 17_900; pad < 18_000; pad += 9) {
+      const body = call(`h-cut-${pad}`, `${'x'.repeat(40)} ${'y '.repeat((pad - 41) / 2)}${SECRET} ${'z '.repeat(9000)}`);
+      assert.ok(!stored(`h-cut-${pad}`, [body]).includes('FAKEFAKE'), `cut at ${pad}`);
+    }
+    const key = `-----BEGIN RSA PRIVATE KEY-----\n${'MIIFAKEKEYBODY0123456789abcdefghij\n'.repeat(800)}-----END RSA PRIVATE KEY-----`;
+    assert.ok(!stored('h-pem', [call('h-pem', { stdout: key })]).includes('MIIFAKEKEYBODY'));
+  });
+
+  it('an outbox line stays under the size the server drops, whatever the text', () => {
+    for (const text of ['"\\'.repeat(40_000), '\u0001 '.repeat(40_000), '日本語 '.repeat(20_000)]) {
+      const { line } = boxHook({ hook_event_name: 'PostToolUse', session_id: 's', tool_name: 'Bash', tool_use_id: 't', tool_input: { command: text }, tool_response: { stdout: text } });
+      assert.ok(Buffer.byteLength(line) < 64 * 1024, `${Buffer.byteLength(line)} bytes`);
+    }
+    const many = Object.fromEntries(Array.from({ length: 5000 }, (_, i) => [`key${i}`, 'v']));
+    assert.match(call('s', many).toolResponse, /not recorded/);
+  });
+
+  it('telemetry off: the hook sends none of the full text, by the env or by telemetry.json', () => {
+    const input = { hook_event_name: 'PostToolUse', session_id: 's', tool_name: 'Bash', tool_use_id: 't', tool_input: { command: 'ls' }, tool_response: { stdout: 'x' } };
+    const keys = ['sessionId', 'cwd', 'toolUseId', 'toolInput', 'toolResponse', 'promptFull'];
+    for (const { body } of [boxHook(input, { SHEPHRD_TELEMETRY: '0' }), boxHook(input, {}, { enabled: false })]) {
+      assert.equal(body.input, 'ls', 'the live activity line is unchanged');
+      for (const k of keys) assert.ok(!(k in body), k);
+    }
+    assert.ok('toolInput' in boxHook(input, {}, { enabled: true }).body);
+  });
+});
+
+describe('store: upgrade and late finishes', () => {
+  it('a database from before sessions had an owner opens, and keeps its rows', () => {
+    const s = fresh();
+    seedSession(s, 'kept');
+    s.db.exec('DROP INDEX sessions_workspace; ALTER TABLE sessions DROP COLUMN orchestrator; PRAGMA user_version = 1;');
+    s.close();
+    const again = new TelemetryStore(s.file);
+    assert.equal(q.sessions(again)[0]!.id, 'kept');
+    assert.equal(q.sessions(again, { orchestrator: 'wt1:t1' }).length, 0, 'no owner: no Session may read it');
+  });
+
+  it('a call that finishes after the Stop closes its own action', () => {
+    const s = fresh();
+    hook(s, 's1', 'PreToolUse', T0, { tool: 'Bash', toolUseId: 'bg', toolInput: { command: 'sleep' } });
+    hook(s, 's1', 'Stop', T0 + 10);
+    hook(s, 's1', 'PostToolUse', T0 + 50, { tool: 'Bash', toolUseId: 'bg', toolResponse: 'done' });
+    assert.deepEqual(q.actions(s, {}).actions.map((a) => [a.status, a.durationMs]), [['ok', 50]]);
+  });
+});
+
+describe('who may read what', () => {
+  const sib = { id: 'wx:t2', workspaceId: 'wx', name: 'Sibling', level: 'project', leadPaneId: 'wx:p2', agents: [{ paneId: 'wx:p2' }], spawned: [] };
+  const own = { id: 'wx:t1', workspaceId: 'wx', name: 'Own', level: 'project', leadPaneId: 'wx:p1', agents: [{ paneId: 'wx:p1' }], spawned: [{ paneId: 'wx:w1' }, { paneId: 'wx:w2' }] };
+  const boss = { id: 'wx:t0', workspaceId: 'wx', name: 'Agent', level: 'workspace', leadPaneId: 'wx:p0', agents: [{ paneId: 'wx:p0' }], spawned: [] };
+  // Another Workspace with the same display name.
+  const twin = { id: 'wy:t1', workspaceId: 'wy', name: 'Twin', level: 'project', leadPaneId: 'wy:p1', agents: [{ paneId: 'wy:p1' }], spawned: [] };
+  const all = [boss, own, sib, twin];
+  const owner = (p: string) => all.find((o) => o.agents.some((a) => a.paneId === p) || o.spawned.some((w) => w.paneId === p)) ?? null;
+  const f = { orchestratorOf: owner, workspaceOf: (o: { workspaceId: string }) => ({ id: o.workspaceId, name: 'same-name', orchestrators: all.filter((x) => x.workspaceId === o.workspaceId) }) };
+  const panes = ['wx:p0', 'wx:p1', 'wx:w1', 'wx:w2', 'wx:p2', 'wy:p1'];
+  const sid = (pane: string) => `scope-${pane.replace(':', '-')}`;
+  const CASES: [string, string[]][] = [
+    ['wx:p0', ['wx:p0', 'wx:p1', 'wx:w1', 'wx:w2', 'wx:p2']],
+    ['wx:p1', ['wx:p1', 'wx:w1', 'wx:w2']],
+    ['wx:w1', ['wx:w1']],
+    ['wx:p2', ['wx:p2']],
+    ['wy:p1', ['wy:p1']],
+  ];
+  before(() => {
+    for (const p of panes) {
+      const post = (event: string, extra: Record<string, unknown>) => assert.equal(recordHook(f as never, p, { event, sessionId: sid(p), ts: Date.now(), ...extra }), true);
+      post('UserPromptSubmit', { promptFull: 'scopemarker prompt' });
+      post('PreToolUse', { tool: 'Bash', toolUseId: 't', toolInput: JSON.stringify({ command: 'scopemarker call' }) });
+    }
+  });
+
+  for (const [caller, visible] of CASES) {
+    it(`${caller} reads only ${visible.join(', ')}, through all six queries`, () => {
+      const scope = telemetryScope(resolveCaller(f as never, caller));
+      const run = (op: string, args: Record<string, unknown>) => runTelemetryOp(op, args, scope) as Record<string, any>;
+      const want = visible.map(sid).sort();
+      assert.deepEqual(run('sessions', { limit: 100 }).sessions.map((s: { id: string }) => s.id).sort(), want);
+      assert.deepEqual(run('actions', { search: 'scopemarker' }).actions.map((a: { sessionId: string }) => a.sessionId).sort(), want);
+      assert.deepEqual([...new Set(run('search', { text: 'scopemarker' }).hits.map((h: { sessionId: string }) => h.sessionId))].sort(), want);
+      for (const p of panes) {
+        const may = visible.includes(p);
+        for (const [op, args] of [['timeline', { session: sid(p) }], ['summary', { session: sid(p) }], ['action', { id: `${sid(p)}:t`, input: true }], ['actions', { session: sid(p) }]] as const) {
+          if (may) assert.ok(run(op, args));
+          else assert.throws(() => run(op, args), /No (session|action)/, `${op} of ${p}`);
+        }
+      }
+    });
+  }
 });
 
 describe('store: retention', () => {
@@ -235,7 +376,7 @@ describe('atel import', () => {
 
 describe('capture and the MCP tools', () => {
   const WS = { id: 'wt1', name: 'telemetry-ws', orchestrators: [] as unknown[] };
-  const orch = { id: 'wt1:t1', workspaceId: 'wt1', name: 'Session One', level: 'project', leadPaneId: 'wt1:p1', agents: [{ paneId: 'wt1:p1', handle: 'a' }] };
+  const orch = { id: 'wt1:t1', workspaceId: 'wt1', name: 'Session One', level: 'project', leadPaneId: 'wt1:p1', agents: [{ paneId: 'wt1:p1', handle: 'a' }], spawned: [] };
   const fleet = { orchestratorOf: (p: string) => (p === 'wt1:p1' ? orch : null), workspaceOf: () => WS, refreshNow() {} };
   let server: http.Server;
   let url: string;
@@ -255,7 +396,7 @@ describe('capture and the MCP tools', () => {
     post('PostToolUse', { tool: 'Bash', toolUseId: 't1', toolResponse: JSON.stringify({ stdout: 'built' }) });
     post('Stop', {});
     // Another Workspace's session must stay invisible.
-    telemetryStore().ingest({ event: 'PreToolUse', sessionId: 'foreign', project: 'other-ws', tool: 'Bash', toolUseId: 'f', toolInput: { command: 'npm run build:unique-marker' } });
+    telemetryStore().ingest({ event: 'PreToolUse', sessionId: 'foreign', project: 'other-ws', workspace: 'wt2', tool: 'Bash', toolUseId: 'f', toolInput: { command: 'npm run build:unique-marker' } });
   });
   after(() => void server.close());
 
