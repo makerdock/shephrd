@@ -34,6 +34,11 @@
  * starts the attempts over for when it runs again. The count starts over once a pane has stayed attached for `resetMs`
  * (10 min), so a box that keeps dropping is retried at the slow end of the backoff.
  *
+ * CPU watchdog (`watchCpu`): a pane that is not attached is sampled every 30 s (cumulative CPU of its shell and
+ * foreground processes, `cpu.ts`). Above 50% of a CPU for 3 min it is held `detached` ("something in this tab is using
+ * a lot of CPU"), nothing is typed into it (not by the pass, not by Reconnect), and one line is logged; the first cool
+ * sample releases it. This is for a loop someone typed into the tab, which no attach line of ours can be.
+ *
  * Escalation (`onEscalate`, never a user card): a pane down for `escalateAfterMs` (15 min) with its box running is
  * reported once per episode so the Workspace agent can look into it; a deleted box is reported once, so the agent can
  * close the Session. `detached` is only the link's state, and has no card.
@@ -225,6 +230,17 @@ export interface ReattachDeps {
   paneTimeoutMs?: number;
   /** The least time between two provider lists (30 s, the bridge's own idle check: a paused box is the normal idle state). */
   boxCheckMs?: number;
+  /**
+   * Cumulative CPU seconds a process has used, null when it is gone or unreadable (`cpu.ts`). Without it the CPU
+   * watchdog is off. Only panes that are not attached are sampled, so a healthy tab costs nothing.
+   */
+  cpuSeconds?: (pid: number) => Promise<number | null>;
+  /** The least time between two CPU samples of one pane (30 s). */
+  cpuSampleMs?: number;
+  /** One sample is hot above this share of one CPU, in percent (50). */
+  cpuHotPercent?: number;
+  /** How long every sample must stay hot before the pane is held as `detached` (3 min). */
+  cpuHotMs?: number;
 }
 
 export interface MirrorEscalation {
@@ -271,6 +287,12 @@ interface Watch {
   skipped: string;
   /** When herdr first gave nothing to go on for this pane; null while it can say. */
   unknownSince: number | null;
+  /** The last CPU sample: when, and the cumulative CPU seconds of each process of the pane's shell and foreground. */
+  cpu: { at: number; secs: Map<number, number> } | null;
+  /** Since when every CPU sample has been hot; null while the last one was not. */
+  hotSince: number | null;
+  /** The pane burned CPU for `cpuHotMs`: held `detached`, never typed into, until a sample is cool again. */
+  hot: boolean;
 }
 
 export const DEFAULT_BACKOFF_MS = [5_000, 15_000, 30_000, 60_000, 120_000];
@@ -278,6 +300,7 @@ const ESCALATE_AFTER_MS = 900_000;
 /** The least time between an attach line and a Reconnect typing another. */
 const RECONNECT_GAP_MS = 10_000;
 
+const HOT = 'Something in this tab has been using a lot of CPU for several minutes (a retry loop, perhaps), so Shephrd will not type into it. Stop it (Ctrl+C) and the tab reconnects by itself.';
 const PAUSED = 'Its cloud box is paused, so the tab is disconnected. Nothing is lost: send it a message to wake the box, and the tab reconnects by itself.';
 const DELETED = 'Its cloud box was deleted (closed, or its 24-hour limit passed), so the tab has nothing to connect to. Work that was pushed is on GitHub; close the Session.';
 
@@ -321,7 +344,7 @@ export class MirrorReattach {
   private watch(p: MirrorPane): Watch {
     let w = this.watches.get(p.paneId);
     if (!w || w.boxId !== p.boxId) {
-      w = { boxId: p.boxId, link: null, attempts: 0, nextAt: 0, tail: null, tailAt: 0, attachedSince: null, firstSeenAt: this.now(), everAttached: false, typedAt: Number.NEGATIVE_INFINITY, downSince: null, escalated: false, skipped: '', unknownSince: null, screenAt: Number.NEGATIVE_INFINITY };
+      w = { boxId: p.boxId, link: null, attempts: 0, nextAt: 0, tail: null, tailAt: 0, attachedSince: null, firstSeenAt: this.now(), everAttached: false, typedAt: Number.NEGATIVE_INFINITY, downSince: null, escalated: false, skipped: '', unknownSince: null, screenAt: Number.NEGATIVE_INFINITY, cpu: null, hotSince: null, hot: false };
       this.watches.set(p.paneId, w);
     }
     return w;
@@ -382,9 +405,61 @@ export class MirrorReattach {
     console.error(`[cloud] reattach ${p.paneId}: no attempt: ${why}`);
   }
 
+  /**
+   * The CPU watchdog: whether this pane is held for burning CPU. A pane that is not attached (its shell, or whatever
+   * runs in front of it, such as a hand-typed retry loop) is sampled every `cpuSampleMs` from the cumulative CPU time
+   * of its shell and foreground processes; `cpuHotMs` of samples all above `cpuHotPercent` of one CPU trips it, one
+   * line is logged, and it holds until a sample is cool. An attached pane is healthy by definition and never sampled.
+   */
+  private async watchCpu(p: MirrorPane, w: Watch, info: PaneProcessInfo | null, fg: Foreground): Promise<boolean> {
+    const cpuSeconds = this.deps.cpuSeconds;
+    if (!cpuSeconds || !info) return w.hot;
+    if (fg === 'attached') {
+      w.cpu = null;
+      w.hotSince = null;
+      w.hot = false;
+      return false;
+    }
+    const now = this.now();
+    if (w.cpu && now - w.cpu.at < (this.deps.cpuSampleMs ?? 30_000)) return w.hot;
+    const pids = [...new Set([info.shell_pid, ...(info.foreground_processes ?? []).map((x) => x.pid)].filter((x): x is number => typeof x === 'number'))];
+    const secs = new Map<number, number>();
+    for (const pid of pids) {
+      const s = await cpuSeconds(pid).catch(() => null);
+      if (s !== null) secs.set(pid, s);
+    }
+    const prev = w.cpu;
+    w.cpu = { at: now, secs };
+    if (!prev || now <= prev.at) return w.hot;
+    // Only processes seen in both samples count: a short-lived child has no earlier reading and adds nothing.
+    let used = 0;
+    let seen = 0;
+    for (const [pid, s] of secs) {
+      const before = prev.secs.get(pid);
+      if (before === undefined) continue;
+      used += Math.max(0, s - before);
+      seen++;
+    }
+    if (!seen) return w.hot;
+    const percent = (used / ((now - prev.at) / 1000)) * 100;
+    if (percent <= (this.deps.cpuHotPercent ?? 50)) {
+      if (w.hot) console.error(`[cloud] reattach ${p.paneId}: the tab's CPU use dropped to ${Math.round(percent)}%; released`);
+      w.hotSince = null;
+      w.hot = false;
+      return false;
+    }
+    w.hotSince ??= prev.at;
+    if (!w.hot && now - w.hotSince >= (this.deps.cpuHotMs ?? 180_000)) {
+      w.hot = true;
+      console.error(`[cloud] reattach ${p.paneId}: something in the tab has used ${Math.round(percent)}% CPU for ${Math.round((now - w.hotSince) / 1000)}s; marked detached, not typing into it`);
+    }
+    return w.hot;
+  }
+
   private async tickOne(p: MirrorPane, w: Watch) {
     const now = this.now();
-    const fg = foreground(await this.deps.herdr.processInfo(p.paneId).catch(() => null), p.boxId);
+    const info = await this.deps.herdr.processInfo(p.paneId).catch(() => null);
+    const fg = foreground(info, p.boxId);
     if (fg === 'unknown') {
       this.skip(p, w, "herdr can't say what the tab is running");
       w.unknownSince ??= now;
@@ -395,6 +470,12 @@ export class MirrorReattach {
       return;
     }
     w.unknownSince = null;
+    if (await this.watchCpu(p, w, info, fg)) {
+      w.tail = null;
+      w.attachedSince = null;
+      this.skip(p, w, 'something in the tab has been using the CPU for minutes (never typed into)');
+      return this.down(p, w, 'detached', HOT);
+    }
     if (fg === 'attached') {
       w.skipped = '';
       w.attachedSince ??= now;
@@ -519,6 +600,7 @@ export class MirrorReattach {
    * exactly "<that prompt> <the attach line>": anything else is cleared with Ctrl+U and nothing runs.
    */
   private async type(p: MirrorPane, w: Watch) {
+    if (w.hot) return false;
     if (foreground(await this.deps.herdr.processInfo(p.paneId).catch(() => null), p.boxId) !== 'shell') return false;
     const backoff = this.deps.backoffMs ?? DEFAULT_BACKOFF_MS;
     w.attempts++;
@@ -568,6 +650,7 @@ export class MirrorReattach {
     const w = this.watch(p);
     const fg = foreground(await this.deps.herdr.processInfo(paneId).catch(() => null), p.boxId);
     if (fg === 'attached') return { ok: true, already: true };
+    if (w.hot) throw new ReattachError(409, 'Something in this tab is using a lot of CPU. Stop it (Ctrl+C) first, then reconnect.');
     if (fg === 'busy') throw new ReattachError(409, 'Something is running in this tab. Stop it (Ctrl+C) so the tab is back at its shell prompt, then reconnect.');
     if (fg === 'unknown') throw new ReattachError(409, "herdr can't say what this tab is running right now. Try again in a moment.");
     const boxes = await this.listBoxes(true);

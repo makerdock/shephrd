@@ -1,3 +1,4 @@
+import { execFileSync } from 'node:child_process';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import http from 'node:http';
@@ -6,7 +7,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { after, describe, it } from 'node:test';
 import express from 'express';
-import { API_COMPAT, loadServerId, parseHerdrVersion, ServerIdentity, serverName, serverRoute } from './server-info.ts';
+import { API_COMPAT, buildNumber, checkoutVersion, computeVersion, loadServerId, parseHerdrVersion, ServerIdentity, serverName, serverRoute } from './server-info.ts';
 import { hostFingerprint } from './host-servers.ts';
 import { PAIR_SCHEME, pairLink, withName } from './lan/link.ts';
 
@@ -128,5 +129,48 @@ describe('pairing link', () => {
     // Spaces as %20 (Swift's URLComponents keeps a `+` as a plus), a real plus as %2B.
     assert.ok(withName(link, 'my box+1').endsWith('&name=my%20box%2B1'));
     assert.ok(pairLink({ ...base, scope: 'phone' }).endsWith('&name=my%20box'));
+  });
+});
+
+describe('build version', () => {
+  const git = (cwd: string, ...args: string[]) =>
+    execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', ...args], { cwd, stdio: 'ignore' });
+
+  it('computeVersion adds build metadata and keeps major.minor.patch', () => {
+    assert.equal(computeVersion('0.1.0', { count: 1312, sha: 'abc1234' }), '0.1.0+1312.abc1234');
+    assert.equal(computeVersion('0.1.0+9.dead', { count: 10, sha: 'abc1234' }), '0.1.0+10.abc1234');
+    assert.equal(computeVersion('0.1.0', null), '0.1.0');
+    assert.equal(computeVersion('0.1.0', { count: 0, sha: 'abc1234' }), '0.1.0');
+    assert.equal(buildNumber('0.1.0+1312.abc1234'), 1312);
+    assert.equal(buildNumber('0.1.0'), null);
+  });
+
+  it('rises with every commit and is stable for one commit', () => {
+    const repo = fs.mkdtempSync(path.join(tmp, 'repo-'));
+    fs.writeFileSync(path.join(repo, 'package.json'), '{"version":"0.1.0"}');
+    git(repo, 'init', '-q');
+    git(repo, 'add', '.');
+    git(repo, 'commit', '-qm', 'one');
+    const first = checkoutVersion(repo);
+    assert.match(first, /^0\.1\.0\+1\.[0-9a-f]{7}$/);
+    assert.equal(checkoutVersion(repo), first);
+    git(repo, 'commit', '-q', '--allow-empty', '-m', 'two');
+    const second = checkoutVersion(repo);
+    assert.equal(buildNumber(second), 2);
+    assert.ok(buildNumber(second)! > buildNumber(first)!);
+    assert.equal(checkoutVersion(repo), second);
+  });
+
+  it('keeps the package version without git', () => {
+    const dir = fs.mkdtempSync(path.join(tmp, 'tarball-'));
+    fs.writeFileSync(path.join(dir, 'package.json'), '{"version":"0.1.0"}');
+    assert.equal(checkoutVersion(dir), '0.1.0');
+  });
+
+  it('does not touch the compat check', () => {
+    const mk = (version: string, dir: string) =>
+      new ServerIdentity({ dataDir: path.join(tmp, dir), version, herdrVersion: async () => null, hostWarning: () => null }).current();
+    assert.deepEqual(mk('0.1.0+1312.abc1234', 'v1').api, API_COMPAT);
+    assert.deepEqual(mk('0.1.0', 'v2').api, API_COMPAT);
   });
 });
