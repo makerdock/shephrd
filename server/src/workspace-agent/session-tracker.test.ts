@@ -42,7 +42,7 @@ test('tabs the Workspace agent did not start are not tracked', () => {
   assert.deepEqual(trackSessions({ now: NOW, requests: [], orchestrators: [noSession, live('w', null, { level: 'workspace' })], closed: [] }), []);
 });
 
-const pr = (n: number, state: 'merged' | 'open' | null = null) => ({ url: `https://github.com/o/r/pull/${n}`, number: n, state });
+const pr = (n: number, state: 'merged' | 'open') => ({ url: `https://github.com/o/r/pull/${n}`, number: n, state });
 const ledgerPr = (n: number) => ({ url: `https://github.com/o/r/pull/${n}`, number: n, title: null });
 const led = (id: string) => ({ orchestratorId: id, paneId: 'p', label: `Label ${id}` });
 const delivery = (outcome: 'plan' | 'ops' | 'answer', orchestratorId: string | null) => ({ outcome, summary: 's', orchestratorId, deliveredAt: NOW }) as unknown as NonNullable<RequestRecord['delivery']>;
