@@ -235,6 +235,12 @@ final class AppStore {
     var prodWatchState: ProdWatchState?
     /// A `GET /slack-summary` or a Refresh is in flight.
     var loadingSlackSummary = false
+    /// The Overview's Action items card (`GET /action-items`, then `action-items` events; `ActionItemsStore.swift`).
+    var actionItems: ActionItemsSummary?
+    var loadingActionItems = false
+    /// The Wispr reader's loop and its last problem, if any (`WisprReader.swift`).
+    var wisprReaderTask: Task<Void, Never>?
+    var wisprReaderState: String?
     /// The main area shows the Overview page (the sidebar's first entry) instead of the selected Workspace.
     /// Every assignment is a navigation (the Overview, or back to a Workspace), so it also leaves an open idea page.
     var showOverview = false {
@@ -632,6 +638,8 @@ final class AppStore {
             standups[wsId] = list.first
         case .slackSummary(let s):
             slackSummary = s
+        case .actionItems(let s):
+            actionItems = s
         case .notify(let n):
             MacNotifications.shared.post(n, serverId: serverId)
         case .ideas(let list):
@@ -1468,6 +1476,10 @@ extension AppStore {
         standupFor = nil
         slackSummary = nil
         loadingSlackSummary = false
+        actionItems = nil
+        loadingActionItems = false
+        wisprReaderTask?.cancel()
+        wisprReaderTask = nil
         showOverview = false
         ideas = []
         selectedIdeaId = nil

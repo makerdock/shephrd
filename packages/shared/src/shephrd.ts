@@ -7,6 +7,7 @@ import type { ProdWatchEvent } from './prodwatch.ts';
 import type { AgentStatus, ChatMessage } from './index.ts';
 import type { Artifact } from './artifacts.ts';
 import type { OrchestratorHarness } from './orchestrator-harness.ts';
+import type { ActionItemsSummary } from './actionItems.ts';
 import type { SlackSummary } from './slack.ts';
 import type { OrphanProcess, SystemLoad } from './system.ts';
 
@@ -267,6 +268,7 @@ export type ShephrdEvent =
   | { type: 'standups'; workspaceId: string; standups: Standup[] }
   /** The Overview's Slack summary changed (a refresh finished, or started: `summary.refreshing`). Replaces it whole. */
   | { type: 'slack-summary'; summary: SlackSummary }
+  | { type: 'action-items'; summary: ActionItemsSummary }
   /** A Needs-you card appeared for the first time (server `notify/notifier.ts`): the Mac posts a notification for it. */
   | { type: 'notify'; notification: AttentionNotification }
   /** The load guard's reading changed (level, pauses, queue, or the numbers moved): replaces `GET /api/system/load` whole. */

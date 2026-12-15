@@ -191,7 +191,10 @@ list: the window's start (the earlier of local midnight and 12 h ago), its state
 `not-connected` / `error`), and `items` newest first, each `{id, kind: bug|feature|ask, summary, who, channel,
 channelKind, at, permalink, messages, addressed, work}`; `work` (after "Work on it") is the ledger request it became,
 with its live status and Session. `ShephrdEvent` has `slack-summary` `{summary}`. Swift mirror:
+
 `mac/Sources/Shephrd/Models/SlackSummary.swift` (shared into the iPhone app).
+
+`ActionItemsSummary` / `ActionItem` / `ActionItemSource` / `ActionItemSourceStatus` / `ActionItemWork` / `ActionItemWorkRequest` / `ActionItemResult` / `WisprEntry` / `WisprIngestRequest` / `WisprIngestResult` (`actionItems.ts`): the Overview's Action items card (`GET /api/action-items`): to-dos pulled from Granola meetings and Wispr dictation (`items` newest first, `sources` with each source's state; only extracted lines, never source text). `ServerEvent` has `action-items` `{summary}`. Swift mirror: `mac/Sources/Shephrd/Models/ActionItems.swift` (compiled into the iPhone app too, for `ServerEvent`; only the Mac has the card).
 
 `Standup` / `StandupPr`: one project's (Workspace's) standup for the Overview page (`GET /api/standups`), written about
 the project as a whole: `done` (last 24 h: merged PRs and delivered work), `doing`, `blocked` (needs you), `next` (string
