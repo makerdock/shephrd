@@ -174,6 +174,8 @@ final class AppStore {
     var systemLoad: SystemLoad?
     /// The sidebar load popover (what is heavy, what is queued): a queued Session row in the chat opens it.
     var showLoadDetails = false
+    /// Closed Sessions read one by one (`GET /closed-sessions/:id`): ones past the cap of `Workspace.closedSessions`.
+    var fetchedClosed: [String: ClosedSession] = [:]
     /// Session records by id (`GET /session-records`), asked for by the chat's Session rows; see `SessionNames.swift`.
     var sessionRecords: [String: SessionRecord] = [:]
     /// Ids already asked for, so a row that scrolls in and out asks once.

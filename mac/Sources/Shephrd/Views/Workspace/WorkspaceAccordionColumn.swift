@@ -9,11 +9,12 @@ import SwiftUI
 /// arriving after an empty queue, or a notification / `focusNeedsYou`, opens Needs you without changing the stored
 /// choice.
 enum WorkspaceAccordionSection: String, CaseIterable {
-    case needsYou, prs, artifacts
+    case needsYou, sessions, prs, artifacts
 
     var title: String {
         switch self {
         case .needsYou: return "Needs you"
+        case .sessions: return "Sessions"
         case .prs: return "PRs"
         case .artifacts: return "Artifacts"
         }
@@ -84,6 +85,12 @@ struct WorkspaceAccordionColumn: View {
                     }
                     .onChange(of: store.focusNeedsYou) { withAnimation(curve) { proxy.scrollTo("needs-you", anchor: .top) } }
                 }
+            }
+            section(.sessions, count: workspace.agentSessions.count) {
+                ScrollView {
+                    WorkspaceSessionsSection(workspace: workspace, showsHead: false).padding(.horizontal, 20).padding(.bottom, 16)
+                }
+                .scrollIndicators(.never)
             }
             section(.prs, count: store.workspacePrs[workspace.id]?.count) {
                 ScrollView {

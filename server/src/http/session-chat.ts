@@ -5,7 +5,7 @@ import { HerdrError } from '../herdr/client.ts';
 import { promptPane } from '../cloud/prompt.ts';
 import { addPost } from '../feed/store.ts';
 import { pageOf, pageQuery } from '../transcripts/page.ts';
-import { closedContent, legacyRecord } from '../workspace-agent/archive.ts';
+import { closedContent, closedOne, legacyRecord } from '../workspace-agent/archive.ts';
 import { recordsFor } from '../store/session-records.ts';
 import { markActed } from '../workspace-agent/phase.ts';
 import { replyToDecision } from '../workspace-agent/chat-ask.ts';
@@ -99,6 +99,13 @@ export function sessionChatRouter(fleet: Fleet) {
   r.get('/session-records', (req, res) => {
     const ids = String(req.query.ids ?? '').split(',').map((x) => x.trim()).filter(Boolean).slice(0, 100);
     res.json({ records: recordsFor(ids, legacyRecord) });
+  });
+
+  /** One closed Session by id: the Session tracker opens one past the cap of `Workspace.closedSessions` with it. */
+  r.get('/closed-sessions/:id', (req, res) => {
+    const closed = closedOne(req.params.id);
+    if (!closed) return void res.status(404).json({ error: 'That Session is not in the closed list any more.' });
+    res.json(closed);
   });
 
   /** A closed Session's transcript, read-only (`ChannelContent`, paged). 404 for an unknown id or no transcript on disk. */

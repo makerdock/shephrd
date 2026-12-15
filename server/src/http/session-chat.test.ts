@@ -138,6 +138,11 @@ describe('Session chat routes', () => {
     assert.equal(r.body.mode, 'transcript');
     assert.deepEqual(r.body.messages.map((m: ChatMessage) => m.text), ['fix the bug', 'Opened PR #9.']);
 
+    const one = await get(port, `/closed-sessions/${id}`);
+    assert.equal(one.status, 200);
+    assert.deepEqual([one.body.id, one.body.workspaceId, one.body.orchestratorId], [id, 'w1', 'w1:gone']);
+    assert.equal((await get(port, '/closed-sessions/cs_unknown')).status, 404);
+
     const noSession = recordClosed({ ...base, orchestratorId: 'w1:nosession', agentSessionId: null });
     assert.equal((await get(port, `/closed-sessions/${noSession}/content`)).status, 404);
     assert.equal((await get(port, '/closed-sessions/cs_unknown/content')).status, 404);

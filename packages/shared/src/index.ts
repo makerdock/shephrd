@@ -49,7 +49,7 @@ import type { Idea } from './ideas.ts';
 import type { CapabilitiesEvent } from './capabilities.ts';
 import type { SkillsEvent } from './skills.ts';
 import type { ServerLifecycleEvent } from './update.ts';
-import type { AgentLevel, ClosedSession, ExecutionInfo, ListItemFields, MessageDecision, PendingPrompt, ProjectPlan, ScheduledItems, SessionInfo, RunnerChosenBy, RunnerPin, SessionPhase, SessionRunner, SessionTodo, ShephrdEvent, WorkspaceAgentState } from './shephrd.ts';
+import type { AgentLevel, AgentSessionRow, ClosedSession, ExecutionInfo, ListItemFields, MessageDecision, PendingPrompt, ProjectPlan, ScheduledItems, SessionInfo, RunnerChosenBy, RunnerPin, SessionPhase, SessionRunner, SessionTodo, ShephrdEvent, WorkspaceAgentState } from './shephrd.ts';
 
 export type AgentStatus = 'idle' | 'working' | 'blocked' | 'done' | 'unknown';
 
@@ -273,6 +273,8 @@ export interface Workspace {
   workspaceAgent: WorkspaceAgentState;
   /** Recently closed Projects and Sessions you can reopen, newest first. */
   closedSessions: ClosedSession[];
+  /** The Workspace agent's Session tracker: every Session it started (live, queued, done or closed), newest first, capped at 100 (`GET /workspaces/:id/agent-sessions` has them all). */
+  agentSessions: AgentSessionRow[];
   /**
    * Reminders and routines of this Workspace, for the app's "Automations" section. Always present (empty by default);
    * filled by Fleet through its `scheduled` hook, so it arrives live with every `state` event.

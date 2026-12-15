@@ -24,7 +24,7 @@ import { MigrationQueue } from './migration-queue.ts';
 import { migrationHarness, migrationsFor } from './migration.ts';
 import { setAgentApprover } from '../composio/routes.ts';
 import { composio } from '../composio/service.ts';
-import { Attention, MergeError, prInfo } from './attention.ts';
+import { Attention, MergeError, onPrMerged, prInfo } from './attention.ts';
 import { listPlans, registerPlan } from './plan-registry.ts';
 import { serveSummary, trackIdeaCards } from './summary.ts';
 import { listRequests, memoriesOf, newRequest, recallAsync, remember, requestForSession, saveRequest } from './ledger.ts';
@@ -51,6 +51,9 @@ import { mergeMedia, readMedia } from '../media/media.ts';
 import { UploadError, attachmentPaths, withAttachments } from '../uploads/uploads.ts';
 import { withReply } from '../transcripts/reply.ts';
 import { listClosed, reopenSession } from './archive.ts';
+import { STATE_ROWS, agentSessionRows } from './session-tracker.ts';
+import { recordMergedPr } from '../store/merged-prs.ts';
+import { loadGuard } from '../system/live.ts';
 import { archiveItem, unarchiveItem } from '../store/list-items.ts';
 import { getTodos, unfinishedMessage } from '../store/session-todos.ts';
 import { closeFromApp, closePreview, readAgentText, sendToSession } from './sessions.ts';
@@ -189,6 +192,13 @@ export function workspaceAgentRouter(fleet: Fleet, prompts: PromptParser) {
   watchDecisions(fleet);
   fleet.sessionPhase = (o) => attention.phase(o);
   fleet.closedSessions = (id) => listClosed(id);
+  // Session launches still waiting: for the load to drop, then for a local-agent slot (system/launchers.ts).
+  const queuedSpawns = () => {
+    const l = loadGuard.snapshot();
+    return [...l.queue, ...l.slots.queue];
+  };
+  onPrMerged((pr, merged) => recordMergedPr(pr.url, merged.at));
+  fleet.agentSessions = (id, orchestrators) => agentSessionRows(id, orchestrators, queuedSpawns(), STATE_ROWS);
   fleet.scheduled = (id) => scheduledItems(id);
   // Long-term memory: a playbook rule added is a standing preference, one removed is forgotten; upkeep every 6 h.
   onPlaybookChange((_ws, change) => learnPlaybookChange(change));
@@ -713,6 +723,15 @@ export function workspaceAgentRouter(fleet: Fleet, prompts: PromptParser) {
     const w = ws(req, res);
     if (!w) return;
     res.json(listClosed(w.id, Number(req.query.limit ?? 25)));
+  });
+
+  // The Session tracker: every Session the Workspace agent started (live, queued, done, closed, archived), uncapped.
+  r.get('/workspaces/:id/agent-sessions', (req, res) => {
+    const w = ws(req, res);
+    if (!w) return;
+    const rows = agentSessionRows(w.id, w.orchestrators, queuedSpawns());
+    const limit = Number(req.query.limit);
+    res.json({ total: rows.length, sessions: Number.isFinite(limit) && limit > 0 ? rows.slice(0, limit) : rows });
   });
 
   r.post('/closed-sessions/:id/reopen', async (req, res) => {
