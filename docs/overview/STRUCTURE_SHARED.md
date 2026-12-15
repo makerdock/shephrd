@@ -230,7 +230,7 @@ the server. Mirrored in `Wire.swift` (`ItemProgress`, the same optional fields).
 Since the feature/bug Sessions change: `WorkKind` (`feature` | `bug`) on `SessionInfo.kind` and `RequestRecord.kind`; `SessionInfo.inTab` for Sessions that are a tab in their Workspace; `Routine` (routines.ts). Mirrored in `mac/…/Models/Wire.swift` (`WorkKind`, `SessionInfo`, `RequestRecord`); `Routine` has no Swift mirror yet since the app doesn't read it.
 
 `AttentionPr` is also the PR status the app's chat PR cards and chips read (`GET /prs`). Optional fields added for them:
-`SessionPr` / `WorkspacePrs` (`GET /workspaces/:id/pull-requests`): the Pull requests list on the Mac's right column and the iPhone's Todo page — an `AttentionPr`-shaped PR (`state`, `checks`) with `ready` / `blocker`, the raising `session` and `worker`, `mergedAt`. Swift mirrors: `SessionPr`, `WorkspacePrs` in `Wire.swift`.
+`RepoPr` (a live PR of the repo no Session here raised: `WorkspacePrs.repoPrs`, and `pr_list`'s rows; author, draft, checks, mergeable, reviewDecision, ready/blocker, head, createdAt) and `SessionPr` / `WorkspacePrs` (`GET /workspaces/:id/pull-requests`): the Pull requests list on the Mac's right column and the iPhone's Todo page — an `AttentionPr`-shaped PR (`state`, `checks`) with `ready` / `blocker`, the raising `session` and `worker`, `mergedAt`. Swift mirrors: `SessionPr`, `WorkspacePrs` in `Wire.swift`.
 
 `WorkspaceTodos` (`GET /workspaces/:id/todos`): the Workspace's combined todo list: `needsYou: WorkspaceTodoNeeds[]` (an open card as a row, `id` = `AttentionItem.id`) and `sessions: WorkspaceTodoGroup[]` (`items` / `done` as `WorkspaceTodoItem`, `prs` as `TodoPr`). Swift mirrors in `Wire.swift` (compiled into the iPhone app too).
 

@@ -74,6 +74,9 @@ final class MobileStore {
     var workspacePrs: [String: [SessionPr]] = [:]
     /// The combined Todo list per Workspace (`GET /workspaces/:id/todos`); a failed read keeps the last one.
     var workspaceTodos: [String: WorkspaceTodos] = [:]
+
+    /// The repo's other live PRs, read with `workspacePrs` (`WorkspacePrs.repoPrs`).
+    var workspaceRepoPrs: [String: [RepoPr]] = [:]
     /// Agent tools (AgentTools.swift): each agent's MCP servers and skills by pane id (a Session's lead pane, or
     /// `workspace-agent:<ws>`), from `GET /api/agents/:paneId/capabilities` and replaced whole by SSE `capabilities`.
     var capabilities: [String: AgentCapabilities] = [:]
@@ -480,6 +483,8 @@ final class MobileStore {
         artifacts = [:]
         workspacePrs = [:]
         workspaceTodos = [:]
+
+        workspaceRepoPrs = [:]
         viewingArtifact = nil
         openingArtifact = nil
         push = nil
@@ -1444,7 +1449,10 @@ final class MobileStore {
     /// A failed read keeps the list as it was.
     func loadWorkspacePrs(_ workspaceId: String) async {
         guard let client else { return }
-        if let list = try? await client.workspacePrs(workspaceId), isCurrent(client) { workspacePrs[workspaceId] = list }
+        if let read = try? await client.workspacePrs(workspaceId), isCurrent(client) {
+            workspacePrs[workspaceId] = read.prs
+            workspaceRepoPrs[workspaceId] = read.repoPrs ?? []
+        }
     }
 
     func loadWorkspaceTodos(_ workspaceId: String) async {

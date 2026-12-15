@@ -101,6 +101,8 @@ final class AppStore {
     @ObservationIgnored var openingArtifact: String?
     /// Per Workspace: the PRs its Sessions raised, open first (`GET /workspaces/:id/pull-requests`). `WorkspacePrs.swift`. Absent until the first read.
     var workspacePrs: [String: [SessionPr]] = [:]
+    /// Per Workspace: the repo's other live PRs, from the same read (`WorkspacePrs.repoPrs`).
+    var workspaceRepoPrs: [String: [RepoPr]] = [:]
     @ObservationIgnored var workspacePrsLoadedAt: [String: Date] = [:]
     // MARK: Coverage
     /// The JSON of the latest `state` event, for the self-check's raw counts.
@@ -1459,6 +1461,7 @@ extension AppStore {
         openingArtifact = nil
         artifactsLoadedAt = [:]
         workspacePrs = [:]
+        workspaceRepoPrs = [:]
         workspacePrsLoadedAt = [:]
         lastStateJSON = nil
         rawWorkspaceCounts = nil

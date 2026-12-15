@@ -12,6 +12,7 @@ import { parseNeeds, needsNote } from '../machines/caps.ts';
 import { closeSession, readAgentText, sendToSession, resolveRunner, spawnSession } from './sessions.ts';
 import { reopenSession } from './archive.ts';
 import { mergePr } from './attention.ts';
+import { PR_LIST_HELP, listPrs, parsePrFilter } from './repo-prs.ts';
 import { planPrInScope, workspaceRepos } from './scope.ts';
 import { stillRunning } from './phase.ts';
 import { openCardSummaries, recordAnswer, recordDecision, resolveCard } from './chat-ask.ts';
@@ -318,6 +319,21 @@ export function orchestratorTools(ctx: OrchestratorToolContext): OrchestratorToo
             if (outcome.closed) ctx.fleet.refreshNow();
             return text(JSON.stringify(outcome));
           },
+        ),
+        def(
+          'pr_list',
+          PR_LIST_HELP,
+          {
+            state: z.enum(['open', 'closed', 'merged', 'all']).optional(),
+            author: z.string().optional(),
+            checks: z.enum(['passing', 'failing', 'pending', 'none']).optional(),
+            mergeable: z.boolean().optional(),
+            ready: z.boolean().optional(),
+            draft: z.boolean().optional(),
+            query: z.string().optional(),
+            limit: z.number().optional(),
+          },
+          async (a) => text(JSON.stringify(await listPrs(ctx.ws().root, parsePrFilter(a as Record<string, unknown>)))),
         ),
         def(
           'merge_pr',

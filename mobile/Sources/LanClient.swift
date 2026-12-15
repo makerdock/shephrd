@@ -590,8 +590,8 @@ final class LanClient: @unchecked Sendable {
     }
 
     /// `GET /api/workspaces/:id/pull-requests`: the PRs the Workspace's Sessions raised, open or merged, with state and merge-readiness.
-    func workspacePrs(_ workspaceId: String) async throws -> [SessionPr] {
-        try await send(WorkspacePrs.self, "GET", "api/workspaces/\(workspaceId)/pull-requests", timeout: 30).prs
+    func workspacePrs(_ workspaceId: String) async throws -> WorkspacePrs {
+        try await send(WorkspacePrs.self, "GET", "api/workspaces/\(workspaceId)/pull-requests", timeout: 30)
     }
 
     /// `GET /api/workspaces/:id/todos`: every live Session's open todos, PR chips and the Needs-you rows.
