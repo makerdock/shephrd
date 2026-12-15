@@ -131,6 +131,8 @@ struct RootView: View {
             }
         }
         .overlay(alignment: .bottom) { ToastView() }
+        // Credits and quota: the aggregate chip, bottom-right (Views/Shell/CreditsStatus.swift).
+        .overlay(alignment: .bottomTrailing) { CreditsStatus().padding(10) }
         .sheet(isPresented: $store.showBooking) { BookMeetingSheet() }
         .sheet(isPresented: $store.showCoverage) { CoverageSheet() }
         .sheet(item: Binding(

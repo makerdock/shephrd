@@ -128,6 +128,18 @@ so the app can talk to the Worker behind a todo. `herdr/model.ts` has `isWorkspa
 `WORKSPACE_AGENT_LABEL`, and `herdr/client.ts` has `stampPane()` (`pane.report_metadata`; tokens from different sources merge,
 verified on herdr 0.9.5).
 
+## Credits and quota (credits/)
+
+`GET /api/credits` (docs/API.md "Credits and quota"): one snapshot per provider for the app's bottom-right status.
+- `types.ts`: `CreditProvider` (`id`, `label`, `icon`, `ttlMs`, `timeoutMs`, `fetch(ctx)`), `ProviderContext` (injectable `gh`, `nomac`, `instabox`, `secret`, `fetch`, `now`; tests never call live APIs), `NotConnectedError` (the message is the hint).
+- `registry.ts`: `PROVIDERS`. **Adding a provider = one file in `providers/` plus one line here.**
+- `providers/`: `github.ts`, `llm.ts`, `instabox.ts`, `nomac.ts` (reusing `parseCredit` and `linuxCost`). Keys are read server-side only (`context.ts`) and go in headers; errors carry a status, never a body.
+- `state.ts`: `stateOf` (warn ≥80%, over >100%, or balance thresholds) and `worstOf`.
+- `service.ts`: `Promise.allSettled` with a per-provider timeout, a TTL cache with in-flight sharing, stale-on-error, redacted errors.
+- `store.ts`: `credit_samples` in `shephrd.db`, one sample per provider per 5 min, pruned at 8 days, thinned on read.
+- Tests: `service.test.ts`, `providers.test.ts` with `fakes.ts`.
+
+
 ## Workspace agent (workspace-agent/)
 
 The Workspace agent is a **headless Claude Code session per Workspace**, run by this server through the Claude Agent SDK

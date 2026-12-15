@@ -96,6 +96,11 @@ also read-only on the LAN listener: `configured`, `keySource`, `userId`, `apps: 
 `ComposioWorkspaceRequest`. `ComposioStatus` also has `envFile` and `keySource: 'env-file'`; connections carry `name`/`logo`. None carries the API key.
 The Swift mirror is `mac/…/Models/Composio.swift`, compiled into both the Mac app and the iOS app.
 
+## credits.ts
+
+Credits and quota (docs/API.md "Credits and quota"), re-exported from `index.ts`: `CreditsResponse`, `CreditSnapshot`, `CreditPoint`, `CreditState`, `CreditRange`. Swift mirror: `mac/…/Models/Credits.swift` (lenient: unknown states read as `.unknown`, a bad provider is skipped).
+
+
 ## setup.ts
 
 Server setup (docs/API.md "Server setup"), re-exported from `index.ts`: `SetupStatus`, `SetupTool` (`SetupToolId`,
