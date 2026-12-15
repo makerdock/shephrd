@@ -98,7 +98,14 @@ final class ArtifactBrowser: NSObject, WKNavigationDelegate, WKUIDelegate {
     init(artifact: Artifact, api: APIClient) {
         self.artifact = artifact
         handler = ArtifactSchemeHandler(artifactId: artifact.id, fetch: AppStore.artifactFetch(api: api))
-        webView = WKWebView(frame: .zero, configuration: ArtifactWeb.configuration(handler: handler))
+        let id = artifact.id
+        // A plan page's Approve / Request changes (docs/API.md "Artifact bridge"). The closures hold the client and the id,
+        // never the browser, so the web view → configuration → host chain has no cycle.
+        let bridge = ArtifactBridgeHost(artifactId: id, platform: "mac", backend: .init(
+            state: { try await api.send(ArtifactDecisionState.self, "GET", "artifacts/\(id)/decision") },
+            decide: { try await api.send(ArtifactDecisionResult.self, "POST", "artifacts/\(id)/decision", body: $0) }))
+        webView = WKWebView(frame: .zero, configuration: ArtifactWeb.configuration(handler: handler, bridge: bridge))
+        bridge.webView = webView
         super.init()
         webView.navigationDelegate = self
         webView.uiDelegate = self

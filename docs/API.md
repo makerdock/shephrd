@@ -611,6 +611,29 @@ plan, a comparison, a mockup, a dashboard. Types: `packages/shared/src/artifacts
 | POST | `/mcp/artifacts` `PublishArtifactRequest` | `publish_artifact` (any agent in a herdr pane, `X-Shephrd-Pane`). One of `path` (an `.html`/`.htm`/`.md` file or a folder with `index.html` — or `index.md`/`README.md`, rendered — resolved against `cwd` only when that is inside the caller's roots) or `content` (HTML or Markdown, sniffed unless `format`). `title` required; `kind` defaults to `report`; `id` republishes over one you own (the Workspace agent may republish any in its Workspace). The source must be inside the caller's pane cwd (from herdr), its Session checkout, the Workspace root or the system temp dir (`SHEPHRD_ARTIFACT_TMP_ROOTS` overrides; empty turns that off), else 403. Limits: 200 files, 25 MB (`SHEPHRD_ARTIFACT_MAX_FILES`, `SHEPHRD_ARTIFACT_MAX_BYTES`) → 413. Body limit 26 MB. Returns the compact artifact plus `replaced` and a `note`; emits SSE `artifact` `{artifact}`. |
 | GET | `/mcp/artifacts` | `list_artifacts`: the Workspace agent sees its Workspace's, anyone else its own Project's (50, compact). |
 
+### Artifact bridge (plan pages decide themselves)
+
+A plan page built by the `plan-lens` skill has a **Needs you** band. Inside the Mac or iPhone app it posts the user's
+Approve / Request changes to the host; anywhere else (a browser, a saved file) it shows **Copy answers** instead. The
+page has no network, token or API origin (the CSP is unchanged): the only way out is one script message handler,
+`window.webkit.messageHandlers.shephrd`, registered by `ArtifactWeb.configuration` (`mac/Sources/Shephrd/Models/ArtifactBridge.swift`,
+compiled into the iPhone app too). Embedded = that handler exists (not `window.parent`).
+
+Page → host (`postMessage(object)`; anything else is dropped): `{type:'shephrd:ready', v:1}` and
+`{type:'shephrd:decision', v:1, nonce, choice:'approve'|'request-changes', note?, answers?:[{id, question, answer}]}`. The
+same limits as `POST /artifacts/:id/decision` (`ARTIFACT_DECISION_LIMITS`: note 4000, 40 answers, strings 2000); an unknown
+type or key rejects the whole message. The page sends no plan id: the host uses the artifact id it loaded.
+
+Host → page, by `evaluateJavaScript` of `window.shephrdHost(<JSON>)` where the argument is `JSONEncoder` output only:
+`{type:'shephrd:context', v:1, embedded:true, platform:'mac'|'ios', nonce, planId, requestId, title, status, decidable}` (after
+`shephrd:ready` and after each page load; `nonce` is random per load and must come back on a decision) and
+`{type:'shephrd:result', ok, status?, error?}`.
+
+The host drops a message unless it comes from the main frame, whose URL is `shephrd-artifact://<this artifact's id>/`, and
+carries this load's nonce. Then it calls `POST /artifacts/:id/decision`. Types: `ArtifactDecisionRequest`,
+`ArtifactDecisionState`, `ArtifactDecisionResult` (Swift mirrors in `mac/Sources/Shephrd/Models/Wire.swift`). Code:
+`server/src/artifacts/decision.ts`.
+
 ### Artifact quick actions
 
 The viewer's bar (Mac toolbar, iPhone bottom bar) shows 2–4 buttons specific to the artifact ("Ask to split T3", "Turn this
@@ -630,6 +653,8 @@ into tickets"); the browser controls sit in a ⋯ menu. Types: `ArtifactAction` 
 |---|---|---|
 | GET | `/artifact-actions/:id` | `ArtifactActions` `{artifactId, version, source: publisher \| generated \| none, actions}` for the current version. May take a model run (~2–10 s) the first time. 404 for an unknown artifact or Workspace. Also on the LAN. |
 | POST | `/artifact-actions/:id` `{index, version}` | Sends action `index`'s prompt, with a line citing the artifact (`(Quick action "<label>" on artifact art-…, "<title>" vN.)`), to its owner: typed into the publishing Session's lead pane while that tab is live, else a message to the Workspace agent. `RunArtifactActionResult` `{ok, sentTo: session \| workspace-agent, orchestratorId, name}`. 400 without integer `index`/`version`, 409 when `version` is not current (republished since), 404 for an unknown action. The body never carries text, so the LAN route can only replay an action the artifact offers. Also on the LAN. |
+| GET | `/artifacts/:id/decision` | Plan artifacts: `ArtifactDecisionState` `{planId, requestId, title, status, decidable}`, the plan found from the artifact id (`PlanRecord.artifactId`, never from the page). 404 for an artifact no plan points at. The Mac and iPhone viewers call it to tell the page its context (`shephrd:context`, see "Artifact bridge"). Also on the LAN. |
+| POST | `/artifacts/:id/decision` `{choice, note?, answers?}` | A plan page decides itself from inside the app. `choice` is `approve` or `request-changes` only (the page cannot reach any other decision); `note` ≤ 4000 characters (required, or an answer, for `request-changes`); `answers` ≤ 40 `{id, question, answer}` (strings ≤ 2000), folded into the note as `Answers from the artifact:` lines. Unknown fields are refused. The plan is looked up from `:id`; the decision is `Attention.decide('outcome:<requestId>', …)`: the same ledger update and message to the Session as `POST /attention/outcome`. → `ArtifactDecisionResult` `{ok, status}`; 400 bad body, 404 not a plan, 409 once the plan is not a `draft`. Secrets are redacted from the note. Also on the LAN. |
 
 Storage: files are copied into `<dataDir>/artifacts/<workspaceId>/<id>/` (so they outlive the worktree), metadata in the
 `artifacts` table of `shephrd.db`. Markdown is rendered server-side (`artifacts/markdown.ts`: escaped, no raw HTML, safe
@@ -2206,6 +2231,7 @@ and reports `tls: false`.
 | GET | `/api/artifacts/:id` and `/api/artifacts/:id/<file>` | An artifact's page and files, under its CSP. The file part is plain segments only: no `.`/`..`, no dotfile, no encoded `.`, `/` or `\` (else 404 before the API). |
 | GET | `/api/artifact-actions/:id` | An artifact's quick actions (`ArtifactActions`), as on localhost. Read-only. |
 | POST | `/api/artifact-actions/:id` `{index, version}` | Runs one of the artifact's own quick actions by index (the body carries no text, so the phone can only replay what the artifact offers). |
+| GET / POST | `/api/artifacts/:id/decision` | A plan artifact's decision state and its Approve / Request changes (`ArtifactDecisionRequest`), as on localhost; the phone's viewer calls it for the page's bridge. |
 | GET | `/api/lan/me` | LAN only: `LanMe` `{deviceId, name, expiresAt, scope, push}` for the calling token |
 | POST | `/api/lan/push` `LanPushRequest` `{token?, environment?, muted?}` | LAN only, answered by the LAN app (never the API router), about the calling device only: its APNs device token (hex; `null` forgets it), which gateway it is for (`sandbox` / `production`), and its mute switch. Only the fields sent change. → `LanPush` `{registered, muted, configured}`; 400 on a malformed field. A token another pairing of the same phone had moves to this one. |
 | DELETE | `/api/lan/me` | LAN only, answered by the LAN app (never the API router), about the calling device only: revokes the bearer token that made the request and answers `204`; any later request with it gets `401`. No id parameter, so a device can never revoke another. It is the one `DELETE` besides the note-idea one on `LAN_ALLOWLIST` (phone scope can call it); a full-scope call is written to the audit log like any full-scope write. The Mac's "Revoke and forget…" and the iPhone's Unpair call it before forgetting the server. |

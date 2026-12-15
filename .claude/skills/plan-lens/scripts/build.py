@@ -32,6 +32,9 @@ def main() -> int:
         problems.append("page must begin with <!DOCTYPE html>")
     if 'name="claude:search"' not in html:
         problems.append('add <meta name="claude:search" content="…"> right after <title>')
+    # the Needs-you band decides through the app's bridge or copies answers: it needs the .foot and its .copy button
+    if 'class="sec needs"' in html and not re.search(r'<div class="foot">.*?class="btn copy"', html, re.S):
+        problems.append('the Needs-you band needs <div class="foot"> with <button class="btn copy">Copy answers</button> (the runtime adds Approve / Request changes inside the app)')
     # every lens data block must parse and reference real lanes/nodes
     for i, block in enumerate(re.findall(r'<script type="application/json" class="lens-data">(.*?)</script>', html, re.S)):
         try:

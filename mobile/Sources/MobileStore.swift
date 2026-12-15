@@ -1444,6 +1444,12 @@ final class MobileStore {
         return nil
     }
 
+    /// The plan page's two calls (`ArtifactBridgeHost`), through the paired connection; nil when not paired.
+    func artifactDecisions(_ id: String) -> ArtifactBridgeHost.Backend? {
+        guard let client else { return nil }
+        return .init(state: { try await client.artifactDecisionState(id) }, decide: { try await client.decideArtifact(id, $0) })
+    }
+
     /// The viewer's fetch, through the paired connection; nil when not paired.
     func artifactFetch() -> ArtifactSchemeHandler.Fetch? { client?.artifactFetch() }
 

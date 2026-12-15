@@ -122,11 +122,14 @@ final class PhoneArtifactBrowser: NSObject, WKNavigationDelegate, WKUIDelegate {
     var exportFile: URL?
     @ObservationIgnored private var observers: [NSKeyValueObservation] = []
 
-    init(artifact: Artifact, fetch: @escaping ArtifactSchemeHandler.Fetch) {
+    init(artifact: Artifact, fetch: @escaping ArtifactSchemeHandler.Fetch, decisions: ArtifactBridgeHost.Backend?) {
         self.artifact = artifact
         self.fetch = fetch
         handler = ArtifactSchemeHandler(artifactId: artifact.id, fetch: fetch)
-        webView = WKWebView(frame: .zero, configuration: ArtifactWeb.configuration(handler: handler))
+        // A plan page's Approve / Request changes through the paired Mac (docs/API.md "Artifact bridge").
+        let bridge = decisions.map { ArtifactBridgeHost(artifactId: artifact.id, platform: "ios", backend: $0) }
+        webView = WKWebView(frame: .zero, configuration: ArtifactWeb.configuration(handler: handler, bridge: bridge))
+        bridge?.webView = webView
         super.init()
         webView.navigationDelegate = self
         webView.uiDelegate = self
@@ -200,8 +203,8 @@ struct PhoneArtifactViewer: View {
     @Environment(\.dismiss) private var dismiss
     @State private var browser: PhoneArtifactBrowser
 
-    init(artifact: Artifact, fetch: @escaping ArtifactSchemeHandler.Fetch) {
-        _browser = State(initialValue: PhoneArtifactBrowser(artifact: artifact, fetch: fetch))
+    init(artifact: Artifact, fetch: @escaping ArtifactSchemeHandler.Fetch, decisions: ArtifactBridgeHost.Backend?) {
+        _browser = State(initialValue: PhoneArtifactBrowser(artifact: artifact, fetch: fetch, decisions: decisions))
     }
 
     var body: some View {
@@ -352,7 +355,7 @@ struct ArtifactViewerPresenter: ViewModifier {
         @Bindable var store = store
         content.fullScreenCover(item: $store.viewingArtifact) { a in
             if let fetch = store.artifactFetch() {
-                PhoneArtifactViewer(artifact: a, fetch: fetch).id(a.id)
+                PhoneArtifactViewer(artifact: a, fetch: fetch, decisions: store.artifactDecisions(a.id)).id(a.id)
             }
         }
     }

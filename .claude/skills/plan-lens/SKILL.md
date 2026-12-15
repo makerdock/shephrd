@@ -90,9 +90,15 @@ Under it, `.phases` holds a `.phase` card per phase (`.first` for the one to shi
 
 ### 5. Needs you (aqua band)
 
-`<section class="sec needs" id="decide">` with a header (`h2` "Needs you", one line of help, and the big count `<strong data-open-count>N</strong><span>need<br>you</span>`), then an `<ol>` of `.ask` cards and a `.foot` with a `Copy my answers` button (`.btn copy`).
+`<section class="sec needs" id="decide">` with a header (`h2` "Needs you", one line of help, and the big count `<strong data-open-count>N</strong><span>need<br>you</span>`), then an `<ol>` of `.ask` cards and a `.foot` with a `Copy answers` button (`.btn copy`).
 Each `.ask` has `data-id`, a `.n` label (Plan, Q1, …), the question in `<b>`, the plan's proposal in `.prop`, and `.opts` buttons. The proposed answer is `button.yes`. A question with no proposal gets an `<input type="text">` instead. Answers persist in the viewer's browser, the count goes down as they answer, and Copy puts them on the clipboard.
 The first card is the plan's main ask (approve, choose a scope). Put a link to `#decide` in the hero status line ("7 need you.").
+
+**It decides inside the app.** The runtime adds the decision UI itself; write nothing extra for it.
+- *Embedded* (the Mac or iPhone in-app browser registers `webkit.messageHandlers.shephrd`): the band hides Copy answers and shows **Approve** and **Request changes** (a note field opens first). The page posts `shephrd:ready`, then one `shephrd:decision {v, nonce, choice, answers[, note]}` and reads `shephrd:context` / `shephrd:result` from `window.shephrdHost(...)`. Every card's answer travels in the note. The page sends no plan id and holds no token: the host decides which plan this artifact is. Protocol, limits and trust checks: `docs/API.md` "Artifact bridge".
+- *Standalone* (a browser, a saved file, or a host that never answers): the same cards plus **Copy answers**, which copies `Plan: <title>` and one `Q → answer` line per card (clipboard API, then `execCommand`, then a selectable box) to paste into chat.
+- Keep the first card (`data-id="0"`, `.n` "Plan") as the plan's own ask, and give every `.ask` a short `.n` label: it becomes the answer's id. Question text is plain text in `<b>`.
+- Only artifacts registered as a plan (delivered with outcome `plan`) get a decision state; on any other page the band stays copy-only.
 
 ### 6. Supporting detail
 

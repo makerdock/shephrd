@@ -203,6 +203,9 @@ targets:
       # The in-app browser's sandbox (scheme handler + navigation rule), Foundation + WebKit only.
       - path: ../mac/Sources/Shephrd/Models/ArtifactWeb.swift
         group: Shared
+      # The plan page's bridge (Approve / Request changes): a strict message parser plus the one script message handler.
+      - path: ../mac/Sources/Shephrd/Models/ArtifactBridge.swift
+        group: Shared
       # The realtime call engine (OpenAI Realtime over a WebSocket, AVAudioEngine; Foundation + AVFoundation only) and its
       # fakes (`RealtimeCall.demo()`, for `-callFixture`): the call screen (CallScreen.swift) runs the Mac's own engine.
       - path: ../mac/Sources/Shephrd/Voice/RealtimeCall.swift

@@ -298,6 +298,18 @@ td small{display:block;color:var(--text)}
 .ask input[type=text]{width:100%;min-height:40px;font:16px var(--sans);border:1px solid var(--line);border-radius:10px;padding:6px 10px;background:var(--page);color:var(--strong)}
 .ask.done{opacity:.62}
 .needs .foot{display:flex;flex-wrap:wrap;gap:10px;align-items:center;justify-content:space-between;margin-top:16px;font-size:13px;color:var(--on-field-muted)}
+.needs .decide{margin-top:12px;display:grid;gap:10px}
+.needs .decide[hidden],.needs .decide [hidden]{display:none}
+.needs .decide .note,.needs .copybox{width:100%;font:16px var(--sans);border:1px solid var(--line);border-radius:12px;padding:10px 12px;background:var(--page);color:var(--strong);resize:vertical}
+.needs .copybox{margin-top:12px;font:13px var(--mono)}
+.needs .decide .row{display:flex;flex-wrap:wrap;gap:8px;align-items:center;justify-content:flex-end}
+.needs .decide .state{flex:1 1 200px;font-size:13px;color:var(--on-field-muted)}
+.needs .decide .btn{min-height:44px;padding:0 20px;border-radius:999px;font-weight:650;font-size:15px;border:1px solid var(--on-field);background:transparent;color:var(--on-field);transition:transform .12s ease,opacity .12s ease}
+.needs .decide .btn.go{background:var(--on-field);color:var(--field)}
+.needs .decide .btn:active{transform:scale(.97)}
+.needs .decide .btn:disabled{opacity:.5;transform:none}
+@media (prefers-reduced-motion:reduce){.needs .decide .btn{transition:none}.needs .decide .btn:active{transform:none}}
+.needs .copy[hidden]{display:none}
 .needs .copy{background:var(--on-field);color:var(--field);border-color:var(--on-field)}
 footer.end{margin-top:56px;padding-top:16px;border-top:1px solid var(--line);font-size:12.5px;color:var(--faint)}
 
@@ -309,7 +321,7 @@ footer.end{margin-top:56px;padding-top:16px;border-top:1px solid var(--line);fon
   .stack td::before{content:attr(data-l);float:inline-start;width:7.5em;margin-inline-start:-8em;color:var(--faint);font-size:12px}
 }
 @media(prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important}}
-@media print{.btns,.needs .copy{display:none}}
+@media print{.btns,.needs .copy,.needs .decide{display:none}}
 
 </style>
 </head>
@@ -713,7 +725,7 @@ footer.end{margin-top:56px;padding-top:16px;border-top:1px solid var(--line);fon
     <li class="ask" data-id="5"><span class="n">Q5</span><b>Which Helius and QuickNode tiers do we hold?</b><p class="prop">No proposal: only the account owner knows.</p><input type="text" aria-label="Helius and QuickNode tiers" placeholder="e.g. tiers we hold"></li>
     <li class="ask" data-id="6"><span class="n">Q6</span><b>Only Holders/top-holder addresses followable in v1?</b><p class="prop">Proposed: no free-text entry.</p><div class="opts"><button class="yes">Yes</button><button>Allow free text</button></div></li>
   </ol>
-    <div class="foot"><span>Proposals come from the plan; nothing here is decided yet.</span><button class="btn copy">Copy my answers</button></div>
+    <div class="foot"><span>Proposals come from the plan; nothing here is decided yet.</span><button class="btn copy">Copy answers</button></div>
   </section>
 
   <!-- ============ EXISTS vs MISSING ============ -->
@@ -1307,13 +1319,98 @@ footer.end{margin-top:56px;padding-top:16px;border-top:1px solid var(--line);fon
       a.classList.toggle('done', !!saved[id]);
     });
     count();
+    /* ---- Copy answers (standalone) / decide through the app's bridge (embedded) ----
+       Embedded = the host registered `webkit.messageHandlers.shephrd` (Mac or iPhone viewer). The page posts only
+       `shephrd:ready` and `shephrd:decision` (docs/API.md "Artifact bridge") and gets `window.shephrdHost(ctx|result)`
+       back. No plan id is sent: the host knows which artifact it loaded. Without a host, or when none answers in 1.5 s,
+       the same cards show a Copy answers button and nothing else changes. */
     const copy = $('.copy', needs);
+    const foot = $('.foot', needs);
+    const bridge = window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.shephrd;
+    let ctx = null;
+    const label = (a) => ($('.n', a) ? $('.n', a).textContent.trim() : a.dataset.id).slice(0, 40);
+    const answers = () => asks.map((a) => ({ id: label(a), question: $('b', a).textContent.trim().slice(0, 2000), answer: String(saved[a.dataset.id] || '').slice(0, 2000) }));
+    const answerText = () => {
+      const title = (ctx && ctx.title) || document.title;
+      const head = ctx && ctx.planId ? `Plan ${ctx.planId} · ${title}` : `Plan: ${title}`;
+      return [head, ...answers().map((x) => `${x.id}. ${x.question} → ${x.answer || 'open'}`)].join('\n');
+    };
+    const copyText = async (text) => {
+      try { await navigator.clipboard.writeText(text); return true; } catch (e) { /* not a secure context: fall through */ }
+      const t = document.createElement('textarea');
+      t.value = text; t.setAttribute('readonly', ''); t.style.cssText = 'position:fixed;top:0;left:0;opacity:0';
+      document.body.appendChild(t); t.select();
+      let ok = false;
+      try { ok = document.execCommand('copy'); } catch (e) { ok = false; }
+      t.remove();
+      return ok;
+    };
     if (copy) copy.addEventListener('click', async () => {
-      const lines = asks.map((a) => `${a.dataset.id}. ${$('b', a).textContent.trim()} → ${saved[a.dataset.id] || 'open'}`);
-      try { await navigator.clipboard.writeText(lines.join('\n')); copy.textContent = 'Copied'; }
-      catch (e) { copy.textContent = 'Copy failed: select the list instead'; }
-      setTimeout(() => { copy.textContent = 'Copy my answers'; }, 2200);
+      const text = answerText();
+      let box = $('.copybox', needs);
+      if (box) box.remove();
+      if (await copyText(text)) copy.textContent = 'Copied';
+      else {
+        copy.textContent = 'Copy failed: select the text';
+        box = document.createElement('textarea');
+        box.className = 'copybox'; box.readOnly = true; box.value = text; box.rows = Math.min(14, text.split('\n').length + 1);
+        box.setAttribute('aria-label', 'Answers to copy');
+        foot.after(box); box.select();
+      }
+      setTimeout(() => { copy.textContent = 'Copy answers'; }, 2200);
     });
+
+    if (bridge && foot) {
+      const say = (msg) => { try { bridge.postMessage(msg); } catch (e) { /* host gone */ } };
+      const form = document.createElement('div');
+      form.className = 'decide';
+      form.hidden = true;
+      form.innerHTML = '<textarea class="note" rows="3" maxlength="4000" placeholder="What should change?" aria-label="What should change?" hidden></textarea>' +
+        '<div class="row"><span class="state" role="status" aria-live="polite"></span>' +
+        '<button type="button" class="btn changes">Request changes</button><button type="button" class="btn go">Approve</button></div>';
+      foot.after(form);
+      const note = $('.note', form), state = $('.state', form), go = $('.go', form), changes = $('.changes', form);
+      const lock = (on) => { go.disabled = changes.disabled = on; };
+      const show = (c) => {
+        ctx = c;
+        form.hidden = false;
+        if (copy) copy.hidden = true;
+        const help = $('.nh p', needs);
+        if (help) help.textContent = 'The plan waits on these. Answer the cards, then approve or ask for changes in one tap.';
+        const span = $('span', foot);
+        if (!c.decidable) {
+          lock(true);
+          state.textContent = c.status === 'draft' ? 'Not open for a decision.' : `Plan ${c.status}.`;
+        } else if (span) span.textContent = 'Answer the cards, then approve or ask for changes. Your answers go with it.';
+      };
+      window.shephrdHost = (m) => {
+        if (!m || typeof m !== 'object') return;
+        if (m.type === 'shephrd:context' && m.v === 1 && typeof m.nonce === 'string') show(m);
+        else if (m.type === 'shephrd:result') {
+          if (m.ok) {
+            state.textContent = m.status === 'approved' ? 'Approved. The plan is being built.' : 'Sent. The Session will revise the plan.';
+            lock(true);
+          } else { state.textContent = String(m.error || 'Could not send. Try again.').slice(0, 200); lock(false); }
+        }
+      };
+      const send = (choice) => {
+        if (!ctx) return;
+        const body = { type: 'shephrd:decision', v: 1, nonce: ctx.nonce, choice, answers: answers() };
+        const n = note.value.trim();
+        if (n) body.note = n.slice(0, 4000);
+        state.textContent = 'Sending…';
+        lock(true);
+        say(body);
+      };
+      go.addEventListener('click', () => send('approve'));
+      changes.addEventListener('click', () => {
+        if (note.hidden) { note.hidden = false; note.focus(); state.textContent = 'Say what to change, then tap again.'; return; }
+        if (!note.value.trim() && !asks.some((a) => saved[a.dataset.id])) { note.focus(); state.textContent = 'Say what to change first.'; return; }
+        send('request-changes');
+      });
+      say({ type: 'shephrd:ready', v: 1 });
+      // No answer from the host: behave as standalone (Copy answers stays).
+    }
   }
 
   /* ================= checklists remember ================= */
