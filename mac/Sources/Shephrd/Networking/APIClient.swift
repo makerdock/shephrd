@@ -115,7 +115,11 @@ struct APIClient: Sendable {
     func request(_ method: String, _ path: String, query: [URLQueryItem] = [], body: Encodable? = nil,
                  timeout: TimeInterval = APIClient.timeout) -> URLRequest {
         var components = URLComponents(url: baseURL.appendingPathComponent(path), resolvingAgainstBaseURL: false)!
-        if !query.isEmpty { components.queryItems = query }
+        if !query.isEmpty {
+            components.queryItems = query
+            // `queryItems` leaves "+" as it is, which the server reads as a space (a search for "C++").
+            components.percentEncodedQuery = components.percentEncodedQuery?.replacingOccurrences(of: "+", with: "%2B")
+        }
         var req = URLRequest(url: components.url!)
         req.httpMethod = method
         req.timeoutInterval = timeout

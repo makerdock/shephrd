@@ -183,7 +183,7 @@ export function decisionReport(name: string, orchestratorId: string | null, requ
   const note = decision.note ? ` Their note: ${decision.note}` : '';
   switch (decision.kind) {
     case 'approve':
-      return `The user approved the plan from ${who} (request ${requestId}).${note} It closes by itself. If they want it built, spawn_session a pr Session from the plan${d.artifactId ? ` (${d.artifactId})` : ''}.`;
+      return `The user approved the plan from ${who} (request ${requestId}).${note} It closes by itself. If they want it built, spawn_session a pr Session from the plan with requestId ${requestId} (the intake gate lets it through now the plan is approved)${d.artifactId ? ` (${d.artifactId})` : ''}.`;
     case 'request-changes':
       return `The user asked ${who} to change its plan (request ${requestId}).${note} ${live ? 'Shephrd sent it the note; it will deliver again.' : 'Its tab is closed: reopen_session it and pass the note on.'}`;
     case 'approve-step':

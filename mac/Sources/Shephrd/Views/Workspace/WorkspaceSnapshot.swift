@@ -3,9 +3,9 @@ import SwiftUI
 
 /// `--render-workspace <workspaceId> <dir>` (add `--demo` for the fixtures): renders the Workspace agent tab off screen
 /// with `ImageRenderer` and exits. No window, no screen capture.
-/// - `workspace-<id>.png`: header, the agent's chat (latest turns), composer, and the right column (Needs you + Projects + Scheduled + Closed).
+/// - `workspace-<id>.png`: header, the agent's chat (latest turns), composer, and the right column (Needs you + Projects + Automations + Closed).
 /// - `needs-you-<id>.png`: every Needs-you card of the Workspace, one under the other.
-/// - `scheduled-<id>.png`: the Scheduled section alone (reminders, the Session health check, routines), at full height.
+/// - `scheduled-<id>.png`: the Automations section alone (reminders, the Session health check, routines), at full height.
 /// - `todos-<id>.png`: the Projects todo list with every row and the Archived section expanded.
 @MainActor
 enum WorkspaceSnapshot {

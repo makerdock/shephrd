@@ -29,8 +29,9 @@ enum SessionNames {
     }
 
     /// Whether `s` is a tab id (`w1:t64`) or a closed-session id (`cs_1a2b`) rather than a name.
+    /// herdr's ids are digits and capitals (`w1F0:tG`), and one a machine move made is `wZ:mt1a2b…` (server/src/machine-move/ids.ts).
     static func isId(_ s: String) -> Bool {
-        s.hasPrefix("cs_") || s.range(of: #"^w\d+:t\d+$"#, options: .regularExpression) != nil
+        s.hasPrefix("cs_") || s.range(of: #"^w[0-9A-Z]+:(?:t[0-9A-Z]+|mt[0-9a-f]+)$"#, options: .regularExpression) != nil
     }
 }
 
@@ -69,13 +70,27 @@ extension AppStore {
         ids.lazy.compactMap { self.sessionRecords[$0] }.first
     }
 
-    /// Asks the server for records of ids not yet known (a Session that has left live state, an old row); once per id.
+    /// The ids to ask the server about: the ones never asked for, and, once more, one whose record was read while its
+    /// Session was open and whose tab has gone since (the record now has its closed id and PRs).
+    func sessionRecordsToAsk(_ ids: [String]) -> [String] {
+        ids.filter { id in
+            guard sessionRecordsAsked.contains(id) else { return true }
+            guard let known = sessionRecords[id], known.closedAt == nil else { return false }
+            return workspace(of: id) == nil && !sessionRecordsAsked.contains(Self.goneKey(id))
+        }
+    }
+
+    private static func goneKey(_ id: String) -> String { "\(id)#gone" }
+
+    /// Asks the server for records of ids not yet known (a Session that has left live state, an old row); once per id,
+    /// and once more after it closes (`sessionRecordsToAsk`).
     func loadSessionRecords(_ ids: [String]) async {
-        let fresh = ids.filter { !sessionRecordsAsked.contains($0) }
+        let fresh = sessionRecordsToAsk(ids)
         guard !fresh.isEmpty, !demo else { return }
-        sessionRecordsAsked.formUnion(fresh)
+        let marks = fresh.map { sessionRecordsAsked.contains($0) ? Self.goneKey($0) : $0 }
+        sessionRecordsAsked.formUnion(marks)
         guard let found = try? await api.sessionRecords(ids: fresh) else {
-            sessionRecordsAsked.subtract(fresh) // unreachable now: ask again next time
+            sessionRecordsAsked.subtract(marks) // unreachable now: ask again next time
             return
         }
         sessionRecords.merge(found) { _, new in new }

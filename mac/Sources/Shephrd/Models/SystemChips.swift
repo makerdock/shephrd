@@ -100,6 +100,13 @@ extension ReplyRef {
     /// "↩︎ <choice>".
     var isPick: Bool { id.hasPrefix("ask:") }
 
+    /// What a quick reply answers, for the quiet line above its pill: the card's question (or the message's quote), one
+    /// line. Nil when the reference carries no words: the pill then stands alone, as it always did.
+    var contextLine: String? {
+        let q = quote.trimmingCharacters(in: .whitespacesAndNewlines)
+        return q.isEmpty ? nil : q
+    }
+
     /// The words to show as "↩︎ <choice>" for `text` replying with this ref, or nil to show the usual quote and bubble.
     /// Only a pick: one short line (a reply you typed to the same card keeps its quote).
     func pickLabel(_ text: String) -> String? {

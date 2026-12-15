@@ -18,6 +18,7 @@
  * Nothing listens for the box: delivery is a loopback request from this server to its own routes (with `X-Shephrd`
  * and the mirror pane as `X-Shephrd-Pane`), so `guard.ts` and `scope.ts` apply exactly as for a local Session.
  */
+import { isAppleWork } from './worker-runner.ts';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import type { AgentStatus, CloudLink, Orchestrator, RunnerChosenBy, SessionOutcome, WorkKind, Workspace } from '@shephrd/shared';
@@ -30,6 +31,7 @@ import { type Loopback, httpLoopback } from './calls.ts';
 import { InstaboxProvider } from './instabox.ts';
 import { instanceId } from './instance-id.ts';
 import { type CloseBoxOutcome, CloudBoxes, CloudError } from './lifecycle.ts';
+import { processCpuSeconds } from './cpu.ts';
 import { ATTACH_COMMAND } from './prework.ts';
 import type { BoxProvider } from './provider.ts';
 import { LastScreens } from './last-screen.ts';
@@ -46,6 +48,8 @@ export const CLOUD_FOOTER = [
   'You are a cloud Session started by the Workspace agent in Shephrd, in your own sandbox box on your own branch (already checked out). Work only on this branch; never push to main.',
   'Deliver through GitHub: commit, `git push -u origin HEAD`, and open the PR with `gh pr create`. Nothing on this box is copied back, so unpushed work is lost when the Session closes. The box is deleted 24 hours after it started whatever its state, so push your branch at every milestone and always before you stop to wait for the user.',
   'Report back with the shephrd MCP tool `report_to_workspace` when you start, when you are blocked on a decision, when you open a PR, and when you are done. Every shephrd tool works from a box: each call is queued and answered by Shephrd, and the request/response ones (hierarchy, recall, list_open_cards and the rest) may take a few seconds. If one returns `pending: true`, Shephrd has not answered yet; carry on and do not repeat it. `request_secret` writes the value into `~/.config/shephrd/env` in this box. To hand a slice of the work to a Worker, use `spawn_worker`: Shephrd starts it in its own sibling box on its own branch, under you in the hierarchy.',
+  'Tool names are case-sensitive: shell work is `Bash` (capital B; there is no lowercase `bash`), and the shephrd tools are the MCP tools `mcp__plugin_shephrd_shephrd__*` (`report_to_workspace`, `todo_*`, `recall`, `ask_decision`, `publish_artifact` and the rest).',
+  'For Railway, Vercel and GitHub Actions, use the `host_cli` tool instead of asking for keys: it runs on the Shephrd server, which is logged in (read-only commands run at once; a change raises an approval card for the user). Do not use `request_secret` for these.',
   'If `npm run lint` shows a missing tsc or 0-byte package files, check `df /tmp` first: this box sets TMPDIR=/data/tmp, so rerun `npm ci` in a shell that has it.',
   'When the work is delivered, end with a short summary of what changed and where (branch, PR).',
 ].join('\n');
@@ -59,6 +63,7 @@ export const cloudWorkerFooter = (parent: string, base: string) =>
     `You are a Worker in Shephrd, spawned by the Project agent "${parent}" into your own cloud box on your own branch (already checked out, cut from \`${base}\`). Work only on this branch; never push to main.`,
     `Deliver through GitHub: commit, \`git push -u origin HEAD\`, and open the PR with \`gh pr create --base ${base}\`. Nothing on this box is copied back, so unpushed work is lost when the box goes.`,
     'Report progress with the shephrd MCP tool `report_to_workspace` (it is posted on your Project) when you start, when you are blocked, and when your PR is open. Your Project agent can read your pane. Each call is queued and answered by Shephrd; if one returns `pending: true`, carry on and do not repeat it. You cannot spawn Workers yourself.',
+    'For Railway, Vercel and GitHub Actions, use the `host_cli` tool instead of asking for keys: it runs on the Shephrd server, which is logged in (read-only commands run at once; a change raises an approval card for the user). Do not use `request_secret` for these.',
     'If `npm run lint` shows a missing tsc or 0-byte package files, check `df /tmp` first: this box sets TMPDIR=/data/tmp, so rerun `npm ci` in a shell that has it.',
     'When the work is delivered, end with a short summary of what changed and where (branch, PR).',
   ].join('\n');
@@ -232,6 +237,7 @@ export async function spawnCloud(input: CloudSpawnInput, rt: CloudRuntime = clou
     branch: input.branch,
     base: input.base,
     brief: input.brief,
+    needsMac: isAppleWork(input.title, input.brief),
     // ~/.shephrd/context.json in the box: the SessionStart hook's level line (prework.ts contextJson).
     context: { level: 'project', workspace: input.ws.name, parent: input.ws.id, skill: 'shephrd-project' },
   });
@@ -291,6 +297,7 @@ export async function startCloudWorker(input: CloudWorkerInput, rt: CloudRuntime
     base: input.base,
     brief: input.brief,
     parentPaneId: input.parentPaneId,
+    needsMac: isAppleWork(input.title, input.brief),
     // #191 adds `context` to the prework input: a Worker's is {level: 'worker', parent: input.parentPaneId, …}.
     context: { level: 'worker', workspace: input.ws.name, parent: input.parentPaneId, skill: 'shephrd-project' },
   });
@@ -369,6 +376,7 @@ export function mirrorWatch(fleet: MirrorFleet, provider: BoxProvider = instance
   watch = new MirrorReattach({
     herdr: { processInfo: paneProcessInfo, readScreen: (p) => readPane(p, 80), sendText, sendKeys },
     provider,
+    cpuSeconds: processCpuSeconds,
     // No snapshot yet (herdr is down or starting): unknown, not "no mirror panes".
     panes: () => (fleet.snapshot ? mirrorPanes(fleet.snapshot) : null),
     attachLine: (boxId) => attachLine(provider, boxId),

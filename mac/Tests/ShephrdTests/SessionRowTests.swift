@@ -108,6 +108,24 @@ final class SessionRowTests: XCTestCase {
         XCTAssertNotEqual(store.sessionName(ids: ids, input: [:], resultShortName: nil), "w1:t64")
     }
 
+    func testAnAlphanumericTabIdIsLookedUpNotShortened() {
+        let store = demoStore()
+        let input: [String: Any] = ["session": "w1F0:tG"]
+        XCTAssertEqual(store.sessionIds(outcome: .none, input: input), ["w1F0:tG"])
+        XCTAssertEqual(store.sessionName(ids: ["w1F0:tG"], input: input, resultShortName: nil), "w1F0:tG") // was "W1F0"
+        store.sessionRecords["w1F0:tG"] = record("w1F0:tG", "Image viewer")
+        XCTAssertEqual(store.sessionName(ids: ["w1F0:tG"], input: input, resultShortName: nil), "Image viewer")
+    }
+
+    func testARecordReadWhileOpenIsAskedForOnceMoreWhenTheTabGoes() throws {
+        let store = demoStore()
+        let live = try XCTUnwrap(store.workspaces.flatMap(\.orchestrators).first).id
+        XCTAssertEqual(store.sessionRecordsToAsk([live]), [live])
+        store.sessionRecordsAsked = [live, "w9:t1", "w9:t2"]
+        store.sessionRecords = [live: record(live, "Live"), "w9:t1": record("w9:t1", "Gone"), "w9:t2": record("w9:t2", "Closed", closed: "cs_2")]
+        XCTAssertEqual(store.sessionRecordsToAsk([live, "w9:t1", "w9:t2"]), ["w9:t1"])
+    }
+
     func testNameOfAnUnknownSessionFallsBackToTheCallThenTheId() {
         let store = demoStore()
         // A legacy spawn row: no record, no live tab; the title it carried, shortened.
@@ -126,7 +144,10 @@ final class SessionRowTests: XCTestCase {
         XCTAssertEqual(SessionNames.shorten("Draft persistence across app restarts and crashes"), "Draft persistence across app")
         XCTAssertEqual(SessionNames.shorten("Share links staging"), "Share links staging")
         XCTAssertTrue(SessionNames.isId("w1:t64"))
+        // herdr's real ids are digits and capitals; a machine move derives `mt…` ones.
+        for id in ["w1F0:tG", "w1F0:t17", "w1G8:t1", "wZ:mt0a1b2c3d4e"] { XCTAssertTrue(SessionNames.isId(id), id) }
         XCTAssertTrue(SessionNames.isId("cs_1a2b"))
+        XCTAssertFalse(SessionNames.isId("web:theme"))
         XCTAssertFalse(SessionNames.isId("Share links"))
     }
 

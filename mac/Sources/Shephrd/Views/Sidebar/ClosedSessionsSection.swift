@@ -60,7 +60,6 @@ struct ClosedSessionsSection: View {
                     }
                 }
                 .padding(.top, 6)
-                .overlay(alignment: .top) { Rectangle().fill(Theme.line).frame(height: 1).padding(.horizontal, 10) }
                 .motion(value: error)
             }
         }
