@@ -69,6 +69,8 @@ final class AppStore {
     @ObservationIgnored var newSession: [String: [(String, [ChatMessage])]] = [:]
     /// Raw terminal text for panes without a structured transcript.
     var terminals: [String: String] = [:]
+    /// Panes whose agent is gone and whose transcript the server could not read (`ChannelContent.offline`).
+    var offlinePanes: Set<String> = []
     /// Latest plan per Orchestrator from `plan` events; overrides `Orchestrator.plan` until the next `state`.
     var plans: [String: ProjectPlan] = [:]
     var meetings: [Meeting] = []
@@ -95,6 +97,8 @@ final class AppStore {
     /// The artifact open in the in-app viewer sheet.
     var viewingArtifact: Artifact?
     @ObservationIgnored var artifactsLoadedAt: [String: Date] = [:]
+    /// The artifact `openArtifact` is reading the list for; a later open replaces it.
+    @ObservationIgnored var openingArtifact: String?
     /// Per Workspace: the PRs its Sessions raised, open first (`GET /workspaces/:id/pull-requests`). `WorkspacePrs.swift`. Absent until the first read.
     var workspacePrs: [String: [SessionPr]] = [:]
     @ObservationIgnored var workspacePrsLoadedAt: [String: Date] = [:]
@@ -457,6 +461,8 @@ final class AppStore {
             Task { await loadSupervisorCards() }
             // The load guard (`LoadStore.swift`): its reading and system cards, and this Mac's thermal state.
             Task { await loadSystemLoad() }
+            // `artifact` events sent while the stream was down are gone too: a republished plan would stay at its old version.
+            Task { await reloadArtifacts() }
             // `messages` events sent while the stream was down are gone: read the open chats again, and those with a
             // message still waiting for its echo.
             Task { await reloadOpenChats() }
@@ -1017,19 +1023,30 @@ final class AppStore {
         guard !demo else { return }
         if let ws = AppStore.workspaceId(ofAgentPane: paneId) { await loadAgent(workspaceId: ws); return }
         do {
-            let (content, page) = try await api.content(paneId: paneId, limit: Self.chatPageSize, before: nil)
+            let (content, page, offline) = try await api.content(paneId: paneId, limit: Self.chatPageSize, before: nil)
             recordSkipped(type: "GET /agents/\(paneId)/content")
             switch content {
             case .transcript(let sessionId, let messages):
                 terminals[paneId] = nil
+                if offline { offlinePanes.insert(paneId) } else { offlinePanes.remove(paneId) }
                 applyNewestPage(messages, sessionId: sessionId, page: page, into: paneId)
+            case .offline:
+                if terminals[paneId] != nil { terminals[paneId] = nil }
+                offlinePanes.insert(paneId)
             case .terminal(let text):
+                offlinePanes.remove(paneId)
                 // Re-read every few seconds while open: an unchanged screen isn't written (it would redraw the view).
                 if terminals[paneId] != text { terminals[paneId] = text }
             }
         } catch {
             report(error)
         }
+    }
+
+    /// `GET /stats/transcripts` fallbacks, for the line under a cloud chat that fell back to its screen; nil when unreadable.
+    func transcriptFallbacks() async -> TranscriptFallbacks? {
+        if demo { return nil }
+        return try? await api.transcriptFallbacks()
     }
 
     func screen(paneId: String) async -> String {
@@ -1409,6 +1426,7 @@ extension AppStore {
         olderFailed = []
         newSession = [:]
         terminals = [:]
+        offlinePanes = []
         plans = [:]
         meetings = []
         alignments = [:]
@@ -1420,6 +1438,7 @@ extension AppStore {
         prStatusAt = [:]
         artifacts = [:]
         viewingArtifact = nil
+        openingArtifact = nil
         artifactsLoadedAt = [:]
         workspacePrs = [:]
         workspacePrsLoadedAt = [:]

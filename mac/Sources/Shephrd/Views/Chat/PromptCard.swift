@@ -139,6 +139,8 @@ struct TerminalDisclosure: View {
     var paneId: String
     var title = "Show terminal"
     var initiallyOpen = false
+    /// How old the screen is ("last screen 12 min ago"), for a cloud Session's cached screen: shown beside the label.
+    var ageNote: String?
     @State private var open: Bool?
     @State private var screen: String?
     /// Inside a `PromptCard` (an aqua block) the label takes the block's muted ink.
@@ -153,6 +155,7 @@ struct TerminalDisclosure: View {
                     FoldChevron(open: isOpen, size: 7.5, color: ink.muted)
                     Image(systemName: "terminal").font(.system(size: 10))
                     Text(isOpen ? "Hide terminal" : title).font(Theme.font(11.5))
+                    if let ageNote { Text("· \(ageNote)").font(Theme.font(11.5)).foregroundStyle(ink.muted.opacity(0.8)) }
                 }
                 .foregroundStyle(ink.muted)
                 .contentShape(Rectangle())
@@ -206,6 +209,9 @@ struct NoTranscriptView: View {
     var agent: Agent?
     /// Set while a cloud Session's tab is not attached to its box: the chat shows the last cached screen, marked by an icon.
     var cloudLink: CloudLink?
+    /// A cloud Session's chat state (`CloudSessionInfo.chat`): why it is empty, said per reason instead of one line for all.
+    var cloudChat: CloudChatState?
+    @State private var fallbacks: TranscriptFallbacks?
 
     static let transcriptKinds: Set<String> = Set(TabAgentKind.allCases.map(\.rawValue))
 
@@ -213,15 +219,43 @@ struct NoTranscriptView: View {
         content
             // No cached screen to mark: the usual empty state, with the icon alone saying the tab is disconnected.
             .overlay(alignment: .topTrailing) {
-                if let cloudLink, CloudLinkNotice.kept(store.terminals[paneId]) == nil { CloudLinkIcon(link: cloudLink, hasCache: false) }
+                if let cloudLink, cloudChat?.reason == nil, CloudLinkNotice.kept(store.terminals[paneId]) == nil { CloudLinkIcon(link: cloudLink, hasCache: false) }
             }
     }
 
     @ViewBuilder private var content: some View {
+        contentBody
+            .task(id: cloudChat?.reason) { if cloudChat?.reason != nil, Self.renderNow == nil { fallbacks = await store.transcriptFallbacks() } }
+    }
+
+    @ViewBuilder private var contentBody: some View {
         let kind = agent?.kind ?? ""
         let kept = cloudLink != nil ? CloudLinkNotice.kept(store.terminals[paneId]) : nil
-        if let cloudLink, let kept {
+        if cloudChat?.reason != nil {
+            // The box's own transcript is the chat; when it has none, say which of the reasons it is, with the cached
+            // screen (and its age) behind Show terminal.
+            TimelineView(.periodic(from: .now, by: 1)) { ctx in
+                let words = CloudChatNotice.empty(cloudChat, link: cloudLink, now: Self.renderNow ?? ctx.date)
+                VStack(alignment: .leading, spacing: 10) {
+                    HStack(spacing: 8) {
+                        if cloudChat?.reason == "mirror-down" || cloudChat?.reason == "reading-failed" { Spinner(size: 11, color: Theme.text) }
+                        Text(words?.title ?? "").font(Theme.font(18, .bold)).tracking(-0.36).foregroundStyle(Theme.textStrong)
+                    }
+                    Text(words?.subtitle ?? "").font(Theme.font(14)).foregroundStyle(Theme.text)
+                    if agent?.status != .blocked { TerminalDisclosure(paneId: paneId, ageNote: CloudChatNotice.screenAge(cloudChat, now: Self.renderNow ?? ctx.date)) }
+                    if let line = fallbacks?.cloudLine { Text(line).font(Theme.font(11)).foregroundStyle(Theme.textFaint) }
+                }
+                .frame(maxWidth: 620, alignment: .leading)
+            }
+        } else if let cloudLink, let kept {
             CloudLinkScreen(link: cloudLink, screen: kept)
+        } else if offline {
+            // Before the agent's kind: a pane that left the fleet has no agent any more, and no screen to read.
+            VStack(alignment: .leading, spacing: 10) {
+                Text(emptyTitle).font(Theme.font(18, .bold)).tracking(-0.36).foregroundStyle(Theme.textStrong)
+                Text(emptySubtitle).font(Theme.font(14)).foregroundStyle(Theme.text)
+            }
+            .frame(maxWidth: 620, alignment: .leading)
         } else if Self.transcriptKinds.contains(kind) {
             VStack(alignment: .leading, spacing: 10) {
                 HStack(spacing: 8) {
@@ -251,14 +285,41 @@ struct NoTranscriptView: View {
         }
     }
 
-    private var emptyTitle: String {
-        if agent?.status == .blocked { return "It needs an answer before it can start" }
-        if store.audit?.transcripts?[paneId] == "pending" { return "Waiting for its first message" }
-        return agent?.status == .working ? "Starting…" : "Waiting for its first message"
-    }
+    /// Off-screen renders (`--render-cloud-link`) fix the clock so the words they show are the same every run.
+    nonisolated(unsafe) static var renderNow: Date?
 
-    private var emptySubtitle: String {
-        if agent?.status == .blocked { return "Answer the question below and its conversation shows up here." }
-        return "Its conversation shows up here once its session has a message."
+    private var offline: Bool { store.offlinePanes.contains(paneId) }
+
+    private var emptyTitle: String { Self.emptyCopy(status: agent?.status, pending: store.audit?.transcripts?[paneId] == "pending", offline: offline).title }
+
+    private var emptySubtitle: String { Self.emptyCopy(status: agent?.status, pending: store.audit?.transcripts?[paneId] == "pending", offline: offline).subtitle }
+
+    /// The empty state's words. `offline`: the agent is gone and its transcript could not be read, which is not the same
+    /// as a Session that has not said anything yet.
+    static func emptyCopy(status: AgentStatus?, pending: Bool, offline: Bool) -> (title: String, subtitle: String) {
+        if offline {
+            return ("This Session is offline", "Its conversation could not be read: the transcript is unavailable. Its todos and artifacts are still shown.")
+        }
+        if status == .blocked { return ("It needs an answer before it can start", "Answer the question below and its conversation shows up here.") }
+        let title = pending ? "Waiting for its first message" : status == .working ? "Starting…" : "Waiting for its first message"
+        return (title, "Its conversation shows up here once its session has a message.")
+    }
+}
+
+/// Above a conversation the server kept for an agent that is gone (`ChannelContent` `offline`): what follows is read-only
+/// and may be incomplete. With nothing kept the chat shows `NoTranscriptView`'s offline empty state instead.
+struct OfflineNote: View {
+    static let text = "This Session is offline. This is its last saved conversation."
+
+    var body: some View {
+        HStack(spacing: 8) {
+            Image(systemName: "bolt.slash").font(.system(size: 12, weight: .medium)).foregroundStyle(Theme.warning)
+            Text(Self.text).font(Theme.font(12.5)).foregroundStyle(Theme.text)
+        }
+        .padding(.horizontal, 12).padding(.vertical, 8)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(RoundedRectangle(cornerRadius: 10).fill(Theme.canvas))
+        .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(Theme.line))
+        .accessibilityElement(children: .combine)
     }
 }

@@ -606,6 +606,32 @@ export interface CloudSessionInfo {
    * absent when attached. The box and its agent keep running through a drop. Server: `cloud/reattach.ts`.
    */
   link?: CloudLink;
+  /** Where this Session's chat comes from and why it may be empty (`server/src/cloud/transcript.ts`). Absent before the first read. */
+  chat?: CloudChatState;
+}
+
+/**
+ * Why a cloud Session's chat shows what it shows. The chat is the box's own Claude transcript, read over exec
+ * (`transcript`); only when that has nothing is it the mirror's last screen (`screen`) or empty (`none`).
+ * `reason` is set unless messages are showing normally:
+ * - `mirror-down`: the mirror dropped and Shephrd is reattaching (the link carries `attempt` and `nextAt`).
+ * - `reading-failed`: the box did not answer the transcript read; the last messages stay on screen and the read retries.
+ * - `no-transcript`: the box has no transcript yet (its Claude has not started a session).
+ * - `box-paused` / `box-deleted`: the box is not running, so nothing is read.
+ * - `idle-empty`: the box answers, the transcript exists and holds no messages.
+ */
+export type CloudChatReason = 'mirror-down' | 'reading-failed' | 'no-transcript' | 'box-paused' | 'box-deleted' | 'idle-empty';
+
+export interface CloudChatState {
+  source: 'transcript' | 'screen' | 'none';
+  reason?: CloudChatReason;
+  /** When the transcript was last read successfully (epoch ms). Only with `reading-failed`. */
+  readAt?: number;
+  /** When the cached mirror screen was taken (epoch ms), if one is kept. */
+  screenAt?: number;
+  /** Reads in a row that failed (0 when the last one worked) and when the next is due (epoch ms). */
+  failures?: number;
+  nextReadAt?: number;
 }
 
 /**
@@ -627,6 +653,10 @@ export interface CloudLink {
   canReconnect: boolean;
   /** When the tab entered this state (epoch ms). */
   since: number;
+  /** How many reattach attempts Shephrd has made since the tab last recovered (0: none yet). */
+  attempt?: number;
+  /** When the next reattach attempt is due (epoch ms), while one is scheduled. */
+  nextAt?: number;
 }
 
 // ---- Media: QA screenshots and recordings on cards and in chat ------------------------------

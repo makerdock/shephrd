@@ -51,3 +51,92 @@ enum CloudLinkNotice {
         return rows.suffix(lines).joined(separator: "\n")
     }
 }
+
+/// The `fallbacks` of `GET /stats/transcripts` (`TranscriptStats` in packages/shared): chats read from a screen instead of a
+/// transcript, by reason. `expected` are the by-design ones; `cloud-exec` is a cloud Session whose box transcript could not be read.
+struct TranscriptFallbacks: Decodable, Hashable, Sendable {
+    var total: Int
+    var expected: Int
+    var byReason: [String: Int]
+
+    /// "This run: 3 reads of its box fell back to the screen (12 chat fallbacks in all, 4 by design)."; nil when none did.
+    var cloudLine: String? {
+        guard let n = byReason["cloud-exec"], n > 0 else { return nil }
+        return "This run: \(n) read\(n == 1 ? "" : "s") of its box fell back to the screen (\(total) chat fallbacks in all, \(expected) by design)."
+    }
+}
+
+/// What a cloud Session's chat says when it is empty or not fully live (`CloudSessionInfo.chat`, from the server's
+/// `chatState`). Foundation-only like `CloudLinkNotice`, so the iPhone says the same words. Each empty state has its own:
+/// the chat used to say "Waiting for its first message" for all of them.
+enum CloudChatNotice {
+    struct Words: Equatable {
+        var title: String
+        var subtitle: String
+    }
+
+    /// "12 s", "3 min", "1 h": how long until `ms` (epoch), at least 1 s; nil when it is not in the future.
+    static func until(_ ms: Double?, now: Date) -> String? {
+        guard let ms else { return nil }
+        let s = Int((ms / 1000 - now.timeIntervalSince1970).rounded(.up))
+        guard s > 0 else { return nil }
+        if s < 90 { return "\(s) s" }
+        if s < 5400 { return "\(Int((Double(s) / 60).rounded())) min" }
+        return "\(Int((Double(s) / 3600).rounded())) h"
+    }
+
+    /// "attempt 3, next in 30 s", "attempt 3", "starting" (no attempt yet): the reattach progress.
+    static func progress(_ link: CloudLink?, now: Date) -> String {
+        guard let link, let n = link.attempt, n > 0 else { return "starting" }
+        if let next = until(link.nextAt, now: now) { return "attempt \(n), next in \(next)" }
+        return "attempt \(n)"
+    }
+
+    /// The title and line for an empty chat; nil when there is no reason (messages are showing, or an old server).
+    static func empty(_ chat: CloudChatState?, link: CloudLink?, now: Date = Date()) -> Words? {
+        guard let reason = chat?.reason else { return nil }
+        switch reason {
+        case "mirror-down":
+            return Words(title: "Mirror disconnected, reattaching", subtitle: "Shephrd is reconnecting the tab to its box (\(progress(link, now: now))). The conversation shows up here as soon as the box answers.")
+        case "reading-failed":
+            let retry = until(chat?.nextReadAt, now: now).map { "Trying again in \($0)" } ?? "Trying again"
+            return Words(title: "The box is not answering", subtitle: "\(retry)\(failures(chat)). Nothing was read from its conversation yet.")
+        case "no-transcript":
+            return Words(title: "No transcript yet", subtitle: "Its Claude session has not written anything on the box yet. Its conversation shows up here once it does.")
+        case "box-paused":
+            return Words(title: "Box paused", subtitle: "Its cloud box is paused, so nothing can be read. A message to the Session wakes it.")
+        case "box-deleted":
+            return Words(title: "Box deleted", subtitle: "Its cloud box is gone. What it did is on its pushed branch or PR.")
+        case "idle-empty":
+            return Words(title: "Idle, no messages", subtitle: "Its session exists but nothing has been said in it yet.")
+        default:
+            return nil
+        }
+    }
+
+    /// One line over a chat that has messages while something is off, else nil.
+    static func strip(_ chat: CloudChatState?, link: CloudLink?, now: Date = Date()) -> String? {
+        switch chat?.reason {
+        case "mirror-down":
+            return "Mirror disconnected, reattaching (\(progress(link, now: now))). The conversation is still live from the box."
+        case "reading-failed":
+            let seen = chat?.readAt.map { " Showing what was read \(CloudLinkNotice.age(sinceMs: $0, now: now))." } ?? ""
+            let retry = until(chat?.nextReadAt, now: now).map { " Trying again in \($0)." } ?? " Trying again."
+            return "The box is not answering.\(seen)\(retry)"
+        case "box-paused": return "Its cloud box is paused. A message to the Session wakes it."
+        case "box-deleted": return "Its cloud box was deleted."
+        default: return nil
+        }
+    }
+
+    /// "Last screen 12 min ago" for the Show terminal fallback; nil when no screen was kept.
+    static func screenAge(_ chat: CloudChatState?, now: Date = Date()) -> String? {
+        guard let at = chat?.screenAt else { return nil }
+        return "last screen " + CloudLinkNotice.age(sinceMs: at, now: now)
+    }
+
+    private static func failures(_ chat: CloudChatState?) -> String {
+        guard let n = chat?.failures, n > 1 else { return "" }
+        return " (\(n) tries failed)"
+    }
+}

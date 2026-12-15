@@ -18,7 +18,7 @@ A phone reaches a small allowlist of these routes through a separate, opt-in lis
 
 | Method | Path | Does |
 |---|---|---|
-| GET | `/agents/:paneId/content` | `ChannelContent` for a Lead/Co-located agent, or for a Worker pane: `{mode:'transcript', sessionId, messages}` (Claude Code JSONL, Codex rollout JSONL, OpenCode DB, Devin DB) or `{mode:'terminal', text}`. Paged with `?limit=<n>&before=<message id>` (max 500): the newest `n` messages before `before` (the newest overall without it), oldest first, plus `page: TranscriptPage` `{cursor, hasMore}`; `cursor` (the page's oldest message id) is `before` for the page before it. Without `limit`, the whole transcript as before. The apps open a chat at its newest page and load older ones as you scroll up (`server/src/transcripts/page.ts`). |
+| GET | `/agents/:paneId/content` | `ChannelContent` for a Lead/Co-located agent, or for a Worker pane: `{mode:'transcript', sessionId, messages}` (Claude Code JSONL, Codex rollout JSONL, OpenCode DB, Devin DB) or `{mode:'terminal', text}`. A pane that left the fleet (a finished Session) is still served: `{mode:'transcript', offline:true, messages}` from the harness file, else (and for a cloud Session, whose chat is its box's transcript while the box runs) from the bounded copy Shephrd persisted in its data dir (`transcripts/`, newest 400 messages, 30 days); the app shows an offline note above it. With nothing recoverable, or a cloud Session whose mirror is down with nothing read from its box and no screen kept (`cloud.chat.reason` says why, and the apps show that), it is `{mode:'terminal', text:'', offline:true}`; never a 404 for a pane Shephrd read before. Paged with `?limit=<n>&before=<message id>` (max 500): the newest `n` messages before `before` (the newest overall without it), oldest first, plus `page: TranscriptPage` `{cursor, hasMore}`; `cursor` (the page's oldest message id) is `before` for the page before it. Without `limit`, the whole transcript as before. The apps open a chat at its newest page and load older ones as you scroll up (`server/src/transcripts/page.ts`). |
 | GET | `/stats/transcripts` | `TranscriptStats`, read-only: since the server started, transcript polls (`unchanged` = a `stat` only), bytes parsed and trackers made; screen reads (`pane.read`) sent, served from the cache and joined; and every fallback to a screen read, by `FallbackReason` and per pane (`fallbacks.expected` = the by-design ones, a cloud mirror pane) (reason, the session herdr bound, cwd, count). The same summary is logged every 5 minutes. Code: `server/src/transcripts/stats.ts`. |
 | GET | `/agents/:paneId/screen?lines=` | Raw terminal text. |
 | GET | `/agents/:paneId/prompt` | `PanePrompt` for a blocked agent (poll while `parsing`). |
@@ -620,6 +620,40 @@ plan, a comparison, a mockup, a dashboard. Types: `packages/shared/src/artifacts
 | POST | `/mcp/artifacts` `PublishArtifactRequest` | `publish_artifact` (any agent in a herdr pane, `X-Shephrd-Pane`). One of `path` (an `.html`/`.htm`/`.md` file or a folder with `index.html` — or `index.md`/`README.md`, rendered — resolved against `cwd` only when that is inside the caller's roots) or `content` (HTML or Markdown, sniffed unless `format`). `title` required; `kind` defaults to `report`; `id` republishes over one you own (the Workspace agent may republish any in its Workspace). The source must be inside the caller's pane cwd (from herdr), its Session checkout, the Workspace root or the system temp dir (`SHEPHRD_ARTIFACT_TMP_ROOTS` overrides; empty turns that off), else 403. Limits: 200 files, 25 MB (`SHEPHRD_ARTIFACT_MAX_FILES`, `SHEPHRD_ARTIFACT_MAX_BYTES`) → 413. Body limit 26 MB. Returns the compact artifact plus `replaced` and a `note`; emits SSE `artifact` `{artifact}`. |
 | GET | `/mcp/artifacts` | `list_artifacts`: the Workspace agent sees its Workspace's, anyone else its own Project's (50, compact). |
 
+### Artifact bridge (plan pages decide themselves)
+
+A plan page built by the `plan-lens` skill has a **Needs you** band. Inside the Mac or iPhone app it posts the user's
+Approve / Request changes to the host; anywhere else (a browser, a saved file) it shows **Copy answers** instead. The
+page has no network, token or API origin (the CSP is unchanged): the only way out is one script message handler,
+`window.webkit.messageHandlers.shephrd`, registered by `ArtifactWeb.configuration` (`mac/Sources/Shephrd/Models/ArtifactBridge.swift`,
+compiled into the iPhone app too). Embedded = that handler exists (not `window.parent`).
+
+Page → host (`postMessage(object)`; anything else is dropped): `{type:'shephrd:ready', v:1}` and
+`{type:'shephrd:decision', v:1, nonce, choice:'approve'|'request-changes', note?, answers?:[{id, question, answer}]}`. The
+same limits as `POST /artifacts/:id/decision` (`ARTIFACT_DECISION_LIMITS`: note 4000, 40 answers, strings 2000); an unknown
+type or key rejects the whole message, with no reply. The page sends no plan id: the host uses the artifact id it loaded.
+
+Host → page, by `evaluateJavaScript` of `window.shephrdHost(<JSON>)` where the argument is `JSONEncoder` output only:
+`{type:'shephrd:context', v:1, embedded:true, platform:'mac'|'ios', nonce, planId, requestId, title, status, decidable}` (after
+`shephrd:ready` and after each page load; `nonce` is random per load and must come back on a decision) and
+`{type:'shephrd:result', ok, status?, error?}`.
+
+The host drops a message unless it comes from the main frame, whose URL is `shephrd-artifact://<this artifact's id>/`, and
+carries this load's nonce. The page's own script can meet all of that, so **a message is never a decision by itself**: the
+host reads the plan again and shows a native sheet with the server's plan title, the choice and the full text that will be
+sent (the note and the folded answers). The host cleans that text once (`ArtifactBridge.visible`), and builds both the sheet
+and the request from the result: control, format and other characters that draw nothing are removed (variation selectors and
+joiners stay only inside emoji), it is trimmed, blank lines collapse to one, and a run of more than 4 spaces or tabs to one
+space. The sheet counts code points, and a note longer than its box must be scrolled to its end before the confirm button
+works. Text over the 4000 limit once folded, or `request-changes` with nothing to say, is refused before the sheet. Only the
+user's confirmation there calls `POST /artifacts/:id/decision`, with the `version` the viewer opened and the `planId` and
+`deliveredAt` of the state the sheet was built from (the page never supplies them). Both apps re-read the Workspace's
+artifact list when an artifact is opened, and their loaded lists when the event stream reconnects, so that `version` is the
+current one. The page sends only answered questions. Cancelling answers the page with
+`shephrd:result` `ok:false`; one sheet at a time, and after 3 cancels the viewer stops asking until it is reopened. Types: `ArtifactDecisionRequest`,
+`ArtifactDecisionState`, `ArtifactDecisionResult` (Swift mirrors in `mac/Sources/Shephrd/Models/Wire.swift`). Code:
+`server/src/artifacts/decision.ts`.
+
 ### Artifact quick actions
 
 The viewer's bar (Mac toolbar, iPhone bottom bar) shows 2–4 buttons specific to the artifact ("Ask to split T3", "Turn this
@@ -639,6 +673,8 @@ into tickets"); the browser controls sit in a ⋯ menu. Types: `ArtifactAction` 
 |---|---|---|
 | GET | `/artifact-actions/:id` | `ArtifactActions` `{artifactId, version, source: publisher \| generated \| none, actions}` for the current version. May take a model run (~2–10 s) the first time. 404 for an unknown artifact or Workspace. Also on the LAN. |
 | POST | `/artifact-actions/:id` `{index, version}` | Sends action `index`'s prompt, with a line citing the artifact (`(Quick action "<label>" on artifact art-…, "<title>" vN.)`), to its owner: typed into the publishing Session's lead pane while that tab is live, else a message to the Workspace agent. `RunArtifactActionResult` `{ok, sentTo: session \| workspace-agent, orchestratorId, name}`. 400 without integer `index`/`version`, 409 when `version` is not current (republished since), 404 for an unknown action. The body never carries text, so the LAN route can only replay an action the artifact offers. Also on the LAN. |
+| GET | `/artifacts/:id/decision` | Plan artifacts: `ArtifactDecisionState` `{planId, requestId, title, status, decidable, deliveredAt}` (`deliveredAt`: when the plan was last delivered, ms, or null), the plan found from the artifact id (`PlanRecord.artifactId`, never from the page). 404 for an artifact no plan points at. The Mac and iPhone viewers call it to tell the page its context (`shephrd:context`, see "Artifact bridge"). Also on the LAN. |
+| POST | `/artifacts/:id/decision` `{choice, version, planId, deliveredAt, note?, answers?}` | A plan page's decision from inside the app, after the native confirmation. `version` is the artifact version the viewer opened; `planId` and `deliveredAt` are those of the `ArtifactDecisionState` the confirmation showed. `choice` is `approve` or `request-changes` only (the page cannot reach any other decision); `note` ≤ 4000 characters (required, or an answer, for `request-changes`); `answers` ≤ 40 `{id, question, answer}` (strings ≤ 2000), folded into the note as `Answers from the artifact:` lines. Unknown fields are refused. The plan is looked up from `:id`; the decision is `Attention.decide('outcome:<requestId>', …)`: the same ledger update and message to the Session as `POST /attention/outcome`. → `ArtifactDecisionResult` `{ok, status}`; 400 bad body, 404 not a plan, 400 also when the folded note is over 4000 characters (it is never cut short), 409 when `version` is not current (republished since), when `planId` or `deliveredAt` is not the current plan's (delivered again, or another plan took the artifact, while the user was confirming), or the plan isn't waiting for a decision (`decidable` false: not a `draft`, or changes were requested and it isn't delivered again yet). Secrets are redacted from the note. Also on the LAN. |
 
 Storage: files are copied into `<dataDir>/artifacts/<workspaceId>/<id>/` (so they outlive the worktree), metadata in the
 `artifacts` table of `shephrd.db`. Markdown is rendered server-side (`artifacts/markdown.ts`: escaped, no raw HTML, safe
@@ -1160,7 +1196,7 @@ Each run that deletes logs one line: `[scratch] removed 2 temp folders of closed
 | Method | Path | Body | Returns |
 |---|---|---|---|
 | GET | `/api/workspaces/:id/closed-sessions?limit=` | | `ClosedSession[]` |
-| GET | `/api/closed-sessions/:id/content?limit=&before=` | | `ChannelContent`, read-only: its agent's own transcript (it outlives the tab and the worktree), paged as above. 404 for an unknown id, no agent session id, or a harness with no transcript (OpenCode, Codex and Devin are read by their session id only; for Codex and Devin it is the one their tracker found when herdr reported none). Also on the LAN. The apps open it when you tap a closed todo. |
+| GET | `/api/closed-sessions/:id/content?limit=&before=` | | `ChannelContent`, read-only: its agent's own transcript (it outlives the tab and the worktree), else, once that file is gone, the copy Shephrd kept, with `offline: true` (`transcripts/retained.ts`), paged as above. 404 for an unknown id, no agent session id, or a harness with no transcript (OpenCode, Codex and Devin are read by their session id only; for Codex and Devin it is the one their tracker found when herdr reported none). Also on the LAN. The apps open it when you tap a closed todo. |
 | POST | `/api/closed-sessions/:id/reopen` | | `{ ok, ...ReopenResult }` = `{ ok, tabId, paneId, resumed, where, cwd, box?, branch, warning }`. `where`: `cloud` (a Session that ran in a box gets a new box on its branch, under the Instabox caps; `resumed` is false: the old box and its conversation went when it closed), `worktree` (a cloud Session when no box can be made — caps, Instabox off, no GitHub origin — or any Session recorded on a branch in the primary checkout: a git worktree on its branch, `warning` says why) or `folder` (a Project, or a repo with no commits). It never opens an agent for a branch in the Workspace root (`worktrees/primary-guard.ts`); with no way onto the branch it fails (400). Otherwise opens a new tab in the same folder, re-adding the worktree from its branch if needed, and runs `claude --resume <id>` / `opencode --session <id>` / `codex resume <id>` / `devin --resume <id>`. |
 
 The Workspace agent's tools are `close_session` (no approval) and `reopen_session`. Its context lists "Recently closed".
@@ -1633,9 +1669,27 @@ One route of its own (`POST /agents/:paneId/reconnect`, below). A cloud Session 
 Session whose `session.cloud` is set:
 
 ```ts
-SessionInfo.cloud?: { box: string; provider: 'instabox'; link?: CloudLink }   // from the pane stamps shephrd_runner=cloud, shephrd_box
-CloudLink { state: 'reconnecting' | 'paused' | 'deleted' | 'detached'; detail: string; canReconnect: boolean; since: number }
+SessionInfo.cloud?: { box: string; provider: 'instabox'; link?: CloudLink; chat?: CloudChatState }   // from the pane stamps shephrd_runner=cloud, shephrd_box
+CloudLink { state: 'reconnecting' | 'paused' | 'deleted' | 'detached'; detail: string; canReconnect: boolean; since: number;
+            attempt?: number /* reattach attempts made so far */; nextAt?: number /* next attempt, epoch ms */ }
+CloudChatState { source: 'transcript' | 'screen' | 'none'; reason?: 'mirror-down' | 'reading-failed' | 'no-transcript'
+                 | 'box-paused' | 'box-deleted' | 'idle-empty'; readAt?: number; screenAt?: number; failures?: number; nextReadAt?: number }
 ```
+
+- **The chat does not need the mirror.** A cloud Session's chat (`GET /agents/:paneId/content`, `/sessions/:id/chat`,
+  SSE `messages`) is the box's own Claude transcript, read over exec (`server/src/cloud/transcript.ts`) and parsed by the
+  same `TranscriptTracker` as a local one, so it keeps working when the `instabox ssh` mirror is down and recovers by itself
+  after a box restart or a network drop. Reads are capped per box (2 s while the agent works or the Session is open,
+  15 s idle), and only from a box the provider lists as running (an exec would wake a paused one), redacted, and a failed or slow read keeps the messages already read
+  (`chat.reason: 'reading-failed'`, `failures`, `nextReadAt`). Only when the box has no transcript yet is the chat the
+  mirror's last screen (`terminal` content, `chat.screenAt` says how old); that fallback is counted in
+  `/stats/transcripts` as `cloud-exec` (a miss), beside the by-design `cloud-pane`. `chat.reason` tells the empty states
+  apart (`readAt` comes only with `reading-failed`). `sessionId` is `box:<box>:<transcript file>`, so a cleared or restarted
+  Claude is a new session to the apps. The reasons: `mirror-down` (the link has `attempt` / `nextAt`), `no-transcript`, `box-paused`, `box-deleted`, `idle-empty`.
+- **Reproduce with the mirror down.** Start a cloud Session, then end its `instabox ssh` on the Mac (`pkill -f 'instabox ssh'`,
+  or sleep the Mac / drop the network). The chat keeps updating from the box; `session.cloud.link` shows
+  `reconnecting` with the attempt count and `chat` has `reason: 'mirror-down'`. Block the exec as well (stop the box's
+  network) and the chat keeps its last messages with `reason: 'reading-failed'`, then catches up when it returns.
 
 - **Reconnecting.** The tab's pane runs `instabox ssh <box> -- -t -o ForwardAgent=no -o ClearAllForwardings=yes -o
   ServerAliveInterval=15 -o ServerAliveCountMax=8 tmux new-session -A -s agent`. The keepalives carry it through up to
@@ -2262,6 +2316,7 @@ and reports `tls: false`.
 | GET | `/api/artifacts/:id` and `/api/artifacts/:id/<file>` | An artifact's page and files, under its CSP. The file part is plain segments only: no `.`/`..`, no dotfile, no encoded `.`, `/` or `\` (else 404 before the API). |
 | GET | `/api/artifact-actions/:id` | An artifact's quick actions (`ArtifactActions`), as on localhost. Read-only. |
 | POST | `/api/artifact-actions/:id` `{index, version}` | Runs one of the artifact's own quick actions by index (the body carries no text, so the phone can only replay what the artifact offers). |
+| GET / POST | `/api/artifacts/:id/decision` | A plan artifact's decision state and its Approve / Request changes (`ArtifactDecisionRequest`), as on localhost; the phone's viewer calls it for the page's bridge. |
 | GET | `/api/lan/me` | LAN only: `LanMe` `{deviceId, name, expiresAt, scope, push}` for the calling token |
 | POST | `/api/lan/push` `LanPushRequest` `{token?, environment?, muted?}` | LAN only, answered by the LAN app (never the API router), about the calling device only: its APNs device token (hex; `null` forgets it), which gateway it is for (`sandbox` / `production`), and its mute switch. Only the fields sent change. → `LanPush` `{registered, muted, configured}`; 400 on a malformed field. A token another pairing of the same phone had moves to this one. |
 | DELETE | `/api/lan/me` | LAN only, answered by the LAN app (never the API router), about the calling device only: revokes the bearer token that made the request and answers `204`; any later request with it gets `401`. No id parameter, so a device can never revoke another. It is the one `DELETE` besides the note-idea one on `LAN_ALLOWLIST` (phone scope can call it); a full-scope call is written to the audit log like any full-scope write. The Mac's "Revoke and forget…" and the iPhone's Unpair call it before forgetting the server. |
