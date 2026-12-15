@@ -119,9 +119,10 @@ test('the sidebar does not wait for a slow gh: the last list, and the slow read 
 });
 
 test('filterPrs: author, checks, mergeable, ready, draft, query, limit', async () => {
-  fake([...rows, row(7, { mergeable: 'UNKNOWN', mergeStateStatus: 'UNKNOWN', author: { login: 'eve' } })]);
+  fake();
   const all = await readRepoPrs('o/r');
-  assert.ok(![...filterPrs(all, { mergeable: true }), ...filterPrs(all, { mergeable: false })].some((p) => p.number === 7), 'unknown is neither');
+  const unknown = [toRepoPr(row(7, { mergeable: 'UNKNOWN', mergeStateStatus: 'UNKNOWN' }), 'o/r')!];
+  assert.deepEqual([filterPrs(unknown, { mergeable: true }), filterPrs(unknown, { mergeable: false })], [[], []], 'not worked out yet is neither');
   assert.deepEqual(ids(filterPrs(all, { author: '@Bob' })), [3]);
   assert.deepEqual(ids(filterPrs(all, { checks: 'failing' })), [4]);
   assert.deepEqual(ids(filterPrs(all, { checks: 'none' })), [6]);
