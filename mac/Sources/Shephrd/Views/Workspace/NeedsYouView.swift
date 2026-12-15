@@ -98,7 +98,6 @@ struct NeedsYouView: View {
                 if clearedOpen {
                     VStack(alignment: .leading, spacing: 0) {
                         ForEach(cleared) { item in
-                            Rectangle().fill(ink.line).frame(height: 1)
                             ClearedItemRow(item: item)
                         }
                     }
@@ -859,7 +858,6 @@ struct NeedsYouQueueRow: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .overlay(alignment: .bottom) { Rectangle().fill(ink.line).frame(height: 1) }
         .onHover { hovering = $0 }
         .motion(Motion.quick, value: hovering)
         .help("Show this card")

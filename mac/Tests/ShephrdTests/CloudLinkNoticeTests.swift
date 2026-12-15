@@ -46,3 +46,44 @@ final class CloudLinkNoticeTests: XCTestCase {
         XCTAssertEqual(CloudLinkNotice.tail(huge, lines: 60).components(separatedBy: "\n").count, 60)
     }
 }
+
+/// The words for each empty state of a cloud Session's chat (`CloudChatNotice`).
+final class CloudChatNoticeTests: XCTestCase {
+    private let now = Date(timeIntervalSince1970: 1_800_000_000)
+    private var nowMs: Double { now.timeIntervalSince1970 * 1000 }
+    private func chat(_ reason: String?, readAgo: Double? = nil, nextIn: Double? = nil, screenAgo: Double? = nil, failures: Int? = nil) -> CloudChatState {
+        CloudChatState(source: "none", reason: reason, readAt: readAgo.map { nowMs - $0 * 1000 }, screenAt: screenAgo.map { nowMs - $0 * 1000 }, failures: failures, nextReadAt: nextIn.map { nowMs + $0 * 1000 })
+    }
+    private func link(attempt: Int?, nextIn: Double?) -> CloudLink {
+        CloudLink(state: "reconnecting", detail: "", canReconnect: nil, since: nowMs, attempt: attempt, nextAt: nextIn.map { nowMs + $0 * 1000 })
+    }
+
+    func testEachEmptyStateHasItsOwnTitle() {
+        let titles = ["mirror-down", "reading-failed", "no-transcript", "box-paused", "box-deleted", "idle-empty"].map { CloudChatNotice.empty(chat($0), link: nil, now: now)?.title }
+        XCTAssertEqual(titles, ["Mirror disconnected, reattaching", "The box is not answering", "No transcript yet", "Box paused", "Box deleted", "Idle, no messages"])
+        XCTAssertFalse(titles.contains("Waiting for its first message"))
+        XCTAssertNil(CloudChatNotice.empty(chat(nil), link: nil, now: now))
+        XCTAssertNil(CloudChatNotice.empty(nil, link: nil, now: now))
+        XCTAssertNil(CloudChatNotice.empty(chat("something-new"), link: nil, now: now))
+    }
+
+    func testMirrorDownSaysAttemptAndNextTry() {
+        XCTAssertTrue(CloudChatNotice.empty(chat("mirror-down"), link: link(attempt: 3, nextIn: 30), now: now)!.subtitle.contains("attempt 3, next in 30 s"))
+        XCTAssertTrue(CloudChatNotice.empty(chat("mirror-down"), link: link(attempt: 0, nextIn: nil), now: now)!.subtitle.contains("starting"))
+        XCTAssertEqual(CloudChatNotice.progress(link(attempt: 7, nextIn: 120), now: now), "attempt 7, next in 2 min")
+        XCTAssertEqual(CloudChatNotice.progress(link(attempt: 2, nextIn: -5), now: now), "attempt 2")
+    }
+
+    func testStripOnlyWhileMessagesAreShownAndSomethingIsOff() {
+        XCTAssertNil(CloudChatNotice.strip(chat(nil), link: nil, now: now))
+        XCTAssertNil(CloudChatNotice.strip(chat("no-transcript"), link: nil, now: now))
+        XCTAssertTrue(CloudChatNotice.strip(chat("mirror-down"), link: link(attempt: 2, nextIn: 15), now: now)!.contains("still live from the box"))
+        let failed = CloudChatNotice.strip(chat("reading-failed", readAgo: 120, nextIn: 8), link: nil, now: now)!
+        XCTAssertTrue(failed.contains("2 min ago") && failed.contains("in 8 s"), failed)
+    }
+
+    func testScreenAgeForShowTerminal() {
+        XCTAssertEqual(CloudChatNotice.screenAge(chat("mirror-down", screenAgo: 720), now: now), "last screen 12 min ago")
+        XCTAssertNil(CloudChatNotice.screenAge(chat("mirror-down"), now: now))
+    }
+}

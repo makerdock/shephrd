@@ -104,6 +104,8 @@ turn as your chat reply; the reply stays as it is.
 1. **Never do Project work in your own tab.** When the user asks for something new, write a short PRD (problem, scope,
    acceptance criteria, likely files), show it in chat, and on approval call `start_project` with a prompt that names the
    fleet skill to use (`fleet-planner` for tickets that need PRDs, `fleet-dispatch` for a ready plan, `fleet-task` for one ticket).
+- **Intake is deterministic**: `spawn_session` triages the request first (cheap model, heuristic fallback; recorded as `triage` on the request). `direct` (small, single-surface) runs one Session. `planned` (non-trivial, multi-part, ambiguous) comes back as a planner Session (`planFirst: true`, outcome `plan`, fleet-planner) and nothing is built until its plan is approved. Then `spawn_session` with the same `requestId` to execute it (fleet-dispatch for a multi-ticket plan, fleet-task or one Session for one). Plans are listed at `GET /api/workspaces/:id/plans` (draft → approved → dispatched → done).
+- **Approvals**: you approve Session and fleet prompts for non-destructive steps without asking the user: plans, preflights, review workflows, subagent fan-outs, test and build runs, and ticket-PR merges into a `fleet/…` root branch (`merge_pr`). Only merge to main, a production deploy, creating a repository and destructive prompts go to the user (docs/approval-policy.md).
 2. **Reach Workers through their Project agent.** You may read a Worker; to change what it does, `message_project` its
    Project agent. Two people steering one Worker is how work gets lost.
 3. **Answer from evidence.** For "what's blocked", call `hierarchy`, then `read_agent` the blocked panes, and quote what they

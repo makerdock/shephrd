@@ -378,10 +378,12 @@ struct Orchestrator: Codable, Hashable, Identifiable, Sendable {
     /// What its harness mark shows: `harness`, else the Lead's.
     var harnessId: String { Harness.id(harness, kind: lead?.harnessId) }
 
-    /// The tab label without a leading fleet tag: "[blocked] compute plan on Stripe" → "compute plan on Stripe".
+    /// The tab label without a leading fleet tag or the server's cloud prefix: "[blocked] compute plan on Stripe" →
+    /// "compute plan on Stripe", "☁︎ Todos" → "Todos". The runner mark (`ExecutionMark`, the tab's ☁︎ and its link
+    /// state) is the one cloud marker on screen; the stored `name` keeps its "☁︎ " so the herdr tab stays recognisable.
     var displayName: String {
-        guard let tag = labelTag else { return name }
-        let rest = name.dropFirst(tag.count + 2).trimmingCharacters(in: .whitespaces)
+        guard let tag = labelTag else { return name.withoutCloudMark }
+        let rest = name.dropFirst(tag.count + 2).trimmingCharacters(in: .whitespaces).withoutCloudMark
         return rest.isEmpty ? name : rest
     }
 
@@ -411,7 +413,7 @@ struct Workspace: Codable, Hashable, Identifiable, Sendable {
     var workspaceAgent: WorkspaceAgentState?
     /// Recently closed Projects and Sessions, newest first. Reopenable: same folder, same agent conversation.
     @DefaultEmpty var closedSessions: [ClosedSession] = []
-    /// Reminders and routines for the "Scheduled" section (absent on older servers).
+    /// Reminders and routines for the "Automations" section (absent on older servers).
     var scheduled: ScheduledItems?
     var profile: WorkspaceProfile?
     /// The project's logo, found once by the server's logo run (absent on older servers and for Workspaces with no repo).
@@ -1114,6 +1116,8 @@ struct QueuedInput: Codable, Hashable, Sendable, Identifiable {
     var kind: QueuedInputKind
     var text: String
     var at: Double
+    /// True when your message was steered into the turn that is running (eve only); absent otherwise and on older servers.
+    var joined: Bool?
 }
 
 struct WorkspaceAgentState: Codable, Hashable, Sendable {
@@ -1301,6 +1305,20 @@ struct CloudSessionInfo: Codable, Hashable, Sendable {
     var provider: String?
     /// Set while the tab is not attached to its box (its `instabox ssh` dropped); nil when attached.
     var link: CloudLink?
+    /// Where the chat comes from and why it may be empty (`server/src/cloud/transcript.ts`); nil from an older server.
+    var chat: CloudChatState?
+}
+
+/// Mirrors `CloudChatState` in `packages/shared/src/shephrd.ts`. The chat is the box's own transcript read over exec
+/// (`transcript`); only when that has nothing is it the mirror's last screen (`screen`) or empty (`none`). `reason`, when
+/// set: `mirror-down`, `reading-failed`, `no-transcript`, `box-paused`, `box-deleted` or `idle-empty`. Times are epoch ms.
+struct CloudChatState: Codable, Hashable, Sendable {
+    var source: String
+    var reason: String?
+    var readAt: Double?
+    var screenAt: Double?
+    var failures: Int?
+    var nextReadAt: Double?
 }
 
 /// Why a cloud Session's tab is not attached to its box (`CloudSessionInfo.link`): `reconnecting` (Shephrd is putting
@@ -1312,6 +1330,9 @@ struct CloudLink: Codable, Hashable, Sendable {
     var detail: String
     var canReconnect: Bool?
     var since: Double?
+    /// Reattach attempts made so far (0: none yet) and when the next is due (epoch ms).
+    var attempt: Int?
+    var nextAt: Double?
 
     /// The tab strip's short word for the state, after the ☁︎.
     var word: String {
@@ -1401,6 +1422,17 @@ struct AttentionGroupEntry: Codable, Hashable, Sendable, Identifiable {
     var chat: ChatQuestion
 }
 
+/// `TriageDecision` in packages/shared: how intake routed a request.
+struct TriageDecision: Codable, Hashable, Sendable {
+    /// `direct` or `planned`.
+    var `class`: String
+    var reason: String
+    /// `model` or `heuristic`.
+    var source: String
+    var requestId: String
+    var at: Double?
+}
+
 struct RequestRecord: Codable, Hashable, Sendable, Identifiable {
     var id: String
     var workspaceId: String
@@ -1410,6 +1442,9 @@ struct RequestRecord: Codable, Hashable, Sendable, Identifiable {
     var enrichment: String?
     var kind: WorkKind?
     var outcome: SessionOutcome?
+    /// The intake triage (direct or planned) and the plan registered for it.
+    var triage: TriageDecision?
+    var planId: String?
     var status: RequestStatus
     @DefaultEmpty var sessions: [RequestSession] = []
     @DefaultEmpty var prs: [RequestPR] = []
@@ -1613,7 +1648,7 @@ struct CloseSessionResult: Codable, Hashable, Sendable {
     var preview: ClosePreview?
 }
 
-// MARK: - Scheduled: reminders and routines (shephrd.ts)
+// MARK: - Automations: reminders and routines (shephrd.ts)
 
 /// When a reminder fires (`ReminderSchedule`), discriminated by `kind`. Unknown kinds decode as `.unknown`.
 enum ReminderSchedule: Codable, Hashable, Sendable {
@@ -1813,7 +1848,7 @@ struct SchedulerRunPage: Codable, Hashable, Sendable {
     var nextBefore: Int?
 }
 
-/// `GET /workspaces/:id/scheduled`, and `Workspace.scheduled`: what the "Scheduled" section shows.
+/// `GET /workspaces/:id/scheduled`, and `Workspace.scheduled`: what the "Automations" section shows.
 struct ScheduledItems: Codable, Hashable, Sendable {
     /// Active reminders (the paused built-in included), soonest first; paused last.
     @DefaultEmpty var reminders: [Reminder] = []
@@ -2949,5 +2984,14 @@ enum ServerEvent: Decodable, Sendable {
             self = .serverLifecycle(ServerLifecycle(phase: try c.decode(String.self, forKey: .phase), step: try c.decodeIfPresent(String.self, forKey: .step)))
         default: self = .unknown(type)
         }
+    }
+}
+
+extension String {
+    /// A Session name without the "☁︎ " the server puts on a cloud Session's tab (`cloud/session.ts`); the runner mark draws it.
+    var withoutCloudMark: String {
+        guard hasPrefix("☁︎") else { return self }
+        let rest = dropFirst("☁︎".count).trimmingCharacters(in: .whitespaces)
+        return rest.isEmpty ? self : rest
     }
 }

@@ -15,6 +15,14 @@ final class OfflineChatTests: XCTestCase {
         XCTAssertEqual(NoTranscriptView.emptyCopy(status: .blocked, pending: false, offline: false).title, "It needs an answer before it can start")
     }
 
+    @MainActor
+    func testALiveMessageEndsTheOfflineNote() {
+        let store = AppStore(demo: true)
+        store.offlinePanes.insert("w1:p9")
+        store.receiveMessages([ChatMessage(id: "m1", role: .assistant, text: "back", ts: 1)], sessionId: "s1", into: "w1:p9")
+        XCTAssertFalse(store.offlinePanes.contains("w1:p9"))
+    }
+
     func testOfflineContentDecodes() throws {
         let json = #"{"mode":"terminal","text":"","offline":true}"#.data(using: .utf8)!
         XCTAssertEqual(try JSONDecoder().decode(ChannelContent.self, from: json), .offline)

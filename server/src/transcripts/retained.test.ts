@@ -8,6 +8,7 @@ import { config } from '../config.ts';
 import { Fleet } from '../fleet.ts';
 import type { HerdrAgent } from '../herdr/types.ts';
 import { dropTracker } from './claude.ts';
+import { closedContent, recordClosed } from '../workspace-agent/archive.ts';
 import { bound, keepTranscript, keptTranscript, MAX_BYTES, MAX_FILES, MAX_MESSAGES, prune, resetKept } from './retained.ts';
 
 // Regression: a finished Session's pane leaves herdr's snapshot, `Fleet.content` answered 404 and the app showed
@@ -93,6 +94,57 @@ test('a gone pane with nothing recoverable says it is offline, not 404; an unkno
     gone(t, pane);
     assert.deepEqual(await t.fleet.content(pane), { mode: 'terminal', text: '', offline: true });
     assert.equal(await t.fleet.content(`w-${randomUUID()}:p9`), null);
+  } finally {
+    t.restore();
+  }
+});
+
+test('a closed Session opens from the kept copy once its harness file is gone', async () => {
+  const t = fixture();
+  const pane = `w-${randomUUID()}:p4`;
+  try {
+    fs.writeFileSync(t.file, line('u1', 'user', 'hi') + line('a1', 'assistant', 'all done'));
+    t.fleet.live = t.live;
+    const before = (await t.fleet.content(pane)) as { messages: unknown[] };
+    const id = recordClosed({ workspaceId: 'wKept', name: 'Kept', orchestratorId: 'wKept:t1', agentKind: 'claude', agentSessionId: t.sessionId, cwd: CWD, branch: null, isWorktree: false, worktreeKept: false, kept: [], requestId: null, kind: null, prs: [], reason: 'r', closedBy: 'user' } as unknown as Parameters<typeof recordClosed>[0]);
+    assert.equal(((await closedContent(id)) as { offline?: boolean }).offline, undefined, 'its own file while that exists');
+    gone(t, pane);
+    fs.rmSync(t.file);
+    assert.deepEqual(await closedContent(id), { mode: 'transcript', sessionId: t.sessionId, messages: before.messages, offline: true });
+  } finally {
+    t.restore();
+  }
+});
+
+test('an unreadable live pane does not wipe what was kept, another session does, and the files are private', () => {
+  const pane = `w-${randomUUID()}:p5`;
+  const messages = [{ id: 'm1', role: 'assistant', text: 'x', ts: 1 }] as never;
+  const now = Date.now();
+  keepTranscript(pane, { kind: 'claude', sessionId: 's1', cwd: '/x', messages }, now);
+  resetKept();
+  keepTranscript(pane, { kind: 'claude', sessionId: null, cwd: '/x', messages: [] }, now + 10_000);
+  assert.equal(keptTranscript(pane, now)?.messages.length, 1);
+  const dir = path.join(config.dataDir, 'transcripts');
+  const file = path.join(dir, `${pane.replace(/[^A-Za-z0-9._-]/g, '_')}.json`);
+  assert.equal(fs.statSync(file).mode & 0o777, 0o600);
+  keepTranscript(pane, { kind: 'claude', sessionId: 's2', cwd: '/x', messages: [] }, now + 20_000);
+  assert.equal(keptTranscript(pane, now)?.sessionId, 's2');
+});
+
+test('a cloud chat comes from its box first, and is kept for when the box and its pane are gone', async () => {
+  const t = fixture();
+  const pane = `w-${randomUUID()}:p6`;
+  const messages = [{ id: 'a', role: 'assistant' as const, text: 'from the box', ts: 1 }];
+  try {
+    t.fleet.live = { ...t.live, agent_session: null } as unknown as HerdrAgent;
+    t.fleet.cloudLink = () => ({ state: 'reconnecting', detail: 'x', canReconnect: false, since: 1 });
+    t.fleet.cloudLastScreen = () => null;
+    t.fleet.cloudTranscript = async () => ({ messages, sessionId: 'box:b:s', status: 'ok', readAt: 1, failures: 0, nextReadAt: null, version: 1 });
+    assert.deepEqual(await t.fleet.content(pane), { mode: 'transcript', sessionId: 'box:b:s', messages }, 'live, not offline');
+    t.fleet.cloudLink = () => null;
+    t.fleet.cloudTranscript = async () => null;
+    gone(t, pane);
+    assert.deepEqual(await t.fleet.content(pane), { mode: 'transcript', sessionId: 'box:b:s', messages, offline: true });
   } finally {
     t.restore();
   }

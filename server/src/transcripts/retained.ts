@@ -48,11 +48,21 @@ export function keepTranscript(paneId: string, p: Omit<RetainedPane, 'at'>, now 
   const sig = `${p.sessionId}\0${p.messages.length}\0${last?.id}\0${last?.text?.length}`;
   const prev = written.get(paneId);
   if (prev && (prev.sig === sig || now - prev.at < WRITE_EVERY_MS)) return;
+  // Nothing readable now (the harness file is gone, or herdr has no session id yet) is no reason to lose what was kept.
+  if (!p.messages.length) {
+    const had = keptTranscript(paneId, now);
+    if (had?.messages.length && had.cwd === p.cwd && (!p.sessionId || p.sessionId === had.sessionId)) {
+      written.set(paneId, { sig, at: now });
+      return;
+    }
+  }
   try {
     const f = fileOf(paneId);
-    fs.mkdirSync(dir(), { recursive: true });
-    const entry: RetainedPane = redactDeep({ ...p, messages: bound(p.messages), at: now });
-    fs.writeFileSync(`${f}.tmp`, JSON.stringify(entry));
+    fs.mkdirSync(dir(), { recursive: true, mode: 0o700 });
+    // `sessionId` before `messages`: `keptBySession` finds a file by its first bytes.
+    const entry: RetainedPane = redactDeep({ kind: p.kind, sessionId: p.sessionId, cwd: p.cwd, messages: bound(p.messages), at: now });
+    // A conversation is private: the data dir is readable by other accounts on the machine.
+    fs.writeFileSync(`${f}.tmp`, JSON.stringify(entry), { mode: 0o600 });
     fs.renameSync(`${f}.tmp`, f);
     written.set(paneId, { sig, at: now });
     prune(now);
@@ -63,8 +73,49 @@ export function keepTranscript(paneId: string, p: Omit<RetainedPane, 'at'>, now 
 
 /** What was kept for `paneId`, or null when nothing was (or the file is unreadable or too old). */
 export function keptTranscript(paneId: string, now = Date.now()): RetainedPane | null {
+  return readKept(fileOf(paneId), now);
+}
+
+/**
+ * What was kept of one agent session, whichever pane it ran in: a closed Session is known by its agent's session id
+ * (`workspace-agent/archive.ts` `closedContent`), and herdr may have given its pane id to another agent since. The newest
+ * copy wins; only the matching files are parsed.
+ */
+export function keptBySession(sessionId: string, now = Date.now()): RetainedPane | null {
+  const key = `"sessionId":${JSON.stringify(sessionId)}`;
+  let best: RetainedPane | null = null;
+  let names: string[] = [];
   try {
-    const j = JSON.parse(fs.readFileSync(fileOf(paneId), 'utf8')) as Partial<RetainedPane>;
+    names = fs.readdirSync(dir()).filter((n) => n.endsWith('.json'));
+  } catch {
+    // Nothing kept yet.
+  }
+  for (const n of names) {
+    const f = path.join(dir(), n);
+    if (!headOf(f).includes(key)) continue;
+    const r = readKept(f, now);
+    if (r && r.sessionId === sessionId && (!best || r.at > best.at)) best = r;
+  }
+  return best;
+}
+
+/** A file's first 512 bytes; empty when it can't be read. */
+function headOf(file: string): string {
+  let fd: number | null = null;
+  try {
+    fd = fs.openSync(file, 'r');
+    const buf = Buffer.alloc(512);
+    return buf.toString('utf8', 0, fs.readSync(fd, buf, 0, buf.length, 0));
+  } catch {
+    return '';
+  } finally {
+    if (fd !== null) fs.closeSync(fd);
+  }
+}
+
+function readKept(file: string, now: number): RetainedPane | null {
+  try {
+    const j = JSON.parse(fs.readFileSync(file, 'utf8')) as Partial<RetainedPane>;
     if (typeof j.kind !== 'string' || typeof j.cwd !== 'string' || typeof j.at !== 'number' || !Array.isArray(j.messages)) return null;
     if (now - j.at > MAX_AGE_MS) return null;
     return { kind: j.kind, sessionId: j.sessionId ?? null, cwd: j.cwd, messages: j.messages, at: j.at };

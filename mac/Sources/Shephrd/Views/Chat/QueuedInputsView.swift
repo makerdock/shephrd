@@ -33,8 +33,9 @@ struct QueuedToggle: View {
 /// What the Workspace agent has queued, in the server's order: who sent it and a one-line preview. Click a row for its full text
 /// (hover shows it too). Read-only: the agent's inbox has no way to take an input back, so there is no remove.
 /// Long queues scroll; the server lists at most `QUEUE_LIST_MAX`, so `total` can be larger than `queue`.
-/// The order is the server's best guess at the run order (on the Claude harness your message goes ahead of waiting
-/// reports) and the harness can batch inputs, so rows are numbered only: no row is marked as the one in flight.
+/// The order is the server's best guess at the run order (on the Claude and eve harnesses your message goes ahead of
+/// waiting reports) and the harness can batch inputs, so rows are numbered only: no row is marked as the one in flight.
+/// A message eve took into the running turn says "In this turn" (`QueuedInput.joined`): it isn't waiting for its own.
 struct QueuedInputsList: View {
     static let visibleRows = 6
     static let rowHeight: CGFloat = 26
@@ -82,6 +83,10 @@ struct QueuedInputsList: View {
                     .lineLimit(isOpen ? nil : 1).truncationMode(.tail)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .fixedSize(horizontal: false, vertical: isOpen)
+                if item.joined == true {
+                    Text("In this turn").font(Theme.font(11.5)).foregroundStyle(Theme.textFaint)
+                        .lineLimit(1).fixedSize()
+                }
             }
             .padding(.horizontal, 10).padding(.vertical, 5)
             .frame(minHeight: Self.rowHeight, alignment: .top)
@@ -89,6 +94,6 @@ struct QueuedInputsList: View {
         }
         .buttonStyle(.plain)
         .help(item.text)
-        .accessibilityLabel("\(item.kind.label): \(item.text)")
+        .accessibilityLabel(item.joined == true ? "\(item.kind.label), in this turn: \(item.text)" : "\(item.kind.label): \(item.text)")
     }
 }

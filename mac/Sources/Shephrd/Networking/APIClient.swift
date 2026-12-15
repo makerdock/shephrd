@@ -115,7 +115,11 @@ struct APIClient: Sendable {
     func request(_ method: String, _ path: String, query: [URLQueryItem] = [], body: Encodable? = nil,
                  timeout: TimeInterval = APIClient.timeout) -> URLRequest {
         var components = URLComponents(url: baseURL.appendingPathComponent(path), resolvingAgainstBaseURL: false)!
-        if !query.isEmpty { components.queryItems = query }
+        if !query.isEmpty {
+            components.queryItems = query
+            // `queryItems` leaves "+" as it is, which the server reads as a space (a search for "C++").
+            components.percentEncodedQuery = components.percentEncodedQuery?.replacingOccurrences(of: "+", with: "%2B")
+        }
         var req = URLRequest(url: components.url!)
         req.httpMethod = method
         req.timeoutInterval = timeout
@@ -244,6 +248,12 @@ struct APIClient: Sendable {
     func screen(paneId: String, lines: Int = 80) async throws -> String {
         struct Screen: Decodable { var text: String? }
         return try await send(Screen.self, "GET", "agents/\(paneId)/screen", query: [URLQueryItem(name: "lines", value: String(lines))]).text ?? ""
+    }
+
+    /// `GET /stats/transcripts`: how chats were read since the server started. Only the fallbacks are decoded.
+    func transcriptFallbacks() async throws -> TranscriptFallbacks {
+        struct Stats: Decodable { var fallbacks: TranscriptFallbacks }
+        return try await send(Stats.self, "GET", "stats/transcripts").fallbacks
     }
 
     func panePrompt(paneId: String) async throws -> PanePrompt {

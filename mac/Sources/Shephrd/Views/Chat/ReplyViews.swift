@@ -74,17 +74,19 @@ struct ReplyQuoteView: View {
     var ref: ReplyRef
     /// The chat it is in; nil off screen (no tap).
     var paneId: String?
+    /// No capsule: a quiet line of text, for a quick reply's pill, which is already a capsule.
+    var plain = false
     @State private var hover = false
 
     var body: some View {
         Button { if let paneId { store.showReplied(ref, in: paneId) } } label: {
             HStack(spacing: 6) {
-                Image(systemName: "arrowshape.turn.up.left.fill").font(.system(size: 9)).foregroundStyle(Theme.text)
+                if !plain { Image(systemName: "arrowshape.turn.up.left.fill").font(.system(size: 9)).foregroundStyle(Theme.text) }
                 Text(ref.quote).font(Theme.font(12)).foregroundStyle(hover ? Theme.textStrong : Theme.text).lineLimit(1).truncationMode(.tail)
             }
             // Aqua redesign: a hairline capsule (it was a tinted bar with an accent edge).
-            .padding(.leading, 10).padding(.trailing, 12).padding(.vertical, 5)
-            .overlay(Capsule().strokeBorder(hover ? Theme.ink : Theme.line))
+            .padding(.leading, plain ? 0 : 10).padding(.trailing, plain ? 0 : 12).padding(.vertical, plain ? 0 : 5)
+            .overlay { if !plain { Capsule().strokeBorder(hover ? Theme.ink : Theme.line) } }
             .contentShape(Capsule())
         }
         .buttonStyle(.plain)

@@ -34,6 +34,8 @@ import { startLoadGuard } from './system/live.ts';
 import { registerLaunchers } from './system/launchers.ts';
 import { sweepUploads } from './handoff/store.ts';
 import { startWorktreeSweep } from './worktrees/live.ts';
+import { scratch, startScratchCleanup } from './scratch/live.ts';
+import { migrationsFor } from './workspace-agent/migration.ts';
 import { registryOf } from './skills/routes.ts';
 import { SkillsService } from './skills/service.ts';
 import { createUpdates, startUpdateTimer } from './skills/updates.ts';
@@ -61,7 +63,12 @@ registerLaunchers(fleet);
 startWorktreeSweep(fleet);
 // Files Sessions handed over (handoff/): kept 14 days, swept on start and every 6 hours.
 sweepUploads();
-setInterval(() => sweepUploads(), 6 * 3600_000).unref();
+// Temp folders of Claude Code sessions that ended outside Shephrd (scratch/): first 2 min after start, then with the uploads.
+startScratchCleanup(fleet, migrationsFor);
+setInterval(() => {
+  sweepUploads();
+  void scratch.sweep();
+}, 6 * 3600_000).unref();
 
 const app = express();
 app.disable('x-powered-by');
@@ -150,7 +157,7 @@ if (fs.existsSync(path.join(config.webDist, 'index.html'))) {
 }
 
 const listener = app.listen(config.port, config.host, () => {
-  console.log(`[shephrd] listening on http://localhost:${config.port}  (herdr socket: ${config.herdrSocket})`);
+  console.log(`[shephrd] listening on http://localhost:${config.port}  (version ${serverIdentity().current().version}, herdr socket: ${config.herdrSocket})`);
   void lan.init();
   void publicHost.init().catch((err) => console.error('[shephrd] public host:', (err as Error).message));
   registerServer({ id: serverIdentity().id, pid: process.pid, port: config.port, dataDir: config.dataDir, startedAt: Date.now() });

@@ -40,6 +40,7 @@ export { SUPERVISOR_ID, SUPERVISOR_PANE_ID, SUPERVISOR_DEFAULT_SETTINGS } from '
 export type * from './prodwatch.ts';
 export { PRODWATCH_DEFAULT_SETTINGS } from './prodwatch.ts';
 export type * from './machines.ts';
+export { NEEDS } from './machines.ts';
 import type { RichSegment } from './rich-ui.ts';
 import type { Idea } from './ideas.ts';
 import type { CapabilitiesEvent } from './capabilities.ts';
@@ -270,7 +271,7 @@ export interface Workspace {
   /** Recently closed Projects and Sessions you can reopen, newest first. */
   closedSessions: ClosedSession[];
   /**
-   * Reminders and routines of this Workspace, for the app's "Scheduled" section. Always present (empty by default);
+   * Reminders and routines of this Workspace, for the app's "Automations" section. Always present (empty by default);
    * filled by Fleet through its `scheduled` hook, so it arrives live with every `state` event.
    */
   scheduled: ScheduledItems;
@@ -535,6 +536,8 @@ export interface TranscriptPage {
  * - `not-an-agent`: herdr reports no agent on the pane;
  * - `cloud-pane`: a cloud Session's mirror pane (`shephrd_runner=cloud`): the agent runs on its box, so no local
  *   transcript exists and the chat is its screen. Expected, not a miss (`fallbacks.expected` counts it).
+ * - `cloud-exec`: a cloud Session's transcript could not be read over exec (box silent, no transcript file yet, or paused),
+ *   so the chat fell back to the cached mirror screen. A miss: it says the exec path is not carrying the chat.
  */
 export type FallbackReason =
   | 'no-session'
@@ -545,7 +548,8 @@ export type FallbackReason =
   | 'devin-not-found'
   | 'no-transcript-harness'
   | 'not-an-agent'
-  | 'cloud-pane';
+  | 'cloud-pane'
+  | 'cloud-exec';
 
 /** `GET /api/stats/transcripts`: how chats were read since the server started (`server/src/transcripts/stats.ts`). */
 export interface TranscriptStats {

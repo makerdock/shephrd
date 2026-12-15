@@ -134,6 +134,47 @@ export interface MachineOwner {
   sessionTodayUsd?: number;
 }
 
+/** What a Session can ask of the machine it runs on (`spawn_session` `needs`). Phase 0: accepted and logged, not yet used to place. */
+export const NEEDS = ['xcode', 'simulator', 'gh', 'railway', 'vercel', 'nomac', 'gpu', 'heavy', 'local-files', 'os:linux'] as const;
+export type Need = (typeof NEEDS)[number];
+
+export type MachineOs = 'macos' | 'linux' | 'ios' | 'unknown';
+export type CliLogin = 'logged-in' | 'absent';
+
+/** What a machine can do (`server/src/machines/caps.ts`, derived per kind; read-only). */
+export interface MachineCaps {
+  os: MachineOs;
+  arch: string | null;
+  tags: string[];
+  /** A Session's agent can run here. False for NoMac (a build target only) and for a phone. */
+  agentHost: boolean;
+  xcode: boolean;
+  simulator: boolean;
+  clis: { gh: CliLogin; railway: CliLogin; vercel: CliLogin };
+  nomacAccess: boolean;
+  gpu: boolean;
+  diskFreeGb: number | null;
+  /** `own`: this person's hardware. `provider`: a provider's machine. `ephemeral`: deleted after use. */
+  trust: 'own' | 'provider' | 'ephemeral';
+}
+
+export interface MachineCapacity {
+  /** Agent slots: the local-agent limit for the server; null where not counted. */
+  slots: number | null;
+  used: number | null;
+  load: 'ok' | 'busy' | 'overloaded';
+  usdPerHour: number | null;
+  dailyBudgetLeftUsd: number | null;
+}
+
+export interface MachineHealth {
+  reachable: boolean;
+  /** Epoch ms of the last sign of life; null when unknown. */
+  lastSeen: number | null;
+  /** The wire the machine speaks: `local` (this server), `instabox`, `nomac`, `lan`. */
+  protocol: 'local' | 'instabox' | 'nomac' | 'lan';
+}
+
 export interface Machine {
   /** Stable per machine: the server id, `device:<id>`, `box:<id>`, `nomac` (the account row), `nomac:<session id>` (one per running Mac or job). */
   id: string;
@@ -153,6 +194,10 @@ export interface Machine {
   device?: MachineDeviceInfo;
   box?: MachineBoxInfo;
   nomac?: MachineNomacInfo;
+  /** Capability model (phase 0 of placement); absent on `ssh`. */
+  caps?: MachineCaps;
+  capacity?: MachineCapacity;
+  health?: MachineHealth;
 }
 
 /** `GET /api/machines`. */

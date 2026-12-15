@@ -21,6 +21,12 @@ final class QueuedInputsTests: XCTestCase {
         XCTAssertNil(try state("").queue)
     }
 
+    func testJoinedDecodesAndIsNilWhenAbsent() throws {
+        let s = try state(#","queue":[{"id":"q1","kind":"message","text":"a","at":1},{"id":"q2","kind":"message","text":"b","at":2,"joined":true}]"#)
+        XCTAssertNil(s.queue?.first?.joined)
+        XCTAssertEqual(s.queue?.last?.joined, true)
+    }
+
     func testEveryKindHasALabel() {
         for k in [QueuedInputKind.message, .report, .reminder, .supervisor, .prodwatch] { XCTAssertFalse(k.label.isEmpty) }
     }
