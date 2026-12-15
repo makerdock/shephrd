@@ -66,12 +66,16 @@ interface FoundSkill {
   scope: CapabilityScope;
   /** The skill's folder (holds `SKILL.md`). Server-side only: never part of the wire inventory. */
   dir: string;
+  /** The skills folder it was found in. */
+  base: string;
 }
 
 /** Where a Claude skill's folder is, by name: what the eve orchestrator loads a body from. Never sent to a client. */
 export interface SkillFolder {
   scope: CapabilityScope;
   dir: string;
+  /** The skills folder that holds it (a project skill: the repo's `.claude/skills`). */
+  base: string;
 }
 
 interface Resolved {
@@ -136,7 +140,7 @@ class Reader {
       if (e.name.startsWith('.')) continue;
       if (!e.isDirectory() && !e.isSymbolicLink()) continue;
       if (!fs.existsSync(path.join(dir, e.name, 'SKILL.md'))) continue;
-      this.skills.push({ harness, name: prefix + e.name, scope, dir: path.join(dir, e.name) });
+      this.skills.push({ harness, name: prefix + e.name, scope, dir: path.join(dir, e.name), base: dir });
     }
   }
 }
@@ -502,7 +506,7 @@ function build(o: Resolved, now: number): { inventory: CapabilityInventory; watc
   for (const s of r.skills) {
     if (s.harness !== 'claude') continue;
     const prev = folders.get(s.name);
-    if (!prev || SCOPE_RANK[s.scope] < SCOPE_RANK[prev.scope]) folders.set(s.name, { scope: s.scope, dir: s.dir });
+    if (!prev || SCOPE_RANK[s.scope] < SCOPE_RANK[prev.scope]) folders.set(s.name, { scope: s.scope, dir: s.dir, base: s.base });
   }
 
   return {
@@ -550,7 +554,7 @@ export function capabilityInventory(opts: InventoryOptions = {}): CapabilityInve
   return cached(opts).inventory;
 }
 
-/** The same cached build's Claude skill folders (`skill-catalog.ts` reads a body from one). */
+/** The same cached build's Claude skill folders (`skill-file.ts` reads a SKILL.md from one). */
 export function capabilitySkillFolders(opts: InventoryOptions = {}): ReadonlyMap<string, SkillFolder> {
   return cached(opts).folders;
 }
