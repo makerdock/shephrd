@@ -57,7 +57,7 @@ enum AgentInfoSnapshot {
         SkillsSnapshot.render(framed(SkillsViewer(workspaceId: "w", list: normalSkills), store), to: out("agent-info-skills"))
         SkillsSnapshot.render(framed(SkillsViewer(workspaceId: "w", list: manySkills), store), to: out("agent-info-skills-many"))
         SkillsSnapshot.render(framed(SkillsViewer(workspaceId: "w", list: noSkills), store), to: out("agent-info-skills-none"))
-        SkillsSnapshot.render(WorkspaceHeaderMenu(openPage: { _ in }, openAutomations: {}).padding(20).background(Theme.sheet), to: out("agent-info-menu-button"))
+        SkillsSnapshot.render(WorkspaceHeaderMenu(page: .constant(nil), drawerOpen: .constant(false)).padding(20).background(Theme.sheet), to: out("agent-info-menu-button"))
         exit(0)
     }
 }

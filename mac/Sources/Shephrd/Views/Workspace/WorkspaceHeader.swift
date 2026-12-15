@@ -25,7 +25,6 @@ struct WorkspaceHeader: View {
     /// The side drawer is open (owned by `WorkspaceAgentView`, which draws it); off-screen renders have none.
     @Binding var drawerOpen: Bool
     var prodWatch: ProdWatchModel? = nil
-    @AppStorage(DrawerSection.storageKey) private var drawerOpenRaw = DrawerSection.defaultOpen
     /// The ⋯ menu's viewer (Rules and instructions, Skills); the Agent tools chip opens it on Skills.
     @State private var infoPage: AgentInfoPage?
 
@@ -73,17 +72,9 @@ struct WorkspaceHeader: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
             WorkspaceHeaderActions(workspace: workspace, detail: detail, total: total, compact: compact,
                                    drawerOpen: $drawerOpen, prodWatch: prodWatch,
-                                   openPage: { infoPage = $0 }, openAutomations: openAutomations)
+                                   infoPage: $infoPage)
                 .padding(.top, 10)
         }
-    }
-
-    /// ⋯ → Automations: the drawer on its Automations card, the view the "N automations" chip opens.
-    private func openAutomations() {
-        var open = DrawerSection.parse(drawerOpenRaw)
-        open.insert(DrawerSection.scheduled.rawValue)
-        drawerOpenRaw = DrawerSection.raw(open)
-        withAnimation(DrawerMotion.slide) { drawerOpen = true }
     }
 
     /// The page title's size (the mock's `h1` is 72 px in a wider column).

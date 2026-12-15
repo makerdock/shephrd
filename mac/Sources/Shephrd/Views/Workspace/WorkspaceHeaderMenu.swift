@@ -9,14 +9,15 @@ enum AgentInfoPage: String, Identifiable, Hashable {
 /// The ⋯ button in the Workspace header, after the drawer chip: Rules and instructions, Automations, Skills. Automations opens
 /// the side drawer on its Automations card (the same view the "N automations" chip opens); the other two open `AgentInfoSheet`.
 struct WorkspaceHeaderMenu: View {
-    var openPage: (AgentInfoPage) -> Void
-    var openAutomations: () -> Void
+    @Binding var page: AgentInfoPage?
+    @Binding var drawerOpen: Bool
+    @AppStorage(DrawerSection.storageKey) private var drawerOpenRaw = DrawerSection.defaultOpen
 
     var body: some View {
         Menu {
-            Button { openPage(.rules) } label: { Label("Rules and instructions", systemImage: "text.book.closed") }
+            Button { page = .rules } label: { Label("Rules and instructions", systemImage: "text.book.closed") }
             Button(action: openAutomations) { Label("Automations", systemImage: "clock") }
-            Button { openPage(.skills) } label: { Label("Skills", systemImage: "sparkles") }
+            Button { page = .skills } label: { Label("Skills", systemImage: "sparkles") }
         } label: {
             Image(systemName: "ellipsis").font(.system(size: 13, weight: .semibold))
                 .foregroundStyle(Theme.textStrong)
@@ -28,6 +29,14 @@ struct WorkspaceHeaderMenu: View {
         .fixedSize()
         .help("Rules and instructions, Automations, Skills")
         .accessibilityLabel("Workspace menu")
+    }
+
+    /// ⋯ → Automations: the drawer on its Automations card, the view the "N automations" chip opens.
+    private func openAutomations() {
+        var open = DrawerSection.parse(drawerOpenRaw)
+        open.insert(DrawerSection.scheduled.rawValue)
+        drawerOpenRaw = DrawerSection.raw(open)
+        withAnimation(DrawerMotion.slide) { drawerOpen = true }
     }
 }
 

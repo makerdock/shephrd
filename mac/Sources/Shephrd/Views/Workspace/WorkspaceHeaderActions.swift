@@ -12,16 +12,16 @@ struct WorkspaceHeaderActions: View {
     @Binding var drawerOpen: Bool
     /// The page's Prod watch read, shared with the drawer: the chip says whether it is off.
     var prodWatch: ProdWatchModel? = nil
-    /// The ⋯ menu's pages and Automations (the header owns the sheet and the drawer).
-    var openPage: (AgentInfoPage) -> Void = { _ in }
-    var openAutomations: () -> Void = {}
+    /// The ⋯ menu's page (the header owns the sheet). A binding, not a closure: SwiftUI can't compare closures, so one
+    /// here made every layout pass rebuild these buttons (`IdleSettlesTests`).
+    var infoPage: Binding<AgentInfoPage?> = .constant(nil)
 
     var body: some View {
         // `IdleSettlesTests`: a layout pass must not rebuild these (the header's `ViewThatFits` did, on every pass).
         let _ = RenderProbe.hit(compact ? "workspaceHeaderActions.compact" : "workspaceHeaderActions.full")
         HStack(spacing: 8) {
             WorkspaceDrawerChip(workspace: workspace, open: $drawerOpen, compact: compact, prodWatch: prodWatch)
-            WorkspaceHeaderMenu(openPage: openPage, openAutomations: openAutomations)
+            WorkspaceHeaderMenu(page: infoPage, drawerOpen: $drawerOpen)
             if let detail { DetailToggleButton(column: detail, total: total) }
         }
         .fixedSize()
