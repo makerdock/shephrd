@@ -34,9 +34,14 @@ import { startLoadGuard } from './system/live.ts';
 import { registerLaunchers } from './system/launchers.ts';
 import { sweepUploads } from './handoff/store.ts';
 import { startWorktreeSweep } from './worktrees/live.ts';
+import { scratch, startScratchCleanup } from './scratch/live.ts';
+import { migrationsFor } from './workspace-agent/migration.ts';
 import { registryOf } from './skills/routes.ts';
 import { SkillsService } from './skills/service.ts';
 import { createUpdates, startUpdateTimer } from './skills/updates.ts';
+import { shutdown } from './shutdown.ts';
+import { updates } from './update/service.ts';
+import { listenProblem } from './listen-problem.ts';
 
 // Tools Shephrd installs land in ~/.local/bin (setup/): everything this process spawns must find them there.
 process.env.PATH = setupPath();
@@ -58,7 +63,12 @@ registerLaunchers(fleet);
 startWorktreeSweep(fleet);
 // Files Sessions handed over (handoff/): kept 14 days, swept on start and every 6 hours.
 sweepUploads();
-setInterval(() => sweepUploads(), 6 * 3600_000).unref();
+// Temp folders of Claude Code sessions that ended outside Shephrd (scratch/): first 2 min after start, then with the uploads.
+startScratchCleanup(fleet, migrationsFor);
+setInterval(() => {
+  sweepUploads();
+  void scratch.sweep();
+}, 6 * 3600_000).unref();
 
 const app = express();
 app.disable('x-powered-by');
@@ -146,11 +156,29 @@ if (fs.existsSync(path.join(config.webDist, 'index.html'))) {
   );
 }
 
-app.listen(config.port, config.host, () => {
-  console.log(`[shephrd] listening on http://localhost:${config.port}  (herdr socket: ${config.herdrSocket})`);
+const listener = app.listen(config.port, config.host, () => {
+  console.log(`[shephrd] listening on http://localhost:${config.port}  (version ${serverIdentity().current().version}, herdr socket: ${config.herdrSocket})`);
   void lan.init();
   void publicHost.init().catch((err) => console.error('[shephrd] public host:', (err as Error).message));
   registerServer({ id: serverIdentity().id, pid: process.pid, port: config.port, dataDir: config.dataDir, startedAt: Date.now() });
   // The first launch of a new Claude CLI binary is slow; pay it now, not on the first unnamed idea (ideas/naming.ts).
   void warmCheapModel().then((ms) => ms !== null && console.log(`[shephrd] cheap model warmed in ${ms} ms`));
 });
+
+// Another process holds the port (a second server, or the old one still going away): say so in one line and leave,
+// instead of an unhandled 'error' and its stack. The supervisor tries again (`Restart=always`, launchd's KeepAlive).
+listener.on('error', (err: NodeJS.ErrnoException) => {
+  console.error(`[shephrd] ${listenProblem(err, config.port, config.host)}`);
+  process.exit(1);
+});
+
+// ---- Going away ------------------------------------------------------------------------------------------------------
+// An update's steps and its restart reach every connected app as `server-lifecycle` events (update/service.ts), so the app
+// says "updating" / "restarting" and not "unreachable".
+updates.onLifecycle = (ev) => fleet.emit('event', ev);
+// A stop signal (systemctl restart, launchctl kickstart, Ctrl-C): tell the apps, then leave once the frame is written.
+// Without a handler Node exits at once and the apps only see the stream drop. The update's restart leaves the same way:
+// `shutdown` (shutdown.ts) also ends the children this server started, so the supervisor never waits for one.
+for (const signal of ['SIGTERM', 'SIGINT'] as const) {
+  process.on(signal, () => shutdown(signal, () => fleet.emit('event', { type: 'server-lifecycle', phase: 'restarting', step: null })));
+}

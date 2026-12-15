@@ -4,13 +4,21 @@ import SwiftUI
 /// an expired or revoked token or a changed certificate leads with "Re-pair" (a new code, swapped into this server's
 /// entry); an unreachable server leads with "Edit address" (the box may only have moved). Both are always offered.
 /// Falls back to the plain error line when the error isn't a connection problem (a failed request).
+/// While the server updates or restarts (`MobileStore.serverNotice`) that comes first (ServerNoticeBanner.swift), and
+/// a restart it announced stands in for the unreachable error until it is back or the grace runs out.
 struct ConnectionErrorView: View {
     @Environment(MobileStore.self) private var store
     /// The project page's compact line under the mode switch, or the empty home's full banner.
     var compact = false
 
     var body: some View {
-        if let problem = store.problem {
+        let notice = store.serverNotice
+        if let notice {
+            ServerNoticeBanner(notice: notice, server: store.connection?.displayName ?? "the server", compact: compact)
+        }
+        if notice == .restarting {
+            // Every request fails while it is away: the notice says why.
+        } else if let problem = store.problem {
             ConnectionProblemBanner(problem: problem, server: store.connection?.displayName ?? "the server", compact: compact)
         } else if let error = store.error {
             Label(error, systemImage: "wifi.exclamationmark").foregroundStyle(Theme.needsText)

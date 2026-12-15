@@ -27,10 +27,7 @@ struct TodosSection: View {
                     ForEach(wave.todos) { todo in
                         TodoRow(todo: todo, highlighted: todo.id == highlighted)
                             .motionTransition(Motion.item)
-                        Hairline()
                     }
-                } else {
-                    Hairline()
                 }
             }
         }
@@ -219,7 +216,6 @@ struct PullRequestsSection: View {
 
             ForEach(open) { pr in
                 PRRow(pr: pr).motionTransition(Motion.item)
-                Hairline()
             }
             if !merged.isEmpty {
                 Button { withAnimation(Motion.standard) { showMerged.toggle() } } label: {
@@ -244,11 +240,9 @@ struct PullRequestsSection: View {
                 .buttonStyle(DetailRowButtonStyle())
                 .accessibilityHint(showMerged ? "Hides the merged pull requests" : "Shows the merged pull requests")
                 .motionTransition(Motion.item)
-                Hairline()
                 if showMerged {
                     ForEach(merged) { pr in
                         PRRow(pr: pr).motionTransition(Motion.item)
-                        Hairline()
                     }
                 }
             }
@@ -391,7 +385,6 @@ struct FinalPRFooter: View {
             .padding(.vertical, 8)
             .contentShape(Rectangle())
             .onTapGesture { if let u = plan.finalPr?.url.flatMap(URL.init(string:)) { NSWorkspace.shared.open(u) } }
-            Hairline()
         }
         .accessibilityElement(children: .combine)
         .motion(Motion.standard, value: plan.finalPr)

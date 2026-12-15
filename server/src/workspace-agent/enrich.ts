@@ -17,7 +17,10 @@ import { headlessEnv, spawnHeadless } from './scope.ts';
 
 export const ENRICH_HEADING = '## Context Shephrd found';
 export const ENRICH_MAX_CHARS = 4000;
-export const ENRICH_MAX_TURNS = 8;
+/** Salvage gets its own short time box after the main pass ran out of turns or time. */
+export const ENRICH_SALVAGE_SECONDS = 25;
+/** What the pass keeps of its own tool results to feed the salvage call. */
+const NOTES_MAX_CHARS = 24_000;
 export const DEFAULT_ENRICH_SETTINGS: EnrichSettings = { enabled: true, model: 'claude-sonnet-5-5', timeoutSeconds: 75 };
 
 const file = () => path.join(config.dataDir, 'enrich.json');
@@ -57,12 +60,14 @@ export interface EnrichInput {
   recent?: Pick<RequestRecord, 'id' | 'text' | 'status' | 'prs'>[];
 }
 
-/** What runs the query: the SDK in production, a stub in tests. Resolves to the model's text. */
-export type EnrichRunner = (a: { system: string; user: string; cwd: string; model: string; signal: AbortSignal }) => Promise<string>;
+/** What runs the query: the SDK in production, a stub in tests. Resolves to the model's text. It appends what it finds to `notes` as it goes, for the salvage call. */
+export type EnrichRunner = (a: { system: string; user: string; cwd: string; model: string; signal: AbortSignal; notes: string[] }) => Promise<string>;
+/** One final tool-less call: write the addendum from what the pass found before it ran out of turns or time. Resolves to the text. */
+export type EnrichSalvager = (a: { system: string; user: string; notes: string[]; cwd: string; model: string; signal: AbortSignal }) => Promise<string>;
 
 const SYSTEM = [
   'You prepare a context addendum for a coding agent that is about to start work in this repository. You are read-only: use Read, Grep, Glob and read-only shell (git log, git show, gh pr list/view). Never edit anything.',
-  'Be fast and concrete: a handful of searches, then answer. Do NOT rewrite, restate or second-guess the task prompt; only add facts you verified in the repo.',
+  'Be fast and concrete: make at most 5 tool calls in total (batch independent ones in one turn), then STOP searching and write the addendum. An answer from partial findings beats running out of turns with none. Do NOT rewrite, restate or second-guess the task prompt; only add facts you verified in the repo.',
   `Answer with Markdown only (no preamble), at most ~${ENRICH_MAX_CHARS - 500} characters, using only the sections that have real content:`,
   '- **Relevant code**: files and symbols with paths (path:line when you know it)',
   '- **Docs to read**: the docs/overview/STRUCTURE_*.md files for the packages touched, and CONTEXT.md terms if relevant',
@@ -100,7 +105,7 @@ export function enrichQueryOptions(a: { system: string; cwd: string; model: stri
   return {
     model: a.model,
     cwd: a.cwd,
-    maxTurns: ENRICH_MAX_TURNS,
+    maxTurns: config.enrichMaxTurns,
     tools: ['Read', 'Grep', 'Glob', 'Bash'],
     permissionMode: 'dontAsk' as const,
     canUseTool,
@@ -113,15 +118,49 @@ export function enrichQueryOptions(a: { system: string; cwd: string; model: stri
   };
 }
 
-export const sdkRunner: EnrichRunner = async ({ system, user, cwd, model, signal }) => {
-  const ac = new AbortController();
-  if (signal.aborted) ac.abort();
-  else signal.addEventListener('abort', () => ac.abort(), { once: true });
-  const q = query({ prompt: user, options: enrichQueryOptions({ system, cwd, model, abortController: ac }) });
+export const sdkRunner: EnrichRunner = async ({ system, user, cwd, model, signal, notes }) => {
+  const q = query({ prompt: user, options: enrichQueryOptions({ system, cwd, model, abortController: linkedAbort(signal) }) });
+  let out = '';
+  for await (const m of q) {
+    if (m.type === 'result') {
+      if (m.subtype === 'success') out = m.result;
+      else throw new Error(`Claude Code returned an error result: ${m.subtype === 'error_max_turns' ? 'Reached maximum number of turns' : m.subtype}`);
+    } else if (m.type === 'assistant') {
+      for (const b of m.message.content) {
+        if (b.type === 'text' && b.text.trim()) notes.push(b.text.trim());
+        else if (b.type === 'tool_use') notes.push(`[tool call] ${b.name} ${JSON.stringify(b.input).slice(0, 200)}`);
+      }
+    } else if (m.type === 'user' && Array.isArray(m.message.content)) {
+      for (const b of m.message.content) {
+        if (b.type === 'tool_result') notes.push(`[tool result]\n${typeof b.content === 'string' ? b.content : JSON.stringify(b.content)}`.slice(0, 3000));
+      }
+    }
+  }
+  return out;
+};
+
+/** The salvage call: no tools, one turn, the findings so far in the prompt. Same login and options as `askHaiku`. */
+export const sdkSalvager: EnrichSalvager = async ({ system, user, notes, cwd, model, signal }) => {
+  const found = clipNotes(notes);
+  const prompt = `${user}\n\nYou ran out of budget while exploring. Here is what you found so far:\n<findings>\n${found}\n</findings>\n\nNow write the addendum from these findings only, in the format above. Do not call tools; leave out any section you have no verified facts for.`;
+  const q = query({ prompt, options: { model, cwd, maxTurns: 1, tools: [], systemPrompt: system, persistSession: false, settingSources: [], env: headlessEnv(), spawnClaudeCodeProcess: spawnHeadless, abortController: linkedAbort(signal) } });
   let out = '';
   for await (const m of q) if (m.type === 'result' && m.subtype === 'success') out = m.result;
   return out;
 };
+
+function linkedAbort(signal: AbortSignal): AbortController {
+  const ac = new AbortController();
+  if (signal.aborted) ac.abort();
+  else signal.addEventListener('abort', () => ac.abort(), { once: true });
+  return ac;
+}
+
+/** The newest findings that fit the cap (the end of the exploration is the most specific). */
+function clipNotes(notes: string[]): string {
+  const joined = notes.join('\n\n');
+  return joined.length > NOTES_MAX_CHARS ? joined.slice(joined.length - NOTES_MAX_CHARS) : joined;
+}
 
 /** Trim the model's answer to the cap, on a line boundary, and drop a heading it may have added itself. */
 export function cleanAddendum(raw: string, max = ENRICH_MAX_CHARS): string | null {
@@ -137,15 +176,21 @@ export function cleanAddendum(raw: string, max = ENRICH_MAX_CHARS): string | nul
 }
 
 /**
- * The addendum for a prompt, or null (disabled, timed out, failed, empty). Logs one line on any failure. Never throws.
+ * The addendum for a prompt, or null (disabled, failed, empty). When the pass runs out of turns or time with findings
+ * in hand, one tool-less salvage call writes the addendum from them instead of discarding everything. Logs one line
+ * (success with size and duration, or the reason it was skipped). Never throws.
  */
 export async function enrichPrompt(
   input: EnrichInput,
-  opts: { settings?: EnrichSettings; runner?: EnrichRunner; log?: (line: string) => void } = {},
+  opts: { settings?: EnrichSettings; runner?: EnrichRunner; salvager?: EnrichSalvager; log?: (line: string) => void } = {},
 ): Promise<string | null> {
   const settings = opts.settings ?? readEnrichSettings();
   if (!settings.enabled) return null;
   const log = opts.log ?? ((l: string) => console.warn(l));
+  const started = Date.now();
+  const took = () => `${((Date.now() - started) / 1000).toFixed(1)}s`;
+  const user = userMessage(input);
+  const notes: string[] = [];
   const ac = new AbortController();
   let timer: NodeJS.Timeout | undefined;
   const timeout = new Promise<never>((_, reject) => {
@@ -154,14 +199,34 @@ export async function enrichPrompt(
       reject(new Error(`timed out after ${settings.timeoutSeconds}s`));
     }, settings.timeoutSeconds * 1000);
   });
-  try {
-    const raw = await Promise.race([(opts.runner ?? sdkRunner)({ system: SYSTEM, user: userMessage(input), cwd: input.cwd, model: settings.model, signal: ac.signal }), timeout]);
+  const done = (raw: string, how: string): string | null => {
     const addendum = cleanAddendum(raw);
-    if (!addendum) log('[enrich] empty answer; spawning with the original prompt');
+    if (addendum) log(`[enrich] ok${how}: ${Buffer.byteLength(addendum)} bytes in ${took()}`);
+    else log('[enrich] empty answer; spawning with the original prompt');
     return addendum;
+  };
+  try {
+    const raw = await Promise.race([(opts.runner ?? sdkRunner)({ system: SYSTEM, user, cwd: input.cwd, model: settings.model, signal: ac.signal, notes }), timeout]);
+    return done(raw, '');
   } catch (err) {
-    log(`[enrich] skipped (${(err as Error).message}); spawning with the original prompt`);
-    return null;
+    const reason = (err as Error).message;
+    if (!notes.length) {
+      log(`[enrich] skipped (${reason}); spawning with the original prompt`);
+      return null;
+    }
+    try {
+      const sc = new AbortController();
+      const t = setTimeout(() => sc.abort(), ENRICH_SALVAGE_SECONDS * 1000);
+      try {
+        const raw = await (opts.salvager ?? sdkSalvager)({ system: SYSTEM, user, notes, cwd: input.cwd, model: settings.model, signal: sc.signal });
+        return done(raw, ` (salvaged after: ${reason})`);
+      } finally {
+        clearTimeout(t);
+      }
+    } catch (err2) {
+      log(`[enrich] skipped (${reason}; salvage failed: ${(err2 as Error).message}); spawning with the original prompt`);
+      return null;
+    }
   } finally {
     clearTimeout(timer);
   }
