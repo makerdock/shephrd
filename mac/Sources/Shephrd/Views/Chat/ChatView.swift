@@ -205,7 +205,8 @@ struct ChatView: View {
             store.openChats.insert(paneId)
             await store.loadContent(paneId: paneId)
             // No transcript yet (terminal mode): no `messages` events arrive, so re-read until one exists.
-            while !Task.isCancelled, store.terminals[paneId] != nil, store.transcripts[paneId]?.isEmpty ?? true {
+            // An offline pane too: a dropped cloud mirror with no screen kept comes back by itself.
+            while !Task.isCancelled, store.terminals[paneId] != nil || store.offlinePanes.contains(paneId), store.transcripts[paneId]?.isEmpty ?? true {
                 try? await Task.sleep(nanoseconds: 4_000_000_000)
                 if Task.isCancelled { break }
                 await store.loadContent(paneId: paneId)
@@ -388,6 +389,7 @@ private struct ChatTranscriptRows: View, Equatable {
                     } else if store.hasOlder(paneId) {
                         OlderMessagesRow(paneId: paneId)
                     }
+                    if !messages.isEmpty, store.offlinePanes.contains(paneId) { OfflineNote().padding(.bottom, 14) }
                     if messages.isEmpty, let ws = agentWorkspaceId {
                         WorkspaceAgentEmptyChat(workspaceId: ws, paneId: paneId, compact: style == .compact)
                     } else if messages.isEmpty {

@@ -35,6 +35,7 @@ import { updateFor, type LastCheck, type Update } from './feed/updates.ts';
 import { StalledGate, UPDATE_TEXT_TIMEOUT_MS, stalledPrompt, updatePrompt, updateText, wakeLabel } from './pa/wake.ts';
 import { getTracker, isHeadlessTranscript, locateTranscript, pruneTrackers, type TranscriptTracker } from './transcripts/claude.ts';
 import { stats } from './transcripts/stats.ts';
+import { keepTranscript, keptTranscript } from './transcripts/retained.ts';
 import type { BoxChat } from './cloud/transcript.ts';
 import { ScreenCache } from './herdr/screen-cache.ts';
 import { StatePublisher } from './state-patch.ts';
@@ -795,6 +796,7 @@ export class Fleet extends EventEmitter implements CheckSource {
       const paneId = o.leadPaneId;
       const chat = await read(paneId, o.status === 'working').catch(() => null);
       if (!chat) return;
+      if (chat.messages.length) this.keepCloud(paneId, chat);
       const prev = this.cloudShown.get(paneId);
       if (prev?.version === chat.version) return;
       const sent = new Map<string, string>();
@@ -811,6 +813,11 @@ export class Fleet extends EventEmitter implements CheckSource {
       this.emitEvent({ type: 'messages', paneIds: [paneId], sessionId: chat.sessionId, messages: shown });
     };
     await Promise.all(this.orchestrators().filter((o) => o.session?.cloud).map(one));
+  }
+
+  /** Keep a cloud chat as a local one is kept: its box, and the transcript in it, go when the Session closes. */
+  private keepCloud(paneId: string, chat: BoxChat) {
+    keepTranscript(paneId, { kind: 'claude', sessionId: chat.sessionId, cwd: this.herdrAgent(paneId)?.cwd ?? '', messages: chat.messages });
   }
 
   /** The cloud chats' own loop, beside `pollTranscripts`: a slow box must not hold up the local agents' chats. */
@@ -839,6 +846,7 @@ export class Fleet extends EventEmitter implements CheckSource {
         if (!tracker) continue;
         const sessionId = tracker.sessionId;
         const changed = await tracker.refresh();
+        for (const id of paneIds) keepTranscript(id, { kind: channel.kind, sessionId, cwd: channel.cwd, messages: tracker.messages });
         const wasPrimed = this.primed.has(tracker);
         this.primed.add(tracker);
         if (!wasPrimed || changed.length === 0) continue;
@@ -883,26 +891,51 @@ export class Fleet extends EventEmitter implements CheckSource {
     // or failed read keeps the messages already read (never blank); with nothing read, the screen is the fallback below.
     const cloud = this.cloudTranscript ? await this.cloudTranscript(paneId, this.herdrAgent(paneId)?.agent_status === 'working') : null;
     if (cloud?.messages.length) {
+      this.keepCloud(paneId, cloud);
       const messages = this.decorateMessages ? this.decorateMessages(paneId, cloud.messages) : cloud.messages;
       return { mode: 'transcript', sessionId: cloud.sessionId, messages };
     }
     if (cloud && cloud.status !== 'empty') stats.fallback(paneId, 'cloud-exec', null, null);
     // A cloud Session whose tab lost its box: the pane now shows this machine's shell, so serve the last screen it had
     // while attached (read-only; the Session's `cloud.link` says it is stale). Empty text when none was kept.
-    if (this.cloudLink?.(paneId)) return { mode: 'terminal', text: this.cloudLastScreen?.(paneId)?.text ?? '' };
+    // Its box's transcript had nothing (above): with no screen kept either, say it is offline (the apps show `cloud.chat.reason` first).
+    if (this.cloudLink?.(paneId)) {
+      const text = this.cloudLastScreen?.(paneId)?.text ?? '';
+      return text ? { mode: 'terminal', text } : { mode: 'terminal', text: '', offline: true };
+    }
     let ch: { kind: string; sessionId: string | null; cwd: string; paneId: string } | undefined = this.channel(paneId);
+    let gone = false;
+    let kept: ReturnType<typeof keptTranscript> = null;
     if (!ch) {
       const h = this.herdrAgent(paneId);
-      if (!h) return null;
-      ch = { kind: h.agent, sessionId: h.agent_session?.value ?? null, cwd: h.cwd, paneId };
+      if (h) ch = { kind: h.agent, sessionId: h.agent_session?.value ?? null, cwd: h.cwd, paneId };
+      else {
+        // The pane left the fleet (a finished Session): serve the conversation from where it was last read.
+        kept = keptTranscript(paneId);
+        if (!kept) return null;
+        ch = { kind: kept.kind, sessionId: kept.sessionId, cwd: kept.cwd, paneId };
+        gone = true;
+      }
     }
     const tracker = this.trackerFor({ agent: ch.kind, sessionId: ch.sessionId, cwd: ch.cwd, paneId: ch.paneId });
+    if (gone) {
+      // The harness's own file when it is still there (fuller and newer), else what was kept; both marked offline.
+      // Only the same session's: without its id, Codex, OpenCode and Devin readers take the newest one in the folder.
+      const same = tracker && tracker.sessionId === kept?.sessionId ? tracker : null;
+      await same?.refresh();
+      if (same && same.messages.length) return { mode: 'transcript', sessionId: same.sessionId, messages: same.messages, offline: true };
+      if (kept?.messages.length) return { mode: 'transcript', sessionId: kept.sessionId ?? '', messages: kept.messages, offline: true };
+      return { mode: 'terminal', text: '', offline: true };
+    }
     if (tracker) {
       await tracker.refresh();
       this.primed.add(tracker);
+      if (TRANSCRIPT_KINDS.has(ch.kind)) keepTranscript(paneId, { kind: ch.kind, sessionId: tracker.sessionId, cwd: ch.cwd, messages: tracker.messages });
       const messages = this.decorateMessages ? this.decorateMessages(paneId, tracker.messages) : tracker.messages;
       return { mode: 'transcript', sessionId: tracker.sessionId, messages };
     }
+    // No transcript yet: remember the pane anyway, so once it is gone it reads as offline rather than unknown.
+    if (TRANSCRIPT_KINDS.has(ch.kind)) keepTranscript(paneId, { kind: ch.kind, sessionId: ch.sessionId, cwd: ch.cwd, messages: [] });
     return { mode: 'terminal', text: await this.screenOf(paneId, 300, ch) };
   }
 }

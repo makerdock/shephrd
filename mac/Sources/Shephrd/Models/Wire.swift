@@ -1044,8 +1044,10 @@ struct MessageAck: Decodable, Hashable, Sendable {
 enum ChannelContent: Decodable, Hashable, Sendable {
     case transcript(sessionId: String, messages: [ChatMessage])
     case terminal(text: String)
+    /// The agent is gone (a finished or disconnected Session) and no transcript could be read.
+    case offline
 
-    private enum Keys: String, CodingKey { case mode, sessionId, messages, text }
+    private enum Keys: String, CodingKey { case mode, sessionId, messages, text, offline }
 
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: Keys.self)
@@ -1056,6 +1058,7 @@ enum ChannelContent: Decodable, Hashable, Sendable {
                 messages: DecodeIssues.list(c, .messages)
             )
         default:
+            if try c.decodeIfPresent(Bool.self, forKey: .offline) == true { self = .offline; return }
             self = .terminal(text: try c.decodeIfPresent(String.self, forKey: .text) ?? "")
         }
     }
@@ -1164,6 +1167,8 @@ struct TranscriptPage: Codable, Hashable, Sendable {
 /// The `page` of a transcript `ChannelContent`, read beside it from the same JSON.
 struct PagedContent: Decodable, Sendable {
     var page: TranscriptPage?
+    /// The agent is gone: `messages` are its last known conversation (`ChannelContent` `offline`).
+    var offline: Bool?
 }
 
 /// Mirrors `SessionChat` in `packages/shared/src/index.ts`: `GET /sessions/:id/chat`, a live Session's Lead chat (the
