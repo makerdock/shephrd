@@ -37,15 +37,26 @@ export interface AgentBackend {
   readonly supportsImages: boolean;
   /** Launch or resume the harness. Messages pushed right after must be accepted synchronously. */
   start(): void;
-  /** One user message. Non-string content (image blocks) only ever reaches a backend with supportsImages. */
-  pushUser(content: BackendUserContent): void;
-  /** One tagged system message (`[report]` / `[reminder]`), already built and redacted. */
-  pushSystem(text: string): void;
+  /**
+   * One user message. Non-string content (image blocks) only ever reaches a backend with supportsImages. `id` names the
+   * input in `turnEnded` and `inputJoined`; a backend that can't tell which input a turn end belongs to ignores it.
+   */
+  pushUser(content: BackendUserContent, id?: string): void;
+  /** One tagged system message (`[report]` / `[reminder]`), already built and redacted. `id` as in `pushUser`. */
+  pushSystem(text: string, id?: string): void;
   interrupt(): Promise<void>;
   /** Cooperative shutdown; the session persists and resumes on the next message. */
   close(): void;
   /** Fresher MCP server statuses after a turn (the SDK's `mcpServerStatus()`); null where there is no equivalent. */
   probeMcp?(): Promise<LiveMcp[] | null>;
+}
+
+/** The input a `turnEnded` settles, from a backend that knows it. */
+export interface SettledInput {
+  /** The `id` the input was pushed with. */
+  id: string;
+  /** The text its turn replied with, null when there was none; absent when the backend doesn't know (the transcript does). */
+  reply?: string | null;
 }
 
 /**
@@ -69,10 +80,23 @@ export interface BackendEvents {
    * at once instead of at the next 1.5 s poll, so eve's replies and tool steps appear as they happen.
    */
   chatChanged?(): void;
-  /** One turn ended; `errorDetail` null on success. The agent counts one queued message down. */
-  turnEnded(errorDetail: string | null): void;
-  /** The harness process exited cleanly (idle shutdown or close()); the session resumes on the next message. */
-  processEnded(): void;
+  /**
+   * One input's turn ended; `errorDetail` null on success. The agent counts one input down: the one `input` names, else
+   * the oldest. eve (it settles every delivery by itself) and acpx (it knows what each prompt held) name it. The SDK
+   * backend doesn't: one `result` can cover several inputs, in an order of its own, and names them
+   * (`user_message_uuids`) only for messages pushed with a uuid, which ours aren't.
+   */
+  turnEnded(errorDetail: string | null, input?: SettledInput): void;
+  /**
+   * The harness read a user message into a turn another input began (`joined`), or the message turned out to begin a turn
+   * of its own (false). eve only: the one harness whose turn policy and events say so.
+   */
+  inputJoined?(id: string, joined: boolean): void;
+  /**
+   * The harness process exited cleanly (idle shutdown or close()); the session resumes on the next message. `settling`:
+   * the ids of inputs that still get their `turnEnded` after this. Every other one the backend held is gone.
+   */
+  processEnded(settling?: readonly string[]): void;
   /** The harness died or the turn stream broke. */
   failed(error: Error): void;
 }

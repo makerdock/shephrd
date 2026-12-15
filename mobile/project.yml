@@ -38,6 +38,9 @@ targets:
       - path: Sources
       - path: ../mac/Sources/Shephrd/Models/Wire.swift
         group: Shared
+      # The server's updates, and `ServerLifecycle` / `ServerNotice`, which `ServerEvent` in Wire.swift needs (Foundation only).
+      - path: ../mac/Sources/Shephrd/Models/Updates.swift
+        group: Shared
       - path: ../mac/Sources/Shephrd/Models/MediaDecode.swift
         group: Shared
       - path: ../mac/Sources/Shephrd/Models/CloudLinkNotice.swift
@@ -72,6 +75,9 @@ targets:
         group: Shared
       # The model's reasoning as a fold (pure SwiftUI).
       - path: ../mac/Sources/Shephrd/Views/Components/ReasoningFold.swift
+        group: Shared
+      # What you opened or closed, over a fold's default (pure SwiftUI; ReasoningFold uses it).
+      - path: ../mac/Sources/Shephrd/Views/Components/FoldChoice.swift
         group: Shared
       # The agent's tool steps as one row (pure SwiftUI).
       - path: ../mac/Sources/Shephrd/Views/Components/ToolStepsRow.swift

@@ -34,7 +34,9 @@ case "$cmd" in
     rm -f "$root/closing"
     date -u +%FT%TZ > "$leases/$key"
     if [ -n "$prefix" ] && [ -d "$HOME/drive/src" ]; then
-      [ -d "$HOME/drive/src/$prefix$key" ] && touch "$HOME/drive/src/$prefix$key"
+      # Also `<folder>-<12 hex>`: NoMac's name for it when another local folder claimed the plain one first.
+      h='[0-9a-f]'; h=$h$h$h$h
+      for d in "$HOME/drive/src/$prefix$key" "$HOME/drive/src/$prefix$key"-$h$h$h; do [ -d "$d" ] && touch "$d"; done
       find "$HOME/drive/src" -maxdepth 1 -type d -name "$prefix*" -mtime +3 -exec rm -rf {} + 2>/dev/null
     fi
     echo "leased $(live)" ;;

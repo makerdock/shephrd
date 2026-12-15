@@ -378,10 +378,12 @@ struct Orchestrator: Codable, Hashable, Identifiable, Sendable {
     /// What its harness mark shows: `harness`, else the Lead's.
     var harnessId: String { Harness.id(harness, kind: lead?.harnessId) }
 
-    /// The tab label without a leading fleet tag: "[blocked] compute plan on Stripe" → "compute plan on Stripe".
+    /// The tab label without a leading fleet tag or the server's cloud prefix: "[blocked] compute plan on Stripe" →
+    /// "compute plan on Stripe", "☁︎ Todos" → "Todos". The runner mark (`ExecutionMark`, the tab's ☁︎ and its link
+    /// state) is the one cloud marker on screen; the stored `name` keeps its "☁︎ " so the herdr tab stays recognisable.
     var displayName: String {
-        guard let tag = labelTag else { return name }
-        let rest = name.dropFirst(tag.count + 2).trimmingCharacters(in: .whitespaces)
+        guard let tag = labelTag else { return name.withoutCloudMark }
+        let rest = name.dropFirst(tag.count + 2).trimmingCharacters(in: .whitespaces).withoutCloudMark
         return rest.isEmpty ? name : rest
     }
 
@@ -1111,6 +1113,8 @@ struct QueuedInput: Codable, Hashable, Sendable, Identifiable {
     var kind: QueuedInputKind
     var text: String
     var at: Double
+    /// True when your message was steered into the turn that is running (eve only); absent otherwise and on older servers.
+    var joined: Bool?
 }
 
 struct WorkspaceAgentState: Codable, Hashable, Sendable {
@@ -1396,6 +1400,17 @@ struct AttentionGroupEntry: Codable, Hashable, Sendable, Identifiable {
     var chat: ChatQuestion
 }
 
+/// `TriageDecision` in packages/shared: how intake routed a request.
+struct TriageDecision: Codable, Hashable, Sendable {
+    /// `direct` or `planned`.
+    var `class`: String
+    var reason: String
+    /// `model` or `heuristic`.
+    var source: String
+    var requestId: String
+    var at: Double?
+}
+
 struct RequestRecord: Codable, Hashable, Sendable, Identifiable {
     var id: String
     var workspaceId: String
@@ -1405,6 +1420,9 @@ struct RequestRecord: Codable, Hashable, Sendable, Identifiable {
     var enrichment: String?
     var kind: WorkKind?
     var outcome: SessionOutcome?
+    /// The intake triage (direct or planned) and the plan registered for it.
+    var triage: TriageDecision?
+    var planId: String?
     var status: RequestStatus
     @DefaultEmpty var sessions: [RequestSession] = []
     @DefaultEmpty var prs: [RequestPR] = []
@@ -2896,10 +2914,12 @@ enum ServerEvent: Decodable, Sendable {
     case load(SystemLoad)
     /// The Skills registry changed (`Skills.swift`, docs/API.md "Skills"): it replaces `AppStore.skillsOverview` whole.
     case skills(SkillsOverview)
+    /// The server is updating itself, or about to exit and come back (`ServerLifecycle`, Updates.swift).
+    case serverLifecycle(ServerLifecycle)
     /// Any type this build doesn't know (the PA's events, `playbook` until the app reloads on it, future ones). Ignored.
     case unknown(String)
 
-    private enum Keys: String, CodingKey { case type, state, workspaces, updatedAt, paneIds, sessionId, messages, post, plan, meetings, alignment, agent, workspaceId, items, snoozed, cleared, recovering, request, artifact, standups, notification, ideas, summary, load, skills }
+    private enum Keys: String, CodingKey { case type, state, workspaces, updatedAt, paneIds, sessionId, messages, post, plan, meetings, alignment, agent, workspaceId, items, snoozed, cleared, recovering, request, artifact, standups, notification, ideas, summary, load, skills, phase, step }
 
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: Keys.self)
@@ -2938,7 +2958,18 @@ enum ServerEvent: Decodable, Sendable {
         case "capabilities": self = .capabilities(try c.decode(AgentCapabilities.self, forKey: .agent))
         case "load": self = .load(try c.decode(SystemLoad.self, forKey: .load))
         case "skills": self = .skills(try c.decode(SkillsOverview.self, forKey: .skills))
+        case "server-lifecycle":
+            self = .serverLifecycle(ServerLifecycle(phase: try c.decode(String.self, forKey: .phase), step: try c.decodeIfPresent(String.self, forKey: .step)))
         default: self = .unknown(type)
         }
+    }
+}
+
+extension String {
+    /// A Session name without the "☁︎ " the server puts on a cloud Session's tab (`cloud/session.ts`); the runner mark draws it.
+    var withoutCloudMark: String {
+        guard hasPrefix("☁︎") else { return self }
+        let rest = dropFirst("☁︎".count).trimmingCharacters(in: .whitespaces)
+        return rest.isEmpty ? self : rest
     }
 }

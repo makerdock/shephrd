@@ -44,14 +44,11 @@ struct ScheduledList: View {
             .buttonStyle(.plain)
             .padding(.bottom, 12)
             if snapshot || !collapsed {
-                Rectangle().fill(Theme.line).frame(height: 1)
                 ForEach(reminders) { r in
                     ScheduledReminderRow(reminder: r, openLogs: openLogs, hide: { hidden.insert(r.id) }, unhide: { hidden.remove(r.id) })
-                    Rectangle().fill(Theme.line).frame(height: 1)
                 }
                 ForEach(routines) { r in
                     ScheduledRoutineRow(routine: r, openLogs: openLogs, hide: { hidden.insert(r.id) }, unhide: { hidden.remove(r.id) })
-                    Rectangle().fill(Theme.line).frame(height: 1)
                 }
                 if reminders.isEmpty && routines.isEmpty {
                     Text("Nothing scheduled").font(Theme.font(12.5)).foregroundStyle(Theme.textFaint).padding(.vertical, 16)
@@ -70,18 +67,15 @@ struct ScheduledList: View {
         return VStack(alignment: .leading, spacing: 0) {
             ForEach(shownReminders) { r in
                 ScheduledReminderRow(reminder: r, openLogs: openLogs, hide: { hidden.insert(r.id) }, unhide: { hidden.remove(r.id) })
-                if r.id != shownReminders.last?.id || !shownRoutines.isEmpty { Rectangle().fill(Theme.line).frame(height: 1) }
             }
             ForEach(shownRoutines) { r in
                 ScheduledRoutineRow(routine: r, openLogs: openLogs, hide: { hidden.insert(r.id) }, unhide: { hidden.remove(r.id) })
-                if r.id != shownRoutines.last?.id { Rectangle().fill(Theme.line).frame(height: 1) }
             }
             if total == 0 && finishedCount == 0 {
                 Text("Nothing scheduled. Ask the Workspace agent to remind you of something.")
                     .font(Theme.font(12.5)).foregroundStyle(Theme.textFaint)
                     .fixedSize(horizontal: false, vertical: true).padding(.vertical, 14)
             } else if total > Self.shownCount {
-                Rectangle().fill(Theme.line).frame(height: 1)
                 Button { withAnimation(DrawerMotion.content) { showAll.toggle() } } label: {
                     Text(capped ? "Show all \(total)" : "Show fewer").font(Theme.font(12.5, .medium)).foregroundStyle(Theme.accent)
                         .frame(maxWidth: .infinity, alignment: .leading).padding(.vertical, 10).contentShape(Rectangle())
@@ -101,7 +95,6 @@ struct ScheduledList: View {
     @ViewBuilder private var firedGroup: some View {
         let items = store.scheduled(workspace)
         if finishedCount > 0, openLogs != nil {
-            Rectangle().fill(Theme.line).frame(height: 1)
             Button { withAnimation(DrawerMotion.content) { firedOpen.toggle() } } label: {
                 HStack(spacing: 6) {
                     Image(systemName: "chevron.right").font(.system(size: 9, weight: .semibold)).foregroundStyle(Theme.textFaint)

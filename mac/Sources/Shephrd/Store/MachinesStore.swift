@@ -1,7 +1,7 @@
 import Foundation
 import Observation
 
-// The Machines page's data (sidebar "Machines", ⌘⇧M): one row per server this Mac holds, read from `GET /api/server` and
+// The Machines page's data (the sidebar header's server name, ⌘⇧M): one row per server this Mac holds, read from `GET /api/server` and
 // `GET /api/machines` (`MachineList`, Models/Machines.swift) on each. It polls only while the page is on screen
 // (`start`/`stop` from the view's appear/disappear), and a failing server becomes its row's reason, never a crash.
 

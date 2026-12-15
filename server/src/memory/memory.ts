@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import type { MemoryHit, MemoryKind } from '@shephrd/shared';
 import { redact } from '../redact.ts';
 import { db } from '../store/db.ts';
@@ -19,6 +20,10 @@ import { ollamaConfig, ollamaEmbed, ollamaModelId } from './ollama.ts';
  * memories.
  *
  * `workspaceId` '' is a global memory (a global playbook rule): recall in any Workspace sees it.
+ *
+ * - `memory_forgotten` holds what the user deleted (browse.ts): Workspace, kind, a SHA-256 of the wording, the row's id
+ *   and when. Never text. Every path that inserts a memory asks `isForgotten` first (`remember`, `backfill`, the
+ *   machine-move import), so a deleted memory doesn't come back by itself; only the user saying it again (`said`) does.
  */
 
 db.exec(`
@@ -45,6 +50,15 @@ db.exec(`
   );
   CREATE INDEX IF NOT EXISTS memory_meta_ws ON memory_meta (workspace_id, status, ts);
   CREATE INDEX IF NOT EXISTS memory_meta_fp ON memory_meta (workspace_id, kind, fp);
+  CREATE INDEX IF NOT EXISTS memory_meta_into ON memory_meta (merged_into) WHERE merged_into IS NOT NULL;
+  CREATE TABLE IF NOT EXISTS memory_forgotten (
+    workspace_id TEXT NOT NULL,
+    kind TEXT NOT NULL,
+    hash BLOB NOT NULL,
+    id INTEGER NOT NULL,
+    at INTEGER NOT NULL,
+    PRIMARY KEY (workspace_id, kind, hash)
+  ) WITHOUT ROWID;
 `);
 
 export const GLOBAL = '';
@@ -91,6 +105,8 @@ export interface MemoryInput {
   ts?: number;
   /** 0–1; defaults to `IMPORTANCE[kind]`. */
   importance?: number;
+  /** The user said this just now (a message, a picked decision, a playbook rule): learned even if they once deleted it. */
+  said?: boolean;
 }
 
 interface MetaRow {
@@ -127,7 +143,7 @@ export function withSchemaRetry<T>(fn: () => T): T {
  * Run `fn` in one write transaction, so the FTS row and its meta row appear together. Another process on the same
  * database (the tests run files in parallel) never sees one without the other. Joins a transaction already open.
  */
-function tx<T>(fn: () => T): T {
+export function tx<T>(fn: () => T): T {
   if (db.isTransaction) return fn();
   db.exec('BEGIN IMMEDIATE');
   try {
@@ -152,8 +168,44 @@ function vecOf(id: number, blob: Uint8Array | null): Float32Array | null {
   return v;
 }
 
+/** Drop decoded vectors of rows that are gone. */
+export function dropVectors(ids: number[]) {
+  for (const id of ids) vecCache.delete(id);
+}
+
+// ---- Forgotten memories (tombstones) -----------------------------------------------------------------------------------
+
 /**
- * Store one memory (redacted, trimmed to 8000 chars). Returns its id, or null when there is nothing to store.
+ * SHA-256 of a memory's wording: every word and number in order, case and punctuation aside. Stricter than
+ * `fingerprint`, which drops short words and stops at 400 characters: deleting "step 2 failed" must not block "step 3 failed".
+ * Redacted first: a row from before redaction matches its redacted copy (a machine move's), and no hash is of a secret.
+ */
+export function wordingHash(text: string): Buffer {
+  const clean = redact(text);
+  const all = clean.toLowerCase().match(/[\p{L}\p{N}]+/gu);
+  return createHash('sha256').update(all ? all.join(' ') : clean.trim()).digest();
+}
+
+/** The user deleted a memory of this kind and wording in this Workspace. */
+export function isForgotten(workspaceId: string, kind: string, text: string): boolean {
+  return !!db.prepare(`SELECT 1 FROM memory_forgotten WHERE workspace_id = ? AND kind = ? AND hash = ?`).get(workspaceId, kind, wordingHash(text));
+}
+
+/**
+ * Insert a memory's text row and return its id, always above any id in use or deleted: SQLite would hand out a deleted
+ * highest rowid again, and a Delete of a stale list entry would then hit another memory.
+ */
+export function insertText(text: string, kind: string, ref: string, workspaceId: string, ts: number): number {
+  const top = db.prepare(`SELECT rowid AS id FROM memory ORDER BY rowid DESC LIMIT 1`).get() as { id: number } | undefined;
+  const gone = db.prepare(`SELECT MAX(id) AS id FROM memory_forgotten`).get() as { id: number | null };
+  const id = Math.max(Number(top?.id ?? 0), Number(gone.id ?? 0)) + 1;
+  db.prepare(`INSERT INTO memory (rowid, text, kind, ref, workspace_id, ts) VALUES (?, ?, ?, ?, ?, ?)`).run(id, text, kind, ref, workspaceId, ts);
+  return id;
+}
+
+/**
+ * Store one memory (redacted, trimmed to 8000 chars). Returns its id, or null when there is nothing to store, or when
+ * the user deleted this wording and isn't the one saying it again (`said`).
  * The same wording again (fingerprint, same kind and Workspace) refreshes the existing row's time and importance.
  */
 export function remember(e: MemoryInput): number | null {
@@ -164,7 +216,7 @@ export function remember(e: MemoryInput): number | null {
   return id;
 }
 
-function write(e: MemoryInput, text: string): number {
+function write(e: MemoryInput, text: string): number | null {
   const ts = e.ts ?? Date.now();
   const importance = clamp01(e.importance ?? IMPORTANCE[e.kind] ?? 0.4);
   const fp = fingerprint(text);
@@ -180,8 +232,8 @@ function write(e: MemoryInput, text: string): number {
       return Number(same.id);
     }
   }
-  const out = db.prepare(`INSERT INTO memory (text, kind, ref, workspace_id, ts) VALUES (?, ?, ?, ?, ?)`).run(text, e.kind, e.ref, e.workspaceId, ts);
-  const id = Number(out.lastInsertRowid);
+  if (!e.said && isForgotten(e.workspaceId, e.kind, text)) return null;
+  const id = insertText(text, e.kind, e.ref, e.workspaceId, ts);
   const vec = hashEmbed(text);
   db.prepare(`INSERT OR REPLACE INTO memory_meta (id, workspace_id, kind, ref, ts, importance, fp, vec, vec_model) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(
     id,
@@ -377,7 +429,7 @@ export async function recallAsync(query: string, workspaceId: string | null, lim
 
 /**
  * Give every memory row a `memory_meta` row (rows written before this layer existed, or by an older hash model).
- * Idempotent; runs at import. Returns how many rows it filled.
+ * Idempotent; runs at import. Returns how many rows it filled. A row whose wording the user deleted is dropped, not indexed.
  */
 export function backfill(): number {
   return withSchemaRetry(() => tx(backfillRows));
@@ -392,6 +444,10 @@ function backfillRows(): number {
     const exists = db.prepare(`SELECT 1 FROM memory_meta WHERE id = ?`).get(r.id);
     if (exists) {
       db.prepare(`UPDATE memory_meta SET vec = ?, vec_model = ? WHERE id = ?`).run(toBlob(hashEmbed(r.text)), HASH_MODEL, r.id);
+      continue;
+    }
+    if (isForgotten(r.workspace_id, r.kind, r.text)) {
+      db.prepare(`DELETE FROM memory WHERE rowid = ?`).run(r.id);
       continue;
     }
     db.prepare(`INSERT OR IGNORE INTO memory_meta (id, workspace_id, kind, ref, ts, importance, fp, vec, vec_model) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(

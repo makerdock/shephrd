@@ -15,6 +15,8 @@ struct SchedulerLogsView: View {
     let detail: String
     @State private var model: SchedulerLogModel?
     @State private var expanded: Set<Int> = []
+    /// "Copy all" reads "Copied" for a moment.
+    @State private var copied = false
     /// Fixtures hand in a model: it is shown as is, never reloaded.
     private let fixture: Bool
 
@@ -61,12 +63,27 @@ struct SchedulerLogsView: View {
         .background(Theme.bg)
         .navigationTitle("Logs")
         .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            if let model, !model.runs.isEmpty {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button(copied ? "Copied" : "Copy all") {
+                        copy(SchedulerRunText.lines(model.runs, expanded: expanded))
+                        copied = true
+                        Task { try? await Task.sleep(for: .seconds(1.4)); copied = false }
+                    }
+                    .tint(Theme.accent)
+                }
+            }
+        }
         .task(id: live.lastRunId) {
             guard !fixture else { return }
             if model == nil { model = makeModel() }
             await model?.reload()
         }
     }
+
+    /// The lines as plain text on the system pasteboard.
+    private func copy(_ lines: [String]) { UIPasteboard.general.string = lines.joined(separator: "\n") }
 
     private func makeModel() -> SchedulerLogModel {
         let (ws, k, id) = (workspaceId, kind, itemId)
@@ -117,7 +134,9 @@ struct SchedulerLogsView: View {
             VStack(spacing: 0) {
                 ForEach(Array(model.runs.enumerated()), id: \.element.id) { i, run in
                     if i > 0 { Divider().overlay(Theme.line) }
-                    SchedulerRunRow(run: run, open: expanded.contains(run.id)) {
+                    SchedulerRunRow(run: run, open: expanded.contains(run.id),
+                                    copyLine: { copy([SchedulerRunText.line(run, open: expanded.contains(run.id))]) },
+                                    copyAll: { copy(SchedulerRunText.lines(model.runs, expanded: expanded)) }) {
                         withAnimation(Motion.quick) {
                             if expanded.contains(run.id) { expanded.remove(run.id) } else { expanded.insert(run.id) }
                         }
@@ -154,6 +173,8 @@ struct SchedulerLogsView: View {
 private struct SchedulerRunRow: View {
     let run: SchedulerRun
     let open: Bool
+    let copyLine: () -> Void
+    let copyAll: () -> Void
     let toggle: () -> Void
 
     private var text: String? { run.text.flatMap { $0.isEmpty ? nil : $0 } }
@@ -181,6 +202,11 @@ private struct SchedulerRunRow: View {
             .buttonStyle(.plain)
             .accessibilityElement(children: .combine)
             .accessibilityValue(open ? "expanded" : "collapsed")
+            // On the row's header only: a long-press on the open text below selects it.
+            .contextMenu {
+                Button("Copy line", systemImage: "doc.on.doc", action: copyLine)
+                Button("Copy all lines", systemImage: "doc.on.doc.fill", action: copyAll)
+            }
             if open { detail.motionTransition(Motion.item) }
         }
     }
@@ -200,9 +226,8 @@ private struct SchedulerRunRow: View {
                 if long { ScrollView { block }.frame(height: 240) } else { block }
             }
             .background(Theme.surface2, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-            let note = [SchedulerRunText.trigger(run.trigger), run.truncated ? SchedulerRunText.truncatedNote : ""].filter { !$0.isEmpty }.joined(separator: " · ")
             HStack {
-                Text(note).font(.caption).foregroundStyle(Theme.text3).lineLimit(1)
+                Text(SchedulerRunText.note(run)).font(.caption).foregroundStyle(Theme.text3).lineLimit(1)
                 Spacer()
                 if let text { ShareLink(item: text) { Label("Share", systemImage: "square.and.arrow.up").font(.caption.weight(.medium)) } }
             }

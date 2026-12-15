@@ -339,7 +339,6 @@ struct WorkspaceVoiceView: View {
                 QuestionProgress(alignment: a)
             }
             .padding(.vertical, 16)
-            .overlay(alignment: .bottom) { Rectangle().fill(Theme.line).frame(height: 1) }
             .padding(.horizontal, 40)
             .padding(.top, 14)
 
@@ -421,10 +420,8 @@ struct ProjectsList: View {
             .buttonStyle(.plain)
             .padding(.bottom, 12)
             if !collapsed {
-                Rectangle().fill(Theme.lineFaint).frame(height: 1)
                 ForEach(projects) { o in
                     ProjectRow(orchestrator: o)
-                    Rectangle().fill(Theme.lineFaint).frame(height: 1)
                 }
                 if projects.isEmpty {
                     Text("No sessions yet. Ask the Workspace agent for something and it starts one.")
@@ -494,10 +491,8 @@ struct ClosedSessionsList: View {
                 .buttonStyle(.plain)
                 .padding(.bottom, 12)
                 if expanded {
-                    Rectangle().fill(Theme.lineFaint).frame(height: 1)
                     ForEach(closed) { c in
                         row(c)
-                        Rectangle().fill(Theme.lineFaint).frame(height: 1)
                     }
                     if let error {
                         Text(error).font(Theme.font(12)).foregroundStyle(Theme.destructive).padding(.top, 8)
