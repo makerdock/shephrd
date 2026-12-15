@@ -119,6 +119,7 @@ export const LAN_ALLOWLIST: readonly AllowedRoute[] = [
   // Skills, read-only: the registry overview and a Workspace's project skills. Every write stays on localhost.
   route('GET', '/api/skills'),
   route('GET', '/api/workspaces/:id/skills'),
+  route('GET', '/api/workspaces/:id/composer-skills'),
   route('GET', '/api/workspaces/:id/taught-skills'),
   route('GET', '/api/workspaces/:id/taught-skills/:name'),
   route('GET', '/api/lan/me'),
@@ -142,6 +143,8 @@ export const LAN_ALLOWLIST: readonly AllowedRoute[] = [
   // `/attention/merge` a viewer merge is not held to merge-gate.ts, so they stay on the Mac.
   { method: 'GET', path: '/api/workspaces/:id/pull-requests/:number', pattern: new RegExp(`^/api/workspaces/${seg}/pull-requests/\\d{1,9}/?$`) },
   { method: 'GET', path: '/api/workspaces/:id/pull-requests/:number/diff', pattern: new RegExp(`^/api/workspaces/${seg}/pull-requests/\\d{1,9}/diff/?$`) },
+  // The Workspace's combined todo list: every live Session's open todos, PR chips and the Needs-you rows, read-only.
+  route('GET', '/api/workspaces/:id/todos'),
   // A delivered plan/ops/answer card's decision (approve / request changes, done / retry, got it): recorded on its
   // request and passed to its Session, as a message would be. Nothing merges, discards or force-closes.
   route('POST', '/api/attention/outcome'),

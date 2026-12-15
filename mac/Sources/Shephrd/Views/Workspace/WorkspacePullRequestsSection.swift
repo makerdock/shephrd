@@ -202,14 +202,9 @@ struct RepoPrsGroup: View {
             .onHover { hover = $0 }
             .accessibilityLabel("\(title), \(prs.count) pull request\(prs.count == 1 ? "" : "s")")
             .accessibilityHint(open ? "Collapses the list" : "Shows the list")
-            Rectangle().fill(Theme.line).frame(height: 1)
             if open {
                 ForEach(shown) { pr in
-                    VStack(spacing: 0) {
-                        RepoPrRow(pr: pr, workspaceId: workspaceId)
-                        Rectangle().fill(Theme.line).frame(height: 1)
-                    }
-                    .motionTransition(Motion.item)
+                    RepoPrRow(pr: pr, workspaceId: workspaceId).motionTransition(Motion.item)
                 }
                 if prs.count > Self.collapsedCount {
                     Button { withAnimation(Motion.standard) { all.toggle() } } label: {

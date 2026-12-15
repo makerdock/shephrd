@@ -567,9 +567,21 @@ struct OpenWorkspaceRequest: Codable, Hashable, Sendable {
     var root: String?
     var repoUrl: String?
     var parentDir: String?
+    /// The "Open anyway" of a refused duplicate repo; omitted (nil) otherwise.
+    var allowDuplicateRepo: Bool?
 
-    init(root: String) { self.root = root }
-    init(repoUrl: String, parentDir: String) { self.repoUrl = repoUrl; self.parentDir = parentDir }
+    init(root: String, allowDuplicateRepo: Bool? = nil) { self.root = root; self.allowDuplicateRepo = allowDuplicateRepo }
+    init(repoUrl: String, parentDir: String, allowDuplicateRepo: Bool? = nil) {
+        self.repoUrl = repoUrl; self.parentDir = parentDir; self.allowDuplicateRepo = allowDuplicateRepo
+    }
+}
+
+/// The 409 body of a repo that already has a Workspace. `code`: `duplicate_repo` ("Open anyway" works) or
+/// `inside_open_repo` (a subfolder or linked worktree: it doesn't).
+struct DuplicateRepoError: Codable, Hashable, Sendable {
+    var error: String
+    var code: String
+    var workspaceId: String
 }
 
 struct OpenWorkspaceResult: Codable, Hashable, Sendable {
@@ -1919,6 +1931,53 @@ struct AgentSessionRow: Codable, Hashable, Identifiable, Sendable {
 struct AgentSessionsResponse: Codable, Sendable {
     var total: Int
     var sessions: [AgentSessionRow]
+}
+
+/// A PR as the Workspace todo list draws its chip (`TodoPr` in packages/shared).
+struct TodoPr: Codable, Hashable, Sendable {
+    var number: Int
+    var url: String
+    /// `open`, `draft`, `merged`, `closed`.
+    var state: String
+    /// `passing`, `failing`, `pending`, or nil when there are no checks.
+    var checks: String?
+}
+
+/// One item of a Session's list in the combined Workspace list (`WorkspaceTodoItem`).
+struct WorkspaceTodoItem: Codable, Hashable, Identifiable, Sendable {
+    var id: String
+    var title: String
+    /// `pending`, `in_progress`, `done`.
+    var status: String
+    var parentId: String?
+    var pr: TodoPr?
+}
+
+/// One live Session's todos: open items, the done fold and its PRs (`WorkspaceTodoGroup`).
+struct WorkspaceTodoGroup: Codable, Hashable, Identifiable, Sendable {
+    var orchestratorId: String
+    var name: String
+    var items: [WorkspaceTodoItem]
+    var done: [WorkspaceTodoItem]
+    var prs: [TodoPr]
+    var id: String { orchestratorId }
+}
+
+/// A Needs-you card as a todo row (`WorkspaceTodoNeeds`); `id` is the card's `AttentionItem.id`.
+struct WorkspaceTodoNeeds: Codable, Hashable, Identifiable, Sendable {
+    var id: String
+    var kind: String
+    var title: String
+    var at: Double
+    var orchestratorId: String?
+    var pr: TodoPr?
+}
+
+/// `GET /api/workspaces/:id/todos` (`WorkspaceTodos`).
+struct WorkspaceTodos: Codable, Hashable, Sendable {
+    var workspaceId: String
+    var needsYou: [WorkspaceTodoNeeds]
+    var sessions: [WorkspaceTodoGroup]
 }
 
 /// A closed Project or Session (`ClosedSession` in packages/shared). Closing is reversible.

@@ -532,6 +532,11 @@ final class LanClient: @unchecked Sendable {
         try await send(WorkspaceSkills.self, "GET", "api/workspaces/\(workspaceId)/skills")
     }
 
+    /// `GET /api/workspaces/:id/composer-skills`: the composer's `/` list (on the phone's allowlist).
+    func composerSkills(_ workspaceId: String) async throws -> ComposerSkills {
+        try await send(ComposerSkills.self, "GET", "api/workspaces/\(workspaceId)/composer-skills")
+    }
+
     func knownWorkspaces() async throws -> KnownWorkspaces { try await send(KnownWorkspaces.self, "GET", "api/workspaces/known") }
 
     /// `POST /api/workspaces`: opens a Workspace on an existing git repo inside the Mac user's home. The Mac checks the
@@ -587,6 +592,11 @@ final class LanClient: @unchecked Sendable {
     /// `GET /api/workspaces/:id/pull-requests`: the PRs the Workspace's Sessions raised, open or merged, with state and merge-readiness.
     func workspacePrs(_ workspaceId: String) async throws -> WorkspacePrs {
         try await send(WorkspacePrs.self, "GET", "api/workspaces/\(workspaceId)/pull-requests", timeout: 30)
+    }
+
+    /// `GET /api/workspaces/:id/todos`: every live Session's open todos, PR chips and the Needs-you rows.
+    func workspaceTodos(_ workspaceId: String) async throws -> WorkspaceTodos {
+        try await send(WorkspaceTodos.self, "GET", "api/workspaces/\(workspaceId)/todos", timeout: 30)
     }
 
     /// `GET /api/artifacts?workspace=`: a Workspace's HTML artifacts, newest first.

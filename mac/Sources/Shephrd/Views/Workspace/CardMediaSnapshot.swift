@@ -35,12 +35,15 @@ enum CardMediaSnapshot {
         // ImageRenderer doesn't run `.task`: decode each thumbnail now, as the tile would (This Mac reads the file).
         let images = ChatMedia.card(media).filter { $0.kind == .image }
         for m in images {
-            ChatMediaCache.shared.preload(m, maxPixel: Int(MediaLayout.cardMaxSide * 2))
-            // The strip's tile (2 or more items, CardMediaStrip): its own decode size.
-            ChatMediaCache.shared.preload(m, maxPixel: ChatMediaThumb.maxPixel(for: MediaLayout.stripSize(pixels: ChatMediaCache.shared.pixelSize(m))))
+            // The single tile fills the lane, the strip's (2 or more items, CardMediaStrip) is as tall as the lane asks.
+            let pixels = ChatMediaCache.shared.pixelSize(m)
+            ChatMediaCache.shared.preload(m, maxPixel: ChatMediaThumb.maxPixel(for: MediaLayout.size(
+                pixels: pixels, maxWidth: MediaLayout.cardLane, maxHeight: MediaLayout.cardMaxHeight, fill: true)))
+            ChatMediaCache.shared.preload(m, maxPixel: ChatMediaThumb.maxPixel(for: MediaLayout.stripSize(
+                pixels: pixels, height: MediaLayout.stripHeight(lane: MediaLayout.cardLane))))
             ChatMediaCache.shared.preload(m, maxPixel: 4096)
         }
-        var ok = write(NeedsYouCard(item: card, index: 0, count: 1), store: store, to: url.appendingPathComponent("card-media.png"), width: 380)
+        var ok = write(NeedsYouCard(item: card, index: 0, count: 1), store: store, to: url.appendingPathComponent("card-media.png"), width: renderWidth)
         let viewer = ChatMediaViewer(state: ChatMediaViewerState(items: images, index: 0), close: {}, move: { _ in })
         ok = write(viewer.frame(width: 760, height: 540), store: store, to: url.appendingPathComponent("card-media-viewer.png"), width: 760) && ok
         // Gone for real: the same names, at paths that don't exist and were never stored.
@@ -49,16 +52,19 @@ enum CardMediaSnapshot {
             AttentionMedia(kind: "image", url: "/api/media?path=" + ("/tmp/shephrd-gone/" + m.fileName).addingPercentEncoding(withAllowedCharacters: .alphanumerics)!,
                            caption: nil, width: nil, height: nil, source: "pr")
         }
-        ok = write(NeedsYouCard(item: gone, index: 0, count: 1), store: store, to: url.appendingPathComponent("card-media-missing.png"), width: 380) && ok
+        ok = write(NeedsYouCard(item: gone, index: 0, count: 1), store: store, to: url.appendingPathComponent("card-media-missing.png"), width: renderWidth) && ok
         // A box file the server couldn't pull at report time: its tile says why (`AttentionMedia.unavailable`).
         var unsaved = card
         unsaved.media = images.prefix(2).map { m in
             AttentionMedia(kind: "image", url: "/api/media?path=" + ("unsaved/" + m.fileName).addingPercentEncoding(withAllowedCharacters: .alphanumerics)!,
                            caption: nil, width: nil, height: nil, source: "report", unavailable: "Image not kept: no such file")
         }
-        ok = write(NeedsYouCard(item: unsaved, index: 0, count: 1), store: store, to: url.appendingPathComponent("card-media-unsaved.png"), width: 380) && ok
+        ok = write(NeedsYouCard(item: unsaved, index: 0, count: 1), store: store, to: url.appendingPathComponent("card-media-unsaved.png"), width: renderWidth) && ok
         exit(ok ? 0 : 1)
     }
+
+    /// The card as wide as the Needs-you panel draws it: its media lane, the card's 18 pt padding and `write`'s 16 pt.
+    private static let renderWidth = MediaLayout.cardLane + 36 + 32
 
     private static func write(_ view: some View, store: AppStore, to file: URL, width: CGFloat) -> Bool {
         let r = ImageRenderer(content: view.padding(16).frame(width: width).background(Theme.surface)

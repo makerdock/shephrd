@@ -239,6 +239,9 @@ final class AppStore {
     var agentCapabilities: [String: AgentCapabilities] = [:]
     /// The Skills registry (`GET /skills`, then SSE `skills`; `SkillsStore.swift`, Settings → Skills).
     var skillsOverview: SkillsOverview?
+    /// The composer's `/` list per Workspace (`GET /workspaces/:id/composer-skills`; `ComposerSkillsStore.swift`), and when each was read.
+    var composerSkills: [String: ComposerSkills] = [:]
+    var composerSkillsReadAt: [String: Date] = [:]
     /// The Overview's Slack card (`GET /slack-summary`, then `slack-summary` events; `SlackSummaryStore.swift`).
     var slackSummary: SlackSummary?
     /// The Overview's subtab (`OverviewPage`); the Supervisor opens first.
@@ -665,6 +668,7 @@ final class AppStore {
             // Now they do (#135): Settings → Agent tools and the chat-header chip (`AgentToolsChip.swift`) read this, and
             // the event replaces that agent's capabilities whole.
             agentCapabilities[caps.paneId] = caps
+            composerSkillsReadAt = [:]
         case .load(let l):
             if systemLoad != l { systemLoad = l }
         case .supervisor(let agent, let state):
@@ -674,6 +678,7 @@ final class AppStore {
             if prodWatchState != state { prodWatchState = state }
         case .skills(let o):
             skillsOverview = o
+            composerSkillsReadAt = [:]
         case .serverLifecycle(let l):
             applyLifecycle(l)
         case .unknown:
@@ -885,6 +890,13 @@ final class AppStore {
     func endTakeover(paneId: String) {
         takeovers[paneId]?.stop()
         takeovers[paneId] = nil
+    }
+
+    /// The selected tab is a Session whose terminal is taken over (`TakeoverStage`): the View menu's Toggle Details applies.
+    var isTakenOverTabSelected: Bool {
+        guard let ws = selectedWorkspace, case .project(let id) = selectedTab,
+              let o = ws.orchestrators.first(where: { $0.id == id }) else { return false }
+        return takeovers[chatPane(for: o)] != nil
     }
 
     /// Lead plus Workers that are working right now.

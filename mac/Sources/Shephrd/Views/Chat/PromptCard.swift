@@ -132,12 +132,12 @@ private struct PromptCardOption: View {
     }
 }
 
-/// "▸ Show terminal": the pane's raw screen, behind a disclosure. Uses the content's terminal text when there is
+/// "▸ Show screen": the pane's raw screen, behind a disclosure. Uses the content's terminal text when there is
 /// one, otherwise reads `GET /agents/:paneId/screen` when opened.
 struct TerminalDisclosure: View {
     @Environment(AppStore.self) private var store
     var paneId: String
-    var title = "Show terminal"
+    var title = "Show screen"
     var initiallyOpen = false
     /// How old the screen is ("last screen 12 min ago"), for a cloud Session's cached screen: shown beside the label.
     var ageNote: String?
@@ -154,7 +154,7 @@ struct TerminalDisclosure: View {
                 HStack(spacing: 5) {
                     FoldChevron(open: isOpen, size: 7.5, color: ink.muted)
                     Image(systemName: "terminal").font(.system(size: 10))
-                    Text(isOpen ? "Hide terminal" : title).font(Theme.font(11.5))
+                    Text(isOpen ? "Hide screen" : title).font(Theme.font(11.5))
                     if let ageNote { Text("· \(ageNote)").font(Theme.font(11.5)).foregroundStyle(ink.muted.opacity(0.8)) }
                 }
                 .foregroundStyle(ink.muted)
@@ -201,7 +201,7 @@ struct TerminalBlock: View {
 
 /// What a chat shows instead of a transcript.
 /// - Claude Code / Codex / OpenCode / Devin before their session exists (`pending`, or blocked on a startup prompt): an
-///   empty state, with the raw screen only behind "Show terminal".
+///   empty state, with the raw screen only behind "Show screen".
 /// - Harnesses with no transcript at all (gemini, droid, …): their screen in an assistant-style bubble, same disclosure.
 struct NoTranscriptView: View {
     @Environment(AppStore.self) private var store

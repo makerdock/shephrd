@@ -54,6 +54,16 @@ final class SessionPrTests: XCTestCase {
         XCTAssertEqual(split.settled[0].asSessionPr.mergedAt, 5)
     }
 
+    /// A server older than `repoPrs` still gives the Sessions' own list.
+    func testDecodesAnOlderServersListWithoutRepoPrs() throws {
+        let r = try decode("""
+        {"workspaceId":"w","prs":[{"url":"u","number":1,"repo":null,"title":"t","state":"open","checks":null,"ready":true,"blocker":null,
+        "additions":null,"deletions":null,"session":{"name":"S"},"worker":null,"mergedAt":null,"updatedAt":null}]}
+        """)
+        XCTAssertEqual(r.prs.map(\.number), [1])
+        XCTAssertNil(r.repoPrs)
+    }
+
     func testStatusWordNamesTheBlocker() throws {
         var pr = try decode("""
         {"workspaceId":"w","prs":[{"url":"u","number":1,"repo":null,"title":"t","state":"open","checks":"failing","ready":false,"blocker":"checks failing",

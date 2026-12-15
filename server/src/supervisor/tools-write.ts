@@ -72,7 +72,7 @@ export function repoFullName(input: { fullName?: string; repoUrl?: string }): st
 async function cloneAndOpen(ctx: SupervisorToolContext, fullName: string): Promise<{ workspaceId: string; dest: string }> {
   const host = fleetHost(ctx.fleet);
   const gh = new Gh();
-  const clones = new Clones({ codeDir: host.codeDir, open: host.openWorkspace, url: (n) => gh.cloneUrl(n), gh: () => which('gh'), log: (l) => console.log(l), ...ctx.cloneDeps });
+  const clones = new Clones({ codeDir: host.codeDir, open: host.openWorkspace, openRepo: host.openRepo, url: (n) => gh.cloneUrl(n), gh: () => which('gh'), log: (l) => console.log(l), ...ctx.cloneDeps });
   const job = clones.start(fullName);
   const deadline = Date.now() + CLONE_WAIT_MS;
   while (job.state === 'cloning' || job.state === 'opening') {

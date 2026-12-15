@@ -32,6 +32,9 @@ final class MobileStore {
     /// Per Workspace: where its loaded chat starts (server pages, newest first).
     var chatPages: [String: TranscriptPage] = [:]
     var loadingOlder: Set<String> = []
+    /// The composer's `/` list per Workspace and when each was read (`SlashSuggestions.swift`).
+    var composerSkills: [String: ComposerSkills] = [:]
+    var composerSkillsReadAt: [String: Date] = [:]
     private(set) var state: FleetState?
     /// The event stream is up.
     private(set) var live = false
@@ -69,6 +72,9 @@ final class MobileStore {
     private(set) var artifacts: [String: [Artifact]] = [:]
     /// The PRs each Workspace's Sessions raised, open first (`GET /api/workspaces/:id/pull-requests`); absent until the first read.
     var workspacePrs: [String: [SessionPr]] = [:]
+    /// The combined Todo list per Workspace (`GET /workspaces/:id/todos`); a failed read keeps the last one.
+    var workspaceTodos: [String: WorkspaceTodos] = [:]
+
     /// The rest of the repo's PRs (other open, then merged or closed in the last 14 days), read with `workspacePrs` (`WorkspacePrs.repoPrs`).
     var workspaceRepoPrs: [String: [RepoPr]] = [:]
     /// Agent tools (AgentTools.swift): each agent's MCP servers and skills by pane id (a Session's lead pane, or
@@ -476,6 +482,8 @@ final class MobileStore {
         replyDrafts = [:]
         artifacts = [:]
         workspacePrs = [:]
+        workspaceTodos = [:]
+
         workspaceRepoPrs = [:]
         viewingArtifact = nil
         openingArtifact = nil
@@ -665,6 +673,9 @@ final class MobileStore {
         case .capabilities(let agent):
             // Only agents a chat has opened: the rest are read when their chip appears.
             if capabilities[agent.paneId] != nil, capabilities[agent.paneId] != agent { capabilities[agent.paneId] = agent }
+            composerSkillsReadAt = [:]
+        case .skills:
+            composerSkillsReadAt = [:]
         default:
             break
         }
@@ -1443,6 +1454,11 @@ final class MobileStore {
             // An older server sends no repo rows: keep what an earlier read had.
             if let repo = read.repoPrs { workspaceRepoPrs[workspaceId] = repo }
         }
+    }
+
+    func loadWorkspaceTodos(_ workspaceId: String) async {
+        guard let client else { return }
+        if let list = try? await client.workspaceTodos(workspaceId), isCurrent(client) { workspaceTodos[workspaceId] = list }
     }
 
     // MARK: Artifacts

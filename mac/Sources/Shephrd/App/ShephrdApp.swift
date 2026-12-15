@@ -12,6 +12,7 @@ import SwiftUI
 /// `--render-session-todos <dir>` renders a Session's todo list column (empty, typical, all done, 50-item worst case) off screen.
 /// `--render-session-needs-you <dir>` renders a Session tab's Needs-you bar (none, one, two cards, mid-slide) off screen, then exits.
 /// `--render-attachments <dir>` renders the composer's attachment strip (mixed images and files, worst-case names and counts) off screen, then exits.
+/// `--render-slash <dir>` renders the composer's `/` skill list (typing, 200-skill worst case, commands group, narrow box, no match) off screen, then exits.
 /// `--render-sent-attachments <dir>` renders sent bubbles with thumbnails and file chips, before and after, plus a worst case, off screen, then exits.
 /// `--render-harness-marks <dir>` renders every `HarnessMark` (light and dark; 64, 13 and 12 pt), then exits.
 /// `--render-project-header <dir>` renders the Session/Project tab header at a normal and a narrow width, plus the execution indicator in each state (own fixture), then exits.
@@ -37,6 +38,7 @@ import SwiftUI
 /// `--render-mac-mode <dir>` renders onboarding's "How should this Mac run Shephrd?" and Settings' mode row (fixtures), then exits.
 /// `--render-updates <dir>` renders Settings → Updates in each state (fixtures), then exits.
 /// `--render-terminal <dir>` renders a Workspace tab strip with a Terminal tab (a session, a running command, stopped, worst-case output, no token, shell ended) from fixtures, then exits.
+/// `--render-takeover-fullbleed <dir>` renders the taken-over Session page full width, with its details column closed and open (`TakeoverFullBleedSnapshot`), then exits.
 /// `--render-takeover <dir>` renders the Take over view (view only, in control, held by another window, worst-case screens, closed, failed) from fixtures, then exits.
 /// `--render-dev <dir>` renders the Developer Tools tabs (App logs, Requests, Server logs, a worst-case burst) and a failed-then-retried send (fixtures), then exits.
 /// `--render-settings <dir>` renders the whole Settings window (sidebar, title bar, page) for General, Supervisor, Prod watch (worst case: many Workspaces with long names), Artifact host, Orchestrator loading, Memory and Updates (fixtures), then exits.
@@ -122,6 +124,7 @@ struct ShephrdApp: App {
         if let i = args.firstIndex(of: "--render-session-todos"), i + 1 < args.count { SessionTodosSnapshot.renderAndExit(to: args[i + 1]) }
         if let i = args.firstIndex(of: "--render-session-needs-you"), i + 1 < args.count { SessionNeedsYouSnapshot.renderAndExit(to: args[i + 1]) }
         if let i = args.firstIndex(of: "--render-attachments"), i + 1 < args.count { AttachmentsSnapshot.renderAndExit(to: args[i + 1]) }
+        if let i = args.firstIndex(of: "--render-slash"), i + 1 < args.count { SlashSnapshot.renderAndExit(to: args[i + 1]) }
         if let i = args.firstIndex(of: "--render-sent-attachments"), i + 1 < args.count { SentAttachmentsSnapshot.renderAndExit(to: args[i + 1]) }
         if let i = args.firstIndex(of: "--render-project-header"), i + 1 < args.count { ProjectHeaderSnapshot.renderAndExit(to: args[i + 1]) }
         if let i = args.firstIndex(of: "--render-harness-marks"), i + 1 < args.count { HarnessMarkSnapshot.renderAndExit(to: args[i + 1]) }
@@ -174,12 +177,14 @@ struct ShephrdApp: App {
         if let i = args.firstIndex(of: "--render-workspace-artifacts"), i + 1 < args.count { WorkspaceArtifactsSnapshot.renderAndExit(to: args[i + 1]) }
         if let i = args.firstIndex(of: "--render-updates"), i + 1 < args.count { UpdatesSnapshot.renderAndExit(to: args[i + 1]) }
         if let i = args.firstIndex(of: "--render-terminal"), i + 1 < args.count { TerminalSnapshot.renderAndExit(to: args[i + 1]) }
+        if let i = args.firstIndex(of: "--render-takeover-fullbleed"), i + 1 < args.count { TakeoverFullBleedSnapshot.renderAndExit(to: args[i + 1]) }
         if let i = args.firstIndex(of: "--render-takeover"), i + 1 < args.count { TakeoverSnapshot.renderAndExit(to: args[i + 1]) }
         if let i = args.firstIndex(of: "--render-dev"), i + 1 < args.count { DevSnapshot.renderAndExit(to: args[i + 1]) }
         if let i = args.firstIndex(of: "--render-mismatch"), i + 1 < args.count { VersionMismatchSnapshot.renderAndExit(to: args[i + 1]) }
         if let i = args.firstIndex(of: "--render-agent-tools"), i + 1 < args.count { AgentToolsSnapshot.renderAndExit(to: args[i + 1]) }
         if let i = args.firstIndex(of: "--render-skills"), i + 1 < args.count { SkillsSnapshot.renderAndExit(to: args[i + 1]) }
         if let i = args.firstIndex(of: "--render-workspace-skills"), i + 1 < args.count { WorkspaceSkillsSnapshot.renderAndExit(to: args[i + 1]) }
+        if let i = args.firstIndex(of: "--render-agent-info"), i + 1 < args.count { AgentInfoSnapshot.renderAndExit(to: args[i + 1]) }
         if let i = args.firstIndex(of: "--render-add-workspace-github"), i + 1 < args.count { AddWorkspaceGitHubSnapshot.renderAndExit(to: args[i + 1]) }
         if let i = args.firstIndex(of: "--render-add-workspace"), i + 1 < args.count { AddWorkspaceSnapshot.renderAndExit(to: args[i + 1]) }
         if let i = args.firstIndex(of: "--render-clone-workspace"), i + 3 < args.count {
@@ -302,8 +307,12 @@ struct ShephrdCommands: Commands {
             Button("Toggle Side Chat") { layout?.toggleSideChat() }
                 .shortcut(.toggleSideChat)
                 .disabled(layout == nil)
+            // A taken-over Session's details column, floating over its full-bleed terminal (`TakeoverStage`).
+            Button("Toggle Details") { layout?.toggleTakeoverDetail() }
+                .shortcut(.toggleDetails)
+                .disabled(layout == nil || !(store?.isTakenOverTabSelected ?? false))
             // The pages' floating Needs-you bar (#177): collapses to its pill and back.
-            Button("Toggle Needs You") { layout?.toggleNeedsYou() }
+            Button("Toggle Inbox") { layout?.toggleNeedsYou() }
                 .shortcut(.needsYou)
                 .disabled(layout == nil)
             // The sidebar's Workspaces | Ideas tabs (`SidebarTabs`); a two-finger swipe on the sidebar does the same.

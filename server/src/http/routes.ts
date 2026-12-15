@@ -30,6 +30,7 @@ import { skillsRouter, type SkillsRouterOptions } from '../skills/routes.ts';
 import { workspaceSkillsRouter } from '../skills/workspace-routes.ts';
 import { taughtSkillsRouter } from '../taught-skills/routes.ts';
 import { actionItemsRouter, hiddenFromDevice } from '../action-items/routes.ts';
+import { agentInstructionsRouter } from '../agent-instructions/routes.ts';
 import { slackSummaryRouter } from '../slack/routes.ts';
 import { creditsRouter } from '../credits/routes.ts';
 import { checkImages, saveImages } from '../tabs/new-tab.ts';
@@ -160,9 +161,9 @@ export function apiRouter(fleet: Fleet, skills: Pick<SkillsRouterOptions, 'servi
     try {
       // The gh login is for the Mac and full-scope devices only: a phone-scope device's URL clone stays anonymous.
       const gh = ghForCaller(res.locals.device as { scope?: string } | undefined, () => which('gh'));
-      res.json(await openWorkspaceRequest(req.body, (root) => fleet.openWorkspace(root), undefined, gh));
+      res.json(await openWorkspaceRequest(req.body, (root, opts) => fleet.openWorkspace(root, opts), undefined, gh, fleet.state.workspaces));
     } catch (err) {
-      if (err instanceof RootError) return void res.status(err.status).json({ error: err.message, workspaceId: err.workspaceId });
+      if (err instanceof RootError) return void res.status(err.status).json({ error: err.message, workspaceId: err.workspaceId, code: err.code });
       fail(res, err);
     }
   });
@@ -506,6 +507,8 @@ export function apiRouter(fleet: Fleet, skills: Pick<SkillsRouterOptions, 'servi
   // Skills (skills/): a Workspace's project skills and the registry skills it sees. `/api` only, never `/mcp`.
   r.use(workspaceSkillsRouter(fleet));
   r.use(taughtSkillsRouter(fleet));
+  // What a Workspace's agents are told and can use, read-only (agent-instructions/).
+  r.use(agentInstructionsRouter(fleet));
   // An agent's capabilities changed (status.ts): out over SSE as a `capabilities` event, like every ServerEvent.
   forwardCapabilities(emit);
   // Skills: the registry (import → review → enable), the content store, the harness folders (skills/). Never under `/mcp`.

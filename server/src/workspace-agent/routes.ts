@@ -30,6 +30,7 @@ import { PrReview, prReviewRouter } from './pr-review.ts';
 import { PrGithub } from '../github/pr-detail.ts';
 import { messageLead } from '../http/session-chat.ts';
 import { deliverWhenReady } from '../herdr/client.ts';
+import { buildWorkspaceTodos } from './workspace-todos.ts';
 import { listPlans, registerPlan } from './plan-registry.ts';
 import { serveSummary, trackIdeaCards } from './summary.ts';
 import { listRequests, memoriesOf, newRequest, recallAsync, remember, requestForSession, saveRequest } from './ledger.ts';
@@ -558,6 +559,21 @@ export function workspaceAgentRouter(fleet: Fleet, prompts: PromptParser) {
       }),
     ),
   );
+
+  // The Workspace's combined todo list (workspace-todos.ts): every live Session's open todos grouped by Session, with the PR
+  // chips the Pull requests list already knows (cached `prInfo`: no GitHub poll of its own) and the open Needs-you cards
+  // as rows (the same `attention.list` cards). Read-only; also on the LAN.
+  r.get('/workspaces/:id/todos', async (req, res) => {
+    const id = feedOf(req, res);
+    if (!id) return;
+    try {
+      const prs = await attention.workspacePrs(id).then((p) => p.prs, () => []);
+      const orchestrators = fleet.state.workspaces.find((w) => w.id === id)?.orchestrators ?? [];
+      res.json(buildWorkspaceTodos(id, orchestrators, prs, attention.list(id)));
+    } catch (err) {
+      res.status(500).json({ error: (err as Error).message });
+    }
+  });
 
   // Snoozed cards (snooze.ts): the "Snoozed (n)" row. Live through SSE `attention` `snoozed`. Also on the LAN.
   r.get('/workspaces/:id/attention/snoozed', (req, res) => {

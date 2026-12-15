@@ -519,7 +519,7 @@ const TOOLS = [
   {
     name: 'pr_list',
     description:
-      'Every PR in this Workspace\'s repo, not only your own: number, title, author, draft, checks (passing/failing/pending/none), mergeable (false = conflicts), reviewDecision, ready (merge would go through) with its blocker, head branch, createdAt/updatedAt (ms), newest update first. Use it instead of shelling out to `gh` to answer "what is open in this repo right now". Read from the server\'s cached `gh pr list` (≤ 60 s old). Returns `{repos, total, prs}`.',
+      'Every PR in this Workspace\'s repo, not only your own: number, title, author, draft, checks (passing/failing/pending/none), mergeable (false = conflicts, null = GitHub has not worked it out), reviewDecision, ready (merge would go through) with its blocker, head branch, createdAt/updatedAt (ms), newest update first. Use it instead of shelling out to `gh` to answer "what is open in this repo right now". Read from the server\'s cached `gh pr list` (≤ 60 s old). Returns `{repos, total, prs}`.',
     inputSchema: {
       type: 'object',
       properties: {

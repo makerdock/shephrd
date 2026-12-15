@@ -73,15 +73,9 @@ struct SupervisorSegment: View {
     /// button and See all, and the deck of paper cards on it. With nothing waiting: one quiet line, no aqua.
     @ViewBuilder private func deck(_ items: [AttentionItem]) -> some View {
         if items.isEmpty {
-            HStack(spacing: 10) {
-                Image(systemName: "checkmark.circle").foregroundStyle(Theme.done)
-                Text("Nothing needs you right now.").font(.subheadline).foregroundStyle(Theme.text2)
-                Spacer()
-            }
-            .padding(12)
-            .card(radius: Theme.Radius.card)
-            .padding(.horizontal, Theme.Space.margin)
-            .motionTransition(Motion.item)
+            NothingNeedsYouRow(padding: 12)
+                .padding(.horizontal, Theme.Space.margin)
+                .motionTransition(Motion.item)
         } else {
             NeedsField(count: items.count, compact: true) {
                 HStack(spacing: 8) {

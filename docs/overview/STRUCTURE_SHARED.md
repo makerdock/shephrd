@@ -145,7 +145,12 @@ Workspace's checkout, per `.claude|.agents|.devin|.cognition/skills` dir with it
 `WorkspaceSkills` (`GET /api/workspaces/:id/skills`), `CatalogSkill` / `CatalogResult` / `CatalogDetail` (skills.sh), `SkillReview`, the
 requests `SkillImportRequest` / `SkillEnableRequest` / `SkillUpdateRequest` / `SkillCopyRequest`, `SkillCopyResult`, and `SkillsEvent`
 (SSE `skills`, in the `ServerEvent` union). Swift mirror: `mac/…/Models/Skills.swift` (compiled into both apps); change both together.
+
+## agent-instructions.ts
+
+The ⋯ menu's read-only views (docs/API.md "Agent instructions"): `AgentInstructions` (`files: InstructionFile[]`, `playbook`, `brief: BriefSection[]`), `AgentSkillList` / `AgentSkillEntry` / `AgentSkillContent`. Types only, re-exported from `index.ts`. Swift mirror: `mac/…/Models/AgentInstructions.swift`; change both together.
 Later tickets add optional fields only.
+`ComposerSkills` / `ComposerSkill` / `ComposerCommand` / `ComposerSkillSource` (`GET /api/workspaces/:id/composer-skills`, the composer's `/` autocomplete; Swift mirror `Models/SlashSuggest.swift`, Mac and iPhone).
 
 Taught skills (docs/API.md "Taught skills"; the skills the user teaches the Workspace agent in chat, kept in `shephrd.db`):
 `TaughtSkillVersion` (one version, never overwritten: `version`, `description`, `body`, `status: 'published' | 'draft' | 'rejected'`,
@@ -226,6 +231,8 @@ Since the feature/bug Sessions change: `WorkKind` (`feature` | `bug`) on `Sessio
 
 `AttentionPr` is also the PR status the app's chat PR cards and chips read (`GET /prs`). Optional fields added for them:
 `RepoPr` (a PR of the repo no Session here raised, open or merged / closed in the last 14 days: `WorkspacePrs.repoPrs`, and `pr_list`'s rows; author, draft, checks, mergeable, reviewDecision, ready/blocker, head, createdAt, mergedAt / closedAt) and `SessionPr` / `WorkspacePrs` (`GET /workspaces/:id/pull-requests`; `repoPrs` and `repoPrsPending` optional): the Pull requests list on the Mac's right column and the iPhone's Todo page — an `AttentionPr`-shaped PR (`state`, `checks`) with `ready` / `blocker`, the raising `session` and `worker`, `mergedAt`. Swift mirrors: `SessionPr`, `RepoPr`, `WorkspacePrs` (`repoPrs` optional, so a list from an older server still decodes) in `Wire.swift`. `AgentSessionRow` / `AgentSessionState` (`queued` / `running` / `blocked` / `needs-you` / `done` / `closed`) / `AgentSessionPr` (`Workspace.agentSessions`, `GET /workspaces/:id/agent-sessions`): the Session history, rows with `harness`, real `startedAt` and PR chips carrying the last read `state` / `checks` / `title`; Swift mirrors `AgentSessionRow` (`PR`), `AgentSessionState` (`needsYou = "needs-you"`).
+
+`WorkspaceTodos` (`GET /workspaces/:id/todos`): the Workspace's combined todo list: `needsYou: WorkspaceTodoNeeds[]` (an open card as a row, `id` = `AttentionItem.id`) and `sessions: WorkspaceTodoGroup[]` (`items` / `done` as `WorkspaceTodoItem`, `prs` as `TodoPr`). Swift mirrors in `Wire.swift` (compiled into the iPhone app too).
 
 `head` (the branch it merges from), `checkCounts` (`{passing, failing, pending}`, null without checks; `checks` summarises
 it), and `updatedAt` (ms epoch). Mirrored in `mac/Sources/Shephrd/Models/Wire.swift`.

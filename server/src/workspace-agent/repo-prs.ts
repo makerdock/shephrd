@@ -141,20 +141,20 @@ function refresh(repo: string, state: PrListState): Promise<RepoPr[]> {
   const e: Entry = cache.get(key) ?? { prs: null, at: 0, fails: 0, retryAt: 0, inflight: null };
   cache.set(key, e);
   if (e.inflight) return e.inflight;
-  const read = gh(repo, state).then(
-    (out) => {
+  // `.catch` after `.then`: an unreadable answer (not JSON) is a failure too, never a rejection.
+  const read = gh(repo, state)
+    .then((out) => {
       const prs = (JSON.parse(out) as GhPr[]).flatMap((j) => toRepoPr(j, repo) ?? []).sort(state === 'recent' ? bySettled : byRecent);
       Object.assign(e, { prs, at: Date.now(), fails: 0, retryAt: 0 });
       for (const p of prs) byUrl.set(p.url.toLowerCase(), p);
       return prs;
-    },
-    (err: Error) => {
+    })
+    .catch((err: Error) => {
       e.fails += 1;
       e.retryAt = Date.now() + Math.min(BACKOFF_MS * 2 ** (e.fails - 1), MAX_BACKOFF_MS);
       console.error(`[repo-prs] gh pr list ${repo} ${state} failed (${e.fails}x, next try in ${Math.round((e.retryAt - Date.now()) / 1000)} s):`, err.message?.split('\n')[0]);
       return e.prs ?? [];
-    },
-  );
+    });
   e.inflight = read.finally(() => {
     e.inflight = null;
   });
@@ -205,15 +205,24 @@ export async function workspaceRepoPrs(root: string | null | undefined, state: P
   return (await Promise.all(repos.map((r) => readRepoPrs(r, state)))).flat().sort(byRecent);
 }
 
-const prKey = (p: { url: string; number: number | null; repo: string | null }) => (p.number != null && p.repo ? `${p.repo.toLowerCase()}#${p.number}` : p.url.toLowerCase());
+/**
+ * A PR's identity across reads: repo and number (a PR's URL may differ in case), else its URL. `names` (`workspaceRepos`)
+ * are the names of one repo, so a PR raised before a rename (`old#5`) is the same one GitHub lists now (`new#5`).
+ */
+const prKeyIn = (names: ReadonlySet<string>) => (p: { url: string; number: number | null; repo: string | null }) => {
+  if (p.number == null || !p.repo) return p.url.toLowerCase();
+  const repo = p.repo.toLowerCase();
+  return `${names.has(repo) ? '' : repo}#${p.number}`;
+};
 
 /**
  * The open rows: the live repo PRs that are not one of the Session's own, so a PR is never in both groups.
- * Matched by URL, and by repo and number (a PR's URL may differ in case).
+ * Matched by URL, and by repo and number (`prKeyIn`, rename-aware with `names`).
  */
-export function otherPrs(own: readonly Pick<SessionPr, 'url' | 'number' | 'repo'>[], all: readonly RepoPr[], limit = MAX_REPO_PRS): RepoPr[] {
-  const mine = new Set(own.map(prKey));
-  return all.filter((p) => (p.state === 'open' || p.state === 'draft') && !mine.has(prKey(p))).slice(0, limit);
+export function otherPrs(own: readonly Pick<SessionPr, 'url' | 'number' | 'repo'>[], all: readonly RepoPr[], names: ReadonlySet<string> = new Set(), limit = MAX_REPO_PRS): RepoPr[] {
+  const key = prKeyIn(names);
+  const mine = new Set(own.flatMap((p) => [key(p), p.url.toLowerCase()]));
+  return all.filter((p) => (p.state === 'open' || p.state === 'draft') && !mine.has(key(p)) && !mine.has(p.url.toLowerCase())).slice(0, limit);
 }
 
 /** A Session a PR's head branch names: the tracker's rows (live, closed) by branch. */
@@ -241,14 +250,17 @@ export function repoGroups(
   recent: readonly RepoPr[],
   sessions: SessionByBranch = new Map(),
   now = Date.now(),
+  names: ReadonlySet<string> = new Set(),
 ): { owned: SessionPr[]; repoPrs: RepoPr[] } {
-  const mine = new Set(own.map(prKey));
+  const prKey = prKeyIn(names);
+  const mine = new Set(own.flatMap((p) => [prKey(p), p.url.toLowerCase()]));
   const owned: SessionPr[] = [];
   const rest = (list: readonly RepoPr[]) =>
     list.filter((p) => {
       const k = prKey(p);
-      if (mine.has(k)) return false;
+      if (mine.has(k) || mine.has(p.url.toLowerCase())) return false;
       mine.add(k);
+      mine.add(p.url.toLowerCase());
       const s = p.head && !SHARED_BRANCHES.has(p.head) ? sessions.get(p.head) : undefined;
       if (s) owned.push(repoAsSessionPr(p, s));
       return !s;
@@ -298,7 +310,8 @@ export function filterPrs(prs: readonly RepoPr[], f: PrListFilter): RepoPr[] {
     .filter((p) => {
       if (author && p.author?.toLowerCase() !== author) return false;
       if (f.checks && (p.checks ?? 'none') !== f.checks) return false;
-      if (f.mergeable !== undefined && (p.mergeable === true) !== f.mergeable) return false;
+      // null (GitHub hasn't worked it out, as just after a merge to the base) is neither mergeable nor conflicting.
+      if (f.mergeable !== undefined && p.mergeable !== f.mergeable) return false;
       if (f.ready !== undefined && p.ready !== f.ready) return false;
       if (f.draft !== undefined && (p.state === 'draft') !== f.draft) return false;
       if (q && !`${p.title} ${p.head ?? ''} #${p.number}`.toLowerCase().includes(q)) return false;
@@ -343,4 +356,4 @@ export function parsePrFilter(a: Record<string, unknown>): PrListFilter {
 }
 
 export const PR_LIST_HELP =
-  'Every PR in this Workspace\'s repo, not only your own Session\'s: number, title, author, draft, checks (passing/failing/pending/none), mergeable (false = conflicts), reviewDecision, ready (merge would go through) with its blocker, head branch, createdAt/updatedAt (ms). Newest update first. Filters: `state` (open default, closed, merged, all), `author` (GitHub login), `checks`, `mergeable`, `ready`, `draft`, `query` (title, branch or number), `limit` (50, max 100). Read from GitHub through the server\'s cached `gh pr list` (≤ 60 s old): use it instead of shelling out to `gh` to answer "what is open in this repo right now".';
+  'Every PR in this Workspace\'s repo, not only your own Session\'s: number, title, author, draft, checks (passing/failing/pending/none), mergeable (false = conflicts, null = GitHub has not worked it out), reviewDecision, ready (merge would go through) with its blocker, head branch, createdAt/updatedAt (ms). Newest update first. Filters: `state` (open default, closed, merged, all), `author` (GitHub login), `checks`, `mergeable`, `ready`, `draft`, `query` (title, branch or number), `limit` (50, max 100). Read from GitHub through the server\'s cached `gh pr list` (≤ 60 s old): use it instead of shelling out to `gh` to answer "what is open in this repo right now".';

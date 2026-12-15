@@ -1330,7 +1330,8 @@ export class Attention {
     const own = [...found.keys()].map((u) => ({ url: u, number: Number(u.match(/\/pull\/(\d+)/)?.[1]) || null, repo: prRepo(u) }));
     const cached = await cachedWorkspaceRepoPrs(ws?.root ?? null);
     const branches = sessionsByBranch(agentSessionRows(workspaceId, ws?.orchestrators ?? [], []));
-    const groups = repoGroups([...sessionPrs, ...own], cached.open, cached.recent, branches);
+    // `scope`: a renamed repo's names, so a PR raised under the old one is never listed twice.
+    const groups = repoGroups([...sessionPrs, ...own], cached.open, cached.recent, branches, Date.now(), scope);
     const prs = orderPrs([...sessionPrs, ...groups.owned], MAX_SESSION_PRS + groups.owned.length);
     this.lastPrs.set(workspaceId, prs);
     return { workspaceId, prs, repoPrs: groups.repoPrs, repoPrsPending: cached.pending };
