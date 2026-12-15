@@ -56,6 +56,7 @@ enum DemoData {
         store.standups = Dictionary(StandupFixtures.standups().map { ($0.workspaceId, $0) }, uniquingKeysWith: { a, _ in a })
         // The Overview's Slack card: made-up items (no real Slack content); its menu's actions only update the card.
         store.slackSummary = SlackSummary.demo()
+        store.actionItems = ActionItemsSummary.demo()
     }
 
     // MARK: Fleet
@@ -210,7 +211,7 @@ enum DemoData {
                 // Levanto finished 35 minutes ago and is still in the list, checked, until archived.
                 o.id == "wA:levanto" ? withItem(o, completedAt: ago(minutes: 35)) : withItem(o)
             },
-            workspaceAgentId: nil, workspaceAgent: agentState(), closedSessions: closedSessions(), scheduled: scheduled(), profile: nil
+            workspaceAgentId: nil, workspaceAgent: agentState(), closedSessions: closedSessions(), agentSessions: WorkspaceSessionsSnapshot.mixed(), scheduled: scheduled(), profile: nil
         )
         let contracts = Workspace(id: "wB", name: "lumen-contracts", root: nil, orchestrators: [
             orch("wB:vault", "wB", "Vault upgrade", .working),

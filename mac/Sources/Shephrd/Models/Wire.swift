@@ -413,6 +413,8 @@ struct Workspace: Codable, Hashable, Identifiable, Sendable {
     var workspaceAgent: WorkspaceAgentState?
     /// Recently closed Projects and Sessions, newest first. Reopenable: same folder, same agent conversation.
     @DefaultEmpty var closedSessions: [ClosedSession] = []
+    /// The Session tracker: every Session the Workspace agent started, active first, newest first (the first 100; `GET workspaces/:id/agent-sessions` has all).
+    @DefaultEmpty var agentSessions: [AgentSessionRow] = []
     /// Reminders and routines for the "Automations" section (absent on older servers).
     var scheduled: ScheduledItems?
     var profile: WorkspaceProfile?
@@ -506,11 +508,12 @@ struct WorkspacePatch: Decodable, Hashable, Sendable {
     var workspaceAgentId: String??
     var workspaceAgent: WorkspaceAgentState??
     var closedSessions: [ClosedSession]?
+    var agentSessions: [AgentSessionRow]?
     var scheduled: ScheduledItems??
     var profile: WorkspaceProfile??
     var logo: WorkspaceLogo??
 
-    private enum Keys: String, CodingKey { case id, name, root, orchestrators, workspaceAgentId, workspaceAgent, closedSessions, scheduled, profile, logo }
+    private enum Keys: String, CodingKey { case id, name, root, orchestrators, workspaceAgentId, workspaceAgent, closedSessions, agentSessions, scheduled, profile, logo }
 
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: Keys.self)
@@ -526,6 +529,7 @@ struct WorkspacePatch: Decodable, Hashable, Sendable {
         workspaceAgentId = try field(.workspaceAgentId)
         workspaceAgent = try field(.workspaceAgent)
         closedSessions = c.contains(.closedSessions) ? DecodeIssues.list(c, .closedSessions) : nil
+        agentSessions = c.contains(.agentSessions) ? DecodeIssues.list(c, .agentSessions) : nil
         scheduled = try field(.scheduled)
         profile = try field(.profile)
         logo = try field(.logo)
@@ -538,6 +542,7 @@ struct WorkspacePatch: Decodable, Hashable, Sendable {
         if let workspaceAgentId { ws.workspaceAgentId = workspaceAgentId }
         if let workspaceAgent { ws.workspaceAgent = workspaceAgent }
         if let closedSessions { ws.closedSessions = closedSessions }
+        if let agentSessions { ws.agentSessions = agentSessions }
         if let scheduled { ws.scheduled = scheduled }
         if let profile { ws.profile = profile }
         if let logo { ws.logo = logo }
@@ -1044,8 +1049,10 @@ struct MessageAck: Decodable, Hashable, Sendable {
 enum ChannelContent: Decodable, Hashable, Sendable {
     case transcript(sessionId: String, messages: [ChatMessage])
     case terminal(text: String)
+    /// The agent is gone (a finished or disconnected Session) and no transcript could be read.
+    case offline
 
-    private enum Keys: String, CodingKey { case mode, sessionId, messages, text }
+    private enum Keys: String, CodingKey { case mode, sessionId, messages, text, offline }
 
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: Keys.self)
@@ -1056,6 +1063,7 @@ enum ChannelContent: Decodable, Hashable, Sendable {
                 messages: DecodeIssues.list(c, .messages)
             )
         default:
+            if try c.decodeIfPresent(Bool.self, forKey: .offline) == true { self = .offline; return }
             self = .terminal(text: try c.decodeIfPresent(String.self, forKey: .text) ?? "")
         }
     }
@@ -1164,6 +1172,8 @@ struct TranscriptPage: Codable, Hashable, Sendable {
 /// The `page` of a transcript `ChannelContent`, read beside it from the same JSON.
 struct PagedContent: Decodable, Sendable {
     var page: TranscriptPage?
+    /// The agent is gone: `messages` are its last known conversation (`ChannelContent` `offline`).
+    var offline: Bool?
 }
 
 /// Mirrors `SessionChat` in `packages/shared/src/index.ts`: `GET /sessions/:id/chat`, a live Session's Lead chat (the
@@ -1292,6 +1302,27 @@ struct SessionInfo: Codable, Hashable, Sendable {
     /// Why it runs where it does and who chose it (`shephrd_runner_reason` / `shephrd_runner_by`); nil on older Sessions.
     var runnerReason: String?
     var runnerBy: String?
+    /// Its name in 2–4 words ("Image viewer", `shephrd_short_name`); nil on Sessions from before short names.
+    var shortName: String?
+}
+
+/// What the server remembers of a Session by tab id after the tab closes (`GET /session-records`): the chat's Session
+/// rows name a closed Session from it, and show its PRs.
+struct SessionRecord: Codable, Hashable, Sendable {
+    struct PR: Codable, Hashable, Sendable { var url: String; var number: Int?; var title: String? }
+    var id: String
+    var workspaceId: String
+    var title: String
+    var shortName: String
+    var branch: String?
+    var requestId: String?
+    /// Set once closed: its `ClosedSession` id and when.
+    var closedId: String?
+    var closedAt: Double?
+    @DefaultEmpty var prs: [PR] = []
+    var openedAt: Double
+
+    struct Reply: Codable, Sendable { var records: [String: SessionRecord] }
 }
 
 /// A cloud Session's box (`SessionInfo.cloud`): the tab's pane runs `instabox ssh <box> -- tmux attach`.
@@ -1300,6 +1331,20 @@ struct CloudSessionInfo: Codable, Hashable, Sendable {
     var provider: String?
     /// Set while the tab is not attached to its box (its `instabox ssh` dropped); nil when attached.
     var link: CloudLink?
+    /// Where the chat comes from and why it may be empty (`server/src/cloud/transcript.ts`); nil from an older server.
+    var chat: CloudChatState?
+}
+
+/// Mirrors `CloudChatState` in `packages/shared/src/shephrd.ts`. The chat is the box's own transcript read over exec
+/// (`transcript`); only when that has nothing is it the mirror's last screen (`screen`) or empty (`none`). `reason`, when
+/// set: `mirror-down`, `reading-failed`, `no-transcript`, `box-paused`, `box-deleted` or `idle-empty`. Times are epoch ms.
+struct CloudChatState: Codable, Hashable, Sendable {
+    var source: String
+    var reason: String?
+    var readAt: Double?
+    var screenAt: Double?
+    var failures: Int?
+    var nextReadAt: Double?
 }
 
 /// Why a cloud Session's tab is not attached to its box (`CloudSessionInfo.link`): `reconnecting` (Shephrd is putting
@@ -1311,6 +1356,9 @@ struct CloudLink: Codable, Hashable, Sendable {
     var detail: String
     var canReconnect: Bool?
     var since: Double?
+    /// Reattach attempts made so far (0: none yet) and when the next is due (epoch ms).
+    var attempt: Int?
+    var nextAt: Double?
 
     /// The tab strip's short word for the state, after the ☁︎.
     var word: String {
@@ -1543,6 +1591,37 @@ struct SessionPr: Codable, Hashable, Identifiable, Sendable {
 struct WorkspacePrs: Codable, Hashable, Sendable {
     var workspaceId: String
     var prs: [SessionPr]
+}
+
+/// Where a tracked Session stands (`AgentSessionState` in packages/shared). `done` and `closed` both stay in the list, struck out.
+enum AgentSessionState: String, LenientEnum {
+    case queued, running, blocked, done, closed, unknown
+    static let unknownCase = AgentSessionState.unknown
+    var isActive: Bool { self == .queued || self == .running || self == .blocked }
+}
+
+/// One row of the Workspace agent's Session tracker (`AgentSessionRow` in packages/shared).
+struct AgentSessionRow: Codable, Hashable, Identifiable, Sendable {
+    struct PR: Codable, Hashable, Sendable { var url: String; var number: Int?; var state: String? }
+    var id: String
+    var requestId: String?
+    var title: String
+    var branch: String?
+    var state: AgentSessionState
+    var outcome: String?
+    @DefaultEmpty var prs: [PR] = []
+    var startedAt: Double
+    var endedAt: Double?
+    /// The `ClosedSession.id` that opens its transcript, when it was closed.
+    var closedId: String?
+    var archived: Bool
+    var cloud: Bool
+}
+
+/// `GET /workspaces/:id/agent-sessions`.
+struct AgentSessionsResponse: Codable, Sendable {
+    var total: Int
+    var sessions: [AgentSessionRow]
 }
 
 /// A closed Project or Session (`ClosedSession` in packages/shared). Closing is reversible.
@@ -2877,6 +2956,42 @@ struct RunArtifactActionResult: Codable, Sendable {
     var name: String
 }
 
+/// One question of a plan page's Needs-you band, as the page answered it (`ArtifactDecisionAnswer` in packages/shared).
+struct ArtifactDecisionAnswer: Codable, Equatable, Sendable {
+    var id: String
+    var question: String
+    var answer: String
+}
+
+/// `POST /artifacts/:id/decision`: a plan page decides itself (`approve` / `request-changes` only). `ArtifactDecisionRequest`.
+struct ArtifactDecisionRequest: Codable, Equatable, Sendable {
+    var choice: String
+    /// The artifact version the viewer opened; 409 when it isn't the current one.
+    var version: Int
+    /// The plan and delivery the confirmation was about, from the `ArtifactDecisionState` read for it; 409 when they changed.
+    var planId: String
+    var deliveredAt: Double
+    var note: String?
+    var answers: [ArtifactDecisionAnswer]
+}
+
+/// `GET /artifacts/:id/decision`: the plan this artifact is. `status` is `draft` / `approved` / `dispatched` / `done`;
+/// `decidable` only while its delivery waits for the user's decision.
+struct ArtifactDecisionState: Codable, Equatable, Sendable {
+    var planId: String
+    var requestId: String
+    var title: String
+    var status: String
+    var decidable: Bool
+    /// When the plan was last delivered (ms); sent back with the decision. Nil before a delivery.
+    var deliveredAt: Double?
+}
+
+struct ArtifactDecisionResult: Codable, Equatable, Sendable {
+    var ok: Bool
+    var status: String
+}
+
 enum ServerEvent: Decodable, Sendable {
     case state(FleetState)
     /// Part of the state changed (`FleetState.applying`); a whole `state` follows on anything else.
@@ -2904,6 +3019,8 @@ enum ServerEvent: Decodable, Sendable {
     case standups(workspaceId: String, standups: [Standup])
     /// The Overview's Slack summary changed (a refresh started or finished): it replaces the card's summary whole.
     case slackSummary(SlackSummary)
+    /// The Overview's Action items (Granola, Wispr) changed: it replaces the card's summary whole.
+    case actionItems(ActionItemsSummary)
     /// A Needs-you card appeared for the first time: the Mac posts a notification (`Notifications.swift`).
     case notify(AttentionNotification)
     /// Every idea, whole, after any of them changed (`Ideas.swift`; `GET /api/ideas` gives the same list on connect).
@@ -2953,6 +3070,7 @@ enum ServerEvent: Decodable, Sendable {
         case "standups":
             self = .standups(workspaceId: try c.decode(String.self, forKey: .workspaceId), standups: DecodeIssues.list(c, .standups))
         case "slack-summary": self = .slackSummary(try c.decode(SlackSummary.self, forKey: .summary))
+        case "action-items": self = .actionItems(try c.decode(ActionItemsSummary.self, forKey: .summary))
         case "notify": self = .notify(try c.decode(AttentionNotification.self, forKey: .notification))
         case "ideas": self = .ideas(DecodeIssues.list(c, .ideas))
         case "capabilities": self = .capabilities(try c.decode(AgentCapabilities.self, forKey: .agent))

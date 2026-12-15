@@ -196,16 +196,7 @@ export class TranscriptTracker {
       return [];
     }
     this.lastWriteAt = stat.mtimeMs;
-    if (stat.size < this.offset) {
-      // File was rewritten; start over.
-      this.offset = 0;
-      this.remainder = '';
-      this.messages = [];
-      this.seenPrs.clear();
-      this.segmentOf = null;
-      this.sessionTargets.clear();
-      this.apiErrors.clear();
-    }
+    if (stat.size < this.offset) this.reset();
     if (stat.size === this.offset) return [];
 
     const fh = await fsp.open(this.file, 'r');
@@ -217,20 +208,41 @@ export class TranscriptTracker {
         const { bytesRead } = await fh.read(buf, 0, Math.min(chunkSize, stat.size - this.offset), this.offset);
         if (bytesRead <= 0) break;
         this.offset += bytesRead;
-        const text = this.remainder + buf.subarray(0, bytesRead).toString('utf8');
-        const lines = text.split('\n');
-        this.remainder = lines.pop() ?? '';
-        for (const line of lines) {
-          if (!line) continue;
-          try {
-            for (const m of this.ingest(JSON.parse(line) as TranscriptLine)) changed.set(m.id, m);
-          } catch {
-            // Partial or foreign line; skip.
-          }
-        }
+        for (const m of this.ingestText(buf.subarray(0, bytesRead).toString('utf8'))) changed.set(m.id, m);
       }
     } finally {
       await fh.close();
+    }
+    return [...changed.values()];
+  }
+
+  /** Forget everything read: the file was rewritten (or the box's was replaced), so it is read again from its start. */
+  reset() {
+    this.offset = 0;
+    this.remainder = '';
+    this.messages = [];
+    this.seenPrs.clear();
+    this.segmentOf = null;
+    this.sessionTargets.clear();
+    this.apiErrors.clear();
+  }
+
+  /**
+   * Parse text appended to the transcript (a partial last line waits for the next call) and return the messages added or
+   * changed. `readNew` feeds it from the local file; a cloud box's transcript, read over exec, is fed here
+   * (`cloud/transcript.ts`), so both go through the one parser.
+   */
+  ingestText(chunk: string): ChatMessage[] {
+    const changed = new Map<string, ChatMessage>();
+    const lines = (this.remainder + chunk).split('\n');
+    this.remainder = lines.pop() ?? '';
+    for (const line of lines) {
+      if (!line) continue;
+      try {
+        for (const m of this.ingest(JSON.parse(line) as TranscriptLine)) changed.set(m.id, m);
+      } catch {
+        // Partial or foreign line; skip.
+      }
     }
     if (this.messages.length > config.maxMessagesPerSession) {
       this.messages = this.messages.slice(-config.maxMessagesPerSession);
