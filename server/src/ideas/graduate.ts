@@ -6,6 +6,7 @@ import { promisify } from 'node:util';
 import type { GraduateIdeaPreview, GraduateIdeaResult, Idea } from '@shephrd/shared';
 import type { Fleet } from '../fleet.ts';
 import { closeTab, getSnapshot } from '../herdr/client.ts';
+import { closingScratch } from '../scratch/live.ts';
 import { IDEA_TOKEN } from '../herdr/model.ts';
 import type { HerdrSnapshot } from '../herdr/types.ts';
 import { recordDecision } from '../workspace-agent/chat-ask.ts';
@@ -343,8 +344,11 @@ export function graduateDeps(fleet: Fleet): GraduateDeps {
     home: ideasHome,
     projectsDir: () => resolveProjectsDir(projectsDirSetting()),
     closeIdeaTabs: async (id) => {
-      const tabs = ideaTabs(await getSnapshot(), id);
-      for (const t of tabs) await closeTab(t).catch((err) => console.error(`[ideas] closing ${t} of ${id} failed:`, (err as Error).message));
+      const snapshot = await getSnapshot();
+      for (const t of ideaTabs(snapshot, id)) {
+        const freeScratch = closingScratch({ snapshot }, { tab: t });
+        await closeTab(t).then(freeScratch, (err) => console.error(`[ideas] closing ${t} of ${id} failed:`, (err as Error).message));
+      }
       await fleet.sync().catch(() => {});
     },
     openWorkspace: (root) => fleet.openWorkspace(root),

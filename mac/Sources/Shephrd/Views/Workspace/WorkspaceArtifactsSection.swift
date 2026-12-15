@@ -55,7 +55,6 @@ struct WorkspaceArtifactsSection: View {
                 Spacer()
             }
             .padding(.bottom, 12) }
-            Rectangle().fill(Theme.line).frame(height: 1)
             if list.isEmpty {
                 Text("No artifacts yet. Pages the Workspace agent or a Session publishes land here.")
                     .font(Theme.font(12.5)).foregroundStyle(Theme.textFaint)
@@ -65,7 +64,6 @@ struct WorkspaceArtifactsSection: View {
                 ForEach(shown) { a in
                     VStack(spacing: 0) {
                         WorkspaceArtifactRow(artifact: a, extra: model.extras[a.id])
-                        Rectangle().fill(Theme.line).frame(height: 1)
                     }
                     .motionTransition(Motion.item)
                 }

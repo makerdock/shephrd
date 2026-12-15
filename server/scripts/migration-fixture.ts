@@ -20,7 +20,14 @@ const HOST = path.join(import.meta.dirname, 'migration-fixture-host.ts');
 export const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 export const sha256 = (b: Buffer | string) => createHash('sha256').update(b).digest('hex');
 /** Realpath'd: on macOS the temp folder is a symlink, and a move compares real paths. */
-export const tmp = (name: string) => fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), `shephrd-mm-${name}-`)));
+export const tmp = (name: string) => {
+  const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), `shephrd-mm-${name}-`)));
+  made.add(dir);
+  return dir;
+};
+/** Every folder `tmp` made, deleted when the last of the `pairs` still up has stopped (two-servers.test.ts has two at once). */
+const made = new Set<string>();
+let pairs = 0;
 
 const ID = { GIT_AUTHOR_NAME: 'T', GIT_AUTHOR_EMAIL: 't@t', GIT_COMMITTER_NAME: 'T', GIT_COMMITTER_EMAIL: 't@t' };
 /** The parent's own git: no user config, no network. */
@@ -389,18 +396,29 @@ export class Relay {
 
 const settled = (j: MigrationJob) => j.state !== 'running';
 
-/** Starts both machines; `stop` kills them (also on exit, so a failed test leaves no listener). */
+/** Starts both machines; `stop` kills them, then the fixture's folders go (also on exit, so a failed test leaves nothing). */
 export async function pair(names = { src: 'old-mac', dst: 'box' }): Promise<{ src: Machine; dst: Machine; stop: () => Promise<void> }> {
   const src = new Machine({ name: names.src, serverId: 'src-server-id' });
   const dst = new Machine({ name: names.dst, serverId: 'dst-server-id', openAs: 'wDest' });
   src.peers = [dst];
   dst.peers = [src];
+  pairs++;
+  let up = true;
+  const clean = () => {
+    if (!up) return;
+    up = false;
+    if (--pairs) return;
+    for (const dir of made) fs.rmSync(dir, { recursive: true, force: true, maxRetries: 3 });
+    made.clear();
+  };
   const stop = async () => {
     await src.kill();
     await dst.kill();
+    clean();
   };
   process.once('exit', () => {
     for (const m of [src, dst]) m.proc?.kill('SIGKILL');
+    clean();
   });
   await Promise.all([src.start(), dst.start()]);
   return { src, dst, stop };

@@ -56,6 +56,9 @@ User=root
 $(pick 'WorkingDirectory|ExecStart|EnvironmentFile|Environment')
 Restart=always
 RestartSec=5
+# A child that ignores SIGTERM held an update's restart for the default 90 s (2026-12-11): the server itself leaves
+# within a second, so whatever is left of its group after 15 s is killed.
+TimeoutStopSec=15
 # The last thing the OOM killer picks, and memory the kernel keeps for it under pressure. Children it starts (an Agent
 # SDK turn) inherit the adjustment; the agents themselves run under herdr, in shephrd-agents.slice.
 OOMScoreAdjust=-900

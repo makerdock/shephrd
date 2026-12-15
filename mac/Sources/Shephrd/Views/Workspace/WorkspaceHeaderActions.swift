@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// The Workspace header's buttons, right of the name: the drawer chip ("3 scheduled · Prod watch off", Scheduled, Prod
+/// The Workspace header's buttons, right of the name: the drawer chip ("3 automations · Prod watch off", Automations, Prod
 /// watch, Standup, Requests and the Playbook live in that side drawer, WorkspaceDrawer.swift), and the right column
 /// toggle where there is one. `compact` draws the chip as its icon alone (the summary stays the tooltip and VoiceOver
 /// label), for a window too narrow for the name and the full chip side by side.
