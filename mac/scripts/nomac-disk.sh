@@ -18,7 +18,11 @@ leases=${NOMAC_LEASE_DIR:-$HOME/.shephrd-nomac}/leases
 ttl=${NOMAC_LEASE_TTL_MIN:-15} stale_h=${NOMAC_STALE_HOURS:-24}
 min_gb=${NOMAC_MIN_FREE_GB:-15} min_pct=${NOMAC_MIN_FREE_PCT:-15}
 live=${NOMAC_LIVE:-}
+# The folder this runs in is the Session's own, whatever its name: NoMac adds `-<12 hex>` to the name when another local folder
+# claimed it first (the same branch staged from another path), and such a folder belongs to the same key.
 cur="$prefix$key"
+case "${PWD##*/}" in "$cur"-*) [ "$PWD" -ef "$src/${PWD##*/}" ] && cur=${PWD##*/} ;; esac
+key_of() { local k=${1##*/}; k=${k#"$prefix"}; [[ "$k" =~ ^(.+)-[0-9a-f]{12}$ ]] && ! has_lease "$k" && ! in_live "$k" && k=${BASH_REMATCH[1]}; echo "$k"; }
 [ -d "$src" ] || exit 0
 [ -d "$src/$cur" ] && touch "$src/$cur"
 
@@ -42,13 +46,13 @@ while IFS= read -r line; do cands+=("${line#* }"); done < <(
   for d in "$src/$prefix"*/; do
     d=${d%/}; [ -d "$d" ] || continue
     n=${d##*/}; [ "$n" = "$cur" ] && continue
-    has_lease "${n#"$prefix"}" && continue
+    has_lease "$(key_of "$n")" && continue
     echo "$(mtime "$d") $d"
   done | sort -n)
 
 kept=()
 for d in "${cands[@]+"${cands[@]}"}"; do
-  k=${d##*/}; k=${k#"$prefix"}
+  k=$(key_of "$d")
   # A branch gone from origin may just be unpushed yet, so that rule also waits NOMAC_GONE_IDLE_MIN (60) minutes of idleness.
   if { [ -n "$live" ] && ! in_live "$k" && [ -n "$(find "$d" -maxdepth 0 -mmin +"${NOMAC_GONE_IDLE_MIN:-60}" 2>/dev/null)" ]; } \
     || [ -n "$(find "$d" -maxdepth 0 -mmin +$((stale_h * 60)) 2>/dev/null)" ]; then

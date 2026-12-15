@@ -344,7 +344,6 @@ struct DrawerCard<Content: View>: View {
             .accessibilityLabel("\(section.title)\(count.map { ", \($0)" } ?? "")")
             .accessibilityValue(expanded ? "expanded" : "collapsed")
             if expanded {
-                Rectangle().fill(Theme.line).frame(height: 1)
                 content
                     .padding(.horizontal, 14).padding(.vertical, 4)
                     .frame(maxWidth: .infinity, alignment: .leading)
@@ -411,10 +410,8 @@ struct DrawerRequests: View {
             }
             ForEach(capped ? Array(list.prefix(Self.shown)) : list) { r in
                 RequestRow(request: r).padding(.horizontal, -14)
-                if r.id != (capped ? list[Self.shown - 1].id : list.last?.id) { Rectangle().fill(Theme.lineFaint).frame(height: 1) }
             }
             if list.count > Self.shown {
-                Rectangle().fill(Theme.lineFaint).frame(height: 1)
                 Button { withAnimation(DrawerMotion.content) { showAll.toggle() } } label: {
                     Text(capped ? "Show all \(list.count)" : "Show fewer").font(Theme.font(12.5, .medium)).foregroundStyle(Theme.accent)
                         .frame(maxWidth: .infinity, alignment: .leading).padding(.vertical, 10).contentShape(Rectangle())

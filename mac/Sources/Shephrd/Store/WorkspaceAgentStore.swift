@@ -263,6 +263,7 @@ extension AppStore {
         pendingTarget[id] = nil
         autoRetried.remove(id)
         pendingWire[id] = nil
+        pendingSends[id] = nil
     }
 
     /// The chats with a message still waiting for its echo, read again (an event stream reconnect).
