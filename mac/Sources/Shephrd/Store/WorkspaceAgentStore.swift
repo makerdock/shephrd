@@ -74,6 +74,11 @@ extension APIClient {
         return (try? JSONDecoder().decode(Out.self, from: data))?.tabId
     }
 
+    /// One closed Session, however old (`GET /closed-sessions/:id`); 404 when it was reopened since.
+    func closedSession(id: String) async throws -> ClosedSession {
+        try await send(ClosedSession.self, "GET", "closed-sessions/\(id)")
+    }
+
     func requests(_ workspaceId: String) async throws -> [RequestRecord] {
         try await send(DefaultEmpty<RequestRecord>.self, "GET", "workspaces/\(workspaceId)/requests").wrappedValue
     }
@@ -263,6 +268,7 @@ extension AppStore {
         pendingTarget[id] = nil
         autoRetried.remove(id)
         pendingWire[id] = nil
+        pendingSends[id] = nil
     }
 
     /// The chats with a message still waiting for its echo, read again (an event stream reconnect).
@@ -529,6 +535,8 @@ extension AppStore {
 
     /// A closed Session's transcript (read-only, with Reopen), as the todo list opens it; by id when `state` has no row.
     func openClosedCard(_ closedId: String, workspaceId: String) {
+        // Not in `state` (its list is capped): read it, and the page shows it when it lands.
+        Task { await loadClosed(closedId, workspaceId: workspaceId) }
         if let closed = closedSession(closedId) { openClosed(closed); return }
         selectedWorkspaceId = workspaceId
         showOverview = false
@@ -598,7 +606,7 @@ extension AppStore {
     }
 }
 
-// MARK: - Scheduled: reminders and routines (docs/API.md "Scheduled: reminders and routines")
+// MARK: - Automations: reminders and routines (docs/API.md "Automations: reminders and routines")
 
 extension APIClient {
     /// `for` is a duration ("1h", "3d") or a moment ("tomorrow 9am").
@@ -631,10 +639,10 @@ extension APIClient {
 }
 
 extension AppStore {
-    /// The Workspace's "Scheduled" section; nil (an older server) reads as empty.
+    /// The Workspace's "Automations" section; nil (an older server) reads as empty.
     func scheduled(_ workspace: Workspace) -> ScheduledItems { workspace.scheduled ?? ScheduledItems() }
 
-    /// Runs one Scheduled action; `label` is imperative ("Snooze Coinbase backfill for 1 hour"). The list refreshes from the next `state` event, so there is nothing to reload here.
+    /// Runs one Automations action; `label` is imperative ("Snooze Coinbase backfill for 1 hour"). The list refreshes from the next `state` event, so there is nothing to reload here.
     /// `onError` lets the view undo an optimistic hide. A 400 shows the server's `{error}` text.
     func scheduledAction(_ label: String, onError: (() -> Void)? = nil, _ op: @escaping @Sendable (APIClient) async throws -> Void) {
         if demo { toast = "\(label) (demo)"; return }

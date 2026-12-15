@@ -116,7 +116,8 @@ export function jobHost(fleet: Fleet): JobHost {
         url: (name) => gh.cloneUrl(name),
         gh: () => which('gh'),
       }, repo, o),
-    openWorkspace: github.openWorkspace,
+    // `checkout` picked this folder, and the records are restored into it: never swap in a Workspace on another folder.
+    openWorkspace: (root) => github.openWorkspace(root, { allowDuplicateRepo: true }),
     startAssist: which('claude') ? (o) => startAssist(o) : null,
     promptAssist: (paneId, text) => promptAgent(paneId, text),
     assistStatus: (paneId) => {

@@ -95,9 +95,21 @@ const FORBIDDEN: [string, string][] = [
   ['POST', '/api/workspaces/w1/tabs'],
   ['POST', '/api/workspaces/w1/workspace-agent'],
   ['POST', '/api/workspaces/w1/agent/approval'],
-  ['POST', '/api/workspaces/w1/agent/interrupt'],
+  // Stopping the Workspace agent is exactly POST …/agent/interrupt; its neighbours are not.
+  ['GET', '/api/workspaces/w1/agent/interrupt'],
+  ['POST', '/api/workspaces/w1/agent/interrupt/x'],
+  ['POST', '/api/workspaces/w1/agent/Interrupt'],
+  ['POST', '/api/workspaces/w1/w2/agent/interrupt'],
+  ['POST', '/api/workspaces/w1/agent'],
+  ['POST', '/api/workspaces/w1/agent/tools/call'],
+  ['GET', '/api/workspaces/w1/agent/tools'],
+  ['POST', '/api/agents/p1/interrupt'],
+  ['POST', '/api/sessions/t1/interrupt'],
+  ['POST', '/api/terminals/t1/interrupt'],
   ['POST', '/api/sessions/t1/close'],
   ['POST', '/api/closed-sessions/c1/reopen'],
+  ['GET', '/api/closed-sessions/c1'],
+  ['GET', '/api/workspaces/w1/agent-sessions'],
   // A Session's chat is reachable only through /sessions/:id/{chat,messages}: never its close, a raw pane or a Worker.
   ['GET', '/api/sessions/t1/close-preview'],
   ['GET', '/api/sessions/t1/chat/x'],
@@ -111,6 +123,10 @@ const FORBIDDEN: [string, string][] = [
   ['POST', '/api/mcp/message'],
   ['GET', '/api/audit'],
   ['GET', '/api/recall?q=x'],
+  // The memory list and its Delete are the Mac's (full scope).
+  ['GET', '/api/memory'],
+  ['GET', '/api/memory?workspaceId=w1'],
+  ['DELETE', '/api/memory/12'],
   // Management routes are localhost-only.
   ['GET', '/api/lan'],
   ['PUT', '/api/lan'],
@@ -145,10 +161,14 @@ const FORBIDDEN: [string, string][] = [
   ['POST', '/api/attention/fix/x'],
   ['POST', '/api/Attention/pr-dismiss'],
   ['POST', '/api/workspaces/w1/attention'],
+  ['POST', '/api/attention/summary'],
+  ['GET', '/api/attention/summary/x'],
   ['GET', '/api/workspaces/w1/attention/x'],
   ['GET', '/api/workspaces/attention'],
   ['POST', '/api/workspaces/w1/pull-requests'],
   ['GET', '/api/workspaces/w1/pull-requests/x'],
+  ['POST', '/api/workspaces/w1/todos'],
+  ['GET', '/api/workspaces/w1/todos/x'],
   ['GET', '/api/Workspaces/w1/Attention'],
   // Push registration is one POST about the calling device; nothing else under it.
   ['GET', '/api/lan/push'],
@@ -233,6 +253,7 @@ const ALLOWED: [string, string][] = [
   ['GET', '/api/state'],
   ['GET', '/api/workspaces/w1/agent'],
   ['POST', '/api/workspaces/w1/agent/messages'],
+  ['POST', '/api/workspaces/w1/agent/interrupt'],
   ['POST', '/api/workspaces/w1/uploads'],
   ['GET', '/api/supervisor'],
   ['GET', '/api/media?path=%2Fdata%2Fmedia%2Fab12.png'],
@@ -250,7 +271,9 @@ const ALLOWED: [string, string][] = [
   ['POST', '/api/github/clone'],
   ['GET', '/api/github/clone/c1'],
   ['GET', '/api/workspaces/w1/attention'],
+  ['GET', '/api/attention/summary'],
   ['GET', '/api/workspaces/w1/pull-requests'],
+  ['GET', '/api/workspaces/w1/todos'],
   ['POST', '/api/attention/merge'],
   ['GET', '/api/attention/pr-status?id=pr%3Ahttps%3A%2F%2Fgithub.com%2Fo%2Fr%2Fpull%2F1'],
   ['POST', '/api/attention/fix'],
@@ -346,7 +369,7 @@ describe('LAN listener', () => {
       const r = await request(port, method, path, { ...auth(token), ...(method === 'POST' ? { body: { text: 'hi' } } : {}) });
       assert.equal(r.status, 200, `${method} ${path}`);
     }
-    assert.deepEqual(hits, ['GET /api/state', 'GET /api/workspaces/w1/agent', 'POST /api/workspaces/w1/agent/messages', 'POST /api/workspaces/w1/uploads', 'GET /api/supervisor', 'GET /api/media?path=%2Fdata%2Fmedia%2Fab12.png', 'POST /api/supervisor/messages', 'POST /api/supervisor/uploads', 'GET /api/orchestrators/t1/plan', 'GET /api/sessions/t1/chat', 'POST /api/sessions/t1/messages', 'GET /api/closed-sessions/c1/content', 'GET /api/workspaces/known', 'POST /api/workspaces', 'GET /api/github/owners', 'GET /api/github/owners/acme/repos?q=x&page=2', 'POST /api/github/clone', 'GET /api/github/clone/c1', 'GET /api/workspaces/w1/attention', 'GET /api/workspaces/w1/pull-requests', 'POST /api/attention/merge', 'GET /api/attention/pr-status?id=pr%3Ahttps%3A%2F%2Fgithub.com%2Fo%2Fr%2Fpull%2F1', 'POST /api/attention/fix', 'POST /api/attention/pr-dismiss', 'GET /api/standups', 'GET /api/standups?workspaceId=w1', 'GET /api/server', 'POST /api/calls', 'GET /api/calls/call_1a2b3c4d', 'POST /api/calls/call_1a2b3c4d/tool', 'POST /api/calls/call_1a2b3c4d/end', 'POST /api/calls/call_1a2b3c4d/resume', 'GET /api/machines']);
+    assert.deepEqual(hits, ['GET /api/state', 'GET /api/workspaces/w1/agent', 'POST /api/workspaces/w1/agent/messages', 'POST /api/workspaces/w1/agent/interrupt', 'POST /api/workspaces/w1/uploads', 'GET /api/supervisor', 'GET /api/media?path=%2Fdata%2Fmedia%2Fab12.png', 'POST /api/supervisor/messages', 'POST /api/supervisor/uploads', 'GET /api/orchestrators/t1/plan', 'GET /api/sessions/t1/chat', 'POST /api/sessions/t1/messages', 'GET /api/closed-sessions/c1/content', 'GET /api/workspaces/known', 'POST /api/workspaces', 'GET /api/github/owners', 'GET /api/github/owners/acme/repos?q=x&page=2', 'POST /api/github/clone', 'GET /api/github/clone/c1', 'GET /api/workspaces/w1/attention', 'GET /api/attention/summary', 'GET /api/workspaces/w1/pull-requests', 'GET /api/workspaces/w1/todos', 'POST /api/attention/merge', 'GET /api/attention/pr-status?id=pr%3Ahttps%3A%2F%2Fgithub.com%2Fo%2Fr%2Fpull%2F1', 'POST /api/attention/fix', 'POST /api/attention/pr-dismiss', 'GET /api/standups', 'GET /api/standups?workspaceId=w1', 'GET /api/server', 'POST /api/calls', 'GET /api/calls/call_1a2b3c4d', 'POST /api/calls/call_1a2b3c4d/tool', 'POST /api/calls/call_1a2b3c4d/end', 'POST /api/calls/call_1a2b3c4d/resume', 'GET /api/machines']);
     const me = await request(port, 'GET', '/api/lan/me', auth(token));
     assert.deepEqual(me.body, {
       deviceId,
@@ -408,8 +431,8 @@ describe('LAN listener', () => {
     assert.ok(!isAllowed('GET', '/api/statex'));
     assert.deepEqual(
       LAN_ALLOWLIST.filter((r) => r.method === 'POST').map((r) => r.path),
-      ['/api/workspaces/:id/agent/messages', '/api/workspaces/:id/uploads', '/api/supervisor/messages', '/api/supervisor/uploads', '/api/sessions/:id/messages', '/api/artifact-actions/:id', '/api/workspaces', '/api/github/clone', '/api/attention/outcome', '/api/prompts/:id/answer', '/api/screen-prompts/:id/answer', '/api/secrets/:id/answer', '/api/secrets/:id/file', '/api/attention/merge', '/api/attention/fix', '/api/attention/pr-dismiss', '/api/attention/snooze', '/api/attention/unsnooze', '/api/slack-summary/refresh', '/api/slack-summary/items/:id/work', '/api/slack-summary/items/:id/dismiss', '/api/composio/connect', '/api/calls', '/api/calls/:id/tool', '/api/calls/:id/resume', '/api/calls/:id/end', '/api/lan/push', '/api/ideas', '/api/ideas/uploads', '/api/ideas/notes', '/api/ideas/:id/start', '/api/ideas/:id/agent', '/api/ideas/:id/messages', '/api/system/slots/cancel', '/api/system/slots/move-to-cloud', '/api/ideas/:id/answer', '/api/ideas/:id/pipeline', '/api/ideas/:id/rename', '/api/ideas/:id/suggest-name', '/api/ideas/:id/archive', '/api/ideas/:id/graduate'],
-      "thirty-five writes: cloning a GitHub repo by its owner/repo name (the server builds the URL and folder), a message to the Supervisor (and an image for it, as for the Workspace agent), a message to the Workspace agent or to a Session, an image for such a message, an artifact quick action (by index), opening a Workspace on an existing repo, a decision on a delivered outcome, an answer to a hook-held prompt, an answer to a stuck agent's screen prompt (by its card's prompt id), a pasted secret an agent asked for, a card's confirmed Merge, a card's Fix conflicts / Fix checks (its own Session, a fixed message), dismissing a merged or closed PR's card or an agent's feedback card, snoozing and unsnoozing a card, re-reading the Overview's Slack card (reads Slack only, at most once a minute), a voice call's start, tool, resume (a fresh secret for the same call after a dropped socket) and end (its tools only do what this list already allows, after a spoken yes), a Composio sign-in link (it changes nothing until the user signs in on Composio's page), the calling device's own push settings, and for ideas: a new idea from a description (a new folder in the ideas folder, never a Workspace), an image for it, starting its planning agent, a message to that agent, answering an idea card, archiving or unarchiving an idea (a flag in the store; its folder is never touched), and graduating a 4/4 idea to a Workspace; and note ideas (#96): jotting one (no folder) and starting its checklist; and the local-agent queue: cancelling a queued launch or moving it to a cloud box (the limit itself stays on the Mac)",
+      ['/api/workspaces/:id/agent/messages', '/api/workspaces/:id/agent/interrupt', '/api/workspaces/:id/uploads', '/api/supervisor/messages', '/api/supervisor/uploads', '/api/sessions/:id/messages', '/api/artifact-actions/:id', '/api/artifacts/:id/decision', '/api/workspaces', '/api/github/clone', '/api/attention/outcome', '/api/prompts/:id/answer', '/api/screen-prompts/:id/answer', '/api/secrets/:id/answer', '/api/secrets/:id/file', '/api/attention/merge', '/api/attention/fix', '/api/attention/pr-dismiss', '/api/attention/snooze', '/api/attention/unsnooze', '/api/slack-summary/refresh', '/api/slack-summary/items/:id/work', '/api/slack-summary/items/:id/dismiss', '/api/composio/connect', '/api/calls', '/api/calls/:id/tool', '/api/calls/:id/resume', '/api/calls/:id/end', '/api/lan/push', '/api/ideas', '/api/ideas/uploads', '/api/ideas/notes', '/api/ideas/:id/start', '/api/ideas/:id/agent', '/api/ideas/:id/messages', '/api/system/slots/cancel', '/api/system/slots/move-to-cloud', '/api/ideas/:id/answer', '/api/ideas/:id/pipeline', '/api/ideas/:id/rename', '/api/ideas/:id/suggest-name', '/api/ideas/:id/archive', '/api/ideas/:id/graduate'],
+      "the writes: cloning a GitHub repo by its owner/repo name (the server builds the URL and folder), a message to the Supervisor (and an image for it, as for the Workspace agent), a message to the Workspace agent or to a Session, stopping the Workspace agent's current turn (never the Supervisor's), an image for such a message, an artifact quick action (by index), opening a Workspace on an existing repo, a decision on a delivered outcome, an answer to a hook-held prompt, an answer to a stuck agent's screen prompt (by its card's prompt id), a pasted secret an agent asked for, a card's confirmed Merge, a card's Fix conflicts / Fix checks (its own Session, a fixed message), dismissing a merged or closed PR's card or an agent's feedback card, snoozing and unsnoozing a card, re-reading the Overview's Slack card (reads Slack only, at most once a minute), a voice call's start, tool, resume (a fresh secret for the same call after a dropped socket) and end (its tools only do what this list already allows, after a spoken yes), a Composio sign-in link (it changes nothing until the user signs in on Composio's page), the calling device's own push settings, and for ideas: a new idea from a description (a new folder in the ideas folder, never a Workspace), an image for it, starting its planning agent, a message to that agent, answering an idea card, archiving or unarchiving an idea (a flag in the store; its folder is never touched), and graduating a 4/4 idea to a Workspace; and note ideas (#96): jotting one (no folder) and starting its checklist; and the local-agent queue: cancelling a queued launch or moving it to a cloud box (the limit itself stays on the Mac)",
     );
     // Note ideas (#96): editing and deleting a note are the only PATCH and DELETE over Wi-Fi (a folder idea is refused).
     assert.deepEqual(
@@ -445,6 +468,13 @@ describe('LAN listener', () => {
     assert.ok(!isAllowed('GET', '/api/github/owners/acme/repos/x'));
     assert.ok(isAllowed('GET', '/api/workspaces/w1/attention'));
     assert.ok(isAllowed('GET', '/api/workspaces/w1/pull-requests'));
+    assert.ok(isAllowed('GET', '/api/workspaces/w1/pull-requests/455'), "the PR viewer's detail, read-only");
+    assert.ok(isAllowed('GET', '/api/workspaces/w1/pull-requests/455/diff'));
+    assert.ok(!isAllowed('GET', '/api/workspaces/w1/pull-requests/455/x'));
+    assert.ok(!isAllowed('GET', '/api/workspaces/w1/pull-requests/45a'));
+    for (const w of ['comments', 'review-comments', 'review-comments/9/replies', 'reviews', 'threads/T_1/resolve', 'threads/T_1/unresolve', 'merge']) {
+      assert.ok(!isAllowed('POST', `/api/workspaces/w1/pull-requests/455/${w}`), `the viewer's ${w} write stays on the Mac`);
+    }
     assert.ok(isAllowed('GET', '/api/workspaces/w1/attention/recovering'), 'what agents are fixing, read-only');
     assert.ok(!isAllowed('POST', '/api/workspaces/w1/attention/recovering'));
     assert.ok(isAllowed('POST', '/api/attention/merge'), "a card's Merge, after the phone's confirm");
@@ -580,6 +610,9 @@ describe('LAN listener', () => {
   it('artifact quick actions: read and run one by id, nothing wider', () => {
     assert.ok(isAllowed('GET', '/api/artifact-actions/art-0123456789ab'));
     assert.ok(isAllowed('POST', '/api/artifact-actions/art-0123456789ab'));
+    assert.ok(isAllowed('GET', '/api/artifacts/art-0123456789ab/decision'));
+    assert.ok(isAllowed('POST', '/api/artifacts/art-0123456789ab/decision'));
+    assert.ok(!isAllowed('POST', '/api/artifacts/art-0123456789ab/other'));
     assert.ok(!isAllowed('POST', '/api/artifact-actions'));
     assert.ok(!isAllowed('POST', '/api/artifact-actions/art-0123456789ab/x'));
     assert.ok(!isAllowed('POST', '/api/Artifact-actions/art-0123456789ab'));
@@ -772,7 +805,9 @@ describe('LAN device scopes', () => {
     assert.equal((await request(port, 'POST', '/api/workspaces/w1/tabs', { ...auth(full), body: { name: 'x' } })).status, 200);
     assert.equal((await request(port, 'POST', '/api/orchestrators/t1/close', { ...auth(full), body: {} })).status, 200);
     assert.equal((await request(port, 'GET', '/api/agents/p1/screen', auth(full))).status, 200);
-    assert.deepEqual(hits, ['POST /api/workspaces/w1/tabs', 'POST /api/orchestrators/t1/close', 'GET /api/agents/p1/screen']);
+    assert.equal((await request(port, 'GET', '/api/memory?q=x', auth(full))).status, 200);
+    assert.equal((await request(port, 'DELETE', '/api/memory/12', auth(full))).status, 200);
+    assert.deepEqual(hits, ['POST /api/workspaces/w1/tabs', 'POST /api/orchestrators/t1/close', 'GET /api/agents/p1/screen', 'GET /api/memory?q=x', 'DELETE /api/memory/12']);
     // Nothing outside /api, even with a full token.
     assert.equal((await request(port, 'GET', '/', auth(full))).status, 404);
     assert.equal((await request(port, 'GET', '/state', auth(full))).status, 404);

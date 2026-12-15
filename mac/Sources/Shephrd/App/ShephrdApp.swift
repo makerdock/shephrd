@@ -12,7 +12,9 @@ import SwiftUI
 /// `--render-session-todos <dir>` renders a Session's todo list column (empty, typical, all done, 50-item worst case) off screen.
 /// `--render-session-needs-you <dir>` renders a Session tab's Needs-you bar (none, one, two cards, mid-slide) off screen, then exits.
 /// `--render-attachments <dir>` renders the composer's attachment strip (mixed images and files, worst-case names and counts) off screen, then exits.
+/// `--render-slash <dir>` renders the composer's `/` skill list (typing, 200-skill worst case, commands group, narrow box, no match) off screen, then exits.
 /// `--render-sent-attachments <dir>` renders sent bubbles with thumbnails and file chips, before and after, plus a worst case, off screen, then exits.
+/// `--render-harness-marks <dir>` renders every `HarnessMark` (light and dark; 64, 13 and 12 pt), then exits.
 /// `--render-project-header <dir>` renders the Session/Project tab header at a normal and a narrow width, plus the execution indicator in each state (own fixture), then exits.
 /// `--render-queued <dir>` renders the chat's "Working… · N queued" row (count only, collapsed, open, worst case) from fixtures, then exits.
 /// `--render-workspace-header <dir>` renders the Workspace agent tab header at 840, 600 and 420 pt (demo fixtures), then exits.
@@ -36,14 +38,16 @@ import SwiftUI
 /// `--render-mac-mode <dir>` renders onboarding's "How should this Mac run Shephrd?" and Settings' mode row (fixtures), then exits.
 /// `--render-updates <dir>` renders Settings → Updates in each state (fixtures), then exits.
 /// `--render-terminal <dir>` renders a Workspace tab strip with a Terminal tab (a session, a running command, stopped, worst-case output, no token, shell ended) from fixtures, then exits.
+/// `--render-takeover-fullbleed <dir>` renders the taken-over Session page full width, with its details column closed and open (`TakeoverFullBleedSnapshot`), then exits.
 /// `--render-takeover <dir>` renders the Take over view (view only, in control, held by another window, worst-case screens, closed, failed) from fixtures, then exits.
 /// `--render-dev <dir>` renders the Developer Tools tabs (App logs, Requests, Server logs, a worst-case burst) and a failed-then-retried send (fixtures), then exits.
-/// `--render-settings <dir>` renders the whole Settings window (sidebar, title bar, page) for General, Supervisor, Prod watch (worst case: many Workspaces with long names), Artifact host, Orchestrator loading and Updates (fixtures), then exits.
+/// `--render-settings <dir>` renders the whole Settings window (sidebar, title bar, page) for General, Supervisor, Prod watch (worst case: many Workspaces with long names), Artifact host, Orchestrator loading, Memory and Updates (fixtures), then exits.
 /// `--render-supervisor-settings <dir>` renders Settings → Supervisor (mode, caps, the phone's write switch) in two states (fixtures), then exits.
 /// `--render-prodwatch-settings <dir>` renders Settings → Prod watch (detect-only, empty, on) from fixtures, then exits.
 /// `--render-workspace-drawer <dir>` renders the Workspace right column before and after, the drawer chip and the side drawer (all sections, worst case, empty) from fixtures, then exits.
+/// `--render-pr-viewer <dir>` renders the in-app PR viewer over the window (Conversation, Files changed, Checks; light and dark) and a review in progress, from `PRViewerFixtures`, then exits.
 /// `--render-workspace-prs <dir>` renders the right column's Pull requests section (mixed states, empty, ten, worst-case text, one Session) from fixtures, then exits.
-/// `--render-scheduler-logs <dir>` renders the Scheduled run-log sidebar (runs, expanded, empty, loading, failed, worst case) from fixtures, then exits.
+/// `--render-scheduler-logs <dir>` renders the Automations run-log sidebar (runs, expanded, empty, loading, failed, worst case) from fixtures, then exits.
 /// `--render-workspace-prodwatch <dir>` renders a Workspace page's Prod watch section (anomalies, detect-only, empty, off) from fixtures, then exits.
 /// `--render-add-workspace <dir>` renders the "Reopen or add a Workspace" sheet from the live `/api/workspaces/known`, then exits.
 /// `--render-add-workspace-github <dir>` renders its GitHub tab from fixtures (no server), then exits.
@@ -106,6 +110,7 @@ struct ShephrdApp: App {
         if let i = args.firstIndex(of: "--render-decisions"), i + 1 < args.count { DecisionSnapshot.renderAndExit(to: args[i + 1]) }
         if let i = args.firstIndex(of: "--render-prompts"), i + 1 < args.count { PromptSnapshot.renderAndExit(to: args[i + 1]) }
         if let i = args.firstIndex(of: "--render-cloud-link"), i + 1 < args.count { CloudLinkSnapshot.renderAndExit(to: args[i + 1]) }
+        if let i = args.firstIndex(of: "--render-offline-chat"), i + 1 < args.count { OfflineChatSnapshot.renderAndExit(to: args[i + 1]) }
         if let i = args.firstIndex(of: "--render-replies"), i + 1 < args.count { ReplySnapshot.renderAndExit(to: args[i + 1]) }
         if let i = args.firstIndex(of: "--render-session-rows"), i + 1 < args.count { SessionRowSnapshot.renderAndExit(to: args[i + 1]) }
         if let i = args.firstIndex(of: "--render-system-chips"), i + 1 < args.count { SystemChipSnapshot.renderAndExit(to: args[i + 1]) }
@@ -119,8 +124,10 @@ struct ShephrdApp: App {
         if let i = args.firstIndex(of: "--render-session-todos"), i + 1 < args.count { SessionTodosSnapshot.renderAndExit(to: args[i + 1]) }
         if let i = args.firstIndex(of: "--render-session-needs-you"), i + 1 < args.count { SessionNeedsYouSnapshot.renderAndExit(to: args[i + 1]) }
         if let i = args.firstIndex(of: "--render-attachments"), i + 1 < args.count { AttachmentsSnapshot.renderAndExit(to: args[i + 1]) }
+        if let i = args.firstIndex(of: "--render-slash"), i + 1 < args.count { SlashSnapshot.renderAndExit(to: args[i + 1]) }
         if let i = args.firstIndex(of: "--render-sent-attachments"), i + 1 < args.count { SentAttachmentsSnapshot.renderAndExit(to: args[i + 1]) }
         if let i = args.firstIndex(of: "--render-project-header"), i + 1 < args.count { ProjectHeaderSnapshot.renderAndExit(to: args[i + 1]) }
+        if let i = args.firstIndex(of: "--render-harness-marks"), i + 1 < args.count { HarnessMarkSnapshot.renderAndExit(to: args[i + 1]) }
         if let i = args.firstIndex(of: "--render-workspace-header"), i + 1 < args.count { WorkspaceHeaderSnapshot.renderAndExit(to: args[i + 1]) }
         if let i = args.firstIndex(of: "--render-notification-open"), i + 1 < args.count { NotificationOpenSnapshot.renderAndExit(to: args[i + 1]) }
         if let i = args.firstIndex(of: "--render-merge-confirm"), i + 1 < args.count { MergeConfirmSnapshot.renderAndExit(to: args[i + 1]) }
@@ -164,16 +171,20 @@ struct ShephrdApp: App {
         if let i = args.firstIndex(of: "--render-workspace-prodwatch"), i + 1 < args.count { WorkspaceProdWatchSnapshot.renderAndExit(to: args[i + 1]) }
         if let i = args.firstIndex(of: "--render-workspace-drawer"), i + 1 < args.count { WorkspaceDrawerSnapshot.renderAndExit(to: args[i + 1]) }
         if let i = args.firstIndex(of: "--render-workspace-prs"), i + 1 < args.count { WorkspacePullRequestsSnapshot.renderAndExit(to: args[i + 1]) }
+        if let i = args.firstIndex(of: "--render-pr-viewer"), i + 1 < args.count { PRViewerSnapshot.renderAndExit(to: args[i + 1]) }
         if let i = args.firstIndex(of: "--render-scheduler-logs"), i + 1 < args.count { SchedulerLogsSnapshot.renderAndExit(to: args[i + 1]) }
+        if let i = args.firstIndex(of: "--render-workspace-sessions"), i + 1 < args.count { WorkspaceSessionsSnapshot.renderAndExit(to: args[i + 1]) }
         if let i = args.firstIndex(of: "--render-workspace-artifacts"), i + 1 < args.count { WorkspaceArtifactsSnapshot.renderAndExit(to: args[i + 1]) }
         if let i = args.firstIndex(of: "--render-updates"), i + 1 < args.count { UpdatesSnapshot.renderAndExit(to: args[i + 1]) }
         if let i = args.firstIndex(of: "--render-terminal"), i + 1 < args.count { TerminalSnapshot.renderAndExit(to: args[i + 1]) }
+        if let i = args.firstIndex(of: "--render-takeover-fullbleed"), i + 1 < args.count { TakeoverFullBleedSnapshot.renderAndExit(to: args[i + 1]) }
         if let i = args.firstIndex(of: "--render-takeover"), i + 1 < args.count { TakeoverSnapshot.renderAndExit(to: args[i + 1]) }
         if let i = args.firstIndex(of: "--render-dev"), i + 1 < args.count { DevSnapshot.renderAndExit(to: args[i + 1]) }
         if let i = args.firstIndex(of: "--render-mismatch"), i + 1 < args.count { VersionMismatchSnapshot.renderAndExit(to: args[i + 1]) }
         if let i = args.firstIndex(of: "--render-agent-tools"), i + 1 < args.count { AgentToolsSnapshot.renderAndExit(to: args[i + 1]) }
         if let i = args.firstIndex(of: "--render-skills"), i + 1 < args.count { SkillsSnapshot.renderAndExit(to: args[i + 1]) }
         if let i = args.firstIndex(of: "--render-workspace-skills"), i + 1 < args.count { WorkspaceSkillsSnapshot.renderAndExit(to: args[i + 1]) }
+        if let i = args.firstIndex(of: "--render-agent-info"), i + 1 < args.count { AgentInfoSnapshot.renderAndExit(to: args[i + 1]) }
         if let i = args.firstIndex(of: "--render-add-workspace-github"), i + 1 < args.count { AddWorkspaceGitHubSnapshot.renderAndExit(to: args[i + 1]) }
         if let i = args.firstIndex(of: "--render-add-workspace"), i + 1 < args.count { AddWorkspaceSnapshot.renderAndExit(to: args[i + 1]) }
         if let i = args.firstIndex(of: "--render-clone-workspace"), i + 3 < args.count {
@@ -296,8 +307,12 @@ struct ShephrdCommands: Commands {
             Button("Toggle Side Chat") { layout?.toggleSideChat() }
                 .shortcut(.toggleSideChat)
                 .disabled(layout == nil)
+            // A taken-over Session's details column, floating over its full-bleed terminal (`TakeoverStage`).
+            Button("Toggle Details") { layout?.toggleTakeoverDetail() }
+                .shortcut(.toggleDetails)
+                .disabled(layout == nil || !(store?.isTakenOverTabSelected ?? false))
             // The pages' floating Needs-you bar (#177): collapses to its pill and back.
-            Button("Toggle Needs You") { layout?.toggleNeedsYou() }
+            Button("Toggle Inbox") { layout?.toggleNeedsYou() }
                 .shortcut(.needsYou)
                 .disabled(layout == nil)
             // The sidebar's Workspaces | Ideas tabs (`SidebarTabs`); a two-finger swipe on the sidebar does the same.
@@ -364,7 +379,8 @@ struct ShephrdCommands: Commands {
 
 /// Settings (⌘,): the editor file links open in, the primary harness new agents start on, this Mac's Needs-you
 /// notifications, phone access over the same Wi-Fi, outside apps through Composio (Apps), Sessions in cloud boxes (Instabox), the MCP servers and
-/// skills orchestrators get (Agent tools), and the endpoint and model the Workspace agents run on (Orchestrator).
+/// skills orchestrators get (Agent tools), the endpoint and model the Workspace agents run on
+/// (Orchestrator), and what Shephrd remembers (Memory).
 struct SettingsView: View {
     var body: some View {
         @Bindable var updater = AppUpdate.shared
@@ -382,10 +398,12 @@ struct SettingsView: View {
             case .keys: KeysSettingsView()
             case .artifactHost: PublicHostSettingsView()
             case .orchestrator: OrchestratorSettingsView()
+            case .memory: MemorySettingsView()
             case .agentTools: AgentToolsSettingsView()
             case .skills: SkillsSettingsView()
             case .supervisor: SupervisorSettingsView()
             case .prodwatch: ProdWatchSettingsView()
+            case .automations: AutomationsSettingsView()
             case .move: MachineMoveView()
             }
         }
@@ -409,9 +427,18 @@ struct GeneralSettingsView: View {
     @State private var savingHarness = false
     @State private var harnessError: String?
     @State private var migrationJobs: [SessionMigrationJob] = []
+    /// `GET /api/orchestrator/harness`: what the Workspace agents run on. Only eve differs from the primary agent, so
+    /// this is what the "Workspace chats run on" row reads; nil (not loaded, or a failed read) leaves the row out.
+    @State private var workspaceChat: OrchestratorHarnessStatus?
 
     /// `previewHarness`: off-screen renders (`--render-settings`) draw the pickers with no server.
-    init(previewHarness: HarnessSettings? = nil) { _harness = State(initialValue: previewHarness) }
+    init(previewHarness: HarnessSettings? = nil, previewWorkspaceChat: OrchestratorHarnessStatus? = nil) {
+        _harness = State(initialValue: previewHarness)
+        _workspaceChat = State(initialValue: previewWorkspaceChat)
+    }
+
+    /// The Workspace agents run on eve, not on the primary agent.
+    private var onEve: Bool { workspaceChat?.driver == .eve }
 
     var body: some View {
         SettingsPage(status: SettingsStatusText.make("", "This Mac and this window.")) {
@@ -423,13 +450,21 @@ struct GeneralSettingsView: View {
 
             MacModeSettings()
 
-            SettingsSection(title: "Agents", footer: harness == nil ? nil : "The primary agent runs new sessions and Workspace chats. Changing it migrates open local Claude, Codex and Devin sessions when idle, preserving context and worktrees. Workers keep their own setting. Cloud sessions currently use Claude.") {
+            SettingsSection(title: "Agents", footer: harness == nil ? nil : "The primary agent runs new sessions and Workspace chats. Changing it migrates open local Claude, Codex and Devin sessions when idle, preserving context and worktrees. eve runs Workspace chats only, on an OpenAI-compatible model (Settings → Orchestrator), and stays when the primary agent changes. Workers keep their own setting. Cloud sessions currently use Claude.") {
                 if let harness {
-                    SettingsRow(icon: "person.crop.circle", title: "Primary agent", subtitle: "Runs new sessions and Workspace chats") {
+                    SettingsRow(icon: "person.crop.circle", title: "Primary agent", subtitle: onEve ? "Runs new sessions" : "Runs new sessions and Workspace chats") {
                         SettingsSegmented("Primary agent", selection: Binding(
                             get: { harness.orchestrator },
                             set: { kind in saveHarness { $0.orchestrator = kind } }
                         ), options: TabAgentKind.allCases.map { ($0, $0.displayName) })
+                    }
+                    if workspaceChat != nil {
+                        SettingsRow(icon: "bubble.left.and.bubble.right", title: "Workspace chats run on", subtitle: onEve ? "eve, on an OpenAI-compatible model" : "The primary agent") {
+                            SettingsSegmented("Workspace chats run on", selection: Binding(
+                                get: { onEve },
+                                set: { eve in saveWorkspaceChat(eve: eve) }
+                            ), options: [(false, "Primary agent"), (true, "eve")])
+                        }
                     }
                     SettingsRow(icon: "hammer", title: "New Workers run on", subtitle: "The harness a Worker starts on") {
                         SettingsSegmented("New Workers run on", selection: Binding(
@@ -482,6 +517,7 @@ struct GeneralSettingsView: View {
         // Skeleton → pickers, a save pending → saved or failed, the Developer Tools row, the migration notes.
         .motion(value: harness == nil)
         .motion(Motion.quick, value: savingHarness)
+        .motion(value: workspaceChat)
         .motion(value: harnessError)
         .motion(value: devMode)
         .motion(value: migrationJobs.map(\.state))
@@ -489,6 +525,7 @@ struct GeneralSettingsView: View {
         .task(id: store.serverId) {
             guard !store.demo else { return }
             harness = try? await store.api.harnessSettings()
+            workspaceChat = try? await store.api.orchestratorHarness()
             while !Task.isCancelled {
                 migrationJobs = (try? await store.api.send([SessionMigrationJob].self, "GET", "session-migrations")) ?? []
                 do { try await Task.sleep(for: .seconds(2)) } catch { return }
@@ -506,6 +543,28 @@ struct GeneralSettingsView: View {
             defer { savingHarness = false }
             do { harness = try await store.api.setHarnessSettings(next) }
             catch { harnessError = error.localizedDescription }
+        }
+    }
+
+    /// "Workspace chats run on" moved: optimistic, then `PUT /api/orchestrator/harness` answers what is in effect.
+    /// eve is its own driver. "Primary agent" clears the setting (all three fields null), so the Workspace agents
+    /// inherit the primary agent and the primary itself is left as it is. The model is cleared both ways: an eve model
+    /// id means nothing to Codex or Devin, and the reverse.
+    private func saveWorkspaceChat(eve: Bool) {
+        guard let previous = workspaceChat, eve != onEve else { return }
+        if eve { workspaceChat = OrchestratorHarnessStatus(driver: .eve, harness: .eve, model: nil) }
+        savingHarness = true
+        harnessError = nil
+        Task {
+            defer { savingHarness = false }
+            do {
+                workspaceChat = try await store.api.setOrchestratorHarness(eve
+                    ? OrchestratorHarnessUpdate(driver: .set(.eve), harness: .set(.eve), model: .clear)
+                    : OrchestratorHarnessUpdate(driver: .clear, harness: .clear, model: .clear))
+            } catch {
+                workspaceChat = previous
+                harnessError = error.localizedDescription
+            }
         }
     }
 }

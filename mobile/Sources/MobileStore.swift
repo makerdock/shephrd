@@ -32,6 +32,9 @@ final class MobileStore {
     /// Per Workspace: where its loaded chat starts (server pages, newest first).
     var chatPages: [String: TranscriptPage] = [:]
     var loadingOlder: Set<String> = []
+    /// The composer's `/` list per Workspace and when each was read (`SlashSuggestions.swift`).
+    var composerSkills: [String: ComposerSkills] = [:]
+    var composerSkillsReadAt: [String: Date] = [:]
     private(set) var state: FleetState?
     /// The event stream is up.
     private(set) var live = false
@@ -69,11 +72,18 @@ final class MobileStore {
     private(set) var artifacts: [String: [Artifact]] = [:]
     /// The PRs each Workspace's Sessions raised, open first (`GET /api/workspaces/:id/pull-requests`); absent until the first read.
     var workspacePrs: [String: [SessionPr]] = [:]
+    /// The combined Todo list per Workspace (`GET /workspaces/:id/todos`); a failed read keeps the last one.
+    var workspaceTodos: [String: WorkspaceTodos] = [:]
+
+    /// The rest of the repo's PRs (other open, then merged or closed in the last 14 days), read with `workspacePrs` (`WorkspacePrs.repoPrs`).
+    var workspaceRepoPrs: [String: [RepoPr]] = [:]
     /// Agent tools (AgentTools.swift): each agent's MCP servers and skills by pane id (a Session's lead pane, or
     /// `workspace-agent:<ws>`), from `GET /api/agents/:paneId/capabilities` and replaced whole by SSE `capabilities`.
     var capabilities: [String: AgentCapabilities] = [:]
     /// The artifact open in the viewer.
     var viewingArtifact: Artifact?
+    /// The artifact `openArtifact` is reading the list for; a later open replaces it.
+    @ObservationIgnored private var openingArtifact: String?
     /// A pairing link the app was opened with (camera → QR code), waiting for the user to confirm.
     var pendingLink: PairLink?
     /// "Needs you" by Workspace id, as the Mac's card has it (`GET …/attention` once per Workspace, then `attention` events).
@@ -214,6 +224,9 @@ final class MobileStore {
         supervisorState = fixture.supervisorState
         supervisorSettings = fixture.settings
     }
+    /// `-agentActivityFixture` (AgentActivity.swift): a Workspace agent's state, as from the event stream.
+    func fixtureAgent(_ agent: WorkspaceAgentState) { agents[agent.workspaceId] = agent }
+
     /// `-chatStreamFixture` (ChatStreamFixture.swift): `messages` arriving for a chat, as from the event stream.
     func fixtureReceive(_ key: String, _ messages: [ChatMessage]) { upsert(key, messages) }
 
@@ -469,7 +482,11 @@ final class MobileStore {
         replyDrafts = [:]
         artifacts = [:]
         workspacePrs = [:]
+        workspaceTodos = [:]
+
+        workspaceRepoPrs = [:]
         viewingArtifact = nil
+        openingArtifact = nil
         push = nil
         live = false
         error = nil
@@ -532,6 +549,8 @@ final class MobileStore {
                     Task { await self?.registerPush() }
                     // And the open chats: `messages` sent while the stream was down are gone (your own message's echo too).
                     Task { await self?.reloadOpenChats() }
+                    // And the artifact lists: a plan republished while the stream was down would stay at its old version.
+                    Task { await self?.reloadArtifacts() }
                     for try await ev in client.events() {
                         guard self?.isCurrent(client) == true else { return }
                         // The first event of a new stream: the server is back from whatever it announced.
@@ -654,6 +673,9 @@ final class MobileStore {
         case .capabilities(let agent):
             // Only agents a chat has opened: the rest are read when their chip appears.
             if capabilities[agent.paneId] != nil, capabilities[agent.paneId] != agent { capabilities[agent.paneId] = agent }
+            composerSkillsReadAt = [:]
+        case .skills:
+            composerSkillsReadAt = [:]
         default:
             break
         }
@@ -1044,9 +1066,16 @@ final class MobileStore {
         }
     }
 
-    /// Opens an artifact by id in the viewer, reading its Workspace's list first when it isn't loaded.
+    /// Opens an artifact by id in the viewer on its current version: the viewer ties a plan's decision to the version it
+    /// opened, so the Workspace's list is read first. The cached record is used only when that read fails.
     func openArtifact(_ id: String, workspaceId: String) async {
-        if artifact(id) == nil { await loadArtifacts(workspaceId) }
+        let generation = serverGeneration
+        openingArtifact = id
+        let cached = artifact(id)
+        await loadArtifacts(cached?.workspaceId ?? workspaceId, quiet: cached != nil)
+        // Another artifact was opened, or the server switched, meanwhile.
+        guard openingArtifact == id, generation == serverGeneration else { return }
+        openingArtifact = nil
         if let a = artifact(id) { viewingArtifact = a } else { error = "No artifact \(id)" }
     }
 
@@ -1420,25 +1449,46 @@ final class MobileStore {
     /// A failed read keeps the list as it was.
     func loadWorkspacePrs(_ workspaceId: String) async {
         guard let client else { return }
-        if let list = try? await client.workspacePrs(workspaceId), isCurrent(client) { workspacePrs[workspaceId] = list }
+        if let read = try? await client.workspacePrs(workspaceId), isCurrent(client) {
+            workspacePrs[workspaceId] = read.prs
+            // An older server sends no repo rows: keep what an earlier read had.
+            if let repo = read.repoPrs { workspaceRepoPrs[workspaceId] = repo }
+        }
+    }
+
+    func loadWorkspaceTodos(_ workspaceId: String) async {
+        guard let client else { return }
+        if let list = try? await client.workspaceTodos(workspaceId), isCurrent(client) { workspaceTodos[workspaceId] = list }
     }
 
     // MARK: Artifacts
 
-    func loadArtifacts(_ workspaceId: String) async {
+    /// `quiet`: a failure isn't shown (the caller has a record to fall back on, or nobody asked).
+    func loadArtifacts(_ workspaceId: String, quiet: Bool = false) async {
         guard let client else { return }
         do {
             let list = try await client.artifacts(workspaceId)
             if isCurrent(client) { artifacts[workspaceId] = list }
         } catch {
-            if isCurrent(client) { fail(error) }
+            if isCurrent(client), !quiet { fail(error) }
         }
+    }
+
+    /// The lists already read, read again (an event stream reconnect).
+    private func reloadArtifacts() async {
+        for ws in Array(artifacts.keys) { await loadArtifacts(ws, quiet: true) }
     }
 
     /// An artifact by id from any loaded Workspace (chat chips).
     func artifact(_ id: String) -> Artifact? {
         for list in artifacts.values { if let a = list.first(where: { $0.id == id }) { return a } }
         return nil
+    }
+
+    /// The plan page's two calls (`ArtifactBridgeHost`), through the paired connection; nil when not paired.
+    func artifactDecisions(_ id: String) -> ArtifactBridgeHost.Backend? {
+        guard let client else { return nil }
+        return .init(state: { try await client.artifactDecisionState(id) }, decide: { try await client.decideArtifact(id, $0) })
     }
 
     /// The viewer's fetch, through the paired connection; nil when not paired.
@@ -1506,6 +1556,30 @@ final class MobileStore {
         // A reply (or a card's `Re:` quick reply) comes back as its words plus `replyTo`: wait for those words.
         // The Supervisor's chat (a pick on its card comes here too) has its own allowlisted route.
         return await post(PendingSend(text: text, attachments: attachments, existing: chats[workspaceId] ?? []), to: workspaceId == Supervisor.id ? .supervisor : .workspaceAgent(workspaceId), client: client)
+    }
+
+    /// Stop on the Workspace agent's activity row: its current turn ends; the `workspace-agent` event takes the row away.
+    /// A failure shows like any other failed request, until the next Stop.
+    func interruptAgent(_ workspaceId: String) async {
+        guard let client else { return }
+        if error?.hasPrefix(Self.stopFailed) == true { error = nil }
+        do {
+            try await client.interruptWorkspaceAgent(workspaceId)
+        } catch {
+            guard isCurrent(client), !Self.isCancellation(error) else { return }
+            self.error = Self.stopFailure(error)
+        }
+    }
+
+    private static let stopFailed = "Couldn't stop the Workspace agent"
+
+    /// Why a Stop failed. A server from before phones could stop the agent answers 404 ("not available over Wi-Fi"),
+    /// which says nothing about what to do; the route's own 404 is a Workspace that is gone.
+    static func stopFailure(_ error: Error) -> String {
+        if case LanClient.Failure.http(404, let why) = error, why != "Workspace not found" {
+            return "\(stopFailed): this server is too old for Stop on the phone. Update Shephrd there, or stop it from the Mac."
+        }
+        return "\(stopFailed): \(error.localizedDescription)"
     }
 
     // MARK: Pending messages (PendingSend.swift)
@@ -1808,7 +1882,9 @@ final class MobileStore {
     /// viewer then gets a stand-in (`Artifact.forIdea`) for the same id, which loads the page the same way
     /// (`/api/artifacts/:id/`); its quick actions stay empty, since the stand-in's version matches none.
     func openIdeaArtifact(_ id: String, title: String) {
-        viewingArtifact = artifact(id) ?? Artifact.forIdea(id: id, title: title)
+        // One that is in a list opens like any other, on its current version.
+        if let a = artifact(id) { Task { await openArtifact(id, workspaceId: a.workspaceId) }; return }
+        viewingArtifact = Artifact.forIdea(id: id, title: title)
     }
 }
 

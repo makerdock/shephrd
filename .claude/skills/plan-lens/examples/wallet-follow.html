@@ -1,0 +1,1436 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Wallet-follow notifications</title>
+<meta name="claude:search" content="An engineering plan, awaiting approval, for notifying people when a trader they follow buys or sells. It shows an interactive architecture diagram you can step through, a comparison grid of nine on-chain event providers, small charts of one swap's path, the push rules, the tables and cost, and the tickets by phase. Open questions sit in an aqua Needs-you column where each can be answered.">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+/* plan-lens: Shephrd Aqua tokens (mac/Sources/Shephrd/Theme/Theme.swift), PR Lens lanes and deltas.
+   One colour rule: the aqua field marks only what needs the reader (decisions, open questions).
+   Everything else is paper and ink. Deltas (new / changed / removed) use PR Lens's green / amber / red. */
+:root{
+  color-scheme:light dark;
+  --page:light-dark(#F7F9F9,#090C0D);
+  --canvas:light-dark(#F0F3F3,#101516);
+  --raised:light-dark(#E2E8E8,#1B2324);
+  --sheet:light-dark(#FFFFFF,#131A1B);
+  --line:light-dark(#DDE3E3,#252E2F);
+  --ink1:light-dark(rgba(10,17,18,.04),rgba(255,255,255,.05));
+  --ink3:light-dark(rgba(10,17,18,.09),rgba(255,255,255,.10));
+  --ink5:light-dark(rgba(10,17,18,.20),rgba(255,255,255,.20));
+  --text:light-dark(#5F6A6B,#94A0A1);
+  --strong:light-dark(#0A1112,#F0F4F4);
+  --faint:light-dark(#6F7A7B,#6F7B7C);
+  --dim:light-dark(#C9D2D2,#465152);
+  --ink:light-dark(#0A1112,#F0F4F4);
+  --on-ink:light-dark(#FFFFFF,#090C0D);
+  --field:#85CED1;--on-field:#06181A;--on-field-muted:#173538;--on-field-line:rgba(6,24,26,.24);
+  --accent:light-dark(#1B7B80,#85CED1);
+  --new:light-dark(#0F8A5F,#34D399);
+  --changed:light-dark(#B45309,#F59E0B);
+  --removed:light-dark(#D1343A,#FF6467);
+  --merged:light-dark(#8250DF,#A371F7);
+  --new-bg:color-mix(in srgb,var(--new) 12%,transparent);
+  --changed-bg:color-mix(in srgb,var(--changed) 13%,transparent);
+  --removed-bg:color-mix(in srgb,var(--removed) 12%,transparent);
+  --accent-bg:color-mix(in srgb,var(--accent) 13%,transparent);
+  --sans:system-ui,-apple-system,BlinkMacSystemFont,"SF Pro Text","Segoe UI",Roboto,"Helvetica Neue",sans-serif;
+  --mono:ui-monospace,"SF Mono","JetBrains Mono",Menlo,Consolas,monospace;
+  --ease:cubic-bezier(.2,.9,.2,1);
+  --r-sm:6px;--r-md:8px;--r-lg:10px;--r-win:12px;--r-card:18px;--r-sheet:22px;
+}
+:root[data-theme=light]{color-scheme:light}
+:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+html{scroll-padding-top:24px;-webkit-text-size-adjust:100%}
+body{margin:0;background:var(--canvas);color:var(--text);font:16px/1.55 var(--sans);overflow-x:clip}
+a{color:var(--accent);text-underline-offset:2px}
+code,.mono{font-family:var(--mono);font-size:.86em}
+code{color:var(--strong);background:var(--ink1);border:1px solid var(--ink3);border-radius:5px;padding:.05em .35em;overflow-wrap:break-word}
+pre,.scroll{overflow-x:auto}
+b,strong{color:var(--strong);font-weight:600}
+h1,h2,h3{color:var(--strong);margin:0;letter-spacing:-.02em}
+:focus-visible{outline:2px solid var(--accent);outline-offset:2px;border-radius:4px}
+
+/* ---- shell: one floating panel on the canvas, like a Shephrd window pane ---- */
+.shell{padding:8px;max-width:1480px;margin:0 auto}
+.main{background:var(--page);border:1px solid var(--line);border-radius:var(--r-win);padding:clamp(18px,4vw,48px) clamp(16px,4vw,56px) 64px}
+.needs{background:var(--field);color:var(--on-field);border-radius:var(--r-card);padding:clamp(20px,3vw,32px)}
+
+/* ---- hero ---- */
+.top{display:flex;flex-wrap:wrap;gap:12px;align-items:flex-start;justify-content:space-between}
+.chip{display:inline-flex;align-items:center;gap:6px;border:1px solid var(--line);border-radius:999px;padding:5px 12px;font-size:13px;font-weight:600;color:var(--strong);background:var(--page)}
+.chip.new{color:var(--new);border-color:color-mix(in srgb,var(--new) 40%,transparent)}
+h1{font-size:clamp(36px,5.2vw,60px);line-height:1;font-weight:800;letter-spacing:-.045em;margin:4px 0 14px;max-width:18ch}
+/* hero: the conclusion on the left, where-and-how on the right, so the first screen reaches the diagram */
+header.hero{display:grid;gap:14px 40px;grid-template-columns:minmax(0,1fr)}
+@media(min-width:1000px){header.hero{grid-template-columns:minmax(0,1fr) minmax(260px,340px);align-items:end}}
+header.hero aside{display:grid;gap:12px;align-content:end}
+header.hero aside .chip{justify-self:start}
+header.hero+.sec{margin-top:clamp(28px,4vw,40px)}
+.status{font-size:clamp(17px,2vw,20px);color:var(--text);margin:0 0 14px}
+.status b{color:var(--strong)}
+.status .need{color:var(--accent);font-weight:600}
+.lede{font-size:18px;line-height:1.5;color:var(--strong);max-width:68ch;margin:0 0 10px}
+.meta{font-size:13px;color:var(--faint);margin:0}
+.meta code{font-size:12px}
+.links{display:flex;flex-wrap:wrap;gap:6px;margin:0;padding:0;list-style:none}
+.links a{display:inline-block;font-size:13px;font-weight:600;color:var(--strong);text-decoration:none;border:1px solid var(--line);border-radius:999px;padding:5px 12px;background:var(--page)}
+.links a:hover{background:var(--ink1)}
+
+/* ---- sections ---- */
+.sec{margin-top:clamp(44px,6vw,72px)}
+.sec>header{margin-bottom:18px;max-width:78ch}
+.kick{font-size:13px;font-weight:600;color:var(--faint);margin:0 0 6px}
+.sec h2{font-size:clamp(24px,3vw,32px);line-height:1.12;font-weight:750;letter-spacing:-.03em}
+.sec header p{margin:8px 0 0}
+.grid{display:grid;gap:12px;grid-template-columns:repeat(auto-fit,minmax(min(100%,300px),1fr))}
+.card{background:var(--page);border:1px solid var(--line);border-radius:var(--r-card);padding:18px 20px}
+.card h3{font-size:16px;font-weight:650;margin:0 0 8px}
+.card ul{margin:0;padding-left:18px}.card li{margin:4px 0}
+.note{font-size:13px;color:var(--faint);margin:10px 0 0}
+
+/* ---- lens: the architecture diagram (PR Lens lanes + archify detail) ---- */
+.lens{border:1px solid var(--line);border-radius:var(--r-card);background:var(--page);overflow:hidden}
+.lens-bar{display:flex;flex-wrap:wrap;gap:8px;align-items:center;justify-content:space-between;padding:12px 14px;border-bottom:1px solid var(--line)}
+.legend{display:flex;flex-wrap:wrap;gap:6px 14px;font-size:12px;color:var(--text)}
+.legend span{display:inline-flex;align-items:center;gap:6px}
+.legend i{width:14px;height:10px;border-radius:3px;border:1.5px solid var(--dim);display:inline-block}
+.legend i.new{border-color:var(--dim);background:var(--sheet)}
+.legend i.exists{border-color:var(--line);background:transparent}
+.legend i.gate{border:2px solid var(--accent)}
+.legend i.changed{border-color:var(--changed)}
+.legend i.removed{border-color:var(--removed);background:var(--removed-bg)}
+.legend i.later{border-style:dashed}
+.legend i.hero{border:0;height:3px;border-radius:2px;background:var(--accent)}
+.btns{display:flex;gap:6px}
+button{font:inherit;cursor:pointer}
+.btn{min-height:36px;display:inline-flex;align-items:center;gap:6px;border:1px solid var(--line);background:var(--page);color:var(--strong);border-radius:999px;padding:6px 14px;font-size:13px;font-weight:600}
+.btn:hover{background:var(--ink1)}
+.btn.ink{background:var(--ink);color:var(--on-ink);border-color:var(--ink)}
+.lens-body{display:grid;grid-template-columns:minmax(0,1fr)}
+@media(min-width:1760px){.lens-body{grid-template-columns:minmax(0,1fr) 320px}}
+.stage{position:relative;overflow-x:auto;background-color:var(--canvas);background-image:radial-gradient(var(--ink5) 1px,transparent 1.2px);background-size:18px 18px}
+.stage svg{display:block}
+.stage.fit svg{width:100%;height:auto}
+.steps{list-style:none;margin:0;padding:8px;border-top:1px solid var(--line);counter-reset:s;display:grid;gap:2px;grid-template-columns:repeat(auto-fill,minmax(min(100%,250px),1fr))}
+@media(min-width:1760px){.steps{display:block;border-top:0;border-left:1px solid var(--line);max-height:720px;overflow:auto}}
+.steps li{counter-increment:s;padding:10px 12px 10px 42px;border-radius:var(--r-lg);position:relative;cursor:pointer;font-size:14px;line-height:1.45}
+.steps li::before{content:counter(s);position:absolute;left:12px;top:10px;width:20px;height:20px;border-radius:999px;border:1px solid var(--line);font-size:11px;font-weight:700;display:grid;place-items:center;color:var(--text)}
+.steps li b{display:block;font-size:14px;margin-bottom:2px}
+.steps li:hover{background:var(--ink1)}
+.steps li.on{background:var(--accent-bg)}
+.steps li.on::before{background:var(--accent);border-color:var(--accent);color:var(--on-ink)}
+.detail{border-top:1px solid var(--line);padding:16px 18px;display:none}
+.detail.open{display:block}
+.detail h3{font-size:17px;margin:0 0 4px}
+.detail .tag{margin-bottom:8px}
+.detail ul{margin:8px 0 0;padding-left:18px;font-size:14px}
+/* svg pieces. Sizes are design px; the runtime never scales them below 0.92, so nothing reads under 11px. */
+.lane-box{fill:light-dark(rgba(255,255,255,.6),rgba(255,255,255,.025));stroke:var(--line)}
+.lane-label{font:650 12.5px var(--sans);fill:var(--strong)}
+.lane-sub{font:500 11px var(--sans);fill:var(--faint)}
+.node{cursor:pointer;transition:opacity .3s var(--ease)}
+.node rect.box{fill:var(--sheet);stroke:var(--dim);stroke-width:1.2;transition:stroke .3s var(--ease),stroke-width .3s var(--ease)}
+/* new is the quiet default: a solid card. What already exists recedes; only exceptions carry a colour. */
+.node.existing rect.box{fill:transparent;stroke:var(--line)}
+.node.existing .t{fill:var(--text)}
+.node.changed rect.box{stroke:var(--changed);stroke-width:1.6}
+.node.removed rect.box{stroke:var(--removed);stroke-dasharray:5 4;fill:transparent}
+.node.later rect.box{stroke-dasharray:5 4;fill:transparent}
+.node.later .t{fill:var(--text)}
+.node.gate rect.box{stroke:var(--accent);stroke-width:2.6;fill:color-mix(in srgb,var(--accent) 9%,var(--sheet))}
+.node .t{font:650 13.5px var(--sans);fill:var(--strong)}
+.node .s{font:500 11.5px var(--mono);fill:var(--text)}
+.node .badge rect{fill:var(--raised)}
+.node .badge text{font:650 10.5px var(--sans);fill:var(--strong)}
+.node.changed .badge rect{fill:var(--changed)}.node.removed .badge rect{fill:var(--removed)}.node.gate .badge rect{fill:var(--accent)}
+.node.changed .badge text,.node.removed .badge text,.node.gate .badge text{fill:var(--on-ink)}
+.node:hover rect.box,.node.sel rect.box{stroke:var(--accent);stroke-width:2.2}
+.edge{fill:none;stroke:var(--dim);stroke-width:1.5;transition:opacity .3s var(--ease),stroke .3s var(--ease)}
+.edge.hero{stroke:var(--accent);stroke-width:2.2}
+.edge.dashed,.edge.later{stroke-dasharray:5 4}
+.edge.new{stroke:var(--new)}.edge.changed{stroke:var(--changed)}.edge.removed{stroke:var(--removed);stroke-dasharray:5 4}
+.elabel{transition:opacity .3s var(--ease)}
+.elabel rect{fill:var(--canvas)}
+.elabel text{font:500 11.5px var(--sans);fill:var(--text)}
+.elabel.hero text{fill:var(--accent);font-weight:650}
+.pulse{fill:var(--accent)}
+.zone rect{fill:none;stroke:var(--accent);stroke-width:1;stroke-dasharray:3 4;opacity:.8}
+.zone text{font:650 11px var(--sans);fill:var(--accent)}
+svg.focus .node:not(.lit),svg.focus .edge:not(.lit),svg.focus .elabel:not(.lit),svg.focus .zone{opacity:.14}
+svg.focus .node.lit rect.box{stroke:var(--accent);stroke-width:2.2}
+svg.focus .edge.lit{stroke:var(--accent);stroke-width:2.4}
+/* phone view: the same data as cards per lane; a step lights its cards */
+.lens-list{padding:12px;display:grid;gap:14px}
+.lens-list .lane h4{margin:0 0 2px;font-size:14px;color:var(--strong)}
+.lens-list .lane>small{display:block;color:var(--faint);font-size:12px;margin-bottom:8px}
+.lens-list .card2{display:block;width:100%;text-align:start;background:var(--sheet);border:1.2px solid var(--dim);border-radius:10px;padding:10px 12px;margin-bottom:6px;color:var(--strong);transition:opacity .3s var(--ease),border-color .3s var(--ease)}
+.lens-list .card2 b{display:flex;justify-content:space-between;gap:8px;font-size:14px}
+.lens-list .card2 code{background:none;border:0;padding:0;font-size:12px;color:var(--text)}
+.lens-list .card2 .to{display:block;font-size:12.5px;color:var(--text);margin-top:4px}
+.lens-list .card2.existing{background:transparent;border-color:var(--line)}
+.lens-list .card2.changed{border-color:var(--changed)}
+.lens-list .card2.later,.lens-list .card2.removed{background:transparent;border-style:dashed}
+.lens-list .card2.gate{border:2px solid var(--accent)}
+.lens-list.focus .card2:not(.lit){opacity:.3}
+.lens-list .card2.lit{border-color:var(--accent)}
+
+/* ---- comparison matrix (diagram-design grid, Shephrd tokens) ---- */
+.matrix{display:grid;gap:4px;min-width:820px}
+.matrix .h{background:var(--ink);color:var(--on-ink);border-radius:var(--r-sm);padding:10px 12px;font-size:13px;font-weight:650;text-align:center;display:flex;flex-direction:column;justify-content:center}
+.matrix .h small{font-weight:500;opacity:.7;font-size:11px}
+.matrix .h.first{background:transparent;color:var(--strong);border:1px solid var(--line);text-align:start}
+.matrix .c{background:var(--page);border:1px solid var(--line);border-radius:5px;padding:8px 10px;font-size:13px;line-height:1.35;color:var(--strong);text-align:center;display:flex;flex-direction:column;justify-content:center}
+.matrix .c small{display:block;font-size:11.5px;color:var(--text);margin-top:2px}
+.matrix .c.name{text-align:start;font-weight:650}
+.matrix .c.name small{font-weight:500}
+.matrix .c.l3{background:color-mix(in srgb,var(--ink) 9%,var(--page));font-weight:650}
+.matrix .c.l2{background:var(--page)}
+.matrix .c.l1{background:color-mix(in srgb,var(--ink) 3%,var(--canvas));color:var(--text)}
+.matrix .c.l0{background:var(--canvas);color:var(--faint);border-style:dashed}
+.matrix .c.pick{border:1.5px solid var(--accent);background:var(--accent-bg);color:var(--accent);font-weight:700}
+.matrix .c.pick small{color:var(--accent)}
+.matrix .c.name.pick{color:var(--strong)}
+.mlegend{display:flex;flex-wrap:wrap;gap:6px 16px;align-items:center;font-size:12px;margin-top:10px;padding-top:10px;border-top:1px solid var(--line)}
+.mlegend b{font-size:11px;letter-spacing:.06em}
+.mlegend span{display:inline-flex;gap:6px;align-items:center}
+.mlegend i{width:16px;height:12px;border-radius:3px;border:1px solid var(--line);display:inline-block}
+.mlegend i.l3{background:color-mix(in srgb,var(--ink) 9%,var(--page))}.mlegend i.l2{background:var(--page)}
+.mlegend i.l1{background:color-mix(in srgb,var(--ink) 3%,var(--canvas))}.mlegend i.l0{background:var(--canvas);border-style:dashed}
+.mlegend i.pick{border:1.5px solid var(--accent);background:var(--accent-bg)}
+
+/* ---- small charts (the design doc's breakdown, one point per card) ---- */
+.charts{display:grid;gap:12px;grid-template-columns:repeat(auto-fit,minmax(min(100%,460px),1fr))}
+.chart{background:var(--page);border:1px solid var(--line);border-radius:var(--r-card);padding:18px 18px 14px;display:flex;flex-direction:column}
+.chart.wide{grid-column:1/-1}
+.chart h3{font-size:16px;font-weight:650;margin:0 0 2px}
+.chart .kick{margin:0 0 4px}
+.chart .fig{flex:1;display:flex;align-items:center;justify-content:center;overflow-x:auto;padding:12px 0;min-height:160px}
+.chart .fig>pre.mermaid{width:100%;display:flex;justify-content:center}
+.chart .fig svg{max-width:100%;height:auto}
+.chart .fig.wide svg{max-width:none}
+.chart p.cap{font-size:13px;color:var(--text);margin:6px 0 0;border-top:1px solid var(--line);padding-top:10px}
+pre.mermaid{margin:0;font:12px var(--mono);color:var(--faint);white-space:pre-wrap}
+pre.mermaid[data-done]{white-space:normal}
+/* bars */
+.bars{display:grid;gap:10px;width:100%}
+.bar{display:grid;grid-template-columns:minmax(80px,auto) minmax(0,1fr) auto;gap:10px;align-items:center;font-size:13px}
+.bar .track{height:22px;background:var(--ink1);border-radius:6px;position:relative}
+.bar .fill{height:100%;background:var(--ink);border-radius:6px}
+/* an uncertainty range is a whisker past the bar, not a second bar; .off runs off the scale */
+.bar .range{position:absolute;top:50%;height:2px;margin-top:-1px;background:var(--changed)}
+.bar .range::after{content:"";position:absolute;right:0;top:-5px;width:2px;height:12px;background:var(--changed)}
+.bar .range.off::after{width:0;height:0;right:-7px;top:-5px;background:none;border-left:8px solid var(--changed);border-block:6px solid transparent}
+.bar .range+.fill,.bar .fill+.range{}
+.key{display:inline-flex;align-items:center;gap:6px}.key i{width:18px;height:2px;background:var(--changed);display:inline-block}
+.bar b{font-variant-numeric:tabular-nums}
+
+/* ---- phase tickets ---- */
+.phases{display:grid;gap:10px;grid-template-columns:repeat(auto-fit,minmax(min(100%,250px),1fr))}
+.phase{background:var(--page);border:1px solid var(--line);border-radius:var(--r-card);padding:16px;display:flex;flex-direction:column;gap:8px}
+.phase.first{border:1.5px solid var(--accent)}
+.phase.later{border-style:dashed;background:transparent}
+.phase header{display:flex;justify-content:space-between;gap:8px;align-items:baseline;flex-wrap:wrap}
+.phase header h3{font-size:17px}
+.phase header span{font-size:12px;font-weight:600;color:var(--text)}
+.phase .why{font-size:13px;margin:0 0 4px}
+.phase .load{height:6px;border-radius:3px;background:var(--ink1);overflow:hidden;margin-bottom:4px}
+.phase .load i{display:block;height:100%;background:var(--accent)}
+.tk{display:grid;grid-template-columns:auto minmax(0,1fr) auto;gap:4px 10px;align-items:start;background:var(--canvas);border:1px solid var(--line);border-radius:var(--r-lg);padding:9px 10px;font-size:13.5px;line-height:1.35;color:var(--strong)}
+.tk .id{font:600 11.5px var(--mono);color:var(--text);padding-top:1px}
+.tk .sz{font:700 11px var(--sans);border-radius:999px;padding:2px 8px;background:var(--ink1);color:var(--strong)}
+.tk .sz.L{background:var(--ink);color:var(--on-ink)}
+.tk .sz.none{color:var(--faint);background:transparent;border:1px dashed var(--dim)}
+.tk.gate{border-color:var(--changed);background:var(--changed-bg)}
+.track{position:relative}
+.timeline{display:flex;height:34px;border-radius:var(--r-lg);overflow:hidden;border:1px solid var(--line);margin:0 0 14px;font-size:12px;font-weight:650}
+.timeline div{display:flex;align-items:center;padding:0 10px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;border-right:1px solid var(--line);color:var(--strong);background:var(--page)}
+.timeline div.p1{background:var(--accent-bg);color:var(--accent)}
+.timeline div.p0{background:var(--changed-bg)}
+.timeline div:last-child{border-right:0}
+
+/* ---- tags, tables, lists ---- */
+.tag{display:inline-flex;align-items:center;gap:5px;font-size:11.5px;font-weight:650;border-radius:999px;padding:2px 9px;background:var(--ink1);color:var(--strong);white-space:nowrap}
+.tag.new{background:var(--new-bg);color:var(--new)}
+.tag.changed{background:var(--changed-bg);color:var(--changed)}
+.tag.removed{background:var(--removed-bg);color:var(--removed)}
+.tag.later{background:transparent;border:1px dashed var(--dim);color:var(--text)}
+table{width:100%;border-collapse:collapse;font-size:14px}
+th{font-size:12px;font-weight:650;color:var(--faint);text-align:start;padding:8px 10px;border-bottom:1px solid var(--line)}
+td{padding:9px 10px;border-bottom:1px solid var(--line);vertical-align:top;color:var(--strong)}
+td small{display:block;color:var(--text)}
+.risks{display:grid;gap:8px}
+.risk{display:grid;grid-template-columns:76px minmax(0,1fr);gap:4px 12px;background:var(--page);border:1px solid var(--line);border-radius:var(--r-lg);padding:12px 14px}
+.risk .tag{justify-self:start}
+.risk.lead{border:1.5px solid var(--changed);padding:16px 18px}
+.risk.lead p{font-size:17px;font-weight:600}
+.risk.lead p small{font-weight:400;font-size:14px}
+.risk .tag{align-self:start}
+.risk p{margin:0;color:var(--strong);font-size:14.5px}
+.risk p small{display:block;color:var(--text);font-size:13px;margin-top:2px}
+.checks{list-style:none;padding:0;margin:0;display:grid;gap:6px;grid-template-columns:repeat(auto-fit,minmax(min(100%,320px),1fr))}
+.checks label{display:flex;gap:10px;align-items:flex-start;background:var(--page);border:1px solid var(--line);border-radius:var(--r-lg);padding:10px 12px;font-size:14px;color:var(--strong);cursor:pointer}
+.checks input{width:18px;height:18px;margin:1px 0 0;accent-color:var(--accent);flex:none}
+.checks input:checked+span{color:var(--faint);text-decoration:line-through}
+.sources{font-size:13px;columns:2 300px;padding-left:18px}
+.sources li{margin:3px 0;break-inside:avoid}
+
+/* ---- needs you (the aqua field): an inline band, never decoration ---- */
+.needs .nh{display:flex;flex-wrap:wrap;gap:16px 28px;align-items:flex-end;justify-content:space-between;margin:0 0 20px}
+.needs .big{display:flex;align-items:flex-end;gap:10px}
+.needs .big strong{font-size:clamp(84px,10vw,132px);line-height:.8;font-weight:850;letter-spacing:-.06em;color:var(--on-field)}
+.needs .big span{font-size:clamp(22px,2.6vw,30px);line-height:1.05;font-weight:750;letter-spacing:-.03em;padding-bottom:4px}
+.needs .nh p{margin:0;max-width:44ch;color:var(--on-field-muted);font-size:15px}
+.needs .nh h2{color:var(--on-field);font-size:clamp(24px,3vw,32px);font-weight:750;letter-spacing:-.03em;margin:0 0 6px}
+.needs ol{list-style:none;margin:0;padding:0;display:grid;gap:10px;grid-template-columns:repeat(auto-fill,minmax(min(100%,300px),1fr))}
+.ask{background:var(--page);color:var(--text);border-radius:var(--r-card);padding:14px 16px;display:flex;flex-direction:column}
+.ask:first-child{box-shadow:0 10px 30px -12px rgba(6,24,26,.45)}
+.ask .n{font:600 11.5px var(--mono);color:var(--faint)}
+.ask b{display:block;font-size:15.5px;line-height:1.3;margin:2px 0 6px}
+.ask .prop{font-size:13.5px;margin:0 0 10px;flex:1}
+.ask .opts{display:flex;flex-wrap:wrap;gap:6px}
+.ask .opts button{min-height:36px;border:1px solid var(--line);background:var(--page);color:var(--strong);border-radius:999px;padding:5px 12px;font-size:13px;font-weight:600}
+.ask .opts button.yes{background:var(--field);border-color:var(--field);color:var(--on-field)}
+.ask .opts button[aria-pressed=true]{outline:2px solid var(--ink);outline-offset:1px}
+.ask .opts button.yes[aria-pressed=true]{background:var(--on-field);color:var(--field);border-color:var(--on-field)}
+.ask input[type=text]{width:100%;min-height:40px;font:16px var(--sans);border:1px solid var(--line);border-radius:10px;padding:6px 10px;background:var(--page);color:var(--strong)}
+.ask.done{opacity:.62}
+.needs .foot{display:flex;flex-wrap:wrap;gap:10px;align-items:center;justify-content:space-between;margin-top:16px;font-size:13px;color:var(--on-field-muted)}
+.needs .decide{margin-top:12px;display:grid;gap:10px}
+.needs .decide[hidden],.needs .decide [hidden]{display:none}
+.needs .decide .note,.needs .copybox{width:100%;font:16px var(--sans);border:1px solid var(--line);border-radius:12px;padding:10px 12px;background:var(--page);color:var(--strong);resize:vertical}
+.needs .copybox{margin-top:12px;font:13px var(--mono)}
+.needs .decide .row{display:flex;flex-wrap:wrap;gap:8px;align-items:center;justify-content:flex-end}
+.needs .decide .state{flex:1 1 200px;font-size:13px;color:var(--on-field-muted)}
+.needs .decide .btn{min-height:44px;padding:0 20px;border-radius:999px;font-weight:650;font-size:15px;border:1px solid var(--on-field);background:transparent;color:var(--on-field);transition:transform .12s ease,opacity .12s ease}
+.needs .decide .btn.go{background:var(--on-field);color:var(--field)}
+.needs .decide .btn:active{transform:scale(.97)}
+.needs .decide .btn:disabled{opacity:.5;transform:none}
+@media (prefers-reduced-motion:reduce){.needs .decide .btn{transition:none}.needs .decide .btn:active{transform:none}}
+.needs .copy[hidden]{display:none}
+.needs .copy{background:var(--on-field);color:var(--field);border-color:var(--on-field)}
+footer.end{margin-top:56px;padding-top:16px;border-top:1px solid var(--line);font-size:12.5px;color:var(--faint)}
+
+@media(max-width:600px){
+  .tk{font-size:13px}
+  table{font-size:13px}
+  .stack thead{display:none}.stack tr{display:grid;padding-block:10px;border-bottom:1px solid var(--line)}
+  .stack td{display:flow-root;border:0;padding:3px 0;padding-inline-start:8em;text-align:start}
+  .stack td::before{content:attr(data-l);float:inline-start;width:7.5em;margin-inline-start:-8em;color:var(--faint);font-size:12px}
+}
+@media(prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important}}
+@media print{.btns,.needs .copy,.needs .decide{display:none}}
+
+</style>
+</head>
+<body>
+<div class="shell">
+<main class="main">
+
+  <!-- ============ HERO: status, title, conclusion ============ -->
+  <header class="hero">
+    <div>
+      <span class="chip">Plan · for approval · nothing built</span>
+      <h1>Wallet-follow notifications</h1>
+      <p class="status"><b>16 tickets in 4 phases.</b> 9 providers compared. <a class="need" href="#decide"><span data-open-count>7</span> need you.</a></p>
+      <p class="lede">Tell me when a trader I follow trades. Ship Phase 1 first: about 4 days, zero provider cost. Then build Phase 2 on Helius Parsed Streams once the W0 spike passes. v1 (Phases 0–2) is about 4 weeks for one engineer.</p>
+    </div>
+    <aside>
+      <p class="meta">Written 2026-12-14. Full doc: <code>docs/plans/wallet-follow-notifications.md</code> on <code>feat/wallet-follow-notifications-plan-8e8f</code>, commit <code>6d49156b</code>.</p>
+      <ul class="links">
+        <li><a href="#providers">Providers</a></li>
+        <li><a href="#charts">How it behaves</a></li>
+        <li><a href="#tickets">Tickets</a></li>
+        <li><a href="#decide">Needs you</a></li>
+        <li><a href="#gap">Exists vs missing</a></li>
+        <li><a href="#data">Data and files</a></li>
+        <li><a href="#risks">Risks</a></li>
+        <li><a href="#verify">Verification</a></li>
+      </ul>
+    </aside>
+  </header>
+
+  <!-- ============ LENS: the architecture ============ -->
+  <section class="sec" id="architecture">
+    <header>
+      <p class="kick">Architecture</p>
+      <h2>A followed trader's swap reaches a phone through one dedupe gate and the existing notifyOnce</h2>
+      <p>Solid cards are new; outlined cards already exist, amber ones change, dashed ones come later. The aqua card is the dedupe gate and the aqua line is the main path. Press <b>Walk through</b>, pick a step, or click a card.</p>
+    </header>
+    <div class="lens" id="pipeline">
+      <div class="lens-bar">
+        <div class="legend">
+          <span><i class="new"></i>New</span><span><i class="exists"></i>Exists</span><span><i class="changed"></i>Changed</span><span><i class="later"></i>Later</span><span><i class="gate"></i>Gate</span><span><i class="hero"></i>Main path</span>
+        </div>
+        <div class="btns"><button class="btn ink" data-act="play">▶ Walk through</button><button class="btn" data-act="all">Show all</button><button class="btn" data-act="fit">Fit</button></div>
+      </div>
+      <div class="lens-body">
+        <div class="stage"></div>
+        <ol class="steps"></ol>
+      </div>
+      <div class="detail" aria-live="polite"></div>
+      <script type="application/json" class="lens-data">
+{
+  "title": "Wallet-follow notification pipeline",
+  "lanes": [
+    {"id": "app", "label": "Mobile app", "sub": "follow, bell, inbox"},
+    {"id": "watch", "label": "API · watch set", "sub": "wallet-follows.ts"},
+    {"id": "helius", "label": "Helius", "sub": "external, already paid"},
+    {"id": "ingest", "label": "API · ingest", "sub": "wallets/"},
+    {"id": "notify", "label": "notify/", "sub": "exists, extended"}
+  ],
+  "nodes": [
+    {"id": "follow", "lane": "app", "row": 0, "title": "Follow / bell", "sub": "follow + mute", "delta": "new",
+     "detail": "A follow or bell button on a trader. Phase 1 (W2) adds the bell and per-follower mute for followed profiles; Phase 2 (W8) lets people follow outside addresses. In v1 only addresses already in Holders/top-holder lists can be followed (proposed; no free-text entry). Copy never says \"wallet\".",
+     "files": ["mobile follow/bell button", "\"Traders you follow\" list"]},
+    {"id": "deliver", "lane": "app", "row": 5, "title": "Inbox · Expo push", "sub": "+ \"Traders\" switch", "delta": "changed",
+     "detail": "The existing mobile inbox, push links and Settings switches. A new \"Traders\" switch turns the traders section off.",
+     "files": ["\"Traders\" Settings switch"]},
+    {"id": "wallet_follows", "lane": "watch", "row": 0, "title": "wallet_follows", "sub": "PK follower+address", "delta": "new",
+     "detail": "follower_id, address, label, notify, min_usd, created_at. Index on address where notify. The user→user follows table is unchanged.",
+     "files": ["social/wallet-follows.ts"]},
+    {"id": "watch", "lane": "watch", "row": 1, "title": "WalletWatchManager", "sub": "ref-count + grace", "delta": "new",
+     "detail": "Holds the distinct addresses with at least one notifying follower. Ref-counted, 30 s grace on removal, capped by MAX_WATCHED_WALLETS. holdingsPublic=false profiles never enter the watch set.",
+     "files": ["wallets/", "env.schema.ts: MAX_WATCHED_WALLETS"]},
+    {"id": "redis", "lane": "watch", "row": 2, "title": "Redis leader lock", "sub": "once replicas > 1", "delta": "later", "badge": "Phase 3",
+     "detail": "Added only once there is more than one replica (W13). Shared with the price plan's T6."},
+    {"id": "backfill", "lane": "watch", "row": 3, "title": "Reconnect · backfill", "sub": "backoff + jitter", "delta": "new",
+     "detail": "On reconnect: backoff with jitter, resubscribe the full set, then gap-fill from Helius parsed history using max(slot) per address in wallet_swaps. No cursor table. Ticket W7."},
+    {"id": "helius", "lane": "helius", "row": 1, "title": "Parsed Streams", "sub": "activity source", "delta": "new", "badge": "External",
+     "detail": "Primary source: already paid, decoded swaps, 1 credit/event, cost only for followed wallets' events. Confirmed commitment only. Address cap, connection cap and latency are unpublished, so the W0 spike decides go/no-go. Sits behind one WalletActivitySource seam that mirrors LivePriceSource; no second socket stack.",
+     "files": ["env.schema.ts + .env.example: HELIUS_API_KEY"]},
+    {"id": "history", "lane": "helius", "row": 3, "title": "Parsed history", "sub": "gap-fill on drop", "delta": "existing", "badge": "External",
+     "detail": "Helius parsed transaction history, read from max(slot) per address after a reconnect."},
+    {"id": "normalize", "lane": "ingest", "row": 1, "title": "Normalize", "sub": "drop failed, <$25", "delta": "new",
+     "detail": "Drops failed transactions, stable-for-stable swaps and dust under $25."},
+    {"id": "wallet_swaps", "lane": "ingest", "row": 2, "title": "wallet_swaps", "sub": "ON CONFLICT skip", "delta": "new", "gate": true, "badge": "Gate",
+     "detail": "INSERT wallet_swaps ON CONFLICT (signature,address) DO NOTHING is the dedupe gate: only a new row continues. Columns: signature, address, slot, block_time, side, mint, market_id, qty, usd, program, fanned_out_at. 30-day retention."},
+    {"id": "matcher", "lane": "ingest", "row": 3, "title": "mint → market", "sub": "listed / jupiter", "delta": "new",
+     "detail": "Maps the mint to a market id with the existing listed/jupiter lookups. Unknown mints are skipped in v1 (a listed risk: they are skipped silently)."},
+    {"id": "wallet_stats", "lane": "ingest", "row": 4, "title": "wallet_stats", "sub": "bot muting", "delta": "new",
+     "detail": "A small table for bot muting: wallets over 60 swaps/hour are auto-muted."},
+    {"id": "sweeper", "lane": "ingest", "row": 5, "title": "1-minute sweeper", "sub": "fanned_out_at null", "delta": "new",
+     "detail": "fanned_out_at plus a 1-minute sweeper makes a crash mid-fan-out safe: rows that were inserted but not fanned out get fanned out again."},
+    {"id": "producer", "lane": "notify", "row": 1, "title": "In-app producer", "sub": "wallet_alerts flag", "delta": "new", "badge": "Phase 1",
+     "detail": "Phase 1 (W1): following a profile today sends nothing when they trade, even in-app. This producer fires on followed profiles' in-app trades, with no provider and zero provider cost.",
+     "files": ["notify/traders.ts", "packages/shared: flag wallet_alerts", "apps/api/src/features.ts"]},
+    {"id": "webhook_events", "lane": "notify", "row": 2, "title": "webhook_events", "sub": "claim per follower", "delta": "changed",
+     "detail": "claimEvent(\"wallet_swap:{sig}:{followerId}\") per follower. Grows one row per follower per swap, so it needs a 60-day sweep for the wallet_swap: prefix."},
+    {"id": "fanout", "lane": "notify", "row": 3, "title": "Chunked fan-out", "sub": "by address", "delta": "new",
+     "detail": "Loads the address's notifying followers from wallet_follows and calls notifyOnce in chunks, so whale swaps don't spike. Ticket W6.",
+     "files": ["notify/traders.ts"]},
+    {"id": "notify", "lane": "notify", "row": 4, "title": "notifyOnce", "sub": "bought / sold", "delta": "changed",
+     "detail": "The existing pipeline: idempotency claim, inbox row, section switch, quiet hours, daily cap, Expo push. New kinds trader_bought/trader_sold in section traders; they join SOCIAL_KINDS (no held push in quiet hours, since a held row can't re-check blocks). Needs a small pushAllowed:false option. Trader pushes get their own daily cap pool of 10 on top of the shared 6.",
+     "files": ["notify/deposits.ts: kinds, SOCIAL_KINDS, capOf, pushAllowed", "notify/copy.ts + tests"]}
+  ],
+  "edges": [
+    {"from": "follow", "to": "wallet_follows", "label": "write row", "kind": "hero"},
+    {"from": "wallet_follows", "to": "watch", "label": "≥1 notifying follower", "kind": "hero"},
+    {"from": "redis", "to": "watch", "label": "one leader", "kind": "later"},
+    {"from": "watch", "to": "helius", "label": "subscribe", "kind": "hero"},
+    {"from": "helius", "to": "normalize", "label": "swaps", "kind": "hero"},
+    {"from": "watch", "to": "backfill", "label": "on reconnect", "kind": "dashed"},
+    {"from": "backfill", "to": "history", "label": "max(slot)", "kind": "dashed"},
+    {"from": "history", "to": "normalize", "label": "missed swaps", "kind": "dashed"},
+    {"from": "normalize", "to": "wallet_swaps", "label": "INSERT", "kind": "hero"},
+    {"from": "normalize", "to": "wallet_stats", "label": ">60 swaps/hour", "side": "left"},
+    {"from": "wallet_swaps", "to": "matcher", "label": "new rows only", "kind": "hero"},
+    {"from": "wallet_swaps", "to": "sweeper", "label": "not fanned out", "kind": "dashed", "side": "right"},
+    {"from": "matcher", "to": "fanout", "label": "market id", "kind": "hero"},
+    {"from": "wallet_follows", "to": "fanout", "label": "followers by address"},
+    {"from": "sweeper", "to": "fanout", "label": "retry", "kind": "dashed"},
+    {"from": "fanout", "to": "notify", "label": "per follower", "kind": "hero"},
+    {"from": "producer", "to": "notify", "label": "in-app trades", "side": "left"},
+    {"from": "notify", "to": "webhook_events", "label": "claimEvent", "side": "right"},
+    {"from": "notify", "to": "deliver", "label": "push, or inbox only", "kind": "hero"}
+  ],
+  "steps": [
+    {"title": "Phase 1 ships first", "body": " A producer fires on followed profiles' in-app trades through notifyOnce. No provider, zero provider cost, about 4 days.", "nodes": ["producer", "notify", "deliver"], "edges": ["producer>notify", "notify>deliver"]},
+    {"title": "Follow an address", "body": " A follow writes a wallet_follows row: follower, address, label, notify, min_usd.", "nodes": ["follow", "wallet_follows"]},
+    {"title": "Keep a watch set", "body": " Distinct addresses with at least one notifying follower. Ref-counted, 30 s grace, MAX_WATCHED_WALLETS cap. holdingsPublic=false never enters.", "nodes": ["wallet_follows", "watch"]},
+    {"title": "Subscribe on Helius", "body": " One WalletActivitySource seam mirrors LivePriceSource. Parsed Streams sends decoded swaps at confirmed commitment.", "nodes": ["watch", "helius"]},
+    {"title": "Normalize", "body": " Drop failed, stable-for-stable and dust under $25. Wallets over 60 swaps/hour are auto-muted as bots.", "nodes": ["helius", "normalize", "wallet_stats"]},
+    {"title": "Pass the dedupe gate", "body": " INSERT … ON CONFLICT (signature,address) DO NOTHING. A swap delivered twice makes one row.", "nodes": ["normalize", "wallet_swaps", "matcher"]},
+    {"title": "Match mint to market", "body": " Existing listed/jupiter lookups. Unknown mints are skipped in v1.", "nodes": ["matcher", "fanout"]},
+    {"title": "Fan out in chunks", "body": " Followers by address, in chunks, so a whale swap doesn't spike.", "nodes": ["wallet_follows", "fanout"], "edges": ["wallet_follows>fanout", "matcher>fanout"]},
+    {"title": "notifyOnce decides push or inbox", "body": " claimEvent per follower. First swap per follower and wallet per 10 minutes pushes; the rest, and events older than 10 minutes, are inbox-only.", "nodes": ["fanout", "notify", "webhook_events", "deliver"]},
+    {"title": "Survive a crash", "body": " fanned_out_at plus a 1-minute sweeper re-runs a fan-out that died halfway.", "nodes": ["wallet_swaps", "sweeper", "fanout"]},
+    {"title": "Recover from a drop", "body": " Backoff with jitter, resubscribe the full set, gap-fill from Helius parsed history using max(slot) per address. No cursor table.", "nodes": ["watch", "backfill", "history", "normalize"]},
+    {"title": "Scale out later", "body": " A Redis leader lock only once replicas > 1, shared with the price plan's T6 (W13).", "nodes": ["redis", "watch"]}
+  ]
+}
+      </script>
+    </div>
+  </section>
+
+  <!-- ============ MATRIX: providers ============ -->
+  <section class="sec" id="providers">
+    <header>
+      <p class="kick">Providers · docs read 2026-12-14</p>
+      <h2>Helius Parsed Streams is the only option that is already paid and decodes swaps for us</h2>
+      <p>Fallback later: raw transactions from QuickNode or Helius through one DEX-agnostic balance-delta decoder (pump.fun, PumpSwap, Raydium, Orca, Meteora, Jupiter routes). One <code>WalletActivitySource</code> seam, no second socket stack.</p>
+    </header>
+    <div class="scroll">
+      <div class="matrix" style="grid-template-columns:minmax(190px,1.2fr) minmax(150px,1fr) minmax(130px,.9fr) minmax(140px,.9fr) minmax(220px,1.4fr)">
+        <div class="h first">Option</div><div class="h">Wallet filter</div><div class="h">Decoded?<small>shaded</small></div><div class="h">Cost</div><div class="h">Notes</div>
+
+        <div class="c name pick">Helius Parsed Streams<small>recommended primary</small></div>
+        <div class="c">server-side filter<small>accounts / programs / instruction</small></div>
+        <div class="c pick">Yes<small>swap summary, mints, amounts</small></div>
+        <div class="c">1 credit/event<small>all plans</small></div>
+        <div class="c">confirmed commitment only<small>address cap, connection cap, latency unpublished, so spike first</small></div>
+
+        <div class="c name">Helius transactionSubscribe</div>
+        <div class="c">up to 50k addresses</div>
+        <div class="c l1">raw<small>we decode</small></div>
+        <div class="c">metered per data</div>
+        <div class="c">fast<small>good fallback</small></div>
+
+        <div class="c name">Helius webhooks</div>
+        <div class="c">address list</div>
+        <div class="c l2">enhanced / raw</div>
+        <div class="c">1 credit/event<small>100 per edit</small></div>
+        <div class="c">duplicates on retry, auto-disable at 95% failure<small>docs recommend Parsed Streams</small></div>
+
+        <div class="c name">Helius LaserStream</div>
+        <div class="c">compressed filters</div>
+        <div class="c l1">raw</div>
+        <div class="c">2 credits/0.1 MB<small>Business $499+</small></div>
+        <div class="c">48 h replay, auto-reconnect<small>overkill</small></div>
+
+        <div class="c name">QuickNode Yellowstone gRPC</div>
+        <div class="c">per-filter pubkey limit 10–50<small>cuckoo filters lift it</small></div>
+        <div class="c l1">raw</div>
+        <div class="c">15 credits/0.1 MB<small>Scale+ ($499)</small></div>
+        <div class="c">from_slot replay</div>
+
+        <div class="c name">QuickNode Streams/Webhooks</div>
+        <div class="c">wallet template</div>
+        <div class="c l1">block-level</div>
+        <div class="c">per matched block</div>
+        <div class="c">Streams doc page 404'd<small>unverified</small></div>
+
+        <div class="c name">logsSubscribe</div>
+        <div class="c">one address per subscription</div>
+        <div class="c l0">none</div>
+        <div class="c">cheap</div>
+        <div class="c">not viable past dozens of wallets</div>
+
+        <div class="c name">Solana Tracker<small>v2:wallet:{wallet}</small></div>
+        <div class="c">per-wallet room</div>
+        <div class="c l3">yes<small>with USD</small></div>
+        <div class="c">Premium €397/mo</div>
+        <div class="c">new vendor</div>
+
+        <div class="c name">Bitquery</div>
+        <div class="c">Trade.Account</div>
+        <div class="c l3">yes</div>
+        <div class="c">stream-minutes/GB<small>$29–199</small></div>
+        <div class="c">new vendor<small>GraphQL</small></div>
+      </div>
+    </div>
+    <div class="mlegend"><b>DECODED?</b><span><i class="l3"></i>Decoded</span><span><i class="l2"></i>Enhanced / raw</span><span><i class="l1"></i>Raw / block-level</span><span><i class="l0"></i>None</span><span><i class="pick"></i>Recommended</span></div>
+  </section>
+
+  <!-- ============ SMALL CHARTS ============ -->
+  <section class="sec" id="charts">
+    <header>
+      <p class="kick">How it behaves</p>
+      <h2>Each swap is stored once, alerts each follower once, and pushes at most once per 10 minutes</h2>
+    </header>
+    <div class="charts">
+      <article class="chart wide">
+        <p class="kick">Sequence · one swap delivered twice</p>
+        <h3>A duplicate event stops at the gate; a crash mid-fan-out is picked up by the sweeper</h3>
+        <div class="fig wide"><pre class="mermaid">sequenceDiagram
+  participant H as Helius Parsed Streams
+  participant N as Normalizer
+  participant S as wallet_swaps
+  participant M as mint→market
+  participant F as Fan-out
+  participant O as notifyOnce
+  participant P as Phone
+  H->>N: swap event (confirmed)
+  N->>N: drop failed, stable-for-stable, under $25
+  N->>S: INSERT ON CONFLICT (signature,address) DO NOTHING
+  S-->>N: new row
+  N->>M: mint
+  M-->>N: market id (unknown mint: skip in v1)
+  N->>F: fan out to followers by address
+  loop chunk of followers
+    F->>O: claimEvent wallet_swap:{sig}:{followerId}
+    O->>P: push, or inbox only
+  end
+  F->>S: set fanned_out_at
+  H->>N: same swap again
+  N->>S: INSERT ON CONFLICT DO NOTHING
+  S-->>N: no row, stop
+  Note over S,F: crash before fanned_out_at: the 1-minute sweeper re-runs the fan-out</pre></div>
+        <p class="cap">Dedupe is the <code>wallet_swaps</code> primary key plus a per-follower <code>claimEvent</code>. Verification replays one recorded event twice to a wallet with 5k seeded followers: one row each, no duplicate pushes.</p>
+      </article>
+
+      <article class="chart wide">
+        <p class="kick">Decision · per follower</p>
+        <h3>Most swaps land in the inbox; only the first in a 10-minute bucket pushes</h3>
+        <div class="fig wide"><pre class="mermaid">flowchart LR
+  A["Swap for a followed wallet"]:::new --> B{"Bot? over 60/hour"}
+  B -- yes --> X["Muted"]:::stop
+  B -- no --> C{"Blocked or Traders off?"}
+  C -- yes --> Y["Nothing sent"]:::stop
+  C -- no --> D{"First in 10-min bucket?"}
+  D -- no --> I["Inbox only"]
+  D -- yes --> E{"Older than 10 min?"}
+  E -- yes --> I
+  E -- no --> G{"Under cap of 10/day?"}
+  G -- no --> I
+  G -- yes --> Q{"Quiet hours?"}
+  Q -- yes --> I
+  Q -- no --> PU["Push + inbox"]:::pick</pre></div>
+        <p class="cap">Inbox-only needs a small <code>pushAllowed:false</code> option in notifyOnce. The trader cap of 10 sits on top of the shared 6. In quiet hours there is no held push, because a held row can't re-check blocks. The plan doesn't fix the order of these checks; this order is for reading.</p>
+      </article>
+
+      <article class="chart">
+        <p class="kick">State · one watched address</p>
+        <h3>An address stays watched while anyone wants alerts, plus 30 seconds</h3>
+        <div class="fig"><pre class="mermaid">stateDiagram-v2
+  [*] --> Unwatched
+  Unwatched --> Watched: first follower
+  Watched --> Grace: last follower leaves
+  Grace --> Watched: follower returns
+  Grace --> Unwatched: 30 s pass
+  Watched --> Muted: over 60 swaps/h
+  Unwatched --> Excluded: holdings hidden
+  Excluded --> [*]</pre></div>
+        <p class="cap">Followers are ref-counted, and the watch set is capped at <code>MAX_WATCHED_WALLETS</code>. Only addresses with at least one notifying follower are subscribed. Profiles with <code>holdingsPublic=false</code> never enter the watch set.</p>
+      </article>
+
+      <article class="chart">
+        <p class="kick">Cost · estimate</p>
+        <h3>Credits grow linearly with watched wallets: 12M a month at 20k</h3>
+        <div class="fig">
+          <div class="bars">
+            <div class="bar"><span>1k wallets</span><div class="track"><div class="fill" style="width:5%"></div><i class="range" style="left:5%;width:20%"></i></div><b>0.6M</b></div>
+            <div class="bar"><span>5k wallets</span><div class="track"><div class="fill" style="width:25%"></div><i class="range off" style="left:25%;width:75%"></i></div><b>3M</b></div>
+            <div class="bar"><span>20k wallets</span><div class="track"><div class="fill" style="width:100%"></div></div><b>12M</b></div>
+          </div>
+        </div>
+        <p class="cap">Credits per month at 1 credit/event, assuming 20 swaps/wallet/day. <span class="key"><i></i>Amber line:</span> up to ×5 if the filter can't be limited to swaps (×3–5), which runs off this scale from 5k wallets (15M) up; at 20k it is 36–60M. The W0 spike measures it.</p>
+      </article>
+      <article class="chart wide">
+        <p class="kick">Tables</p>
+        <h3>Three new tables in v1, one in Phase 3; follows is unchanged</h3>
+        <div class="fig"><pre class="mermaid">erDiagram
+  wallet_follows }o--o{ wallet_swaps : "address"
+  wallet_swaps ||--o{ webhook_events : "claimEvent per follower"
+  wallet_swaps }o--|| wallet_stats : "address"
+  user_wallets }o--o{ wallet_follows : "address (Phase 3)"
+  wallet_follows {
+    id follower_id PK
+    text address PK
+    text label
+    flag notify
+    num min_usd
+    time created_at
+  }
+  wallet_swaps {
+    text signature PK
+    text address PK
+    num slot
+    time block_time
+    text side
+    text mint
+    id market_id
+    num qty
+    num usd
+    text program
+    time fanned_out_at
+  }
+  wallet_stats {
+    text address
+  }
+  user_wallets {
+    id user_id
+    text address
+  }
+  webhook_events {
+    text key "wallet_swap:{sig}:{followerId}"
+  }</pre></div>
+        <p class="cap">Types are categories, not SQL types; the plan names columns only. <code>wallet_swaps</code> keeps 30 days; <code>webhook_events</code> needs a 60-day sweep for the <code>wallet_swap:</code> prefix. <code>wallet_stats</code> columns are not named in the plan.</p>
+      </article>
+
+    </div>
+  </section>
+
+  <!-- ============ PHASE TICKETS ============ -->
+  <section class="sec" id="tickets">
+    <header>
+      <p class="kick">Tickets · S ≤ 1 d, M 2–3 d, L 4–5 d</p>
+      <h2>Phase 1 ships value in about 4 days; the full v1 is about 4 weeks</h2>
+    </header>
+    <div class="timeline" aria-label="Effort by phase, to scale">
+      <div class="p0" style="flex:1">P0 ≤1 d</div>
+      <div class="p1" style="flex:4">Phase 1 · ~4 d</div>
+      <div style="flex:15">Phase 2 · rest of ~4 weeks</div>
+    </div>
+    <div class="phases">
+      <div class="phase">
+        <header><h3>Phase 0</h3><span>go / no-go</span></header>
+        <p class="why">Helius Parsed Streams caps and latency are unpublished. The spike gates Phase 2.</p>
+        <div class="tk gate"><span class="id">W0</span><span>Helius Parsed Streams spike, go/no-go</span><span class="sz">S</span></div>
+      </div>
+      <div class="phase first">
+        <header><h3>Phase 1</h3><span>no provider · ship first</span></header>
+        <p class="why">In-app trades of followed profiles. Zero provider cost.</p>
+        <div class="tk"><span class="id">W1</span><span>Kinds, section, copy, Settings switch and in-app trade producer behind <code>wallet_alerts</code></span><span class="sz">M</span></div>
+        <div class="tk"><span class="id">W2</span><span>Bell and per-follower mute</span><span class="sz">S</span></div>
+      </div>
+      <div class="phase">
+        <header><h3>Phase 2</h3><span>outside addresses</span></header>
+        <p class="why">Starts once W0 passes.</p>
+        <div class="tk"><span class="id">W3</span><span>Schema and routes</span><span class="sz">M</span></div>
+        <div class="tk"><span class="id">W4</span><span>Source seam and Helius source</span><span class="sz">M</span></div>
+        <div class="tk"><span class="id">W5</span><span>Watch manager, normalizer, matcher</span><span class="sz">M</span></div>
+        <div class="tk"><span class="id">W6</span><span>Fan-out, dedupe, caps, sweeper</span><span class="sz L">L</span></div>
+        <div class="tk"><span class="id">W7</span><span>Backfill</span><span class="sz">M</span></div>
+        <div class="tk"><span class="id">W8</span><span>Mobile UI and QA</span><span class="sz L">L</span></div>
+        <div class="tk"><span class="id">W9</span><span>Admin and retention</span><span class="sz">S</span></div>
+        <div class="tk"><span class="id">W10</span><span>Rollout</span><span class="sz">S</span></div>
+      </div>
+      <div class="phase later">
+        <header><h3>Phase 3</h3><span>later · unsized</span></header>
+        <div class="tk"><span class="id">W11</span><span>Followed profiles' off-app trades</span><span class="sz none">–</span></div>
+        <div class="tk"><span class="id">W12</span><span>Raw-tx fallback</span><span class="sz none">–</span></div>
+        <div class="tk"><span class="id">W13</span><span>Redis leader</span><span class="sz none">–</span></div>
+        <div class="tk"><span class="id">W14</span><span>Digest and "heating up"</span><span class="sz none">–</span></div>
+        <div class="tk"><span class="id">W15</span><span>Perps and picks alerts</span><span class="sz none">–</span></div>
+      </div>
+    </div>
+    <p class="note">The strip is to scale from the plan's two estimates (about 4 days for Phase 1, about 4 weeks for Phases 0–2); W0 is drawn at its S ceiling of 1 day.</p>
+  </section>
+
+  <!-- ============ NEEDS YOU: the aqua field (only what needs the reader) ============ -->
+  <section class="sec needs" id="decide" aria-labelledby="decide-title">
+    <div class="nh">
+      <div><h2 id="decide-title">Needs you</h2><p>The plan waits on these. Answers stay in this browser; copy them into the PR or thread when you're done.</p></div>
+      <div class="big"><strong data-open-count>7</strong><span>need<br>you</span></div>
+    </div>
+    <ol>
+    <li class="ask" data-id="0"><span class="n">Plan</span><b>Approve v1 (Phases 0–2)?</b><p class="prop">About 4 weeks for one engineer, Phase 2 gated by the W0 spike.</p><div class="opts"><button class="yes">Approve</button><button>Changes needed</button></div></li>
+    <li class="ask" data-id="1"><span class="n">Q1</span><b>Ship Phase 1 first and Phase 2 once W0 passes?</b><p class="prop">Recommended.</p><div class="opts"><button class="yes">Yes</button><button>No</button></div></li>
+    <li class="ask" data-id="2"><span class="n">Q2</span><b>Buys only, or buys and sells?</b><p class="prop">Proposed: both.</p><div class="opts"><button class="yes">Buys and sells</button><button>Buys only</button></div></li>
+    <li class="ask" data-id="3"><span class="n">Q3</span><b>Trader push cap of 10 a day on top of the shared 6?</b><p class="prop">Proposed: 10.</p><div class="opts"><button class="yes">Yes, 10</button><button>Different cap</button></div></li>
+    <li class="ask" data-id="4"><span class="n">Q4</span><b>Keep <code>wallet_alerts</code> out of <code>TRADING_FEATURES</code>?</b><p class="prop">Proposed, since it moves no money.</p><div class="opts"><button class="yes">Keep out</button><button>Put in</button></div></li>
+    <li class="ask" data-id="5"><span class="n">Q5</span><b>Which Helius and QuickNode tiers do we hold?</b><p class="prop">No proposal: only the account owner knows.</p><input type="text" aria-label="Helius and QuickNode tiers" placeholder="e.g. tiers we hold"></li>
+    <li class="ask" data-id="6"><span class="n">Q6</span><b>Only Holders/top-holder addresses followable in v1?</b><p class="prop">Proposed: no free-text entry.</p><div class="opts"><button class="yes">Yes</button><button>Allow free text</button></div></li>
+  </ol>
+    <div class="foot"><span>Proposals come from the plan; nothing here is decided yet.</span><button class="btn copy">Copy answers</button></div>
+  </section>
+
+  <!-- ============ EXISTS vs MISSING ============ -->
+  <section class="sec" id="gap">
+    <header>
+      <p class="kick">Starting point</p>
+      <h2>The notification pipeline exists; the on-chain source does not</h2>
+      <p>Following a profile sends nothing when they trade, even in-app.</p>
+    </header>
+    <div class="grid">
+      <div class="card">
+        <h3><span class="tag">Exists · not rebuilt</span></h3>
+        <ul>
+          <li><code>notifyOnce</code>: idempotency claim, inbox row, section switch, quiet hours, daily cap, Expo push</li>
+          <li><code>NOTIFICATION_KINDS</code>/<code>NOTIFICATION_SECTIONS</code>; <code>off_sections</code> is a text[], so a new section needs no migration</li>
+          <li>Caps: 6 shared, 3 social</li>
+          <li>Producers <code>social.ts</code> and <code>holding-alerts.ts</code></li>
+          <li><code>follows</code> (user→user), <code>/me/follows</code>, feed <code>/me/feed</code> (in-app activity only)</li>
+          <li>Mobile inbox, push links, Settings switches</li>
+          <li><code>PriceHub</code>/<code>LivePriceSource</code> seam in <code>market/live-prices.ts</code></li>
+          <li>Privy wallet lookup</li>
+        </ul>
+      </div>
+      <div class="card">
+        <h3><span class="tag new">Missing · to build</span></h3>
+        <ul>
+          <li>Any on-chain event source (grep finds no logsSubscribe/helius/quicknode code)</li>
+          <li>A follow target for an address (outside holders, or a profile's off-app trades)</li>
+          <li>Swap decoder and mint→market matcher</li>
+          <li>Fan-out producer with burst control</li>
+          <li>A notification kind, section, copy and Settings switch</li>
+          <li>Per-follow mute</li>
+        </ul>
+      </div>
+      <div class="card">
+        <h3><span class="tag">Reused from the price plan</span></h3>
+        <p style="margin:0"><code>docs/plans/sub-second-prices.md</code> is not on main; it is on <code>origin/fix/live-prices-on-token-detail-4a9d</code>. It plans per-coin account streams (QuickNode primary, Helius backup, Jupiter 1s last resort), a different subscription kind from per-wallet transactions. So this plan reuses the seam, hub pattern, reconnect, Redis leader lock and env/flag conventions, not a socket.</p>
+        <p class="note">No open PRs touch <code>notify/</code> or <code>social/</code>. No Swift mirror exists.</p>
+      </div>
+    </div>
+  </section>
+
+  <!-- ============ DATA + FILES ============ -->
+  <section class="sec" id="data">
+    <header>
+      <p class="kick">Data model and touch list</p>
+      <h2>Two tables carry v1; every change sits in existing modules plus one new producer</h2>
+    </header>
+    <div class="grid">
+      <div class="card scroll">
+        <table class="stack">
+          <thead><tr><th>Table</th><th>Shape</th><th>Kept</th></tr></thead>
+          <tbody>
+            <tr><td><code>wallet_follows</code> <span class="tag new">new</span></td><td>follower_id, address, label, notify, min_usd, created_at<small>PK(follower_id,address); index(address) where notify</small></td><td>–</td></tr>
+            <tr><td><code>wallet_swaps</code> <span class="tag new">new</span></td><td>signature, address, slot, block_time, side, mint, market_id, qty, usd, program, fanned_out_at<small>PK(signature,address)</small></td><td>30 days</td></tr>
+            <tr><td><code>wallet_stats</code> <span class="tag new">new</span></td><td>small, for bot muting</td><td>–</td></tr>
+            <tr><td><code>user_wallets</code> <span class="tag later">Phase 3</span></td><td>user_id, address<small>caches Privy lookups</small></td><td>–</td></tr>
+            <tr><td><code>webhook_events</code> <span class="tag changed">grows</span></td><td>one row per follower per swap</td><td>60-day sweep, <code>wallet_swap:</code> prefix</td></tr>
+            <tr><td><code>follows</code></td><td>unchanged</td><td>–</td></tr>
+          </tbody>
+        </table>
+        <p class="note">Section <code>traders</code> is added to <code>NOTIFICATION_SECTIONS</code>.</p>
+      </div>
+      <div class="card">
+        <h3>Touch list</h3>
+        <ul>
+          <li><code>packages/shared</code>: sections, schemas, flag <code>wallet_alerts</code></li>
+          <li><code>apps/api/src/features.ts</code></li>
+          <li><code>notify/deposits.ts</code>: kinds, <code>SOCIAL_KINDS</code>, <code>capOf</code>, <code>pushAllowed</code></li>
+          <li><code>notify/copy.ts</code> + tests</li>
+          <li>new <code>notify/traders.ts</code>, <code>social/wallet-follows.ts</code>, <code>wallets/</code> module</li>
+          <li><code>env.schema.ts</code> + <code>.env.example</code>: <code>HELIUS_API_KEY</code>, <code>MAX_WATCHED_WALLETS</code></li>
+          <li>Mobile: follow/bell button, "Traders" switch, "Traders you follow" list</li>
+          <li>Admin counters</li>
+        </ul>
+        <p class="note">Copy never says "wallet".</p>
+      </div>
+    </div>
+  </section>
+
+  <!-- ============ RISKS ============ -->
+  <section class="sec" id="risks">
+    <header>
+      <p class="kick">Risks</p>
+      <h2>The biggest unknown is the provider; the W0 spike retires it or triggers the fallback build</h2>
+    </header>
+    <div class="risks">
+      <div class="risk lead"><span class="tag changed">gate</span><p>Parsed Streams caps and latency are unknown<small>The spike gates it, and the fallback (W12 raw-tx decoder) is the biggest build.</small></p></div>
+      <div class="risk"><span class="tag changed">cost</span><p>Credit surprise from busy wallets<small>Bots over 60 swaps/hour are auto-muted; cost is ×3–5 if the filter can't be limited to swaps.</small></p></div>
+      <div class="risk"><span class="tag">load</span><p>Fan-out spikes on whale swaps<small>Chunked fan-out.</small></p></div>
+      <div class="risk"><span class="tag">trust</span><p>Stale or wrong alerts hurt trust<small>Events older than 10 minutes are inbox-only; a staging day compares alerts with Solscan.</small></p></div>
+      <div class="risk"><span class="tag">privacy</span><p>Following an unnamed address<small>No follower lists, holdingsPublic=false excluded. Worth a quick product/legal look.</small></p></div>
+      <div class="risk"><span class="tag">gap</span><p>Unmatched mints are skipped silently<small>v1 skips unknown mints.</small></p></div>
+      <div class="risk"><span class="tag">dupes</span><p>Double alerts when in-app and on-chain events overlap<small>Needs signature dedupe.</small></p></div>
+      <div class="risk"><span class="tag">growth</span><p><code>webhook_events</code> growth<small>60-day sweep for the <code>wallet_swap:</code> prefix.</small></p></div>
+    </div>
+  </section>
+
+  <!-- ============ VERIFICATION ============ -->
+  <section class="sec" id="verify">
+    <header>
+      <p class="kick">Verification</p>
+      <h2>Done means the replay test sends no duplicate pushes and a staging day matches Solscan</h2>
+    </header>
+    <ul class="checks">
+      <li><label><input type="checkbox"><span>Spike report with numbers</span></label></li>
+      <li><label><input type="checkbox"><span>Recorded fixtures per DEX</span></label></li>
+      <li><label><input type="checkbox"><span>Fake-socket reconnect tests</span></label></li>
+      <li><label><input type="checkbox"><span>Memory-store producer tests: duplicates, cap, bucket, blocks, quiet hours, stale</span></label></li>
+      <li><label><input type="checkbox"><span>DB tests for the gate and sweeper</span></label></li>
+      <li><label><input type="checkbox"><span>A recorded event delivered twice to a wallet with 5k seeded followers: one row each, no duplicate pushes</span></label></li>
+      <li><label><input type="checkbox"><span>A staging day comparing alerts with Solscan; block-time→push p50/p90</span></label></li>
+      <li><label><input type="checkbox"><span><code>pnpm lint && pnpm typecheck && pnpm test</code>, <code>env:check</code>, <code>db:drift</code>, <code>pnpm ci:local</code>, <code>pnpm pr:merge</code></span></label></li>
+      <li><label><input type="checkbox"><span>Slim-simulator screenshots for mobile PRs</span></label></li>
+    </ul>
+  </section>
+
+  <section class="sec" id="sources">
+    <header><p class="kick">Sources · checked 2026-12-14</p></header>
+    <ul class="sources">
+      <li><a href="https://www.helius.dev/docs/parsed-streams">Helius Parsed Streams</a></li>
+      <li><a href="https://www.helius.dev/docs/billing/credits">Helius credits</a></li>
+      <li><a href="https://www.helius.dev/docs/webhooks">Helius webhooks</a></li>
+      <li><a href="https://www.helius.dev/docs/enhanced-websockets/transaction-subscribe">Helius transactionSubscribe</a></li>
+      <li><a href="https://www.helius.dev/docs/laserstream">Helius LaserStream</a></li>
+      <li><a href="https://www.quicknode.com/docs/solana/yellowstone-grpc/overview">QuickNode Yellowstone gRPC</a></li>
+      <li><a href="https://www.quicknode.com/pricing">QuickNode pricing</a></li>
+      <li><a href="https://blog.quicknode.com/best-solana-rpc-providers-2026/">QuickNode: best Solana RPC providers 2026</a></li>
+      <li><a href="https://docs.solanatracker.io/datastream/websockets/wallettransactions">Solana Tracker wallet transactions</a></li>
+      <li><a href="https://bitquery.io/pricing">Bitquery pricing</a></li>
+      <li>Repo: <code>docs/plans/NOTIFICATIONS.md</code>; <code>docs/plans/sub-second-prices.md</code> on <code>origin/fix/live-prices-on-token-detail-4a9d</code></li>
+    </ul>
+  </section>
+  <footer class="end">Made with plan-lens. Source plan written 2026-12-14; nothing is built.</footer>
+</main>
+
+</div>
+<script>
+/* plan-lens runtime: lens diagrams, themed Mermaid, the Needs-you field, table labels. No dependencies
+   except Mermaid 11.4.1 from jsDelivr, loaded only when the page has a pre.mermaid. */
+{
+  const $ = (s, r = document) => r.querySelector(s);
+  const $$ = (s, r = document) => [...r.querySelectorAll(s)];
+  const NS = 'http://www.w3.org/2000/svg';
+  const el = (tag, attrs = {}, parent) => {
+    const n = document.createElementNS(NS, tag);
+    for (const k in attrs) n.setAttribute(k, attrs[k]);
+    if (parent) parent.appendChild(n);
+    return n;
+  };
+  const reduce = matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const PAGE = location.pathname + '#' + (document.title || 'plan');
+  const store = {
+    get(k) { try { return JSON.parse(localStorage.getItem(PAGE + k)); } catch (e) { return null; } },
+    set(k, v) { try { localStorage.setItem(PAGE + k, JSON.stringify(v)); } catch (e) {} }
+  };
+  // Resolve a CSS colour token (light-dark() included) to rgb().
+  const probe = document.createElement('span');
+  probe.style.display = 'none';
+  document.body.appendChild(probe);
+  const tok = (name) => { probe.style.color = 'var(' + name + ')'; return getComputedStyle(probe).color; };
+
+  /* ================= lens: architecture diagram ================= */
+
+  function routePoints(a, b, side, g) {
+    // a, b: node boxes {x,y,w,h,lane,row}. Returns polyline points.
+    const ac = { x: a.x + a.w / 2, y: a.y + a.h / 2 }, bc = { x: b.x + b.w / 2, y: b.y + b.h / 2 };
+    if (a.lane === b.lane) {
+      const down = b.row > a.row;
+      if (Math.abs(b.row - a.row) === 1 && side !== 'left' && side !== 'right') {
+        return down ? [[ac.x, a.y + a.h], [bc.x, b.y]] : [[ac.x, a.y], [bc.x, b.y + b.h]];
+      }
+      const right = side !== 'left';
+      const gx = right ? a.x + a.w + g.pad - 6 : a.x - g.pad + 6;
+      const ax = right ? a.x + a.w : a.x, bx = right ? b.x + b.w : b.x;
+      return [[ax, ac.y], [gx, ac.y], [gx, bc.y], [bx, bc.y]];
+    }
+    const toRight = b.lane > a.lane;
+    const ax = toRight ? a.x + a.w : a.x, bx = toRight ? b.x : b.x + b.w;
+    // A row is clear when no card sits on it in the lanes strictly between source and target.
+    const lo = Math.min(a.lane, b.lane), hi = Math.max(a.lane, b.lane);
+    const clear = (row) => { for (let l = lo + 1; l < hi; l++) if (g.occ[l + ':' + row]) return false; return true; };
+    // gutters: gutter i runs between lane i and lane i+1
+    const gutX = (gi, key) => {
+      const slot = (g.slots[key + gi] = (g.slots[key + gi] || 0) + 1);
+      return g.laneX(gi) + g.laneW + g.gap / 2 + ((slot % 2 ? 1 : -1) * Math.ceil((slot - 1) / 2)) * 9;
+    };
+    const gSrc = toRight ? a.lane : a.lane - 1, gDst = toRight ? b.lane - 1 : b.lane;
+    if (a.row === b.row && clear(a.row)) return [[ax, ac.y], [bx, bc.y]];
+    if (clear(a.row)) { const gx = gutX(gDst, 'g'); return [[ax, ac.y], [gx, ac.y], [gx, bc.y], [bx, bc.y]]; }
+    if (clear(b.row)) { const gx = gutX(gSrc, 'g'); return [[ax, ac.y], [gx, ac.y], [gx, bc.y], [bx, bc.y]]; }
+    // channel route: down the source gutter, along the empty band between rows, up the target gutter
+    const band = b.row > a.row ? b.y - (g.rowH - b.h) / 2 : b.y + b.h + (g.rowH - b.h) / 2;
+    const cs = (g.slots['c' + band] = (g.slots['c' + band] || 0) + 1);
+    const cy = band + ((cs % 2 ? 1 : -1) * Math.ceil((cs - 1) / 2)) * 8;
+    const gs = gutX(gSrc, 'g'), gd = gutX(gDst, 'g');
+    return [[ax, ac.y], [gs, ac.y], [gs, cy], [gd, cy], [gd, bc.y], [bx, bc.y]];
+  }
+  function pathOf(pts, r = 9) {
+    let d = 'M' + pts[0][0] + ',' + pts[0][1];
+    for (let i = 1; i < pts.length; i++) {
+      const [x, y] = pts[i];
+      if (i < pts.length - 1) {
+        const [px, py] = pts[i - 1], [nx, ny] = pts[i + 1];
+        const l1 = Math.hypot(x - px, y - py), l2 = Math.hypot(nx - x, ny - y);
+        const rr = Math.min(r, l1 / 2, l2 / 2);
+        const sx = x - ((x - px) / (l1 || 1)) * rr, sy = y - ((y - py) / (l1 || 1)) * rr;
+        const ex = x + ((nx - x) / (l2 || 1)) * rr, ey = y + ((ny - y) / (l2 || 1)) * rr;
+        d += ' L' + sx.toFixed(1) + ',' + sy.toFixed(1) + ' Q' + x + ',' + y + ' ' + ex.toFixed(1) + ',' + ey.toFixed(1);
+      } else d += ' L' + x + ',' + y;
+    }
+    return d;
+  }
+  function longestSeg(pts) {
+    let best = 0, bi = 0;
+    for (let i = 1; i < pts.length; i++) {
+      const l = Math.hypot(pts[i][0] - pts[i - 1][0], pts[i][1] - pts[i - 1][1]);
+      if (l > best) { best = l; bi = i; }
+    }
+    const [x1, y1] = pts[bi - 1], [x2, y2] = pts[bi];
+    return { x: (x1 + x2) / 2, y: (y1 + y2) / 2, vertical: Math.abs(x1 - x2) < 1 };
+  }
+
+  function mountLens(root) {
+    const data = JSON.parse($('script.lens-data', root).textContent);
+    const stage = $('.stage', root), stepsEl = $('.steps', root), detail = $('.detail', root);
+    const playBtn = $('[data-act=play]', root), allBtn = $('[data-act=all]', root), fitBtn = $('[data-act=fit]', root);
+    let fitChoice = null; // null = automatic
+    let current = -1, timer = null, selected = null, svg, view;
+    const laneIx = Object.fromEntries(data.lanes.map((l, i) => [l.id, i]));
+    const nodeById = Object.fromEntries(data.nodes.map((n) => [n.id, n]));
+    const edgeKey = (e) => e.from + '>' + e.to;
+
+    // steps list
+    stepsEl.innerHTML = '';
+    data.steps.forEach((s, i) => {
+      const li = document.createElement('li');
+      li.tabIndex = 0;
+      const b = document.createElement('b'); b.textContent = s.title; li.appendChild(b);
+      li.appendChild(document.createTextNode(s.body));
+      li.addEventListener('click', () => { stop(); show(current === i ? -1 : i); });
+      li.addEventListener('keydown', (ev) => { if (ev.key === 'Enter' || ev.key === ' ') { ev.preventDefault(); stop(); show(i); } });
+      li.addEventListener('mouseenter', () => { if (!timer) light(i); });
+      li.addEventListener('mouseleave', () => { if (!timer) light(current); });
+      stepsEl.appendChild(li);
+    });
+
+    const badgeOf = (nd) => nd.badge || (nd.delta === 'changed' ? 'Changed' : nd.delta === 'removed' ? 'Removed' : '');
+    const hit = (r, s, m = 3) => r.x < s.x + s.w + m && s.x < r.x + r.w + m && r.y < s.y + s.h + m && s.y < r.y + r.h + m;
+
+    // Phone view: the same lanes as stacked lists; a step lights its cards. No edges to squint at.
+    function drawList() {
+      stage.classList.remove('fit');
+      if (fitBtn) fitBtn.hidden = true;
+      stage.innerHTML = '';
+      const list = document.createElement('div'); list.className = 'lens-list'; stage.appendChild(list);
+      data.lanes.forEach((l) => {
+        const sec = document.createElement('section'); sec.className = 'lane';
+        const h = document.createElement('h4'); h.textContent = l.label; sec.appendChild(h);
+        if (l.sub) { const s = document.createElement('small'); s.textContent = l.sub; sec.appendChild(s); }
+        data.nodes.filter((n) => n.lane === l.id).sort((p, q) => p.row - q.row).forEach((nd) => {
+          const c = document.createElement('button');
+          c.className = ['card2', 'node', nd.delta || 'existing', nd.gate ? 'gate' : ''].join(' ');
+          c.dataset.id = nd.id;
+          const b = document.createElement('b'); b.textContent = nd.title;
+          const bl = badgeOf(nd);
+          if (bl) { const tg = document.createElement('span'); tg.className = 'tag ' + (nd.gate ? '' : nd.delta || ''); tg.textContent = bl; b.appendChild(tg); }
+          c.appendChild(b);
+          if (nd.sub) { const s = document.createElement('code'); s.textContent = nd.sub; c.appendChild(s); }
+          data.edges.filter((e) => e.from === nd.id).forEach((e) => {
+            const to = document.createElement('span'); to.className = 'to';
+            to.textContent = '→ ' + nodeById[e.to].title + (e.label ? ' · ' + e.label.replace(/\n/g, ' ') : '');
+            c.appendChild(to);
+          });
+          c.addEventListener('click', () => select(nd.id));
+          sec.appendChild(c);
+        });
+        list.appendChild(sec);
+      });
+      view = list;
+      light(current);
+      if (selected) markSel();
+    }
+
+    function draw() {
+      const avail = stage.clientWidth || 900;
+      if (avail < 640) return drawList();
+      const n = data.lanes.length, rows = Math.max(...data.nodes.map((x) => x.row)) + 1;
+      const gap = 60, pad = 10, outer = 12, top = 58, rowH = data.rowHeight || 104, nodeH = 60;
+      const laneW = Math.max(data.minLaneWidth || 180, Math.floor((avail - outer * 2 - gap * (n - 1)) / n));
+      const W = outer * 2 + n * laneW + (n - 1) * gap, H = top + rows * rowH + 8;
+      const g = { gap, pad, laneW, rowH, slots: {}, occ: {}, laneX: (i) => outer + i * (laneW + gap) };
+      data.nodes.forEach((nd) => { g.occ[laneIx[nd.lane] + ':' + nd.row] = true; });
+      stage.innerHTML = '';
+      svg = el('svg', { viewBox: `0 0 ${W} ${H}`, width: W, height: H, role: 'img', 'aria-label': data.title || 'Architecture' }, stage);
+      view = svg;
+      el('title', {}, svg).textContent = data.title || 'Architecture';
+      const lanesG = el('g', {}, svg), zonesG = el('g', {}, svg), edgesG = el('g', {}, svg), labelsG = el('g', {}, svg), nodesG = el('g', {}, svg), pulseG = el('g', {}, svg);
+      const box = {};
+      data.nodes.forEach((nd) => {
+        const li = laneIx[nd.lane];
+        box[nd.id] = { x: g.laneX(li) + pad, y: top + nd.row * rowH + 12, w: laneW - pad * 2, h: nodeH, lane: li, row: nd.row };
+      });
+      data.lanes.forEach((l, i) => {
+        const x = g.laneX(i);
+        // a lane ends under its last card, so a two-card lane is not a tall empty column
+        const last = Math.max(...data.nodes.filter((nd) => nd.lane === l.id).map((nd) => nd.row));
+        const h = top + last * rowH + 12 + nodeH + 16 - 10;
+        el('rect', { class: 'lane-box', x, y: 10, width: laneW, height: h, rx: 14 }, lanesG);
+        const t = el('text', { class: 'lane-label', x: x + 14, y: 31 }, lanesG); t.textContent = l.label;
+        if (l.sub) { const s = el('text', { class: 'lane-sub', x: x + 14, y: 47 }, lanesG); s.textContent = l.sub; }
+      });
+      (data.zones || []).forEach((z) => {
+        const bs = z.nodes.map((id) => box[id]);
+        const x1 = Math.min(...bs.map((b) => b.x)) - 9, y1 = Math.min(...bs.map((b) => b.y)) - 22;
+        const x2 = Math.max(...bs.map((b) => b.x + b.w)) + 9, y2 = Math.max(...bs.map((b) => b.y + b.h)) + 9;
+        const zg = el('g', { class: 'zone' }, zonesG);
+        el('rect', { x: x1, y: y1, width: x2 - x1, height: y2 - y1, rx: 12 }, zg);
+        const t = el('text', { x: x1 + 10, y: y1 + 14 }, zg); t.textContent = z.label;
+      });
+      // labels avoid every card and every label already placed
+      const taken = Object.values(box).map((b) => ({ x: b.x, y: b.y - 8, w: b.w, h: b.h + 8 }));
+      const placeLabel = (pts, lw, lh, e) => {
+        const segs = [];
+        for (let i = 1; i < pts.length; i++) {
+          const [x1, y1] = pts[i - 1], [x2, y2] = pts[i];
+          segs.push({ x1, y1, x2, y2, len: Math.hypot(x2 - x1, y2 - y1), v: Math.abs(x1 - x2) < 1 });
+        }
+        segs.sort((p, q) => q.len - p.len);
+        for (const s of segs) {
+          if (s.len < (s.v ? lh : lw) + 8) continue;
+          for (const f of [0.5, 0.35, 0.65, 0.22, 0.78]) {
+            const mx = s.x1 + (s.x2 - s.x1) * f, my = s.y1 + (s.y2 - s.y1) * f;
+            const cands = s.v ? [[mx + 6, my - lh / 2], [mx - lw - 6, my - lh / 2]] : [[mx - lw / 2, my - lh - 3], [mx - lw / 2, my + 3]];
+            for (const [x, y] of cands) {
+              const r = { x, y, w: lw, h: lh };
+              if (x < 2 || x + lw > W - 2 || y < 2 || y + lh > H - 2) continue;
+              if (!taken.some((o) => hit(r, o))) return r;
+            }
+          }
+        }
+        // nothing is clear: take the spot along any segment that covers the least
+        const area = (r) => taken.reduce((a, o) => a + Math.max(0, Math.min(r.x + r.w, o.x + o.w) - Math.max(r.x, o.x)) * Math.max(0, Math.min(r.y + r.h, o.y + o.h) - Math.max(r.y, o.y)), 0);
+        let best = null, bestA = Infinity;
+        for (const s of segs) for (const f of [0.5, 0.25, 0.75, 0, 1]) {
+          const mx = s.x1 + (s.x2 - s.x1) * f, my = s.y1 + (s.y2 - s.y1) * f;
+          for (const [x, y] of [[mx - lw / 2, my - lh - 3], [mx - lw / 2, my + 3], [mx + 6, my - lh / 2], [mx - lw - 6, my - lh / 2]]) {
+            const r = { x: Math.min(Math.max(2, x), W - lw - 2), y: Math.min(Math.max(2, y), H - lh - 2), w: lw, h: lh };
+            const a = area(r);
+            if (a < bestA) { bestA = a; best = r; }
+          }
+        }
+        return best;
+      };
+      data.edges.forEach((e, ei) => {
+        const a = box[e.from], b = box[e.to];
+        if (!a || !b) { console.warn('lens: unknown node in edge', e); return; }
+        const pts = routePoints(a, b, e.side, g);
+        const cls = ['edge', e.kind || 'normal', e.delta || ''].join(' ').trim();
+        const p = el('path', { class: cls, d: pathOf(pts), 'data-k': edgeKey(e), 'marker-end': `url(#${root.id}-mk-${e.kind === 'hero' ? 'hero' : 'n'})` }, edgesG);
+        p.id = root.id + '-e' + ei;
+        if (e.label) {
+          const lines = e.label.split('\n');
+          const lg = el('g', { class: 'elabel ' + (e.kind || ''), 'data-k': edgeKey(e) }, labelsG);
+          const bg = el('rect', { rx: 4 }, lg);
+          const ts = lines.map((s) => { const t = el('text', {}, lg); t.textContent = s; return t; });
+          const lw = Math.max(...ts.map((t) => t.getComputedTextLength())) + 10, lh = lines.length * 14 + 4;
+          const r = placeLabel(pts, lw, lh, e);
+          r.x += e.dx || 0; r.y += e.dy || 0;
+          taken.push(r);
+          bg.setAttribute('x', r.x); bg.setAttribute('y', r.y); bg.setAttribute('width', lw); bg.setAttribute('height', lh);
+          ts.forEach((t, li) => { t.setAttribute('x', r.x + 5); t.setAttribute('y', r.y + 14 + li * 14); });
+        }
+      });
+      // markers
+      const defs = el('defs', {}, svg);
+      [['hero', 'var(--accent)'], ['n', 'var(--dim)']].forEach(([id, c]) => {
+        const mk = el('marker', { id: `${root.id}-mk-${id}`, viewBox: '0 0 10 10', refX: 9, refY: 5, markerWidth: 6.5, markerHeight: 6.5, orient: 'auto-start-reverse' }, defs);
+        el('path', { d: 'M1,1 L9,5 L1,9', fill: 'none', style: `stroke:${c}`, 'stroke-width': 1.7, 'stroke-linecap': 'round', 'stroke-linejoin': 'round' }, mk);
+      });
+      data.nodes.forEach((nd) => {
+        const b = box[nd.id];
+        const ng = el('g', { class: ['node', nd.delta || 'existing', nd.gate ? 'gate' : ''].join(' '), 'data-id': nd.id, tabindex: 0, role: 'button', 'aria-label': nd.title }, nodesG);
+        el('rect', { class: 'box', x: b.x, y: b.y, width: b.w, height: b.h, rx: 10 }, ng);
+        const t = el('text', { class: 't', x: b.x + 12, y: b.y + 26 }, ng); t.textContent = nd.title;
+        if (nd.sub) { const s = el('text', { class: 's', x: b.x + 12, y: b.y + 45 }, ng); s.textContent = nd.sub; }
+        // a line never runs past its card: trim with an ellipsis; the full text is in the tooltip and the detail panel
+        $$('text', ng).forEach((x) => {
+          const full = x.textContent, max = b.w - 18;
+          if (x.getComputedTextLength() <= max) return;
+          let n = full.length;
+          while (n > 4 && x.getComputedTextLength() > max) x.textContent = full.slice(0, --n).trimEnd() + '…';
+        });
+        el('title', {}, ng).textContent = nd.title + (nd.sub ? ' — ' + nd.sub : '');
+        const label = badgeOf(nd);
+        if (label) {
+          const bg = el('g', { class: 'badge' }, ng);
+          const br = el('rect', { y: b.y - 9, height: 18, rx: 9 }, bg);
+          const bt = el('text', { y: b.y + 4 }, bg); bt.textContent = label;
+          const bw = bt.getComputedTextLength() + 14;
+          br.setAttribute('x', b.x + b.w - bw - 8); br.setAttribute('width', bw);
+          bt.setAttribute('x', b.x + b.w - bw - 1);
+        }
+        ng.addEventListener('click', () => select(nd.id));
+        ng.addEventListener('keydown', (ev) => { if (ev.key === 'Enter' || ev.key === ' ') { ev.preventDefault(); select(nd.id); } });
+      });
+      svg.pulseG = pulseG;
+      // Fit only while text stays readable (scale >= 0.92 keeps 11.5px design text at 11px or more); otherwise scroll at 1:1.
+      const auto = W <= avail || avail / W >= 0.92;
+      const fit = fitChoice === null ? auto : fitChoice;
+      stage.classList.toggle('fit', fit);
+      if (fitBtn) { fitBtn.textContent = fit ? 'Actual size' : 'Fit'; fitBtn.hidden = W <= avail; }
+      light(current);
+      if (selected) markSel();
+    }
+
+    function pulses(keys) {
+      if (view !== svg || !svg) return;
+      const pg = svg.pulseG; pg.innerHTML = '';
+      if (reduce) return;
+      const paths = $$('path.edge', svg).filter((p) => keys ? keys.includes(p.dataset.k) : p.classList.contains('hero'));
+      paths.forEach((p, i) => {
+        const len = p.getTotalLength();
+        const c = el('circle', { class: 'pulse', r: 3.6 }, pg);
+        const am = el('animateMotion', { dur: Math.max(1.4, len / 140).toFixed(2) + 's', repeatCount: 'indefinite', begin: (i * 0.35).toFixed(2) + 's' }, c);
+        el('mpath', { href: '#' + p.id }, am);
+      });
+    }
+    function light(i) {
+      if (!view) return;
+      $$('.lit', view).forEach((x) => x.classList.remove('lit'));
+      if (i < 0) { view.classList.remove('focus'); pulses(null); return; }
+      const s = data.steps[i];
+      const keys = (s.edges || []).map((k) => k.replace(/\s/g, ''));
+      // a step lights its nodes, the edges it names, and edges between its nodes
+      const ns = new Set(s.nodes || []);
+      data.edges.forEach((e) => { if (ns.has(e.from) && ns.has(e.to) && !keys.includes(edgeKey(e))) keys.push(edgeKey(e)); });
+      keys.forEach((k) => { const [f, t] = k.split('>'); ns.add(f); ns.add(t); });
+      ns.forEach((id) => { const n = $(`.node[data-id="${id}"]`, view); if (n) n.classList.add('lit'); });
+      keys.forEach((k) => $$(`[data-k="${k}"]`, view).forEach((x) => x.classList.add('lit')));
+      view.classList.add('focus');
+      pulses(keys);
+    }
+    function show(i) {
+      current = i;
+      $$('li', stepsEl).forEach((li, j) => li.classList.toggle('on', j === i));
+      light(i);
+      if (i >= 0) {
+        const li = stepsEl.children[i];
+        if (li && stepsEl.scrollHeight > stepsEl.clientHeight) stepsEl.scrollTo({ top: li.offsetTop - 8, behavior: reduce ? 'auto' : 'smooth' });
+        const first = view === svg && $(`.node[data-id="${(data.steps[i].nodes || [])[0]}"]`, svg);
+        if (first && stage.scrollWidth > stage.clientWidth) {
+          const bb = first.getBBox();
+          stage.scrollTo({ left: bb.x - 40, behavior: reduce ? 'auto' : 'smooth' });
+        }
+      }
+    }
+    function stop() { if (timer) { clearInterval(timer); timer = null; } if (playBtn) playBtn.textContent = '▶ Walk through'; }
+    function select(id) {
+      selected = selected === id ? null : id;
+      markSel();
+      if (!detail) return;
+      if (!selected) { detail.classList.remove('open'); return; }
+      const nd = nodeById[id];
+      detail.innerHTML = '';
+      const h = document.createElement('h3'); h.textContent = nd.title; detail.appendChild(h);
+      const tag = document.createElement('span'); tag.className = 'tag ' + (nd.delta || ''); tag.textContent = badgeOf(nd) || { new: 'New', existing: 'Exists', later: 'Later' }[nd.delta || 'existing']; detail.appendChild(tag);
+      if (nd.sub) { const c = document.createElement('code'); c.textContent = nd.sub; detail.appendChild(c); }
+      if (nd.detail) { const p = document.createElement('p'); p.textContent = nd.detail; detail.appendChild(p); }
+      const ins = data.edges.filter((e) => e.to === id), outs = data.edges.filter((e) => e.from === id);
+      const ul = document.createElement('ul');
+      ins.forEach((e) => { const li = document.createElement('li'); li.textContent = '← ' + nodeById[e.from].title + (e.label ? ': ' + e.label.replace(/\n/g, ' ') : ''); ul.appendChild(li); });
+      outs.forEach((e) => { const li = document.createElement('li'); li.textContent = '→ ' + nodeById[e.to].title + (e.label ? ': ' + e.label.replace(/\n/g, ' ') : ''); ul.appendChild(li); });
+      (nd.files || []).forEach((f) => { const li = document.createElement('li'); const c = document.createElement('code'); c.textContent = f; li.appendChild(c); ul.appendChild(li); });
+      if (ul.children.length) detail.appendChild(ul);
+      detail.classList.add('open');
+    }
+    function markSel() { if (view) $$('.node', view).forEach((n) => n.classList.toggle('sel', n.dataset.id === selected)); }
+
+    if (playBtn) playBtn.addEventListener('click', () => {
+      if (timer) { stop(); return; }
+      playBtn.textContent = '❚❚ Pause';
+      show((current + 1) % data.steps.length);
+      timer = setInterval(() => show((current + 1) % data.steps.length), 3400);
+    });
+    if (allBtn) allBtn.addEventListener('click', () => { stop(); show(-1); });
+    if (fitBtn) fitBtn.addEventListener('click', () => { fitChoice = !stage.classList.contains('fit'); draw(); });
+    root.addEventListener('keydown', (ev) => {
+      if (ev.target.closest('input,textarea')) return;
+      if (ev.key === 'ArrowRight') { stop(); show(Math.min(current + 1, data.steps.length - 1)); }
+      if (ev.key === 'ArrowLeft') { stop(); show(Math.max(current - 1, -1)); }
+    });
+    let lastW = 0;
+    const ro = new ResizeObserver(() => { const w = stage.clientWidth; if (Math.abs(w - lastW) > 8) { lastW = w; draw(); } });
+    ro.observe(stage);
+    draw();
+  }
+  $$('.lens').forEach((r, i) => { if (!r.id) r.id = 'lens' + i; try { mountLens(r); } catch (e) { console.error('lens', e); } });
+
+  /* ================= themed Mermaid ================= */
+  const mm = $$('pre.mermaid');
+  if (mm.length) {
+    mm.forEach((p) => { p.dataset.src = p.textContent; });
+    const themeVars = () => ({
+      fontFamily: getComputedStyle(document.body).fontFamily, fontSize: '13px',
+      background: tok('--page'), primaryColor: tok('--sheet'), primaryBorderColor: tok('--dim'), primaryTextColor: tok('--strong'),
+      secondaryColor: tok('--canvas'), secondaryBorderColor: tok('--line'), secondaryTextColor: tok('--strong'),
+      tertiaryColor: tok('--canvas'), tertiaryBorderColor: tok('--line'), tertiaryTextColor: tok('--strong'),
+      lineColor: tok('--text'), textColor: tok('--strong'), mainBkg: tok('--sheet'), nodeBorder: tok('--dim'),
+      clusterBkg: tok('--canvas'), clusterBorder: tok('--line'), titleColor: tok('--strong'), edgeLabelBackground: tok('--page'),
+      actorBkg: tok('--sheet'), actorBorder: tok('--dim'), actorTextColor: tok('--strong'), actorLineColor: tok('--dim'),
+      signalColor: tok('--text'), signalTextColor: tok('--strong'), labelBoxBkgColor: tok('--canvas'), labelBoxBorderColor: tok('--line'),
+      labelTextColor: tok('--strong'), loopTextColor: tok('--text'), noteBkgColor: tok('--canvas'), noteBorderColor: tok('--accent'),
+      noteTextColor: tok('--strong'), activationBkgColor: tok('--raised'), activationBorderColor: tok('--dim'), sequenceNumberColor: tok('--on-ink'),
+      attributeBackgroundColorOdd: tok('--page'), attributeBackgroundColorEven: tok('--canvas'),
+      cScale0: tok('--sheet'), cScale1: tok('--canvas'), cScale2: tok('--raised'), cScaleLabel0: tok('--strong'), cScaleLabel1: tok('--strong'), cScaleLabel2: tok('--strong'),
+      git0: tok('--accent'), pie1: tok('--ink'), pie2: tok('--accent'), pie3: tok('--dim')
+    });
+    const classDefs = () => {
+      // classDef values can't hold commas, so pass hex
+      const c = (n) => {
+        const m = tok(n).match(/\d+(\.\d+)?/g) || ['0', '0', '0'];
+        return '#' + m.slice(0, 3).map((x) => Math.round(+x).toString(16).padStart(2, '0')).join('');
+      };
+      return `\nclassDef new fill:${c('--sheet')},stroke:${c('--new')},stroke-width:2px,color:${c('--strong')}` +
+        `\nclassDef changed fill:${c('--sheet')},stroke:${c('--changed')},stroke-width:2px,color:${c('--strong')}` +
+        `\nclassDef removed fill:${c('--sheet')},stroke:${c('--removed')},stroke-width:2px,stroke-dasharray:5 4,color:${c('--strong')}` +
+        `\nclassDef later fill:transparent,stroke:${c('--dim')},stroke-dasharray:5 4,color:${c('--text')}` +
+        `\nclassDef pick fill:${c('--sheet')},stroke:${c('--accent')},stroke-width:2.5px,color:${c('--strong')}` +
+        `\nclassDef stop fill:${c('--ink')},stroke:${c('--ink')},color:${c('--on-ink')}`;
+    };
+    let busy = false;
+    const render = async () => {
+      if (!window.mermaid || busy) return;
+      busy = true;
+      try {
+        window.mermaid.initialize({ startOnLoad: false, theme: 'base', themeVariables: themeVars(), securityLevel: 'strict',
+          flowchart: { curve: 'basis', padding: 12, htmlLabels: true }, sequence: { mirrorActors: false, showSequenceNumbers: true }, er: { layoutDirection: 'LR' } });
+        for (const p of mm) {
+          let src = p.dataset.src;
+          if (/^\s*(flowchart|graph|stateDiagram)/.test(src)) src += classDefs();
+          p.removeAttribute('data-processed'); p.removeAttribute('data-done');
+          p.textContent = src;
+        }
+        await window.mermaid.run({ nodes: mm });
+        mm.forEach((p) => p.setAttribute('data-done', ''));
+      } catch (e) { console.error('mermaid', e); }
+      busy = false;
+    };
+    const s = document.createElement('script');
+    s.src = 'https://cdn.jsdelivr.net/npm/mermaid@11.4.1/dist/mermaid.min.js';
+    s.onload = render;
+    s.onerror = () => mm.forEach((p) => { p.insertAdjacentHTML('beforebegin', '<p class="note">Chart library did not load; source shown.</p>'); });
+    document.body.appendChild(s);
+    new MutationObserver(render).observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] });
+    matchMedia('(prefers-color-scheme: dark)').addEventListener('change', render);
+  }
+
+  /* ================= Needs you: the aqua field ================= */
+  const needs = $('.needs');
+  if (needs) {
+    const asks = $$('.ask', needs);
+    const saved = store.get('answers') || {};
+    const count = () => {
+      const open = asks.filter((a) => !a.classList.contains('done')).length;
+      $$('[data-open-count]').forEach((x) => { x.textContent = open; });
+    };
+    asks.forEach((a) => {
+      const id = a.dataset.id;
+      $$('.opts button', a).forEach((b) => {
+        b.setAttribute('aria-pressed', saved[id] === b.textContent ? 'true' : 'false');
+        b.addEventListener('click', () => {
+          const on = b.getAttribute('aria-pressed') !== 'true';
+          $$('.opts button', a).forEach((x) => x.setAttribute('aria-pressed', 'false'));
+          b.setAttribute('aria-pressed', on ? 'true' : 'false');
+          if (on) saved[id] = b.textContent; else delete saved[id];
+          a.classList.toggle('done', on);
+          store.set('answers', saved); count();
+        });
+      });
+      const inp = $('input[type=text],textarea', a);
+      if (inp) {
+        if (saved[id]) inp.value = saved[id];
+        inp.addEventListener('input', () => {
+          const v = inp.value.trim();
+          if (v) saved[id] = v; else delete saved[id];
+          a.classList.toggle('done', !!v);
+          store.set('answers', saved); count();
+        });
+      }
+      a.classList.toggle('done', !!saved[id]);
+    });
+    count();
+    /* ---- Copy answers (standalone) / decide through the app's bridge (embedded) ----
+       Embedded = the host registered `webkit.messageHandlers.shephrd` (Mac or iPhone viewer). The page posts only
+       `shephrd:ready` and `shephrd:decision` (docs/API.md "Artifact bridge") and gets `window.shephrdHost(ctx|result)`
+       back. No plan id is sent: the host knows which artifact it loaded. Without a host, or when none answers in 1.5 s,
+       the same cards show a Copy answers button and nothing else changes. */
+    const copy = $('.copy', needs);
+    const foot = $('.foot', needs);
+    const bridge = window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.shephrd;
+    let ctx = null;
+    const label = (a) => ($('.n', a) ? $('.n', a).textContent.trim() : a.dataset.id).slice(0, 40);
+    const answers = () => asks.map((a) => ({ id: label(a), question: $('b', a).textContent.trim().slice(0, 2000), answer: String(saved[a.dataset.id] || '').slice(0, 2000) }));
+    const answerText = () => {
+      const title = (ctx && ctx.title) || document.title;
+      const head = ctx && ctx.planId ? `Plan ${ctx.planId} · ${title}` : `Plan: ${title}`;
+      return [head, ...answers().map((x) => `${x.id}. ${x.question} → ${x.answer || 'open'}`)].join('\n');
+    };
+    const copyText = async (text) => {
+      try { await navigator.clipboard.writeText(text); return true; } catch (e) { /* not a secure context: fall through */ }
+      const t = document.createElement('textarea');
+      t.value = text; t.setAttribute('readonly', ''); t.style.cssText = 'position:fixed;top:0;left:0;opacity:0';
+      document.body.appendChild(t); t.select();
+      let ok = false;
+      try { ok = document.execCommand('copy'); } catch (e) { ok = false; }
+      t.remove();
+      return ok;
+    };
+    if (copy) copy.addEventListener('click', async () => {
+      const text = answerText();
+      let box = $('.copybox', needs);
+      if (box) box.remove();
+      if (await copyText(text)) copy.textContent = 'Copied';
+      else {
+        copy.textContent = 'Copy failed: select the text';
+        box = document.createElement('textarea');
+        box.className = 'copybox'; box.readOnly = true; box.value = text; box.rows = Math.min(14, text.split('\n').length + 1);
+        box.setAttribute('aria-label', 'Answers to copy');
+        foot.after(box); box.select();
+      }
+      setTimeout(() => { copy.textContent = 'Copy answers'; }, 2200);
+    });
+
+    if (bridge && foot) {
+      const say = (msg) => { try { bridge.postMessage(msg); } catch (e) { /* host gone */ } };
+      const form = document.createElement('div');
+      form.className = 'decide';
+      form.hidden = true;
+      form.innerHTML = '<textarea class="note" rows="3" maxlength="4000" placeholder="What should change?" aria-label="What should change?" hidden></textarea>' +
+        '<div class="row"><span class="state" role="status" aria-live="polite"></span>' +
+        '<button type="button" class="btn changes">Request changes</button><button type="button" class="btn go">Approve</button></div>';
+      foot.after(form);
+      const note = $('.note', form), state = $('.state', form), go = $('.go', form), changes = $('.changes', form);
+      const lock = (on) => { go.disabled = changes.disabled = on; };
+      const show = (c) => {
+        ctx = c;
+        form.hidden = false;
+        if (copy) copy.hidden = true;
+        const help = $('.nh p', needs);
+        if (help) help.textContent = 'The plan waits on these. Answer the cards, then approve or ask for changes in one tap.';
+        const span = $('span', foot);
+        if (!c.decidable) {
+          lock(true);
+          state.textContent = c.status === 'draft' ? 'Not open for a decision until the plan is delivered again.' : `Plan ${c.status}.`;
+        } else if (span) span.textContent = 'Answer the cards, then approve or ask for changes. Your answers go with it.';
+      };
+      window.shephrdHost = (m) => {
+        if (!m || typeof m !== 'object') return;
+        if (m.type === 'shephrd:context' && m.v === 1 && typeof m.nonce === 'string') show(m);
+        else if (m.type === 'shephrd:result') {
+          if (m.ok) {
+            state.textContent = m.status === 'approved' ? 'Approved. The plan is being built.' : 'Sent. The Session will revise the plan.';
+            lock(true);
+          } else { state.textContent = String(m.error || 'Could not send. Try again.').slice(0, 200); lock(false); }
+        }
+      };
+      const send = (choice) => {
+        if (!ctx) return;
+        // The host drops a message over its limits without a reply (build.py refuses such a page too).
+        // Only answered cards go: open ones would fill the note's 4,000 characters by themselves.
+        const answered = answers().filter((x) => x.answer);
+        if (answered.length > 40) { state.textContent = 'Too many answers to send (40 at most). Answer in chat.'; return; }
+        const body = { type: 'shephrd:decision', v: 1, nonce: ctx.nonce, choice, answers: answered };
+        const n = note.value.trim();
+        if (n) body.note = n.slice(0, 4000);
+        state.textContent = 'Confirm in Shephrd…';
+        lock(true);
+        say(body);
+      };
+      go.addEventListener('click', () => send('approve'));
+      changes.addEventListener('click', () => {
+        if (note.hidden) { note.hidden = false; note.focus(); state.textContent = 'Say what to change, then tap again.'; return; }
+        if (!note.value.trim() && !asks.some((a) => saved[a.dataset.id])) { note.focus(); state.textContent = 'Say what to change first.'; return; }
+        send('request-changes');
+      });
+      say({ type: 'shephrd:ready', v: 1 });
+      // No answer from the host: behave as standalone (Copy answers stays).
+    }
+  }
+
+  /* ================= checklists remember ================= */
+  const checks = $$('.checks input[type=checkbox]');
+  if (checks.length) {
+    const st = store.get('checks') || {};
+    checks.forEach((c, i) => { c.checked = !!st[i]; c.addEventListener('change', () => { st[i] = c.checked; store.set('checks', st); }); });
+  }
+
+  /* ================= stacked table labels on phones ================= */
+  $$('table.stack').forEach((t) => {
+    const heads = [...t.rows[0].cells].map((c) => c.textContent);
+    [...t.rows].slice(1).forEach((r) => [...r.cells].forEach((c, i) => { c.dataset.l = heads[i] || ''; }));
+  });
+}
+
+</script>
+</body>
+</html>

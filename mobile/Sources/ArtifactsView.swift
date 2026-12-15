@@ -49,7 +49,7 @@ struct ArtifactRowView: View {
     let artifact: Artifact
 
     var body: some View {
-        Button { store.viewingArtifact = artifact } label: {
+        Button { Task { await store.openArtifact(artifact.id, workspaceId: artifact.workspaceId) } } label: {
             HStack(alignment: .top, spacing: Theme.Space.m) {
                 Image(systemName: "doc.richtext")
                     .font(.system(size: 15, weight: .semibold))
@@ -89,7 +89,7 @@ struct ArtifactChips: View {
         if !found.isEmpty {
             VStack(alignment: .leading, spacing: 6) {
                 ForEach(found) { a in
-                    Button { store.viewingArtifact = a } label: {
+                    Button { Task { await store.openArtifact(a.id, workspaceId: a.workspaceId) } } label: {
                         Label(a.title, systemImage: "doc.richtext")
                             .font(.subheadline.weight(.medium))
                             .lineLimit(1)
@@ -114,6 +114,8 @@ final class PhoneArtifactBrowser: NSObject, WKNavigationDelegate, WKUIDelegate {
     let webView: WKWebView
     private let handler: ArtifactSchemeHandler
     private let fetch: ArtifactSchemeHandler.Fetch
+    /// The native yes a plan page's decision waits for (`PhoneArtifactDecisionSheet`).
+    let confirmer: ArtifactDecisionConfirmer
     var canGoBack = false
     var canGoForward = false
     var loading = false
@@ -122,11 +124,19 @@ final class PhoneArtifactBrowser: NSObject, WKNavigationDelegate, WKUIDelegate {
     var exportFile: URL?
     @ObservationIgnored private var observers: [NSKeyValueObservation] = []
 
-    init(artifact: Artifact, fetch: @escaping ArtifactSchemeHandler.Fetch) {
+    init(artifact: Artifact, fetch: @escaping ArtifactSchemeHandler.Fetch, decisions: ArtifactBridgeHost.Backend?) {
         self.artifact = artifact
         self.fetch = fetch
         handler = ArtifactSchemeHandler(artifactId: artifact.id, fetch: fetch)
-        webView = WKWebView(frame: .zero, configuration: ArtifactWeb.configuration(handler: handler))
+        // A plan page's Approve / Request changes through the paired Mac (docs/API.md "Artifact bridge").
+        let confirmer = ArtifactDecisionConfirmer()
+        self.confirmer = confirmer
+        let bridge = decisions.map { backend in
+            ArtifactBridgeHost(artifactId: artifact.id, version: artifact.version, platform: "ios", backend: backend,
+                               confirm: { await confirmer.ask($0) })
+        }
+        webView = WKWebView(frame: .zero, configuration: ArtifactWeb.configuration(handler: handler, bridge: bridge))
+        bridge?.webView = webView
         super.init()
         webView.navigationDelegate = self
         webView.uiDelegate = self
@@ -200,8 +210,8 @@ struct PhoneArtifactViewer: View {
     @Environment(\.dismiss) private var dismiss
     @State private var browser: PhoneArtifactBrowser
 
-    init(artifact: Artifact, fetch: @escaping ArtifactSchemeHandler.Fetch) {
-        _browser = State(initialValue: PhoneArtifactBrowser(artifact: artifact, fetch: fetch))
+    init(artifact: Artifact, fetch: @escaping ArtifactSchemeHandler.Fetch, decisions: ArtifactBridgeHost.Backend?) {
+        _browser = State(initialValue: PhoneArtifactBrowser(artifact: artifact, fetch: fetch, decisions: decisions))
     }
 
     var body: some View {
@@ -237,6 +247,12 @@ struct PhoneArtifactViewer: View {
             KeyBinding(.reload) { browser.reload() },
             KeyBinding(.find) { browser.find() },
         ])
+        .sheet(item: Binding(get: { browser.confirmer.asking }, set: { if $0 == nil { browser.confirmer.cancel() } })) { prompt in
+            PhoneArtifactDecisionSheet(prompt: prompt) { browser.confirmer.answer(prompt.id, $0) }
+                .presentationBackground(Theme.sheet)
+                .presentationDetents([.medium, .large])
+        }
+        .onDisappear { browser.confirmer.cancel() }
     }
 
     private var moreMenu: some View {
@@ -261,6 +277,47 @@ struct PhoneArtifactViewer: View {
                 .contentShape(Rectangle())
         }
         .accessibilityLabel("More")
+    }
+}
+
+/// Confirms a plan page's Approve / Request changes (the Mac's `ArtifactDecisionSheet`). The page's script can post a
+/// decision by itself, so this sheet is what makes it the user's: the server's plan title, the choice and everything that
+/// will be sent. Swiping it away cancels. A note longer than the sheet has to be scrolled to its end before the confirm
+/// button works (`ReadToEnd`, the Mac's).
+struct PhoneArtifactDecisionSheet: View {
+    var prompt: ArtifactDecisionPrompt
+    var answer: (Bool) -> Void
+    @State private var readToEnd = false
+    private var canConfirm: Bool { prompt.note.isEmpty || readToEnd }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: Theme.Space.l) {
+            Text(prompt.question).font(.title3.weight(.semibold)).foregroundStyle(Theme.text)
+            ReadToEnd(reached: $readToEnd) {
+                VStack(alignment: .leading, spacing: Theme.Space.m) {
+                    Text(verbatim: prompt.title).font(.body.weight(.medium)).foregroundStyle(Theme.text)
+                    if prompt.note.isEmpty {
+                        Text("No note goes with it.").font(.subheadline).foregroundStyle(Theme.text2)
+                    } else {
+                        Text("Sent as your words (\(prompt.length) characters)").font(.footnote.weight(.semibold)).foregroundStyle(Theme.text2)
+                        Text(verbatim: prompt.note).font(.subheadline).foregroundStyle(Theme.text).textSelection(.enabled)
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            VStack(spacing: Theme.Space.s) {
+                Button(prompt.confirmLabel) { answer(true) }.buttonStyle(PrimaryButtonStyle())
+                    .disabled(!canConfirm)
+                    .accessibilityHint(canConfirm ? "" : "Read to the end of the note first")
+                Button { answer(false) } label: {
+                    Text("Cancel").font(.headline).foregroundStyle(Theme.text)
+                        .frame(maxWidth: .infinity, minHeight: 44).contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+            }
+        }
+        .padding(Theme.Space.xl)
+        .onDisappear { answer(false) }
     }
 }
 
@@ -352,7 +409,7 @@ struct ArtifactViewerPresenter: ViewModifier {
         @Bindable var store = store
         content.fullScreenCover(item: $store.viewingArtifact) { a in
             if let fetch = store.artifactFetch() {
-                PhoneArtifactViewer(artifact: a, fetch: fetch).id(a.id)
+                PhoneArtifactViewer(artifact: a, fetch: fetch, decisions: store.artifactDecisions(a.id)).id(a.id)
             }
         }
     }

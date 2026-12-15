@@ -27,10 +27,7 @@ struct TodosSection: View {
                     ForEach(wave.todos) { todo in
                         TodoRow(todo: todo, highlighted: todo.id == highlighted)
                             .motionTransition(Motion.item)
-                        Hairline()
                     }
-                } else {
-                    Hairline()
                 }
             }
         }
@@ -219,7 +216,6 @@ struct PullRequestsSection: View {
 
             ForEach(open) { pr in
                 PRRow(pr: pr).motionTransition(Motion.item)
-                Hairline()
             }
             if !merged.isEmpty {
                 Button { withAnimation(Motion.standard) { showMerged.toggle() } } label: {
@@ -244,11 +240,9 @@ struct PullRequestsSection: View {
                 .buttonStyle(DetailRowButtonStyle())
                 .accessibilityHint(showMerged ? "Hides the merged pull requests" : "Shows the merged pull requests")
                 .motionTransition(Motion.item)
-                Hairline()
                 if showMerged {
                     ForEach(merged) { pr in
                         PRRow(pr: pr).motionTransition(Motion.item)
-                        Hairline()
                     }
                 }
             }
@@ -267,16 +261,18 @@ struct PullRequestsSection: View {
     }
 }
 
-/// One pull request in the detail column. The row opens it on GitHub, as before.
+/// One pull request in the detail column. The row opens it in the in-app PR viewer (`AppStore.showPR`); its context menu
+/// still has "Open on GitHub".
 /// Aqua redesign: a round check for its state (approved waits on you: the aqua mark), "#403 Title", a quiet line
 /// with its detail and diff, then a small state word in its status colour. An approved PR also carries the aqua
-/// "Merge" capsule; it is part of the row, so it opens the PR on GitHub where the merge happens (this section has
+/// "Merge" capsule; it is part of the row, so it opens the PR viewer, where the merge happens (this section has
 /// no merge action of its own).
 struct PRRow: View {
     var pr: PullRequest
+    @Environment(AppStore.self) private var store
 
     var body: some View {
-        Button { if let u = pr.url.flatMap(URL.init(string:)) { NSWorkspace.shared.open(u) } } label: {
+        Button { if let u = pr.url { store.showPR(url: u, workspaceId: nil, orchestratorId: nil) } } label: {
             HStack(alignment: .top, spacing: 10) {
                 RoundCheck(mark: mark).padding(.top, 1)
                 VStack(alignment: .leading, spacing: 2) {
@@ -310,14 +306,19 @@ struct PRRow: View {
                     .background(Capsule().fill(Theme.field))
                     .fixedSize()
                     .motionTransition(Motion.item)
-                    .accessibilityLabel("Merge on GitHub")
+                    .accessibilityLabel("Review and merge")
                 }
             }
             .padding(.vertical, 8)
             .contentShape(Rectangle())
         }
         .buttonStyle(DetailRowButtonStyle())
-        .help(pr.state == .approved ? "Approved: open it on GitHub to merge" : "Open the pull request on GitHub")
+        .contextMenu {
+            if let u = pr.url.flatMap(URL.init(string:)) {
+                Button { NSWorkspace.shared.open(u) } label: { Label("Open on GitHub", systemImage: "arrow.up.right.square") }
+            }
+        }
+        .help(pr.state == .approved ? "Approved: open it to review and merge" : "Open the pull request")
         .motion(Motion.standard, value: pr.state)
     }
 
@@ -371,6 +372,7 @@ struct DiffText: View {
 /// section), then one row: the branch in mono, the note under it, and the final PR's state as a quiet word.
 struct FinalPRFooter: View {
     var plan: ProjectPlan
+    @Environment(AppStore.self) private var store
 
     var body: some View {
         // Two lines, so it fits a narrow column: "branch → main      state", then the note.
@@ -390,8 +392,12 @@ struct FinalPRFooter: View {
             }
             .padding(.vertical, 8)
             .contentShape(Rectangle())
-            .onTapGesture { if let u = plan.finalPr?.url.flatMap(URL.init(string:)) { NSWorkspace.shared.open(u) } }
-            Hairline()
+            .onTapGesture { if let u = plan.finalPr?.url { store.showPR(url: u, workspaceId: nil, orchestratorId: nil) } }
+            .contextMenu {
+                if let u = plan.finalPr?.url.flatMap(URL.init(string:)) {
+                    Button { NSWorkspace.shared.open(u) } label: { Label("Open on GitHub", systemImage: "arrow.up.right.square") }
+                }
+            }
         }
         .accessibilityElement(children: .combine)
         .motion(Motion.standard, value: plan.finalPr)

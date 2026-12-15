@@ -17,6 +17,11 @@ extension AppStore {
         attentionCleared[workspaceId] ?? []
     }
 
+    /// Every Workspace's cleared cards, newest first (the Overview's Cleared row).
+    var allClearedItems: [AttentionCleared] {
+        attentionCleared.values.flatMap { $0 }.sorted { $0.at > $1.at }
+    }
+
     func loadCleared(workspaceId: String) async {
         guard !demo else { return }
         if let items = try? await api.clearedAttention(workspaceId) { attentionCleared[workspaceId] = items }
@@ -28,11 +33,12 @@ extension AppStore {
 struct ClearedRow: View {
     @Environment(AppStore.self) private var store
     @Environment(\.onNeedsField) private var onField
-    var workspaceId: String
+    /// nil: every Workspace's, for the Overview.
+    var workspaceId: String?
     @State var open = false
 
     var body: some View {
-        let items = store.clearedItems(workspaceId)
+        let items = workspaceId.map(store.clearedItems) ?? store.allClearedItems
         if !items.isEmpty {
             // Aqua: no filled box; a hairline-separated disclosure row in the inks of what it sits on (`NeedsInk`).
             let ink = NeedsInk(onField: onField)
@@ -69,6 +75,7 @@ struct ClearedRow: View {
 }
 
 struct ClearedItemRow: View {
+    @Environment(AppStore.self) private var store
     @Environment(\.onNeedsField) private var onField
     var item: AttentionCleared
 
@@ -80,8 +87,8 @@ struct ClearedItemRow: View {
                 Text("\(item.label) · \(Fmt.agoLong(item.at))").font(Theme.font(11)).foregroundStyle(ink.muted).lineLimit(1)
             }
             Spacer(minLength: 4)
-            if let pr = item.prs.last, let url = URL(string: pr.url) {
-                Link("Open PR", destination: url)
+            if let pr = item.prs.last, URL(string: pr.url) != nil {
+                Button("Open PR") { store.showPR(url: pr.url, workspaceId: item.workspaceId, orchestratorId: nil) }
                     .buttonStyle(.plain)
                     .font(Theme.font(11.5, .medium))
                     .foregroundStyle(onField ? Theme.onField : Theme.accent)

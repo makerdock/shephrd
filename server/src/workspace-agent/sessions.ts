@@ -1,3 +1,4 @@
+import { recordClosedAs, recordOpened, resolveShortName } from '../store/session-records.ts';
 import { TODO_WORKFLOW } from './todo-brief.ts';
 import { execFile } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
@@ -5,19 +6,21 @@ import { promisify } from 'node:util';
 import { mkdir } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import type { RunnerChosenBy, ClosePreview, ClosedSession, CloseSessionResult, Orchestrator, RequestRecord, SessionOutcome, SessionRunner, TabAgentKind, WorkKind, Workspace } from '@shephrd/shared';
+import type { RunnerChosenBy, ClosePreview, ClosedSession, CloseSessionResult, Orchestrator, RequestRecord, SessionOutcome, SessionRunner, TabAgentKind, TriageDecision, WorkKind, Workspace } from '@shephrd/shared';
 import { config } from '../config.ts';
 import type { Fleet } from '../fleet.ts';
 import { closePane, closeTab, createTab, deliverWhenReady, getSnapshot, readPane, removeWorktree, sendKeys, stampPane, startAgent } from '../herdr/client.ts';
 import { TOOL_LAUNCH_WAIT_MS, promptPane } from '../cloud/prompt.ts';
 import { locateOptions } from '../prompts/answer.ts';
-import { BRANCH_TOKEN, KIND_TOKEN, OUTCOME_TOKEN, PARENT_TOKEN, REQUEST_TOKEN, RUNNER_BY_TOKEN, RUNNER_REASON_TOKEN } from '../herdr/model.ts';
+import { BRANCH_TOKEN, KIND_TOKEN, OUTCOME_TOKEN, PARENT_TOKEN, REQUEST_TOKEN, RUNNER_BY_TOKEN, RUNNER_REASON_TOKEN, SHORT_NAME_TOKEN } from '../herdr/model.ts';
 import { DECISION_LINE, OUTCOME_BRIEF, deliverNote, outcomeFooter } from './outcomes.ts';
 import { visualProofBrief } from './visual-proof.ts';
 import { SECRET_LINE } from '../secrets/help.ts';
 import { freeAgentName } from '../tabs/new-tab.ts';
 import { type UnsavedFacts, describeUnsaved, previewFacts, summaryPrompt, withSummary } from '../tabs/close-preview.ts';
 import { getRequest, listRequests, newRequest, remember, saveRequest } from './ledger.ts';
+import { PLAN_FIRST_NOTE, intakeGate, markDispatched } from './intake.ts';
+import { finishPlan } from './plan-registry.ts';
 import { enrichPrompt, withEnrichment } from './enrich.ts';
 import { sessionMemoryBlock } from '../memory/inject.ts';
 import { markActed, stillRunning } from './phase.ts';
@@ -29,6 +32,11 @@ import type { Activity } from './activity.ts';
 import { askHaiku } from './cheap-model.ts';
 import { firstMessageArgs, launchArgs, rolePreamble, setupWarning, trustWorktreeFolder, unattendedArgs, writePromptFile } from '../hierarchy/harness.ts';
 import { armSession } from './liveness.ts';
+import { recordSpawn } from './session-starts.ts';
+import { closedPrsOf, openedPrUrls } from './session-prs.ts';
+import { cachedPr } from './attention.ts';
+import { prInScope, workspaceRepos } from './scope.ts';
+import { closingScratch } from '../scratch/live.ts';
 import { hasCommits, refuseWorkspaceRoot } from '../worktrees/primary-guard.ts';
 import { inFlightFor, inFlightNote } from '../handoff/store.ts';
 import { CLOUD_FOOTER, closeCloud, cloudActed, spawnCloud } from '../cloud/session.ts';
@@ -75,7 +83,7 @@ const NO_COMMITS_FOOTER = [
 /** How a Session should approach its work, by the Workspace agent's feature/bug call. Goes before the refined prompt. */
 export const KIND_BRIEF: Record<WorkKind, string> = {
   bug: 'Type: bug fix. Reproduce the bug first and say how you reproduced it. Find the root cause instead of patching the symptom, fix it, add a regression test where the project has tests, verify the fix, and open a PR titled `fix: …`.',
-  feature: 'Type: feature. Restate the goal and acceptance criteria in a line or two, build it in small verified steps, check it end to end, and open a PR titled `feat: …`. If it turns out to be several independent tickets, plan it with fleet-planner and run it with fleet-dispatch.',
+  feature: 'Type: feature. Restate the goal and acceptance criteria in a line or two, build it in small verified steps, check it end to end, and open a PR titled `feat: …`. If it turns out to be several independent tickets, plan it with fleet-planner and run it with fleet-dispatch. Fleet steps that are not destructive (reviews, subagent fan-outs, test and build runs, ticket-PR merges into a fleet root branch) need no approval; only merge to main, a production deploy, creating a repository and destructive prompts go to the user.',
 };
 
 /**
@@ -264,6 +272,8 @@ export function answerStartupPrompts(paneId: string, allowed: () => Promise<bool
 
 export interface Spawned {
   orchestratorId: string;
+  /** Its name in 2–4 words (`store/session-records.ts`). */
+  shortName: string;
   paneId: string;
   herdrWorkspaceId: string;
   /** Null when the repo has no commits and the Session runs in the primary checkout. */
@@ -280,6 +290,10 @@ export interface Spawned {
   box?: string;
   /** A cost note from the cloud caps (spend near the daily cap). */
   warning?: string | null;
+  /** The intake triage of its request (direct or planned, why, by whom). */
+  triage?: TriageDecision | null;
+  /** A `pr` Session of a planned request without an approved plan was spawned as a planner (`outcome: plan`) instead. */
+  planFirst?: boolean;
 }
 
 /**
@@ -330,10 +344,29 @@ async function enrichForSpawn(ws: Workspace, root: string, opts: { prompt: strin
   return withEnrichment(opts.prompt, addendum);
 }
 
-export async function spawnSession(
-  ws: Workspace,
-  opts: { title: string; prompt: string; request: string; kind: WorkKind; outcome?: SessionOutcome; enrich?: boolean; requestId?: string; harness?: TabAgentKind; runner?: SessionRunner; runnerReason?: string; runnerBy?: RunnerChosenBy },
-): Promise<Spawned> {
+type SpawnOpts = { title: string; shortName?: string; prompt: string; request: string; kind: WorkKind; outcome?: SessionOutcome; enrich?: boolean; requestId?: string; harness?: TabAgentKind; runner?: SessionRunner; runnerReason?: string; runnerBy?: RunnerChosenBy };
+
+/**
+ * Every Session starts here: the intake gate (intake.ts) triages the request and records it on the ledger, a `planned`
+ * request with no approved plan is spawned as a planner (`plan` outcome, brief led by `PLAN_FIRST_NOTE`), then the
+ * Session itself starts (`startSession`).
+ */
+export async function spawnSession(ws: Workspace, opts: SpawnOpts): Promise<Spawned> {
+  const gate = await intakeGate(ws.id, opts);
+  try {
+    const out = await startSession(ws, { ...opts, outcome: gate.outcome, requestId: gate.req.id, prompt: gate.planFirst ? `${PLAN_FIRST_NOTE}${opts.prompt}` : opts.prompt });
+    markDispatched(gate);
+    return { ...out, triage: gate.triage, planFirst: gate.planFirst };
+  } catch (err) {
+    if (gate.created) {
+      gate.req.status = 'cancelled';
+      saveRequest(gate.req);
+    }
+    throw err;
+  }
+}
+
+async function startSession(ws: Workspace, opts: SpawnOpts): Promise<Spawned> {
   if (!ws.root) throw new Error(`${ws.name} has no folder`);
   const outcome = opts.outcome ?? 'pr';
   if (opts.runner === 'cloud') return spawnCloudSession(ws, opts);
@@ -360,7 +393,7 @@ export async function spawnSession(
   try {
     req = existing ?? newRequest(ws.id, opts.request, opts.prompt);
     tab = await createTab(ws.id, cwd, opts.title.slice(0, 48));
-    await stampPane(tab.paneId, { [PARENT_TOKEN]: ws.id, [REQUEST_TOKEN]: req.id, [KIND_TOKEN]: opts.kind, [OUTCOME_TOKEN]: outcome, ...(branch ? { [BRANCH_TOKEN]: branch } : {}), ...(opts.runnerReason ? { [RUNNER_REASON_TOKEN]: opts.runnerReason.slice(0, 300) } : {}), ...(opts.runnerBy ? { [RUNNER_BY_TOKEN]: opts.runnerBy } : {}) });
+    await stampPane(tab.paneId, { [PARENT_TOKEN]: ws.id, [REQUEST_TOKEN]: req.id, [KIND_TOKEN]: opts.kind, [OUTCOME_TOKEN]: outcome, [SHORT_NAME_TOKEN]: resolveShortName(opts.title, opts.shortName), ...(branch ? { [BRANCH_TOKEN]: branch } : {}), ...(opts.runnerReason ? { [RUNNER_REASON_TOKEN]: opts.runnerReason.slice(0, 300) } : {}), ...(opts.runnerBy ? { [RUNNER_BY_TOKEN]: opts.runnerBy } : {}) });
     // Related earlier work from long-term memory (memory/inject.ts), never the request itself; '' when nothing clears the bar.
     const memory = await sessionMemoryBlock(`${opts.request}\n${opts.prompt}`, ws.id, [req.id]).catch(() => '');
     const enriched = await enrichForSpawn(ws, root, opts, outcome, req);
@@ -400,14 +433,16 @@ export async function spawnSession(
   req.outcome = outcome;
   req.status = 'in-progress';
   req.sessions.push({ orchestratorId: tab.tabId, paneId: tab.paneId, label: opts.title });
+  recordSpawn(tab.tabId, ws.id);
   saveRequest(req);
+  recordOpened({ id: tab.tabId, workspaceId: ws.id, title: opts.title, shortName: opts.shortName, branch, requestId: req.id });
   remember({
     kind: 'note',
     ref: req.id,
     workspaceId: ws.id,
     text: `${opts.kind === 'bug' ? 'Bug' : 'Feature'} Session "${opts.title}" (outcome ${outcome}; ${branch ?? 'primary checkout, no commits yet'}, ${tab.tabId}) started for request ${req.id}: ${opts.request}`,
   });
-  return { orchestratorId: tab.tabId, paneId: tab.paneId, herdrWorkspaceId: ws.id, branch, path: cwd, requestId: req.id, kind: opts.kind, outcome, worktree: !!branch, runner: 'local', warning: setupWarning(kind) };
+  return { orchestratorId: tab.tabId, shortName: resolveShortName(opts.title, opts.shortName), paneId: tab.paneId, herdrWorkspaceId: ws.id, branch, path: cwd, requestId: req.id, kind: opts.kind, outcome, worktree: !!branch, runner: 'local', warning: setupWarning(kind) };
 }
 
 /**
@@ -415,7 +450,7 @@ export async function spawnSession(
  * and Claude Code live in a sandbox box and the tab mirrors it over SSH. Needs a GitHub `origin` (the box clones it) and
  * Claude Code (no other harness runs in the box yet). Caps refuse with a 429 `CloudError`; nothing is left behind.
  */
-async function spawnCloudSession(ws: Workspace, opts: { title: string; prompt: string; request: string; kind: WorkKind; outcome?: SessionOutcome; enrich?: boolean; requestId?: string; harness?: TabAgentKind; runnerReason?: string; runnerBy?: RunnerChosenBy }): Promise<Spawned> {
+async function spawnCloudSession(ws: Workspace, opts: { title: string; shortName?: string; prompt: string; request: string; kind: WorkKind; outcome?: SessionOutcome; enrich?: boolean; requestId?: string; harness?: TabAgentKind; runnerReason?: string; runnerBy?: RunnerChosenBy }): Promise<Spawned> {
   const root = ws.root!;
   const outcome = opts.outcome ?? 'pr';
   if (opts.harness && opts.harness !== 'claude') throw new Error('A cloud Session runs Claude Code only; drop `harness` or use runner: local.');
@@ -431,7 +466,7 @@ async function spawnCloudSession(ws: Workspace, opts: { title: string; prompt: s
   const memory = await sessionMemoryBlock(`${opts.request}\n${opts.prompt}`, ws.id, [req.id]).catch(() => '');
   const enriched = await enrichForSpawn(ws, root, opts, outcome, req);
   try {
-    out = await spawnCloud({ ws, title: opts.title, kind: opts.kind, outcome, branch, base, repo, requestId: req.id, runnerReason: opts.runnerReason, runnerBy: opts.runnerBy, brief: `${briefFor(opts.kind, outcome)}\n\n${enriched}${memory}${CLOUD_FOOTER}${deliverNote(outcome)}${outcome === 'plan' || outcome === 'answer' ? CLOUD_DOC_NOTE : ''}` });
+    out = await spawnCloud({ ws, title: opts.title, shortName: resolveShortName(opts.title, opts.shortName), kind: opts.kind, outcome, branch, base, repo, requestId: req.id, runnerReason: opts.runnerReason, runnerBy: opts.runnerBy, brief: `${briefFor(opts.kind, outcome)}\n\n${enriched}${memory}${CLOUD_FOOTER}${deliverNote(outcome)}${outcome === 'plan' || outcome === 'answer' ? CLOUD_DOC_NOTE : ''}` });
   } catch (err) {
     if (!existing) {
       req.status = 'cancelled';
@@ -444,7 +479,9 @@ async function spawnCloudSession(ws: Workspace, opts: { title: string; prompt: s
   req.outcome = outcome;
   req.status = 'in-progress';
   req.sessions.push({ orchestratorId: out.tabId, paneId: out.paneId, label: opts.title });
+  recordSpawn(out.tabId, ws.id);
   saveRequest(req);
+  recordOpened({ id: out.tabId, workspaceId: ws.id, title: opts.title, shortName: opts.shortName, branch, requestId: req.id });
   remember({
     kind: 'note',
     ref: req.id,
@@ -452,7 +489,7 @@ async function spawnCloudSession(ws: Workspace, opts: { title: string; prompt: s
     text: `${opts.kind === 'bug' ? 'Bug' : 'Feature'} cloud Session "${opts.title}" (${branch}, box ${out.box}, ${out.tabId}) started for request ${req.id}: ${opts.request}`,
   });
   armSession({ paneId: out.paneId, workspaceId: ws.id, orchestratorId: out.tabId, harness: 'claude', branch });
-  return { orchestratorId: out.tabId, paneId: out.paneId, herdrWorkspaceId: ws.id, branch, path: '', requestId: req.id, kind: opts.kind, outcome, worktree: false, runner: 'cloud', box: out.box, warning: out.warning };
+  return { orchestratorId: out.tabId, shortName: resolveShortName(opts.title, opts.shortName), paneId: out.paneId, herdrWorkspaceId: ws.id, branch, path: '', requestId: req.id, kind: opts.kind, outcome, worktree: false, runner: 'cloud', box: out.box, warning: out.warning };
 }
 
 /** A cloud box has no `publish_artifact`: its plan or long report goes inline in the delivery. */
@@ -527,6 +564,8 @@ export async function closeTarget(fleet: Fleet, o: Orchestrator) {
  *   (`kept` says why) and reopening picks it up as it was. The primary checkout is never touched.
  * - Now: work is never parked. With uncommitted or unpushed work it refuses (the Workspace agent gets it committed
  *   and PR'd first) unless `discard`, which force-removes the worktree; committed work stays on its local branch.
+ * - Its agents' scratch folders in the temp dir go once they have ended, in the background (scratch/live.ts). A reopened
+ *   Session starts with an empty one.
  * - It refuses only while the agent is mid-turn (closing would cut it off), unless `stop`: you chose to stop it from the
  *   app's close button (`closeFromApp`).
  *
@@ -581,6 +620,9 @@ async function closeNow(
     if (!box.closed) return { closed: false, reason: `"${o.name}": ${box.reason}` };
   }
   const kept: string[] = shared ? ['another tab is in it'] : [];
+  // A close from the app or the agent passes no PRs (only auto-close does): keep the ones it raised, from its request,
+  // its last plan and the PRs its harness opened, so the closed Session still links to them.
+  const prs = opts.prs ?? (await closingPrs(fleet, o).catch(() => []));
   const closedId = recordClosed({
     workspaceId: o.workspaceId,
     name: o.name,
@@ -596,11 +638,14 @@ async function closeNow(
     kept,
     requestId: o.session?.requestId ?? null,
     kind: o.session?.kind ?? null,
-    prs: opts.prs ?? [],
+    prs,
     reason: opts.reason,
     auto: !!opts.auto,
   });
+  recordClosedAs({ id: o.id, workspaceId: o.workspaceId, title: o.name, shortName: o.session?.shortName, branch: o.session?.branch ?? branch ?? null, requestId: o.session?.requestId ?? null, closedId, closedAt: Date.now(), prs: (opts.prs ?? []).map((p) => ({ url: p.url, number: p.number, title: null })) });
   let removedWorktree = false;
+  const ownWorkspace = o.session && !o.session.inTab ? o.session.herdrWorkspaceId : undefined;
+  const freeScratch = closingScratch(fleet, { tab: o.id, workspace: ownWorkspace }, o.agents.map((a) => a.sessionId));
   if (o.session && !o.session.inTab) {
     // An older Session: its own herdr worktree workspace.
     await removeWorktree(o.session.herdrWorkspaceId, !!opts.discard);
@@ -617,14 +662,30 @@ async function closeNow(
       }
     }
   }
+  freeScratch();
   const req = o.session?.requestId ? getRequest(o.session.requestId) : null;
   if (req) {
     const open = req.sessions.filter((s) => s.orchestratorId !== o.id && fleet.orchestrators().some((x) => x.id === s.orchestratorId));
-    if (!open.length && req.status !== 'cancelled') req.status = 'done';
+    if (!open.length && req.status !== 'cancelled') {
+      req.status = 'done';
+      finishPlan(req.id);
+    }
     saveRequest(req);
     remember({ kind: 'note', ref: req.id, workspaceId: req.workspaceId, text: `Session "${o.name}" closed${opts.auto ? ' automatically' : ''} (${opts.reason}); request ${req.id} is ${req.status}.` });
   }
   return { closed: true, closedId, removedWorktree, kept };
+}
+
+/** The PRs a Session raised, as its closed record keeps them: request, last plan, opened by its lead or Workers; this repo only. */
+async function closingPrs(fleet: Fleet, o: Orchestrator): Promise<ClosedSession['prs']> {
+  const req = o.session?.requestId ? getRequest(o.session.requestId) : null;
+  const opened: string[] = [];
+  for (const paneId of [o.leadPaneId, ...o.spawned.map((w) => w.paneId)]) {
+    const content = await fleet.content(paneId).catch(() => null);
+    if (content?.mode === 'transcript') opened.push(...openedPrUrls(content.messages));
+  }
+  const scope = await workspaceRepos(fleet.state.workspaces.find((w) => w.id === o.workspaceId)?.root ?? null);
+  return closedPrsOf(req?.prs ?? [], o.plan?.pullRequests ?? [], opened, cachedPr).filter((p) => prInScope(p.url, scope));
 }
 
 /**
@@ -718,7 +779,12 @@ export async function closeFromApp(fleet: Fleet, activity: Activity, o: Orchestr
   const outcome = await closeSession(fleet, o, { reason: opts.discard ? 'closed from the app, work discarded' : 'closed from the app', discard: opts.discard, stop: true });
   if (!outcome.closed) return refused(outcome.reason);
   // Workers often live outside the tab (their own worktree workspaces); closing the tab alone leaves them running.
-  const stopped = await Promise.all(o.spawned.map((w) => closePane(w.paneId).then(() => 1, (err) => (console.error(`[sessions] stop worker ${w.paneId}:`, (err as Error).message), 0))));
+  const stopped = await Promise.all(
+    o.spawned.map((w) => {
+      const freeScratch = closingScratch(fleet, { pane: w.paneId });
+      return closePane(w.paneId).then(() => (freeScratch(), 1), (err) => (console.error(`[sessions] stop worker ${w.paneId}:`, (err as Error).message), 0));
+    }),
+  );
   fleet.refreshNow();
   return { closed: true, reason: null, closedId: outcome.closedId, removedWorktree: outcome.removedWorktree, stoppedWorkers: stopped.reduce<number>((a, b) => a + b, 0), preview: null };
 }

@@ -93,11 +93,11 @@ export interface OrphanStopResult {
   load: SystemLoad;
 }
 
-/** A Session or Project launch held back while the Mac is overloaded (or everything is paused). */
+/** A Session, Project or Worker launch held back while the Mac is overloaded (or everything is paused). */
 export interface QueuedSpawn {
   id: string;
-  /** `session` (`spawn_session`), `project` (the agent's `start_project`). */
-  kind: 'session' | 'project';
+  /** `session` (`spawn_session`), `project` (the agent's `start_project`), `worker` (`spawn_worker`). */
+  kind: 'session' | 'project' | 'worker';
   label: string;
   workspaceId: string | null;
   queuedAt: number;

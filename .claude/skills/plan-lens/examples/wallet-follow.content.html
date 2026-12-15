@@ -1,0 +1,550 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Wallet-follow notifications</title>
+<meta name="claude:search" content="An engineering plan, awaiting approval, for notifying people when a trader they follow buys or sells. It shows an interactive architecture diagram you can step through, a comparison grid of nine on-chain event providers, small charts of one swap's path, the push rules, the tables and cost, and the tickets by phase. Open questions sit in an aqua Needs-you column where each can be answered.">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<!-- plan-lens:css -->
+</head>
+<body>
+<div class="shell">
+<main class="main">
+
+  <!-- ============ HERO: status, title, conclusion ============ -->
+  <header class="hero">
+    <div>
+      <span class="chip">Plan · for approval · nothing built</span>
+      <h1>Wallet-follow notifications</h1>
+      <p class="status"><b>16 tickets in 4 phases.</b> 9 providers compared. <a class="need" href="#decide"><span data-open-count>7</span> need you.</a></p>
+      <p class="lede">Tell me when a trader I follow trades. Ship Phase 1 first: about 4 days, zero provider cost. Then build Phase 2 on Helius Parsed Streams once the W0 spike passes. v1 (Phases 0–2) is about 4 weeks for one engineer.</p>
+    </div>
+    <aside>
+      <p class="meta">Written 2026-12-14. Full doc: <code>docs/plans/wallet-follow-notifications.md</code> on <code>feat/wallet-follow-notifications-plan-8e8f</code>, commit <code>6d49156b</code>.</p>
+      <ul class="links">
+        <li><a href="#providers">Providers</a></li>
+        <li><a href="#charts">How it behaves</a></li>
+        <li><a href="#tickets">Tickets</a></li>
+        <li><a href="#decide">Needs you</a></li>
+        <li><a href="#gap">Exists vs missing</a></li>
+        <li><a href="#data">Data and files</a></li>
+        <li><a href="#risks">Risks</a></li>
+        <li><a href="#verify">Verification</a></li>
+      </ul>
+    </aside>
+  </header>
+
+  <!-- ============ LENS: the architecture ============ -->
+  <section class="sec" id="architecture">
+    <header>
+      <p class="kick">Architecture</p>
+      <h2>A followed trader's swap reaches a phone through one dedupe gate and the existing notifyOnce</h2>
+      <p>Solid cards are new; outlined cards already exist, amber ones change, dashed ones come later. The aqua card is the dedupe gate and the aqua line is the main path. Press <b>Walk through</b>, pick a step, or click a card.</p>
+    </header>
+    <div class="lens" id="pipeline">
+      <div class="lens-bar">
+        <div class="legend">
+          <span><i class="new"></i>New</span><span><i class="exists"></i>Exists</span><span><i class="changed"></i>Changed</span><span><i class="later"></i>Later</span><span><i class="gate"></i>Gate</span><span><i class="hero"></i>Main path</span>
+        </div>
+        <div class="btns"><button class="btn ink" data-act="play">▶ Walk through</button><button class="btn" data-act="all">Show all</button><button class="btn" data-act="fit">Fit</button></div>
+      </div>
+      <div class="lens-body">
+        <div class="stage"></div>
+        <ol class="steps"></ol>
+      </div>
+      <div class="detail" aria-live="polite"></div>
+      <script type="application/json" class="lens-data">
+{
+  "title": "Wallet-follow notification pipeline",
+  "lanes": [
+    {"id": "app", "label": "Mobile app", "sub": "follow, bell, inbox"},
+    {"id": "watch", "label": "API · watch set", "sub": "wallet-follows.ts"},
+    {"id": "helius", "label": "Helius", "sub": "external, already paid"},
+    {"id": "ingest", "label": "API · ingest", "sub": "wallets/"},
+    {"id": "notify", "label": "notify/", "sub": "exists, extended"}
+  ],
+  "nodes": [
+    {"id": "follow", "lane": "app", "row": 0, "title": "Follow / bell", "sub": "follow + mute", "delta": "new",
+     "detail": "A follow or bell button on a trader. Phase 1 (W2) adds the bell and per-follower mute for followed profiles; Phase 2 (W8) lets people follow outside addresses. In v1 only addresses already in Holders/top-holder lists can be followed (proposed; no free-text entry). Copy never says \"wallet\".",
+     "files": ["mobile follow/bell button", "\"Traders you follow\" list"]},
+    {"id": "deliver", "lane": "app", "row": 5, "title": "Inbox · Expo push", "sub": "+ \"Traders\" switch", "delta": "changed",
+     "detail": "The existing mobile inbox, push links and Settings switches. A new \"Traders\" switch turns the traders section off.",
+     "files": ["\"Traders\" Settings switch"]},
+    {"id": "wallet_follows", "lane": "watch", "row": 0, "title": "wallet_follows", "sub": "PK follower+address", "delta": "new",
+     "detail": "follower_id, address, label, notify, min_usd, created_at. Index on address where notify. The user→user follows table is unchanged.",
+     "files": ["social/wallet-follows.ts"]},
+    {"id": "watch", "lane": "watch", "row": 1, "title": "WalletWatchManager", "sub": "ref-count + grace", "delta": "new",
+     "detail": "Holds the distinct addresses with at least one notifying follower. Ref-counted, 30 s grace on removal, capped by MAX_WATCHED_WALLETS. holdingsPublic=false profiles never enter the watch set.",
+     "files": ["wallets/", "env.schema.ts: MAX_WATCHED_WALLETS"]},
+    {"id": "redis", "lane": "watch", "row": 2, "title": "Redis leader lock", "sub": "once replicas > 1", "delta": "later", "badge": "Phase 3",
+     "detail": "Added only once there is more than one replica (W13). Shared with the price plan's T6."},
+    {"id": "backfill", "lane": "watch", "row": 3, "title": "Reconnect · backfill", "sub": "backoff + jitter", "delta": "new",
+     "detail": "On reconnect: backoff with jitter, resubscribe the full set, then gap-fill from Helius parsed history using max(slot) per address in wallet_swaps. No cursor table. Ticket W7."},
+    {"id": "helius", "lane": "helius", "row": 1, "title": "Parsed Streams", "sub": "activity source", "delta": "new", "badge": "External",
+     "detail": "Primary source: already paid, decoded swaps, 1 credit/event, cost only for followed wallets' events. Confirmed commitment only. Address cap, connection cap and latency are unpublished, so the W0 spike decides go/no-go. Sits behind one WalletActivitySource seam that mirrors LivePriceSource; no second socket stack.",
+     "files": ["env.schema.ts + .env.example: HELIUS_API_KEY"]},
+    {"id": "history", "lane": "helius", "row": 3, "title": "Parsed history", "sub": "gap-fill on drop", "delta": "existing", "badge": "External",
+     "detail": "Helius parsed transaction history, read from max(slot) per address after a reconnect."},
+    {"id": "normalize", "lane": "ingest", "row": 1, "title": "Normalize", "sub": "drop failed, <$25", "delta": "new",
+     "detail": "Drops failed transactions, stable-for-stable swaps and dust under $25."},
+    {"id": "wallet_swaps", "lane": "ingest", "row": 2, "title": "wallet_swaps", "sub": "ON CONFLICT skip", "delta": "new", "gate": true, "badge": "Gate",
+     "detail": "INSERT wallet_swaps ON CONFLICT (signature,address) DO NOTHING is the dedupe gate: only a new row continues. Columns: signature, address, slot, block_time, side, mint, market_id, qty, usd, program, fanned_out_at. 30-day retention."},
+    {"id": "matcher", "lane": "ingest", "row": 3, "title": "mint → market", "sub": "listed / jupiter", "delta": "new",
+     "detail": "Maps the mint to a market id with the existing listed/jupiter lookups. Unknown mints are skipped in v1 (a listed risk: they are skipped silently)."},
+    {"id": "wallet_stats", "lane": "ingest", "row": 4, "title": "wallet_stats", "sub": "bot muting", "delta": "new",
+     "detail": "A small table for bot muting: wallets over 60 swaps/hour are auto-muted."},
+    {"id": "sweeper", "lane": "ingest", "row": 5, "title": "1-minute sweeper", "sub": "fanned_out_at null", "delta": "new",
+     "detail": "fanned_out_at plus a 1-minute sweeper makes a crash mid-fan-out safe: rows that were inserted but not fanned out get fanned out again."},
+    {"id": "producer", "lane": "notify", "row": 1, "title": "In-app producer", "sub": "wallet_alerts flag", "delta": "new", "badge": "Phase 1",
+     "detail": "Phase 1 (W1): following a profile today sends nothing when they trade, even in-app. This producer fires on followed profiles' in-app trades, with no provider and zero provider cost.",
+     "files": ["notify/traders.ts", "packages/shared: flag wallet_alerts", "apps/api/src/features.ts"]},
+    {"id": "webhook_events", "lane": "notify", "row": 2, "title": "webhook_events", "sub": "claim per follower", "delta": "changed",
+     "detail": "claimEvent(\"wallet_swap:{sig}:{followerId}\") per follower. Grows one row per follower per swap, so it needs a 60-day sweep for the wallet_swap: prefix."},
+    {"id": "fanout", "lane": "notify", "row": 3, "title": "Chunked fan-out", "sub": "by address", "delta": "new",
+     "detail": "Loads the address's notifying followers from wallet_follows and calls notifyOnce in chunks, so whale swaps don't spike. Ticket W6.",
+     "files": ["notify/traders.ts"]},
+    {"id": "notify", "lane": "notify", "row": 4, "title": "notifyOnce", "sub": "bought / sold", "delta": "changed",
+     "detail": "The existing pipeline: idempotency claim, inbox row, section switch, quiet hours, daily cap, Expo push. New kinds trader_bought/trader_sold in section traders; they join SOCIAL_KINDS (no held push in quiet hours, since a held row can't re-check blocks). Needs a small pushAllowed:false option. Trader pushes get their own daily cap pool of 10 on top of the shared 6.",
+     "files": ["notify/deposits.ts: kinds, SOCIAL_KINDS, capOf, pushAllowed", "notify/copy.ts + tests"]}
+  ],
+  "edges": [
+    {"from": "follow", "to": "wallet_follows", "label": "write row", "kind": "hero"},
+    {"from": "wallet_follows", "to": "watch", "label": "≥1 notifying follower", "kind": "hero"},
+    {"from": "redis", "to": "watch", "label": "one leader", "kind": "later"},
+    {"from": "watch", "to": "helius", "label": "subscribe", "kind": "hero"},
+    {"from": "helius", "to": "normalize", "label": "swaps", "kind": "hero"},
+    {"from": "watch", "to": "backfill", "label": "on reconnect", "kind": "dashed"},
+    {"from": "backfill", "to": "history", "label": "max(slot)", "kind": "dashed"},
+    {"from": "history", "to": "normalize", "label": "missed swaps", "kind": "dashed"},
+    {"from": "normalize", "to": "wallet_swaps", "label": "INSERT", "kind": "hero"},
+    {"from": "normalize", "to": "wallet_stats", "label": ">60 swaps/hour", "side": "left"},
+    {"from": "wallet_swaps", "to": "matcher", "label": "new rows only", "kind": "hero"},
+    {"from": "wallet_swaps", "to": "sweeper", "label": "not fanned out", "kind": "dashed", "side": "right"},
+    {"from": "matcher", "to": "fanout", "label": "market id", "kind": "hero"},
+    {"from": "wallet_follows", "to": "fanout", "label": "followers by address"},
+    {"from": "sweeper", "to": "fanout", "label": "retry", "kind": "dashed"},
+    {"from": "fanout", "to": "notify", "label": "per follower", "kind": "hero"},
+    {"from": "producer", "to": "notify", "label": "in-app trades", "side": "left"},
+    {"from": "notify", "to": "webhook_events", "label": "claimEvent", "side": "right"},
+    {"from": "notify", "to": "deliver", "label": "push, or inbox only", "kind": "hero"}
+  ],
+  "steps": [
+    {"title": "Phase 1 ships first", "body": " A producer fires on followed profiles' in-app trades through notifyOnce. No provider, zero provider cost, about 4 days.", "nodes": ["producer", "notify", "deliver"], "edges": ["producer>notify", "notify>deliver"]},
+    {"title": "Follow an address", "body": " A follow writes a wallet_follows row: follower, address, label, notify, min_usd.", "nodes": ["follow", "wallet_follows"]},
+    {"title": "Keep a watch set", "body": " Distinct addresses with at least one notifying follower. Ref-counted, 30 s grace, MAX_WATCHED_WALLETS cap. holdingsPublic=false never enters.", "nodes": ["wallet_follows", "watch"]},
+    {"title": "Subscribe on Helius", "body": " One WalletActivitySource seam mirrors LivePriceSource. Parsed Streams sends decoded swaps at confirmed commitment.", "nodes": ["watch", "helius"]},
+    {"title": "Normalize", "body": " Drop failed, stable-for-stable and dust under $25. Wallets over 60 swaps/hour are auto-muted as bots.", "nodes": ["helius", "normalize", "wallet_stats"]},
+    {"title": "Pass the dedupe gate", "body": " INSERT … ON CONFLICT (signature,address) DO NOTHING. A swap delivered twice makes one row.", "nodes": ["normalize", "wallet_swaps", "matcher"]},
+    {"title": "Match mint to market", "body": " Existing listed/jupiter lookups. Unknown mints are skipped in v1.", "nodes": ["matcher", "fanout"]},
+    {"title": "Fan out in chunks", "body": " Followers by address, in chunks, so a whale swap doesn't spike.", "nodes": ["wallet_follows", "fanout"], "edges": ["wallet_follows>fanout", "matcher>fanout"]},
+    {"title": "notifyOnce decides push or inbox", "body": " claimEvent per follower. First swap per follower and wallet per 10 minutes pushes; the rest, and events older than 10 minutes, are inbox-only.", "nodes": ["fanout", "notify", "webhook_events", "deliver"]},
+    {"title": "Survive a crash", "body": " fanned_out_at plus a 1-minute sweeper re-runs a fan-out that died halfway.", "nodes": ["wallet_swaps", "sweeper", "fanout"]},
+    {"title": "Recover from a drop", "body": " Backoff with jitter, resubscribe the full set, gap-fill from Helius parsed history using max(slot) per address. No cursor table.", "nodes": ["watch", "backfill", "history", "normalize"]},
+    {"title": "Scale out later", "body": " A Redis leader lock only once replicas > 1, shared with the price plan's T6 (W13).", "nodes": ["redis", "watch"]}
+  ]
+}
+      </script>
+    </div>
+  </section>
+
+  <!-- ============ MATRIX: providers ============ -->
+  <section class="sec" id="providers">
+    <header>
+      <p class="kick">Providers · docs read 2026-12-14</p>
+      <h2>Helius Parsed Streams is the only option that is already paid and decodes swaps for us</h2>
+      <p>Fallback later: raw transactions from QuickNode or Helius through one DEX-agnostic balance-delta decoder (pump.fun, PumpSwap, Raydium, Orca, Meteora, Jupiter routes). One <code>WalletActivitySource</code> seam, no second socket stack.</p>
+    </header>
+    <div class="scroll">
+      <div class="matrix" style="grid-template-columns:minmax(190px,1.2fr) minmax(150px,1fr) minmax(130px,.9fr) minmax(140px,.9fr) minmax(220px,1.4fr)">
+        <div class="h first">Option</div><div class="h">Wallet filter</div><div class="h">Decoded?<small>shaded</small></div><div class="h">Cost</div><div class="h">Notes</div>
+
+        <div class="c name pick">Helius Parsed Streams<small>recommended primary</small></div>
+        <div class="c">server-side filter<small>accounts / programs / instruction</small></div>
+        <div class="c pick">Yes<small>swap summary, mints, amounts</small></div>
+        <div class="c">1 credit/event<small>all plans</small></div>
+        <div class="c">confirmed commitment only<small>address cap, connection cap, latency unpublished, so spike first</small></div>
+
+        <div class="c name">Helius transactionSubscribe</div>
+        <div class="c">up to 50k addresses</div>
+        <div class="c l1">raw<small>we decode</small></div>
+        <div class="c">metered per data</div>
+        <div class="c">fast<small>good fallback</small></div>
+
+        <div class="c name">Helius webhooks</div>
+        <div class="c">address list</div>
+        <div class="c l2">enhanced / raw</div>
+        <div class="c">1 credit/event<small>100 per edit</small></div>
+        <div class="c">duplicates on retry, auto-disable at 95% failure<small>docs recommend Parsed Streams</small></div>
+
+        <div class="c name">Helius LaserStream</div>
+        <div class="c">compressed filters</div>
+        <div class="c l1">raw</div>
+        <div class="c">2 credits/0.1 MB<small>Business $499+</small></div>
+        <div class="c">48 h replay, auto-reconnect<small>overkill</small></div>
+
+        <div class="c name">QuickNode Yellowstone gRPC</div>
+        <div class="c">per-filter pubkey limit 10–50<small>cuckoo filters lift it</small></div>
+        <div class="c l1">raw</div>
+        <div class="c">15 credits/0.1 MB<small>Scale+ ($499)</small></div>
+        <div class="c">from_slot replay</div>
+
+        <div class="c name">QuickNode Streams/Webhooks</div>
+        <div class="c">wallet template</div>
+        <div class="c l1">block-level</div>
+        <div class="c">per matched block</div>
+        <div class="c">Streams doc page 404'd<small>unverified</small></div>
+
+        <div class="c name">logsSubscribe</div>
+        <div class="c">one address per subscription</div>
+        <div class="c l0">none</div>
+        <div class="c">cheap</div>
+        <div class="c">not viable past dozens of wallets</div>
+
+        <div class="c name">Solana Tracker<small>v2:wallet:{wallet}</small></div>
+        <div class="c">per-wallet room</div>
+        <div class="c l3">yes<small>with USD</small></div>
+        <div class="c">Premium €397/mo</div>
+        <div class="c">new vendor</div>
+
+        <div class="c name">Bitquery</div>
+        <div class="c">Trade.Account</div>
+        <div class="c l3">yes</div>
+        <div class="c">stream-minutes/GB<small>$29–199</small></div>
+        <div class="c">new vendor<small>GraphQL</small></div>
+      </div>
+    </div>
+    <div class="mlegend"><b>DECODED?</b><span><i class="l3"></i>Decoded</span><span><i class="l2"></i>Enhanced / raw</span><span><i class="l1"></i>Raw / block-level</span><span><i class="l0"></i>None</span><span><i class="pick"></i>Recommended</span></div>
+  </section>
+
+  <!-- ============ SMALL CHARTS ============ -->
+  <section class="sec" id="charts">
+    <header>
+      <p class="kick">How it behaves</p>
+      <h2>Each swap is stored once, alerts each follower once, and pushes at most once per 10 minutes</h2>
+    </header>
+    <div class="charts">
+      <article class="chart wide">
+        <p class="kick">Sequence · one swap delivered twice</p>
+        <h3>A duplicate event stops at the gate; a crash mid-fan-out is picked up by the sweeper</h3>
+        <div class="fig wide"><pre class="mermaid">sequenceDiagram
+  participant H as Helius Parsed Streams
+  participant N as Normalizer
+  participant S as wallet_swaps
+  participant M as mint→market
+  participant F as Fan-out
+  participant O as notifyOnce
+  participant P as Phone
+  H->>N: swap event (confirmed)
+  N->>N: drop failed, stable-for-stable, under $25
+  N->>S: INSERT ON CONFLICT (signature,address) DO NOTHING
+  S-->>N: new row
+  N->>M: mint
+  M-->>N: market id (unknown mint: skip in v1)
+  N->>F: fan out to followers by address
+  loop chunk of followers
+    F->>O: claimEvent wallet_swap:{sig}:{followerId}
+    O->>P: push, or inbox only
+  end
+  F->>S: set fanned_out_at
+  H->>N: same swap again
+  N->>S: INSERT ON CONFLICT DO NOTHING
+  S-->>N: no row, stop
+  Note over S,F: crash before fanned_out_at: the 1-minute sweeper re-runs the fan-out</pre></div>
+        <p class="cap">Dedupe is the <code>wallet_swaps</code> primary key plus a per-follower <code>claimEvent</code>. Verification replays one recorded event twice to a wallet with 5k seeded followers: one row each, no duplicate pushes.</p>
+      </article>
+
+      <article class="chart wide">
+        <p class="kick">Decision · per follower</p>
+        <h3>Most swaps land in the inbox; only the first in a 10-minute bucket pushes</h3>
+        <div class="fig wide"><pre class="mermaid">flowchart LR
+  A["Swap for a followed wallet"]:::new --> B{"Bot? over 60/hour"}
+  B -- yes --> X["Muted"]:::stop
+  B -- no --> C{"Blocked or Traders off?"}
+  C -- yes --> Y["Nothing sent"]:::stop
+  C -- no --> D{"First in 10-min bucket?"}
+  D -- no --> I["Inbox only"]
+  D -- yes --> E{"Older than 10 min?"}
+  E -- yes --> I
+  E -- no --> G{"Under cap of 10/day?"}
+  G -- no --> I
+  G -- yes --> Q{"Quiet hours?"}
+  Q -- yes --> I
+  Q -- no --> PU["Push + inbox"]:::pick</pre></div>
+        <p class="cap">Inbox-only needs a small <code>pushAllowed:false</code> option in notifyOnce. The trader cap of 10 sits on top of the shared 6. In quiet hours there is no held push, because a held row can't re-check blocks. The plan doesn't fix the order of these checks; this order is for reading.</p>
+      </article>
+
+      <article class="chart">
+        <p class="kick">State · one watched address</p>
+        <h3>An address stays watched while anyone wants alerts, plus 30 seconds</h3>
+        <div class="fig"><pre class="mermaid">stateDiagram-v2
+  [*] --> Unwatched
+  Unwatched --> Watched: first follower
+  Watched --> Grace: last follower leaves
+  Grace --> Watched: follower returns
+  Grace --> Unwatched: 30 s pass
+  Watched --> Muted: over 60 swaps/h
+  Unwatched --> Excluded: holdings hidden
+  Excluded --> [*]</pre></div>
+        <p class="cap">Followers are ref-counted, and the watch set is capped at <code>MAX_WATCHED_WALLETS</code>. Only addresses with at least one notifying follower are subscribed. Profiles with <code>holdingsPublic=false</code> never enter the watch set.</p>
+      </article>
+
+      <article class="chart">
+        <p class="kick">Cost · estimate</p>
+        <h3>Credits grow linearly with watched wallets: 12M a month at 20k</h3>
+        <div class="fig">
+          <div class="bars">
+            <div class="bar"><span>1k wallets</span><div class="track"><div class="fill" style="width:5%"></div><i class="range" style="left:5%;width:20%"></i></div><b>0.6M</b></div>
+            <div class="bar"><span>5k wallets</span><div class="track"><div class="fill" style="width:25%"></div><i class="range off" style="left:25%;width:75%"></i></div><b>3M</b></div>
+            <div class="bar"><span>20k wallets</span><div class="track"><div class="fill" style="width:100%"></div></div><b>12M</b></div>
+          </div>
+        </div>
+        <p class="cap">Credits per month at 1 credit/event, assuming 20 swaps/wallet/day. <span class="key"><i></i>Amber line:</span> up to ×5 if the filter can't be limited to swaps (×3–5), which runs off this scale from 5k wallets (15M) up; at 20k it is 36–60M. The W0 spike measures it.</p>
+      </article>
+      <article class="chart wide">
+        <p class="kick">Tables</p>
+        <h3>Three new tables in v1, one in Phase 3; follows is unchanged</h3>
+        <div class="fig"><pre class="mermaid">erDiagram
+  wallet_follows }o--o{ wallet_swaps : "address"
+  wallet_swaps ||--o{ webhook_events : "claimEvent per follower"
+  wallet_swaps }o--|| wallet_stats : "address"
+  user_wallets }o--o{ wallet_follows : "address (Phase 3)"
+  wallet_follows {
+    id follower_id PK
+    text address PK
+    text label
+    flag notify
+    num min_usd
+    time created_at
+  }
+  wallet_swaps {
+    text signature PK
+    text address PK
+    num slot
+    time block_time
+    text side
+    text mint
+    id market_id
+    num qty
+    num usd
+    text program
+    time fanned_out_at
+  }
+  wallet_stats {
+    text address
+  }
+  user_wallets {
+    id user_id
+    text address
+  }
+  webhook_events {
+    text key "wallet_swap:{sig}:{followerId}"
+  }</pre></div>
+        <p class="cap">Types are categories, not SQL types; the plan names columns only. <code>wallet_swaps</code> keeps 30 days; <code>webhook_events</code> needs a 60-day sweep for the <code>wallet_swap:</code> prefix. <code>wallet_stats</code> columns are not named in the plan.</p>
+      </article>
+
+    </div>
+  </section>
+
+  <!-- ============ PHASE TICKETS ============ -->
+  <section class="sec" id="tickets">
+    <header>
+      <p class="kick">Tickets · S ≤ 1 d, M 2–3 d, L 4–5 d</p>
+      <h2>Phase 1 ships value in about 4 days; the full v1 is about 4 weeks</h2>
+    </header>
+    <div class="timeline" aria-label="Effort by phase, to scale">
+      <div class="p0" style="flex:1">P0 ≤1 d</div>
+      <div class="p1" style="flex:4">Phase 1 · ~4 d</div>
+      <div style="flex:15">Phase 2 · rest of ~4 weeks</div>
+    </div>
+    <div class="phases">
+      <div class="phase">
+        <header><h3>Phase 0</h3><span>go / no-go</span></header>
+        <p class="why">Helius Parsed Streams caps and latency are unpublished. The spike gates Phase 2.</p>
+        <div class="tk gate"><span class="id">W0</span><span>Helius Parsed Streams spike, go/no-go</span><span class="sz">S</span></div>
+      </div>
+      <div class="phase first">
+        <header><h3>Phase 1</h3><span>no provider · ship first</span></header>
+        <p class="why">In-app trades of followed profiles. Zero provider cost.</p>
+        <div class="tk"><span class="id">W1</span><span>Kinds, section, copy, Settings switch and in-app trade producer behind <code>wallet_alerts</code></span><span class="sz">M</span></div>
+        <div class="tk"><span class="id">W2</span><span>Bell and per-follower mute</span><span class="sz">S</span></div>
+      </div>
+      <div class="phase">
+        <header><h3>Phase 2</h3><span>outside addresses</span></header>
+        <p class="why">Starts once W0 passes.</p>
+        <div class="tk"><span class="id">W3</span><span>Schema and routes</span><span class="sz">M</span></div>
+        <div class="tk"><span class="id">W4</span><span>Source seam and Helius source</span><span class="sz">M</span></div>
+        <div class="tk"><span class="id">W5</span><span>Watch manager, normalizer, matcher</span><span class="sz">M</span></div>
+        <div class="tk"><span class="id">W6</span><span>Fan-out, dedupe, caps, sweeper</span><span class="sz L">L</span></div>
+        <div class="tk"><span class="id">W7</span><span>Backfill</span><span class="sz">M</span></div>
+        <div class="tk"><span class="id">W8</span><span>Mobile UI and QA</span><span class="sz L">L</span></div>
+        <div class="tk"><span class="id">W9</span><span>Admin and retention</span><span class="sz">S</span></div>
+        <div class="tk"><span class="id">W10</span><span>Rollout</span><span class="sz">S</span></div>
+      </div>
+      <div class="phase later">
+        <header><h3>Phase 3</h3><span>later · unsized</span></header>
+        <div class="tk"><span class="id">W11</span><span>Followed profiles' off-app trades</span><span class="sz none">–</span></div>
+        <div class="tk"><span class="id">W12</span><span>Raw-tx fallback</span><span class="sz none">–</span></div>
+        <div class="tk"><span class="id">W13</span><span>Redis leader</span><span class="sz none">–</span></div>
+        <div class="tk"><span class="id">W14</span><span>Digest and "heating up"</span><span class="sz none">–</span></div>
+        <div class="tk"><span class="id">W15</span><span>Perps and picks alerts</span><span class="sz none">–</span></div>
+      </div>
+    </div>
+    <p class="note">The strip is to scale from the plan's two estimates (about 4 days for Phase 1, about 4 weeks for Phases 0–2); W0 is drawn at its S ceiling of 1 day.</p>
+  </section>
+
+  <!-- ============ NEEDS YOU: the aqua field (only what needs the reader) ============ -->
+  <section class="sec needs" id="decide" aria-labelledby="decide-title">
+    <div class="nh">
+      <div><h2 id="decide-title">Needs you</h2><p>The plan waits on these. Answers stay in this browser; copy them into the PR or thread when you're done.</p></div>
+      <div class="big"><strong data-open-count>7</strong><span>need<br>you</span></div>
+    </div>
+    <ol>
+    <li class="ask" data-id="0"><span class="n">Plan</span><b>Approve v1 (Phases 0–2)?</b><p class="prop">About 4 weeks for one engineer, Phase 2 gated by the W0 spike.</p><div class="opts"><button class="yes">Approve</button><button>Changes needed</button></div></li>
+    <li class="ask" data-id="1"><span class="n">Q1</span><b>Ship Phase 1 first and Phase 2 once W0 passes?</b><p class="prop">Recommended.</p><div class="opts"><button class="yes">Yes</button><button>No</button></div></li>
+    <li class="ask" data-id="2"><span class="n">Q2</span><b>Buys only, or buys and sells?</b><p class="prop">Proposed: both.</p><div class="opts"><button class="yes">Buys and sells</button><button>Buys only</button></div></li>
+    <li class="ask" data-id="3"><span class="n">Q3</span><b>Trader push cap of 10 a day on top of the shared 6?</b><p class="prop">Proposed: 10.</p><div class="opts"><button class="yes">Yes, 10</button><button>Different cap</button></div></li>
+    <li class="ask" data-id="4"><span class="n">Q4</span><b>Keep <code>wallet_alerts</code> out of <code>TRADING_FEATURES</code>?</b><p class="prop">Proposed, since it moves no money.</p><div class="opts"><button class="yes">Keep out</button><button>Put in</button></div></li>
+    <li class="ask" data-id="5"><span class="n">Q5</span><b>Which Helius and QuickNode tiers do we hold?</b><p class="prop">No proposal: only the account owner knows.</p><input type="text" aria-label="Helius and QuickNode tiers" placeholder="e.g. tiers we hold"></li>
+    <li class="ask" data-id="6"><span class="n">Q6</span><b>Only Holders/top-holder addresses followable in v1?</b><p class="prop">Proposed: no free-text entry.</p><div class="opts"><button class="yes">Yes</button><button>Allow free text</button></div></li>
+  </ol>
+    <div class="foot"><span>Proposals come from the plan; nothing here is decided yet.</span><button class="btn copy">Copy answers</button></div>
+  </section>
+
+  <!-- ============ EXISTS vs MISSING ============ -->
+  <section class="sec" id="gap">
+    <header>
+      <p class="kick">Starting point</p>
+      <h2>The notification pipeline exists; the on-chain source does not</h2>
+      <p>Following a profile sends nothing when they trade, even in-app.</p>
+    </header>
+    <div class="grid">
+      <div class="card">
+        <h3><span class="tag">Exists · not rebuilt</span></h3>
+        <ul>
+          <li><code>notifyOnce</code>: idempotency claim, inbox row, section switch, quiet hours, daily cap, Expo push</li>
+          <li><code>NOTIFICATION_KINDS</code>/<code>NOTIFICATION_SECTIONS</code>; <code>off_sections</code> is a text[], so a new section needs no migration</li>
+          <li>Caps: 6 shared, 3 social</li>
+          <li>Producers <code>social.ts</code> and <code>holding-alerts.ts</code></li>
+          <li><code>follows</code> (user→user), <code>/me/follows</code>, feed <code>/me/feed</code> (in-app activity only)</li>
+          <li>Mobile inbox, push links, Settings switches</li>
+          <li><code>PriceHub</code>/<code>LivePriceSource</code> seam in <code>market/live-prices.ts</code></li>
+          <li>Privy wallet lookup</li>
+        </ul>
+      </div>
+      <div class="card">
+        <h3><span class="tag new">Missing · to build</span></h3>
+        <ul>
+          <li>Any on-chain event source (grep finds no logsSubscribe/helius/quicknode code)</li>
+          <li>A follow target for an address (outside holders, or a profile's off-app trades)</li>
+          <li>Swap decoder and mint→market matcher</li>
+          <li>Fan-out producer with burst control</li>
+          <li>A notification kind, section, copy and Settings switch</li>
+          <li>Per-follow mute</li>
+        </ul>
+      </div>
+      <div class="card">
+        <h3><span class="tag">Reused from the price plan</span></h3>
+        <p style="margin:0"><code>docs/plans/sub-second-prices.md</code> is not on main; it is on <code>origin/fix/live-prices-on-token-detail-4a9d</code>. It plans per-coin account streams (QuickNode primary, Helius backup, Jupiter 1s last resort), a different subscription kind from per-wallet transactions. So this plan reuses the seam, hub pattern, reconnect, Redis leader lock and env/flag conventions, not a socket.</p>
+        <p class="note">No open PRs touch <code>notify/</code> or <code>social/</code>. No Swift mirror exists.</p>
+      </div>
+    </div>
+  </section>
+
+  <!-- ============ DATA + FILES ============ -->
+  <section class="sec" id="data">
+    <header>
+      <p class="kick">Data model and touch list</p>
+      <h2>Two tables carry v1; every change sits in existing modules plus one new producer</h2>
+    </header>
+    <div class="grid">
+      <div class="card scroll">
+        <table class="stack">
+          <thead><tr><th>Table</th><th>Shape</th><th>Kept</th></tr></thead>
+          <tbody>
+            <tr><td><code>wallet_follows</code> <span class="tag new">new</span></td><td>follower_id, address, label, notify, min_usd, created_at<small>PK(follower_id,address); index(address) where notify</small></td><td>–</td></tr>
+            <tr><td><code>wallet_swaps</code> <span class="tag new">new</span></td><td>signature, address, slot, block_time, side, mint, market_id, qty, usd, program, fanned_out_at<small>PK(signature,address)</small></td><td>30 days</td></tr>
+            <tr><td><code>wallet_stats</code> <span class="tag new">new</span></td><td>small, for bot muting</td><td>–</td></tr>
+            <tr><td><code>user_wallets</code> <span class="tag later">Phase 3</span></td><td>user_id, address<small>caches Privy lookups</small></td><td>–</td></tr>
+            <tr><td><code>webhook_events</code> <span class="tag changed">grows</span></td><td>one row per follower per swap</td><td>60-day sweep, <code>wallet_swap:</code> prefix</td></tr>
+            <tr><td><code>follows</code></td><td>unchanged</td><td>–</td></tr>
+          </tbody>
+        </table>
+        <p class="note">Section <code>traders</code> is added to <code>NOTIFICATION_SECTIONS</code>.</p>
+      </div>
+      <div class="card">
+        <h3>Touch list</h3>
+        <ul>
+          <li><code>packages/shared</code>: sections, schemas, flag <code>wallet_alerts</code></li>
+          <li><code>apps/api/src/features.ts</code></li>
+          <li><code>notify/deposits.ts</code>: kinds, <code>SOCIAL_KINDS</code>, <code>capOf</code>, <code>pushAllowed</code></li>
+          <li><code>notify/copy.ts</code> + tests</li>
+          <li>new <code>notify/traders.ts</code>, <code>social/wallet-follows.ts</code>, <code>wallets/</code> module</li>
+          <li><code>env.schema.ts</code> + <code>.env.example</code>: <code>HELIUS_API_KEY</code>, <code>MAX_WATCHED_WALLETS</code></li>
+          <li>Mobile: follow/bell button, "Traders" switch, "Traders you follow" list</li>
+          <li>Admin counters</li>
+        </ul>
+        <p class="note">Copy never says "wallet".</p>
+      </div>
+    </div>
+  </section>
+
+  <!-- ============ RISKS ============ -->
+  <section class="sec" id="risks">
+    <header>
+      <p class="kick">Risks</p>
+      <h2>The biggest unknown is the provider; the W0 spike retires it or triggers the fallback build</h2>
+    </header>
+    <div class="risks">
+      <div class="risk lead"><span class="tag changed">gate</span><p>Parsed Streams caps and latency are unknown<small>The spike gates it, and the fallback (W12 raw-tx decoder) is the biggest build.</small></p></div>
+      <div class="risk"><span class="tag changed">cost</span><p>Credit surprise from busy wallets<small>Bots over 60 swaps/hour are auto-muted; cost is ×3–5 if the filter can't be limited to swaps.</small></p></div>
+      <div class="risk"><span class="tag">load</span><p>Fan-out spikes on whale swaps<small>Chunked fan-out.</small></p></div>
+      <div class="risk"><span class="tag">trust</span><p>Stale or wrong alerts hurt trust<small>Events older than 10 minutes are inbox-only; a staging day compares alerts with Solscan.</small></p></div>
+      <div class="risk"><span class="tag">privacy</span><p>Following an unnamed address<small>No follower lists, holdingsPublic=false excluded. Worth a quick product/legal look.</small></p></div>
+      <div class="risk"><span class="tag">gap</span><p>Unmatched mints are skipped silently<small>v1 skips unknown mints.</small></p></div>
+      <div class="risk"><span class="tag">dupes</span><p>Double alerts when in-app and on-chain events overlap<small>Needs signature dedupe.</small></p></div>
+      <div class="risk"><span class="tag">growth</span><p><code>webhook_events</code> growth<small>60-day sweep for the <code>wallet_swap:</code> prefix.</small></p></div>
+    </div>
+  </section>
+
+  <!-- ============ VERIFICATION ============ -->
+  <section class="sec" id="verify">
+    <header>
+      <p class="kick">Verification</p>
+      <h2>Done means the replay test sends no duplicate pushes and a staging day matches Solscan</h2>
+    </header>
+    <ul class="checks">
+      <li><label><input type="checkbox"><span>Spike report with numbers</span></label></li>
+      <li><label><input type="checkbox"><span>Recorded fixtures per DEX</span></label></li>
+      <li><label><input type="checkbox"><span>Fake-socket reconnect tests</span></label></li>
+      <li><label><input type="checkbox"><span>Memory-store producer tests: duplicates, cap, bucket, blocks, quiet hours, stale</span></label></li>
+      <li><label><input type="checkbox"><span>DB tests for the gate and sweeper</span></label></li>
+      <li><label><input type="checkbox"><span>A recorded event delivered twice to a wallet with 5k seeded followers: one row each, no duplicate pushes</span></label></li>
+      <li><label><input type="checkbox"><span>A staging day comparing alerts with Solscan; block-time→push p50/p90</span></label></li>
+      <li><label><input type="checkbox"><span><code>pnpm lint && pnpm typecheck && pnpm test</code>, <code>env:check</code>, <code>db:drift</code>, <code>pnpm ci:local</code>, <code>pnpm pr:merge</code></span></label></li>
+      <li><label><input type="checkbox"><span>Slim-simulator screenshots for mobile PRs</span></label></li>
+    </ul>
+  </section>
+
+  <section class="sec" id="sources">
+    <header><p class="kick">Sources · checked 2026-12-14</p></header>
+    <ul class="sources">
+      <li><a href="https://www.helius.dev/docs/parsed-streams">Helius Parsed Streams</a></li>
+      <li><a href="https://www.helius.dev/docs/billing/credits">Helius credits</a></li>
+      <li><a href="https://www.helius.dev/docs/webhooks">Helius webhooks</a></li>
+      <li><a href="https://www.helius.dev/docs/enhanced-websockets/transaction-subscribe">Helius transactionSubscribe</a></li>
+      <li><a href="https://www.helius.dev/docs/laserstream">Helius LaserStream</a></li>
+      <li><a href="https://www.quicknode.com/docs/solana/yellowstone-grpc/overview">QuickNode Yellowstone gRPC</a></li>
+      <li><a href="https://www.quicknode.com/pricing">QuickNode pricing</a></li>
+      <li><a href="https://blog.quicknode.com/best-solana-rpc-providers-2026/">QuickNode: best Solana RPC providers 2026</a></li>
+      <li><a href="https://docs.solanatracker.io/datastream/websockets/wallettransactions">Solana Tracker wallet transactions</a></li>
+      <li><a href="https://bitquery.io/pricing">Bitquery pricing</a></li>
+      <li>Repo: <code>docs/plans/NOTIFICATIONS.md</code>; <code>docs/plans/sub-second-prices.md</code> on <code>origin/fix/live-prices-on-token-detail-4a9d</code></li>
+    </ul>
+  </section>
+  <footer class="end">Made with plan-lens. Source plan written 2026-12-14; nothing is built.</footer>
+</main>
+
+</div>
+<!-- plan-lens:js -->
+</body>
+</html>

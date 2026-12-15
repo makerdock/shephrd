@@ -5,7 +5,7 @@ import SwiftUI
 ///
 /// #177: the right column is now the floating Needs-you bar (`NeedsYouDock`, Views/Shell/NeedsYouDock.swift): Needs
 /// you and Artifacts, no Projects list (Sessions stay reachable from the tab strip and ⌘K; closed and archived ones from
-/// the sidebar's "Closed & archived", `ClosedSessionsSection`). The column keeps only Needs you and Artifacts; Scheduled,
+/// the sidebar's "Closed & archived", `ClosedSessionsSection`). The column keeps only Needs you and Artifacts; Automations,
 /// Prod watch, Standup, Requests and the Playbook are in the side drawer the header chip opens. Expanded it is an inset
 /// panel the chat reflows beside; collapsed (⌥⌘N, `LayoutPrefs.needsYouCollapsed`) a pill with the count at the chat's
 /// top-trailing corner. In voice mode the column is the alignment panel, in the old `ChatDetailSplit`.
@@ -19,7 +19,7 @@ struct WorkspaceAgentView: View {
     private var detailPrefs = DetailColumnPrefs("workspace")
     /// Measured height of the composer's whole bottom section; the floating Needs-you panel stops above it.
     @State private var composerClearance: CGFloat = 96
-    /// The side drawer (WorkspaceDrawer.swift): Scheduled, Prod watch, Standup, Requests, Playbook. The header's chip opens it.
+    /// The side drawer (WorkspaceDrawer.swift): Automations, Prod watch, Standup, Requests, Playbook. The header's chip opens it.
     @State private var drawerOpen = false
     /// One Prod watch read for the chip (its mode) and the drawer's section.
     @State private var prodWatch = ProdWatchModel()
@@ -134,7 +134,7 @@ struct AgentStatusLabel: View {
     }
 }
 
-/// Needs you on top, then the Projects list (collapsible), Scheduled, and Closed. The header's "K need you" scrolls
+/// Needs you on top, then the Projects list (collapsible), Automations, and Closed. The header's "K need you" scrolls
 /// back here.
 ///
 /// #177: the floating Needs-you bar's content: its title row (count, collapse button), Needs you, then Artifacts. The
@@ -171,7 +171,7 @@ struct WorkspaceColumnContent: View {
             WorkspaceNeedsField(workspace: workspace, count: count, showsCollapse: true)
             // Projects, Sessions and closed ones as one nested todo list, Archived below (TodoListView.swift).
             // #177: no longer here; the tab strip and ⌘K reach the Sessions.
-            // Scheduled, Prod watch, Standup, Requests and the Playbook: the side drawer (WorkspaceDrawer.swift).
+            // Automations, Prod watch, Standup, Requests and the Playbook: the side drawer (WorkspaceDrawer.swift).
             // Below the field, on paper (never inside the aqua): the Session PRs and the Artifacts.
             VStack(alignment: .leading, spacing: 26) {
                 WorkspacePullRequestsSection(workspaceId: workspace.id)
@@ -296,8 +296,8 @@ struct NeedsYouFieldHeader: View {
                     }
                     .buttonStyle(FieldIconButtonStyle(ink: ink))
                     .focusEffectDisabled()
-                    .help("Collapse Needs you (⌥⌘N)")
-                    .accessibilityLabel("Collapse Needs you")
+                    .help("Collapse Inbox (⌥⌘N)")
+                    .accessibilityLabel("Collapse Inbox")
                 }
             }
         }
@@ -339,7 +339,6 @@ struct WorkspaceVoiceView: View {
                 QuestionProgress(alignment: a)
             }
             .padding(.vertical, 16)
-            .overlay(alignment: .bottom) { Rectangle().fill(Theme.line).frame(height: 1) }
             .padding(.horizontal, 40)
             .padding(.top, 14)
 
@@ -421,10 +420,8 @@ struct ProjectsList: View {
             .buttonStyle(.plain)
             .padding(.bottom, 12)
             if !collapsed {
-                Rectangle().fill(Theme.lineFaint).frame(height: 1)
                 ForEach(projects) { o in
                     ProjectRow(orchestrator: o)
-                    Rectangle().fill(Theme.lineFaint).frame(height: 1)
                 }
                 if projects.isEmpty {
                     Text("No sessions yet. Ask the Workspace agent for something and it starts one.")
@@ -494,10 +491,8 @@ struct ClosedSessionsList: View {
                 .buttonStyle(.plain)
                 .padding(.bottom, 12)
                 if expanded {
-                    Rectangle().fill(Theme.lineFaint).frame(height: 1)
                     ForEach(closed) { c in
                         row(c)
-                        Rectangle().fill(Theme.lineFaint).frame(height: 1)
                     }
                     if let error {
                         Text(error).font(Theme.font(12)).foregroundStyle(Theme.destructive).padding(.top, 8)

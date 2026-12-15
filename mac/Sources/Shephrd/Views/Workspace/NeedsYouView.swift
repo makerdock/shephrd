@@ -21,13 +21,17 @@ struct NeedsYouView: View {
     var titled = true
     /// The other cards as a queue under the current one, and the "N more · Cleared N" footer (the right column).
     var queue = false
+    /// The collapsed "Cleared N" row under the stack; the Overview shows one for every Workspace instead.
+    var showsCleared = true
     /// The queue shows every card, not only the first `queueShown`.
     @State private var showAllQueue = false
     /// The footer's "Cleared N" list is open.
     @State private var clearedOpen = false
     static let queueShown = 4
 
-    init(workspace: Workspace, titled: Bool = true, queue: Bool = false) { workspaceId = workspace.id; self.titled = titled; self.queue = queue }
+    init(workspace: Workspace, titled: Bool = true, queue: Bool = false, showsCleared: Bool = true) {
+        workspaceId = workspace.id; self.titled = titled; self.queue = queue; self.showsCleared = showsCleared
+    }
 
     /// The paged card for a feed that isn't a Workspace's: `IdeaCards.scope`, `SystemCards.scope`, `Supervisor.id`.
     init(scope: String) { workspaceId = scope }
@@ -45,7 +49,7 @@ struct NeedsYouView: View {
             if workspaceId != IdeaCards.scope && workspaceId != Supervisor.id { SnoozedRow(workspaceId: workspaceId) }
             // Cards that cleared themselves (ClearedViews.swift): merged PRs, ended requests. History, nothing to do.
             // In the queue layout the footer's "Cleared N" opens them instead.
-            if workspaceId != IdeaCards.scope && workspaceId != Supervisor.id && !queue { ClearedRow(workspaceId: workspaceId) }
+            if workspaceId != IdeaCards.scope && workspaceId != Supervisor.id && !queue && showsCleared { ClearedRow(workspaceId: workspaceId) }
         }
         // The current card changing (pager, answered, dismissed, a new one arriving) and queue rows entering or leaving.
         .motion(Motion.standard, value: items.map(\.id))
@@ -98,7 +102,6 @@ struct NeedsYouView: View {
                 if clearedOpen {
                     VStack(alignment: .leading, spacing: 0) {
                         ForEach(cleared) { item in
-                            Rectangle().fill(ink.line).frame(height: 1)
                             ClearedItemRow(item: item)
                         }
                     }
@@ -142,14 +145,14 @@ struct NeedsYouCard: View {
     var item: AttentionItem
     var index: Int
     var count: Int
-    /// "Needs you" before the position; off when the section above already carries that title.
+    /// "Inbox" before the position; off when the section above already carries that title.
     var titled = true
     /// The inline merge confirm is showing (`MergeControl`): the footer drops Dismiss to make room.
     /// `--render-merge-confirm` starts it true.
     @State var mergeArmed = false
     /// `--render-outcome-cards`: open the outcome card's note field (Request changes / Retry) for the snapshot.
     var outcomeNoting: OutcomeDecisionKind? = nil
-    /// ↑/↓ page the feed (`pageAttention`). Off where the card isn't one page of its feed: the idea page's own cards.
+    /// ←/→ and ↑/↓ (`NeedsYouKeyboard.swift`) and the chevrons page the feed (`pageAttention`). Off where the card isn't one page of its feed: the idea page's own cards.
     var paging = true
     /// The "‹ 1 / 11 ›" in the footer: off in the queue layout, where the field's top row carries it (`NeedsYouPager`).
     var showsPager = true
@@ -195,7 +198,7 @@ struct NeedsYouCard: View {
                     .help(item.isIdeaCard ? "Open the idea" : "Reply to this in the Workspace agent's chat")
                 }
                 if item.group == nil, let refs = item.chat?.refs, !refs.isEmpty { ChatRefChips(refs: refs) }
-                if let pr = item.pr { PRMiniCard(pr: pr) }
+                if let pr = item.pr { PRMiniCard(pr: pr, workspaceId: item.workspaceId, orchestratorId: item.orchestratorId) }
                 // What an agent did about this card's failed action, and what is left for you (RecoveryViews.swift).
                 if let r = item.recovery { RecoveryBlock(recovery: r) }
                 if let media = item.media, !media.isEmpty { CardMediaView(media: media) }
@@ -224,7 +227,7 @@ struct NeedsYouCard: View {
         // A notification click landed on this card (`AppStore.needsYouFocus`): outlined for a moment.
         .overlay(RoundedRectangle(cornerRadius: Theme.radiusCard, style: .continuous).strokeBorder(onField ? Theme.onField : Theme.accent, lineWidth: 2).opacity(focused ? 1 : 0))
         .motion(Motion.standard, value: focused)
-        // Its field is under keyboard control (⌥← / ⌥→, `NeedsYouKeyboard.swift`): a focus ring 4 pt outside the card,
+        // Its field is under keyboard control (←/→, ↑/↓ or ⌥ with them, `NeedsYouKeyboard.swift`): a focus ring 4 pt outside the card,
         // so a strip of the ground shows between them and it reads on the aqua field and on paper, light and dark.
         .overlay(RoundedRectangle(cornerRadius: Theme.radiusCard + 4, style: .continuous)
             .strokeBorder(onField ? Theme.onField : Theme.accent, lineWidth: 2).padding(-4).opacity(keyFocus ? 1 : 0))
@@ -297,10 +300,10 @@ struct NeedsYouCard: View {
         }
     }
 
-    /// The meta line: "Needs you" where no header above says it, the age, the Session it came from.
+    /// The meta line: "Inbox" where no header above says it, the age, the Session it came from.
     private var meta: String {
         let source = item.orchestratorId.flatMap(store.orchestrator).flatMap { $0.isWorkspaceAgent ? nil : $0.displayName }
-        return [titled ? "Needs you" : nil, Fmt.agoLong(item.at), source].compactMap { $0 }.joined(separator: " · ")
+        return [titled ? "Inbox" : nil, Fmt.agoLong(item.at), source].compactMap { $0 }.joined(separator: " · ")
     }
 
     /// "‹ 1 / 11 ›": the card's place in its feed, with the chevrons where it pages (`paging`). In the footer.
@@ -340,7 +343,10 @@ struct NeedsYouCard: View {
                 } else {
                 Button("Reply") { store.startReply(to: item) }
                 if store.canOpenSession(item) { Button(store.openLabel(item)) { store.openAttention(item) } }
-                if let url = item.pr?.url, let u = URL(string: url) { Button("Open the pull request") { NSWorkspace.shared.open(u) } }
+                if let url = item.pr?.url {
+                    Button("Open the pull request") { store.showPR(url: url, workspaceId: item.workspaceId, orchestratorId: item.orchestratorId) }
+                    if let u = URL(string: url) { Button("Open on GitHub") { NSWorkspace.shared.open(u) } }
+                }
                 Menu("Snooze") {
                     ForEach(SnoozePreset.allCases) { p in
                         Button(p.label) { store.snooze(item, until: p.date()) }
@@ -643,9 +649,13 @@ struct DismissSplitButton: View {
 /// The PR inside a card: title, then `owner/repo#n · +a −d · author`, checks and draft badges.
 struct PRMiniCard: View {
     var pr: AttentionPr
+    /// The card's Workspace and Session, for the PR viewer (`AppStore.showPR`).
+    var workspaceId: String? = nil
+    var orchestratorId: String? = nil
+    @Environment(AppStore.self) private var store
 
     var body: some View {
-        Button { if let u = URL(string: pr.url) { NSWorkspace.shared.open(u) } } label: {
+        Button { store.showPR(url: pr.url, workspaceId: workspaceId, orchestratorId: orchestratorId) } label: {
             VStack(alignment: .leading, spacing: 7) {
                 Text(pr.title).font(Theme.font(13, .semibold)).foregroundStyle(Theme.textStrong)
                     .multilineTextAlignment(.leading).fixedSize(horizontal: false, vertical: true)
@@ -671,6 +681,7 @@ struct PRMiniCard: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(RowButtonStyle(radius: Theme.radiusLg))
+        .contextMenu { if let u = URL(string: pr.url) { Button { NSWorkspace.shared.open(u) } label: { Label("Open on GitHub", systemImage: "arrow.up.right.square") } } }
         .help(pr.url)
     }
 
@@ -859,7 +870,6 @@ struct NeedsYouQueueRow: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .overlay(alignment: .bottom) { Rectangle().fill(ink.line).frame(height: 1) }
         .onHover { hovering = $0 }
         .motion(Motion.quick, value: hovering)
         .help("Show this card")

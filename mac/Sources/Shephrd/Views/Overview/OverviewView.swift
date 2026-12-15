@@ -68,7 +68,7 @@ struct OverviewView: View {
                 // Closing while the call is live (Esc) ends it, so it never keeps listening off screen.
                 .onDisappear { c.hangUp() }
         }
-        .task { await store.loadSlackSummary() }
+        .task { await store.loadSlackSummary(); await store.loadActionItems(); store.startWisprReader() }
         // The card's summary starts a reply in that Workspace agent's chat: go there, so the composer is in view.
         // (`startReply(to:)` opens the tab itself now: the Workspace agent's, or the Session's the card came from.)
     }
@@ -123,6 +123,10 @@ struct OverviewView: View {
                     SlackSummaryCard(summary: slack)
                         .motionTransition(Motion.item)
                 }
+                if let items = store.actionItems, items.showsCard {
+                    ActionItemsCard(summary: items)
+                        .motionTransition(Motion.item)
+                }
                 ForEach(list) { s in
                     ProjectStandupCard(standup: s, workspace: store.workspaces.first { $0.id == s.workspaceId },
                                        onCall: snapshot ? nil : { startCall(s) })
@@ -139,6 +143,7 @@ struct OverviewView: View {
         // card coming and going.
         .motion(Motion.standard, value: list.map(\.id))
         .motion(Motion.standard, value: store.slackSummary?.showsCard == true)
+        .motion(Motion.standard, value: store.actionItems?.showsCard == true)
         .motion(Motion.standard, value: store.loadingStandups)
         VStack(alignment: .leading, spacing: 0) {
             updatesHeader(list, collapsed: collapsed)
@@ -243,7 +248,7 @@ struct OverviewNeedsYouSidebar: View {
                 IdeaNeedsYouGroup()
                 // The current card: the focused Workspace's paged card (↑/↓, every button), unchanged.
                 if let current {
-                    NeedsYouView(workspace: current.workspace)
+                    NeedsYouView(workspace: current.workspace, showsCleared: false)
                         .id(current.id)
                         .motionTransition(Motion.pageSwap)
                 }
@@ -257,6 +262,9 @@ struct OverviewNeedsYouSidebar: View {
                     .motionTransition(Motion.item)
                 }
             }
+            // Cards that cleared themselves, across every Workspace (ClearedViews.swift). Under All clear too: the last
+            // card clearing itself is when you look for it. On the aqua field only while something waits.
+            ClearedRow(workspaceId: nil).environment(\.onNeedsField, !clear)
         }
         .padding(.horizontal, 16)
         .padding(.bottom, 24)
@@ -281,13 +289,13 @@ struct OverviewNeedsYouSidebar: View {
 }
 
 /// The aqua column's title: the total, huge, with "need you" beside it, and the collapse button (⌥⌘N). With nothing
-/// waiting it is a plain "Needs you" on paper.
+/// waiting it is a plain "Inbox" on paper.
 struct OverviewNeedsYouTotal: View {
     @Environment(LayoutPrefs.self) private var layout: LayoutPrefs?
     var count: Int
 
     /// The column's insets around the title. The digit sits in a box pulled in at the bottom only, so it gets a
-    /// shorter top inset and a longer bottom one than the plain "Needs you".
+    /// shorter top inset and a longer bottom one than the plain "Inbox".
     static func topInset(_ count: Int) -> CGFloat { count > 0 ? 8 : 18 }
     static func bottomInset(_ count: Int) -> CGFloat { count > 0 ? 36 : 20 }
 
@@ -312,7 +320,7 @@ struct OverviewNeedsYouTotal: View {
                     .fixedSize()
                     .padding(.bottom, 6)
             } else {
-                Text("Needs you").font(Theme.font(20, .bold)).tracking(-0.6).foregroundStyle(Theme.textStrong)
+                Text("Inbox").font(Theme.font(20, .bold)).tracking(-0.6).foregroundStyle(Theme.textStrong)
             }
             Spacer(minLength: 0)
             Button { layout?.toggleNeedsYou() } label: {
@@ -322,8 +330,8 @@ struct OverviewNeedsYouTotal: View {
             }
             .buttonStyle(.plain)
             .focusEffectDisabled()
-            .help("Collapse Needs you (⌥⌘N)")
-            .accessibilityLabel("Collapse Needs you")
+            .help("Collapse Inbox (⌥⌘N)")
+            .accessibilityLabel("Collapse Inbox")
             .frame(maxHeight: .infinity, alignment: .top)
         }
         .fixedSize(horizontal: false, vertical: true)
@@ -462,13 +470,14 @@ struct OverviewProjectHeader: View {
 /// Aqua redesign: a hairline mono chip ("#403"); the state colour is only its small dot. Hover inks the border.
 struct StandupPRChip: View {
     var pr: StandupPr
+    @Environment(AppStore.self) private var store
 
     var body: some View {
         let color: Color = pr.state == "merged" ? Theme.merged : pr.checks == "failing" ? Theme.destructive : pr.state == "draft" ? Theme.textFaint : Theme.ok
         // A `String`, so the number is not grouped ("#2,477") as an interpolated `LocalizedStringKey` would be.
         let label: String = pr.number.map { "#\($0)" } ?? "PR"
         Button {
-            if let u = URL(string: pr.url) { NSWorkspace.shared.open(u) }
+            store.showPR(url: pr.url, workspaceId: nil, orchestratorId: nil)
         } label: {
             HoverWrap { hovering in
                 HStack(spacing: 5) {
@@ -483,6 +492,9 @@ struct StandupPRChip: View {
         }
         .buttonStyle(.plain)
         .fixedSize()
+        .contextMenu {
+            if let u = URL(string: pr.url) { Button { NSWorkspace.shared.open(u) } label: { Label("Open on GitHub", systemImage: "arrow.up.right.square") } }
+        }
         .help("Open the pull request")
     }
 }

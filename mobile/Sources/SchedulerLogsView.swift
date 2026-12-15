@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// One reminder's or routine's run log, pushed from its row in the Scheduled group (`ScheduledSection`): a row per run
+/// One reminder's or routine's run log, pushed from its row in the Automations group (`ScheduledSection`): a row per run
 /// (status pill, when, how long, one line of result); tap one to read the full result or error. Pull to refresh; it also
 /// re-reads when the item's newest run changes (live with every `state` event). Read-only: `GET
 /// /api/workspaces/:id/scheduler/:kind/:itemId/runs` is on the phone's allowlist; the paging model is the Mac's

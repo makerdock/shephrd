@@ -22,7 +22,9 @@ plugins/
                           starts `[ "$SHEPHRD_CLOUD" = 1 ] || exit 0`, so a local pane never starts node for them):
                           PreToolUse (every tool), PreCompact, SessionStart → activity.mjs; UserPromptSubmit, Stop →
                           hooks/late-notes.mjs
-    skills/shephrd-workspace/SKILL.md   the Workspace agent's role
+                          activity.mjs's body also carries `transcript_path` (the box-side path of the session's JSONL, which the
+                          Mac reads over exec) and `last_message` (the last 2000 characters of the agent's reply).
+    skills/shephrd-workspace/SKILL.md   the Workspace agent's role (intake triage, planner-first, approval policy)
     skills/shephrd-project/SKILL.md     the Project agent's reporting and message protocol, and delivering its outcome
   opencode/
     shephrd.js            OpenCode plugin: reports the pane's session id to herdr
@@ -80,6 +82,7 @@ Sessions. The server decides the caller's level and scope from the herdr snapsho
 | `publish_artifact` | POST `/mcp/artifacts` | anyone: a self-contained HTML (or Markdown) page from its checkout or inline; sends its `cwd` |
 | `list_artifacts` | GET `/mcp/artifacts` | anyone: a Project agent its own, the Workspace agent its Workspace's |
 | `list_open_cards` | GET `/mcp/cards` | anyone: the caller's Workspace's open "Needs you" cards and recently answered decisions, so `updates` / `supersedes` can be passed on purpose |
+| `pr_list` | GET `/mcp/prs` | anyone: every PR of the caller's Workspace repo (state, author, checks, mergeable, ready, draft, query, limit), from the server's cached `gh pr list`; a box's call is allowlisted in `cloud/calls.ts` |
 | `resolve_card` | POST `/mcp/cards/resolve` | Workspace agent: take an open card of its Workspace off "Needs you" with a reason (Cleared history, `resolved`); it stays gone until something new happens on it. The headless agent has the same tool |
 | `start_idea_from_description` | POST `/mcp/ideas` | any agent Shephrd knows: a new idea (a folder in the ideas folder and its planning agent), never a Workspace or Session. The headless Workspace agent has the same tool (`IDEA_TOOL_HELP` in `server/src/ideas/agent.ts` is the shared description). An idea's own planning agent is not in the hierarchy, so the Workspace-scoped tools answer it 403. |
 
@@ -222,3 +225,7 @@ their questions and permission prompts stay in the terminal (the screen-parsed b
   (`packages/shared/src/rich-ui.ts`), when to use it and one example. When the catalog changes, change both copies and the
   short version in `role()` (`server/src/workspace-agent/agent.ts`) in the same commit. OpenCode, Codex and Devin get the same skills
   through their `install.sh`, so they have no copy of their own.
+
+## Repo skills (`.claude/skills/`)
+
+The fleet skills are vendored in the repo, not assumed from a machine's home dir: `fleet-planner` (request → PRD, tickets, verified and attacked plan, published to the tracker), `fleet-dispatch`, `fleet-task`, `fleet-review`. Each carries the "Approval policy" section (`docs/approval-policy.md`): non-destructive steps run unattended, only the hard rules go to the user. `skills-lock.json` locks only GitHub-sourced skills (`source`/`commit`/`computedHash`), so these first-party ones have no entry.

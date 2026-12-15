@@ -55,9 +55,23 @@ struct ChatView: View {
     /// The newest row the transcript has already shown (Aqua motion): a row that becomes the newest after it fades in
     /// once (`FreshRow`). Nil until the chat has loaded, so opening a chat animates nothing.
     @State private var settledLast: String?
+    /// What the Workspace agent has queued, in its sheet (AgentActivity.swift).
+    @State private var showQueue = false
 
     private var chat: ChatTarget { target ?? .workspaceAgent(workspaceId) }
     private var key: String { chat.key }
+
+    /// The `/query` in the field, while skills can be suggested: a Workspace agent's or a Session's chat (not an idea's or
+    /// the Supervisor's, which have no Workspace skills) with a composer showing.
+    private var slashQuery: String? {
+        guard footer == nil, !ChatTarget.isIdeaKey(workspaceId), !chat.isSupervisor else { return nil }
+        return SlashSuggest.query(in: draft)
+    }
+
+    private var slashResult: SlashResult {
+        guard let q = slashQuery else { return SlashResult(commands: [], skills: [], hidden: 0) }
+        return SlashSuggest.results(for: q, in: store.composerSkills(for: workspaceId), limit: 5)
+    }
 
     /// A large paste uploads to `/api/workspaces/:id/uploads` (the idea routes take images only), and only where the
     /// agent can read the file: a cloud Session's pane runs in a box, not on the Mac (the Mac's `PasteOffload.isCloud`).
@@ -78,13 +92,21 @@ struct ChatView: View {
     /// The agent is mid-turn: the Workspace agent's status, or the Session's Lead.
     private var working: Bool {
         switch chat {
-        case .workspaceAgent(let ws): return store.agents[ws]?.status == .working
+        case .workspaceAgent(let ws):
+            let status = store.agents[ws]?.status
+            return status == .working || status == .starting
         case .session(let tabId): return store.workspace(workspaceId)?.orchestrators.first { $0.id == tabId }?.status == .working
         case .closed: return false
         // An idea's planning agent has no status on the wire (`Idea` carries only its pane).
         case .idea: return false
         case .supervisor: return store.agents[Supervisor.id]?.status == .working
         }
+    }
+
+    /// The Workspace agent, in its own chat: its activity row has Stop and the queue (AgentActivity.swift).
+    private var workspaceAgent: WorkspaceAgentState? {
+        guard case .workspaceAgent(let ws) = chat else { return nil }
+        return store.agents[ws]
     }
 
     /// The prompt this Session's Lead is waiting on (`Orchestrator.pendingPrompt`), unless just answered here.
@@ -189,7 +211,10 @@ struct ChatView: View {
                             .motionTransition(Motion.item)
                             .id(prompt.id)
                     }
-                    if working {
+                    if working, let agent = workspaceAgent {
+                        AgentActivityRow(workspaceId: workspaceId, state: agent) { showQueue = true }
+                            .motionTransition(Motion.item)
+                    } else if working {
                         HStack(spacing: 8) {
                             AppMarkTile(size: 20)
                             ProgressView().controlSize(.small)
@@ -300,6 +325,7 @@ struct ChatView: View {
         .safeAreaInset(edge: .bottom) {
             if let footer { footer } else { composer }
         }
+        .queuedInputsSheet(workspaceId: workspaceId, isPresented: $showQueue)
         // Agent tools (AgentTools.swift): this agent's MCP servers and skills, as a chip at the head of the chat.
         .safeAreaInset(edge: .top, spacing: 0) {
             if let pane = toolsPane {
@@ -413,6 +439,13 @@ struct ChatView: View {
                     .padding(.horizontal, 16).padding(.top, 6)
                     .motionTransition(Motion.panel(.bottom))
             }
+            let slash = slashResult
+            if !slash.isEmpty {
+                // Tap inserts `/name ` through the draft, so it is saved and sent like typed text.
+                SlashSuggestionList(result: slash) { item in draft = SlashSuggest.insert(item.name, into: draft) }
+                    .padding(.horizontal, 16).padding(.top, 6)
+                    .motionTransition(Motion.panel(.bottom))
+            }
             VStack(alignment: .leading, spacing: 0) {
                 if !tray.isEmpty {
                     AttachmentStrip(tray: tray) { id in tray.retry(id, workspaceId: workspaceId, store: store) }
@@ -489,6 +522,8 @@ struct ChatView: View {
             .padding(.horizontal, 16).padding(.top, 6).padding(.bottom, 10)
         }
         .motion(value: replying?.ref)
+        .motion(value: slashResult.isEmpty)
+        .onChange(of: slashQuery) { if slashQuery != nil { store.touchComposerSkills(workspaceId) } }
         .motion(value: sendFailure)
         .motion(value: pasteUpload)
         // Attachment chips arriving and leaving, and the composer growing for them.

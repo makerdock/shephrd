@@ -272,12 +272,36 @@ struct ChatTextView: NSViewRepresentable {
         v.linkTextAttributes = onInk
             ? [.foregroundColor: NSColor(color), .underlineStyle: NSUnderlineStyle.single.rawValue, .cursor: NSCursor.pointingHand]
             : [.foregroundColor: NSColor(Theme.accent), .cursor: NSCursor.pointingHand]
-        let s = attributed
-        if context.coordinator.last != s {
+        // Compared by what the text is made from: a chip's attachment is a new object in every build, so two builds of the
+        // same text were never equal, and a hover or a chip's status anywhere cleared what you had selected here.
+        let source = Source(segments: segments, size: size, color: color, lineSpacing: lineSpacing, onInk: onInk)
+        if context.coordinator.source != source {
+            context.coordinator.source = source
+            let s = attributed
+            let selected = v.selectedRanges
+            let kept = Self.keepsSelection(selected.map(\.rangeValue), from: context.coordinator.last?.string ?? "", to: s.string)
             context.coordinator.last = s
             v.textStorage?.setAttributedString(s)
+            if kept { v.selectedRanges = selected }
             v.window?.invalidateCursorRects(for: v)
         }
+    }
+
+    /// Everything `attributed` is built from.
+    struct Source: Equatable {
+        var segments: [ChatSegment]
+        var size: CGFloat
+        var color: Color
+        var lineSpacing: CGFloat
+        var onInk: Bool
+    }
+
+    /// Whether a selection still covers the same words: the text up to its end is unchanged (a reply growing at its end).
+    nonisolated static func keepsSelection(_ ranges: [NSRange], from old: String, to new: String) -> Bool {
+        let end = ranges.filter { $0.length > 0 }.map(NSMaxRange).max() ?? 0
+        let a = old as NSString, b = new as NSString
+        guard end > 0, end <= a.length, end <= b.length else { return false }
+        return a.substring(to: end) == b.substring(to: end)
     }
 
     /// Measured on a scratch TextKit stack, so a sizing pass (SwiftUI asks with several widths) never changes the
@@ -292,6 +316,7 @@ struct ChatTextView: NSViewRepresentable {
 
     final class Coordinator: NSObject, NSTextViewDelegate {
         var last: NSAttributedString?
+        var source: Source?
         var onOpen: (URL) -> Void = { _ in }
         private var cache: [CGFloat: CGSize] = [:]
         private var cacheFor: NSAttributedString?

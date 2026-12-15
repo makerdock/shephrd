@@ -96,6 +96,11 @@ also read-only on the LAN listener: `configured`, `keySource`, `userId`, `apps: 
 `ComposioWorkspaceRequest`. `ComposioStatus` also has `envFile` and `keySource: 'env-file'`; connections carry `name`/`logo`. None carries the API key.
 The Swift mirror is `mac/…/Models/Composio.swift`, compiled into both the Mac app and the iOS app.
 
+## credits.ts
+
+Credits and quota (docs/API.md "Credits and quota"), re-exported from `index.ts`: `CreditsResponse`, `CreditSnapshot`, `CreditPoint`, `CreditState`, `CreditRange`. Swift mirror: `mac/…/Models/Credits.swift` (lenient: unknown states read as `.unknown`, a bad provider is skipped).
+
+
 ## setup.ts
 
 Server setup (docs/API.md "Server setup"), re-exported from `index.ts`: `SetupStatus`, `SetupTool` (`SetupToolId`,
@@ -140,7 +145,12 @@ Workspace's checkout, per `.claude|.agents|.devin|.cognition/skills` dir with it
 `WorkspaceSkills` (`GET /api/workspaces/:id/skills`), `CatalogSkill` / `CatalogResult` / `CatalogDetail` (skills.sh), `SkillReview`, the
 requests `SkillImportRequest` / `SkillEnableRequest` / `SkillUpdateRequest` / `SkillCopyRequest`, `SkillCopyResult`, and `SkillsEvent`
 (SSE `skills`, in the `ServerEvent` union). Swift mirror: `mac/…/Models/Skills.swift` (compiled into both apps); change both together.
+
+## agent-instructions.ts
+
+The ⋯ menu's read-only views (docs/API.md "Agent instructions"): `AgentInstructions` (`files: InstructionFile[]`, `playbook`, `brief: BriefSection[]`), `AgentSkillList` / `AgentSkillEntry` / `AgentSkillContent`. Types only, re-exported from `index.ts`. Swift mirror: `mac/…/Models/AgentInstructions.swift`; change both together.
 Later tickets add optional fields only.
+`ComposerSkills` / `ComposerSkill` / `ComposerCommand` / `ComposerSkillSource` (`GET /api/workspaces/:id/composer-skills`, the composer's `/` autocomplete; Swift mirror `Models/SlashSuggest.swift`, Mac and iPhone).
 
 Taught skills (docs/API.md "Taught skills"; the skills the user teaches the Workspace agent in chat, kept in `shephrd.db`):
 `TaughtSkillVersion` (one version, never overwritten: `version`, `description`, `body`, `status: 'published' | 'draft' | 'rejected'`,
@@ -176,7 +186,7 @@ The file is the fleet run's shared contract: change it only together with its Sw
 
 Shephrd's own wire types, re-exported from `index.ts` (`export type *`): `AgentLevel`, `ProjectPlan` / `Wave` / `Todo` /
 `PullRequest`, `Meeting` / `NewMeetingRequest` / `MeetingKind`, `Alignment` / `AlignmentQuestion`, `OrbState`, `WorkerContent`,
-and `ShephrdEvent` (`plan`, `meetings`, `alignment`), which is part of `ServerEvent`. `Orchestrator` gained `level` and `plan`;
+and `ShephrdEvent` (`plan`, `meetings`, `alignment`), which is part of `ServerEvent`. `AttentionSummary` / `AttentionSummaryItem` / `AttentionVerb` are the widgets' one-request Needs-you (`GET /api/attention/summary`); Swift mirror `mac/…/Models/AttentionSummary.swift` (Foundation only). `Orchestrator` gained `level` and `plan`;
 `Workspace` gained `workspaceAgentId`; `TabAgentKind` gained `opencode`. The Mac app mirrors these as Codable structs
 (`mac/`, see STRUCTURE_MAC.md), so change both sides together. The routes are in `docs/API.md`.
 
@@ -186,7 +196,10 @@ list: the window's start (the earlier of local midnight and 12 h ago), its state
 `not-connected` / `error`), and `items` newest first, each `{id, kind: bug|feature|ask, summary, who, channel,
 channelKind, at, permalink, messages, addressed, work}`; `work` (after "Work on it") is the ledger request it became,
 with its live status and Session. `ShephrdEvent` has `slack-summary` `{summary}`. Swift mirror:
+
 `mac/Sources/Shephrd/Models/SlackSummary.swift` (shared into the iPhone app).
+
+`ActionItemsSummary` / `ActionItem` / `ActionItemSource` / `ActionItemSourceStatus` / `ActionItemWork` / `ActionItemWorkRequest` / `ActionItemResult` / `WisprEntry` / `WisprIngestRequest` / `WisprIngestResult` (`actionItems.ts`): the Overview's Action items card (`GET /api/action-items`): to-dos pulled from Granola meetings and Wispr dictation (`items` newest first, `sources` with each source's state; only extracted lines, never source text). `ServerEvent` has `action-items` `{summary}`. Swift mirror: `mac/Sources/Shephrd/Models/ActionItems.swift` (compiled into the iPhone app too, for `ServerEvent`; only the Mac has the card).
 
 `Standup` / `StandupPr`: one project's (Workspace's) standup for the Overview page (`GET /api/standups`), written about
 the project as a whole: `done` (last 24 h: merged PRs and delivered work), `doing`, `blocked` (needs you), `next` (string
@@ -217,7 +230,9 @@ the server. Mirrored in `Wire.swift` (`ItemProgress`, the same optional fields).
 Since the feature/bug Sessions change: `WorkKind` (`feature` | `bug`) on `SessionInfo.kind` and `RequestRecord.kind`; `SessionInfo.inTab` for Sessions that are a tab in their Workspace; `Routine` (routines.ts). Mirrored in `mac/…/Models/Wire.swift` (`WorkKind`, `SessionInfo`, `RequestRecord`); `Routine` has no Swift mirror yet since the app doesn't read it.
 
 `AttentionPr` is also the PR status the app's chat PR cards and chips read (`GET /prs`). Optional fields added for them:
-`SessionPr` / `WorkspacePrs` (`GET /workspaces/:id/pull-requests`): the Pull requests list on the Mac's right column and the iPhone's Todo page — an `AttentionPr`-shaped PR (`state`, `checks`) with `ready` / `blocker`, the raising `session` and `worker`, `mergedAt`. Swift mirrors: `SessionPr`, `WorkspacePrs` in `Wire.swift`.
+`RepoPr` (a PR of the repo no Session here raised, open or merged / closed in the last 14 days: `WorkspacePrs.repoPrs`, and `pr_list`'s rows; author, draft, checks, mergeable, reviewDecision, ready/blocker, head, createdAt, mergedAt / closedAt) and `SessionPr` / `WorkspacePrs` (`GET /workspaces/:id/pull-requests`; `repoPrs` and `repoPrsPending` optional): the Pull requests list on the Mac's right column and the iPhone's Todo page — an `AttentionPr`-shaped PR (`state`, `checks`) with `ready` / `blocker`, the raising `session` and `worker`, `mergedAt`. Swift mirrors: `SessionPr`, `RepoPr`, `WorkspacePrs` (`repoPrs` optional, so a list from an older server still decodes) in `Wire.swift`. `AgentSessionRow` / `AgentSessionState` (`queued` / `running` / `blocked` / `needs-you` / `done` / `closed`) / `AgentSessionPr` (`Workspace.agentSessions`, `GET /workspaces/:id/agent-sessions`): the Session history, rows with `harness`, real `startedAt` and PR chips carrying the last read `state` / `checks` / `title`; Swift mirrors `AgentSessionRow` (`PR`), `AgentSessionState` (`needsYou = "needs-you"`).
+
+`WorkspaceTodos` (`GET /workspaces/:id/todos`): the Workspace's combined todo list: `needsYou: WorkspaceTodoNeeds[]` (an open card as a row, `id` = `AttentionItem.id`) and `sessions: WorkspaceTodoGroup[]` (`items` / `done` as `WorkspaceTodoItem`, `prs` as `TodoPr`). Swift mirrors in `Wire.swift` (compiled into the iPhone app too).
 
 `head` (the branch it merges from), `checkCounts` (`{passing, failing, pending}`, null without checks; `checks` summarises
 it), and `updatedAt` (ms epoch). Mirrored in `mac/Sources/Shephrd/Models/Wire.swift`.
@@ -251,8 +266,9 @@ Reminders + Session health check: `ReminderSchedule` (`once` `{at}` | `every` `{
 
 Long-term memory (server `memory/`): `MemoryKind` (raw events `request` | `report` | `pr` | `plan` | `reply` | `note`, and
 the distilled durable kinds `preference` | `decision` | `fact` | `outcome`) and `MemoryHit` (`GET /recall`, `/mcp/recall`,
-the `recall` tools; `score` is relevance × recency × importance, optional `importance` 0–1). No Swift mirror: the apps
-don't read it.
+the `recall` tools; `score` is relevance × recency × importance, optional `importance` 0–1). No Swift mirror of `MemoryHit`:
+the apps don't read it. Settings → Memory reads `MemoryEntry` / `MemoryPage` (`GET /memory`) and `MemoryDeleteResult`
+(`DELETE /memory/:id`), mirrored in `Models/Memory.swift` with `MemoryKind`.
 `Workspace.scheduled: ScheduledItems` (index.ts) is always present (`{reminders: [], routines: []}` from `herdr/model.ts`)
 and filled by `Fleet`'s `scheduled` hook, like `closedSessions`. All four, `Routine` included, now have Swift mirrors in
 `Wire.swift`.
@@ -325,6 +341,8 @@ Add a Workspace from GitHub (`/api/github/*`, docs/API.md "GitHub"): `GithubOwne
 
 ## artifacts.ts
 
+Plan-page decisions (docs/API.md "Artifact bridge"): `ARTIFACT_DECISION_LIMITS` (the one value export: note 4000, 40 answers, text 2000), `ArtifactDecisionChoice` (`approve` | `request-changes`), `ArtifactDecisionAnswer`, `ArtifactDecisionRequest` (with the `planId` and `deliveredAt` of the state the user confirmed), `ArtifactDecisionState`, `ArtifactDecisionResult`. Swift mirrors in `Models/Wire.swift`.
+
 HTML artifacts (docs/API.md "Artifacts"), re-exported from `index.ts`: `Artifact` (`id` `art-` + 12 hex, `workspaceId`,
 `orchestratorId` (null for the Workspace agent), `ownerName`, `title`, `kind`, `format`, `summary`, `files`, `bytes`,
 `version`, `createdAt`, `updatedAt`, `path` = `/api/artifacts/<id>/`), `ArtifactKind` (`report`, `plan`, `mockup`,
@@ -374,7 +392,7 @@ cards, scope `"system"`; an orphan card adds the action `stop`). Swift mirror: `
 
 The Machines page (docs/API.md "Machines", server `src/machines/`), re-exported from `index.ts`: `MachineKind` (`server` |
 `device` | `box` | `nomac` | `ssh`, the last reserved), `MachineStatus`, `MachineAction` (only actions with a route:
-`revoke`, `stop`, `resume`, `delete`), `MachineActionRequest` / `MachineActionRefusal` (box stop / delete), `MachineCost` (always `estimated: true`), the per-kind blocks `MachineServerInfo`, `MachineDeviceInfo`,
+`revoke`, `stop`, `resume`, `delete`), `MachineActionRequest` / `MachineActionRefusal` (box stop / delete), `MachineCost` (always `estimated: true`), `MachineCaps` / `MachineCapacity` / `MachineHealth` (optional `caps`, `capacity`, `health` on `Machine`), `NEEDS` / `Need` (`spawn_session` `needs`), the per-kind blocks `MachineServerInfo`, `MachineDeviceInfo`,
 `MachineBoxInfo` (`orphan`, `ownerSessionId`, `worker`), `MachineNomacInfo`, `Machine` and `MachineList` (`GET
 /api/machines`: `machines`, `spend` for the whole Instabox account, `notes` for sources that couldn't be read). Swift mirror:
 `mac/…/Models/Machines.swift` (lenient decoding). Tests: `mac/Tests/ShephrdTests/MachinesDecodingTests.swift`.
@@ -386,3 +404,14 @@ table, ids, blobs, exclusions, `MigrationGit`, `MigrationHandoff`s), `MigrationI
 and no harness resume id. Swift mirror: `mac/Sources/Shephrd/Models/MachineMove.swift`.
 `supervisor.ts`: The Supervisor's wire shapes: `SupervisorResponse` (`GET /supervisor`: the Workspace agent's `{agent, paneId, content}` plus `state` and `settings`), `SupervisorSettings` / `SUPERVISOR_DEFAULT_SETTINGS`, `SupervisorState`, the SSE `SupervisorEvent` (`type: 'supervisor'`), `SUPERVISOR_ID` / `SUPERVISOR_PANE_ID`. Swift: `mac/…/Models/Supervisor.swift` (also in the phone). `PhoneSettings.supervisorWrites` and `ChatNotice.kind` `'supervisor'` ride along.
 `prodwatch.ts`: Prod watch's wire shapes (docs/adr/0007-prod-watch.md): `DataSourceKind`, `DataSourceStatus`, `DataSource` (+ `DataSourceConnection` `{via, ref}`: never a secret), `Anomaly` (+ `AnomalyState`, `AnomalyKind`, `AnomalySeverity`), `ProdWatchMode` (`off` / `detect-only` / `on`), `ProdWatchSettings` (+ `ProdWatchCaps`) / `PRODWATCH_DEFAULT_SETTINGS` (detect-only; 3 research Sessions a day, 3 cards per Workspace a day, 500 source calls a day), `ProdWatchBudget`, `ProdWatchState`, `ProdWatchResponse` (`GET /prodwatch`), `ConnectResult` (`POST /datasources/:id/connect`: `{source, connected, link?, secretRequests?}`, names only), and the SSE `ProdWatchEvent` (`type: 'prodwatch'`, in `ShephrdEvent`). Swift: `mac/…/Models/ProdWatch.swift` (also in the phone); the opaque `cursor` / `baseline` of a source are not mirrored.
+
+## pull-requests.ts
+
+The PR viewer's wire (docs/API.md "PR viewer"), re-exported from `index.ts` (`export type *`). `PullRequestDetail` (one PR
+in full: header, `PrCheck[]`, `PrFile[]` with `patch` / `binary` / `tooLarge`, `PrThread[]` of `PrThreadComment` with
+resolved and outdated state, `PrReview[]`, `PrIssueComment[]`, `PrSessionLink` (the Session that owns it: live, or closed
+with `closedId`), `PrTruncated`, `viewer` / `viewerCanMerge`; times in ms epoch), `PullRequestDiffTooLarge` (the diff
+route's 413). The writes: `PrCommentRequest`, `PrInlineCommentRequest` and `PrLineComment`, `PrReplyRequest`,
+`PrReviewRequest` (`PrReviewEvent`), `PrMergeRequest` (`PrMergeMethod`) → `PrWriteResult<T>` `{posted, delivered}` with
+`PrDelivery` (`session` / `workspace-agent` / null, `reopened`, `error`), `PrThreadState`, `PrMergeResult`. Swift mirrors with
+the same names in `mac/…/Models/Wire.swift` (so the iPhone compiles them too); string unions are `String` there.

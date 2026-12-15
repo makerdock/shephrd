@@ -371,6 +371,7 @@ struct RichDiffStat: View {
 /// The app's `PRChip` look, with the state and a compact diff stat from the props.
 struct RichPRRefView: View {
     var props: UiPRRefProps
+    @Environment(AppStore.self) private var store
 
     private var number: Int? { props.url.split(separator: "/").last.flatMap { Int($0) } }
     private var repo: String? {
@@ -380,7 +381,7 @@ struct RichPRRefView: View {
     }
 
     var body: some View {
-        Button { if let u = URL(string: props.url) { NSWorkspace.shared.open(u) } } label: {
+        Button { store.showPR(url: props.url, workspaceId: nil, orchestratorId: nil) } label: {
             HStack(spacing: 10) {
                 Image(systemName: props.state == .merged ? "arrow.triangle.merge" : "arrow.triangle.pull")
                     .font(.system(size: 11)).foregroundStyle(stateColor)
@@ -403,6 +404,7 @@ struct RichPRRefView: View {
             .background(RoundedRectangle(cornerRadius: 12).fill(Theme.canvas))
         }
         .buttonStyle(.plain)
+        .contextMenu { if let u = URL(string: props.url) { Button { NSWorkspace.shared.open(u) } label: { Label("Open on GitHub", systemImage: "arrow.up.right.square") } } }
         .help(props.url)
     }
 

@@ -49,7 +49,7 @@ struct ArtifactRow: View {
     @State private var hover = false
 
     var body: some View {
-        Button { store.viewingArtifact = artifact } label: {
+        Button { store.openArtifact(artifact.id) } label: {
             HStack(alignment: .top, spacing: 12) {
                 // Aqua: text-only rows, as in the Workspace column (`WorkspaceArtifactRow`); the title moves on hover.
                 VStack(alignment: .leading, spacing: 3) {
@@ -86,6 +86,8 @@ final class ArtifactBrowser: NSObject, WKNavigationDelegate, WKUIDelegate {
     let artifact: Artifact
     let webView: WKWebView
     private let handler: ArtifactSchemeHandler
+    /// The native yes a plan page's decision waits for (`ArtifactDecisionSheet`).
+    let confirmer: ArtifactDecisionConfirmer
     var canGoBack = false
     var canGoForward = false
     var loading = false
@@ -98,7 +100,17 @@ final class ArtifactBrowser: NSObject, WKNavigationDelegate, WKUIDelegate {
     init(artifact: Artifact, api: APIClient) {
         self.artifact = artifact
         handler = ArtifactSchemeHandler(artifactId: artifact.id, fetch: AppStore.artifactFetch(api: api))
-        webView = WKWebView(frame: .zero, configuration: ArtifactWeb.configuration(handler: handler))
+        let id = artifact.id
+        // A plan page's Approve / Request changes (docs/API.md "Artifact bridge"). The closures hold the client and the id,
+        // never the browser, so the web view → configuration → host chain has no cycle.
+        let confirmer = ArtifactDecisionConfirmer()
+        self.confirmer = confirmer
+        let bridge = ArtifactBridgeHost(artifactId: id, version: artifact.version, platform: "mac", backend: .init(
+            state: { try await api.send(ArtifactDecisionState.self, "GET", "artifacts/\(id)/decision") },
+            decide: { try await api.send(ArtifactDecisionResult.self, "POST", "artifacts/\(id)/decision", body: $0) }),
+            confirm: { await confirmer.ask($0) })
+        webView = WKWebView(frame: .zero, configuration: ArtifactWeb.configuration(handler: handler, bridge: bridge))
+        bridge.webView = webView
         super.init()
         webView.navigationDelegate = self
         webView.uiDelegate = self
@@ -168,13 +180,15 @@ final class ArtifactBrowser: NSObject, WKNavigationDelegate, WKUIDelegate {
 /// The in-app browser sheet for one artifact.
 struct ArtifactViewer: View {
     @Environment(AppStore.self) private var store
-    @Environment(\.dismiss) private var dismiss
+    /// Closes the reader (`store.viewingArtifact = nil`): it is a pane over the page, not a sheet, so `\.dismiss` is no use.
+    var onClose: () -> Void
     @State private var browser: ArtifactBrowser
     @State private var showFind = false
     @State private var quick = ArtifactQuickActions()
     @FocusState private var findFocused: Bool
 
-    init(artifact: Artifact, api: APIClient) {
+    init(artifact: Artifact, api: APIClient, onClose: @escaping () -> Void) {
+        self.onClose = onClose
         _browser = State(initialValue: ArtifactBrowser(artifact: artifact, api: api))
     }
 
@@ -200,11 +214,18 @@ struct ArtifactViewer: View {
                 }
             }
         }
-        .frame(minWidth: 760, idealWidth: 1100, minHeight: 520, idealHeight: 800)
-        .background(Theme.sheet)
+        // A pane over the page area (`RootView`): it takes whatever room the window leaves, no sheet-sized minimum.
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(Theme.surface)
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("Reader: \(browser.artifact.title)")
         // The sheet's inner state changes: the find bar, the load failure.
         .motion(Motion.standard, value: showFind)
         .motion(Motion.standard, value: browser.failure)
+        .sheet(item: Binding(get: { browser.confirmer.asking }, set: { if $0 == nil { browser.confirmer.cancel() } })) { prompt in
+            ArtifactDecisionSheet(prompt: prompt) { browser.confirmer.answer(prompt.id, $0) }.appAppearance()
+        }
+        .onDisappear { browser.confirmer.cancel() }
     }
 
     private var toolbar: some View {
@@ -222,9 +243,9 @@ struct ArtifactViewer: View {
             // the generic browser controls.
             ArtifactActionBar(artifact: a, quick: quick).layoutPriority(1)
             moreMenu.fixedSize()
-            Button("Done") { dismiss() }
+            Button("Done") { onClose() }
                 .buttonStyle(OutlineCapsuleButtonStyle())
-                .keyboardShortcut(.cancelAction)
+                .help("Back to the page (Esc)")
                 .padding(.leading, 6)
                 .fixedSize()
         }
@@ -275,6 +296,8 @@ struct ArtifactViewer: View {
             Button("") { reloadOrStop() }.keyboardShortcut("r", modifiers: .command)
             Button("") { toggleFind() }.keyboardShortcut("f", modifiers: .command)
             Button("") { save() }.keyboardShortcut("s", modifiers: .command)
+            // Esc: the find bar first, then the reader (not while the ⌘K palette has the key).
+            Button("") { escape() }.keyboardShortcut(.cancelAction).disabled(store.showPalette)
         }
         .buttonStyle(.plain)
         .frame(width: 0, height: 0)
@@ -284,6 +307,10 @@ struct ArtifactViewer: View {
 
     private func reloadOrStop() {
         if browser.loading { browser.webView.stopLoading() } else { browser.reload() }
+    }
+
+    private func escape() {
+        if showFind { showFind = false; browser.findText = "" } else { onClose() }
     }
 
     private func toggleFind() {
@@ -358,6 +385,54 @@ struct ArtifactViewer: View {
     static func fileName(_ title: String) -> String {
         let cleaned = title.components(separatedBy: CharacterSet(charactersIn: "/:\\?%*|\"<>")).joined(separator: "-").trimmingCharacters(in: .whitespaces)
         return cleaned.isEmpty ? "artifact" : String(cleaned.prefix(80))
+    }
+}
+
+/// Confirms a plan page's Approve / Request changes. The page's script can post a decision by itself, so this sheet is what
+/// makes it the user's: the server's plan title, the choice and everything that will be sent. Return confirms nothing (a
+/// key typed into the page must not approve), Esc cancels. A note longer than its box has to be scrolled to its end before
+/// the confirm button works (`ReadToEnd`).
+struct ArtifactDecisionSheet: View {
+    var prompt: ArtifactDecisionPrompt
+    var answer: (Bool) -> Void
+    @State private var readToEnd = false
+    private var canConfirm: Bool { prompt.note.isEmpty || readToEnd }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            VStack(alignment: .leading, spacing: 6) {
+                Text(prompt.question).font(Theme.font(16, .semibold)).foregroundStyle(Theme.textStrong)
+                Text(verbatim: prompt.title).font(Theme.font(13, .medium)).foregroundStyle(Theme.text)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            if prompt.note.isEmpty {
+                Text("No note goes with it.").font(Theme.font(12.5)).foregroundStyle(Theme.text)
+            } else {
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("Sent as your words (\(prompt.length) characters)").font(Theme.font(11.5, .semibold)).foregroundStyle(Theme.textFaint)
+                    ReadToEnd(reached: $readToEnd) {
+                        Text(verbatim: prompt.note).font(Theme.font(12.5)).foregroundStyle(Theme.textStrong)
+                            .textSelection(.enabled)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(12)
+                    }
+                    .frame(height: 220)
+                    .overlay(RoundedRectangle(cornerRadius: Theme.radiusCard, style: .continuous).strokeBorder(Theme.line))
+                }
+            }
+            HStack(spacing: 8) {
+                Spacer()
+                Button("Cancel") { answer(false) }.buttonStyle(OutlineCapsuleButtonStyle()).keyboardShortcut(.cancelAction)
+                Button(prompt.confirmLabel) { answer(true) }.buttonStyle(InkCapsuleButtonStyle())
+                    .disabled(!canConfirm)
+                    .help(canConfirm ? "" : "Read to the end of the note first")
+                    .accessibilityHint(canConfirm ? "" : "Read to the end of the note first")
+            }
+        }
+        .padding(22)
+        .frame(width: 480)
+        .background(Theme.sheet)
+        .onDisappear { answer(false) }
     }
 }
 

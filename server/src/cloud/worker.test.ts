@@ -244,7 +244,7 @@ test('an API key cannot save the NoMac Secret: boxes get none, Swift Workers sta
   await boxes.start({ sessionId: 'r_p', workspaceId: 'wH', repo: 'makerdock/shephrd', branch: 'feat/p-ab12', base: 'main', brief: 'b' });
   const create = s.p.calls.find((c) => c.op === 'create')!.args[0] as CreateBoxOptions;
   assert.deepEqual(create.secrets, ['CLAUDE_CODE_OAUTH_TOKEN', 'GH_TOKEN']);
-  assert.ok(!(s.p.calls.find((c) => c.op === 'exec')!.args[1] as string).includes('@nomac/cli'));
+  assert.ok((s.p.calls.find((c) => c.op === 'exec')!.args[1] as string).includes('@nomac/cli'), 'the CLI is installed even without the key');
   assert.equal(nomacBoxes().ok, false);
   assert.match(nomacBoxes().reason!, /instabox login.*dashboard/);
   assert.ok(!nomacBoxes().reason!.includes(KEY));

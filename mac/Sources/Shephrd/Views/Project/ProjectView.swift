@@ -8,6 +8,7 @@ import SwiftUI
 /// `.det`), each of its sections under a bold head with an ink rule (`DetailHead`).
 struct ProjectView: View {
     @Environment(AppStore.self) private var store
+    @Environment(LayoutPrefs.self) private var layout
     var workspace: Workspace
     var orchestrator: Orchestrator
 
@@ -25,6 +26,18 @@ struct ProjectView: View {
         let chatPane = store.chatPane(for: orchestrator)
         let column = detailPrefs.column
         GeometryReader { geo in
+            if !inVoice, let takeover = store.takeovers[chatPane] {
+                // Taken over: the terminal is the page. The details column floats over it on demand.
+                TakeoverStage(
+                    session: takeover,
+                    open: layout.takeoverDetailOpen,
+                    needsYou: store.attentionItems(orchestrator.workspaceId).contains { $0.orchestratorId == orchestrator.id },
+                    total: geo.size.width,
+                    onExit: { store.endTakeover(paneId: chatPane) },
+                    onToggle: { layout.toggleTakeoverDetail() }
+                ) { detailColumn(plan: plan, chatPane: chatPane) }
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            } else {
             // Chat first: it takes what the detail column (default ~28% of the width, 360–420 pt, draggable) leaves.
             ChatDetailSplit(column: column, total: geo.size.width) {
                 VStack(alignment: .leading, spacing: 0) {
@@ -44,12 +57,6 @@ struct ProjectView: View {
                         Group {
                             if inVoice {
                                 ProjectVoiceColumn()
-                                    .motionTransition(Motion.pageSwap)
-                            } else if let takeover = store.takeovers[chatPane] {
-                                TakeoverView(session: takeover) { store.endTakeover(paneId: chatPane) }
-                                    .padding(.top, 12)
-                                    .padding(.bottom, 20)
-                                    .padding(.trailing, ProjectHeader.margin)
                                     .motionTransition(Motion.pageSwap)
                             } else {
                                 ChatView(
@@ -78,44 +85,50 @@ struct ProjectView: View {
                 }
                 .motion(Motion.standard, value: plan.map { $0.totalCount > 0 } ?? false)
             } detail: {
-                ScrollView {
-                    VStack(alignment: .leading, spacing: 0) {
-                        // Cards this Session raised, as the aqua bar sliding in from the right (nothing when none).
-                        SessionNeedsYouBar(workspaceId: orchestrator.workspaceId, orchestratorId: orchestrator.id)
-                        // The Session's own living list first (its agent keeps it); the plan's waves below.
-                        SessionTodosSection(todos: orchestrator.todos, showsEmpty: orchestrator.session != nil)
-                        if let plan {
-                            TodosSection(plan: plan)
-                            PullRequestsSection(plan: plan)
-                        } else if orchestrator.session == nil {
-                            NoPlanYet()
-                        }
-                        // The Session's PRs as GitHub has them now (open or merged, ready to merge or not); the plan's own list above is what its agent reported.
-                        if plan?.pullRequests.isEmpty != false {
-                            WorkspacePullRequestsSection(workspaceId: orchestrator.workspaceId, orchestratorId: orchestrator.id)
-                                .padding(.top, DetailColumnMetrics.sectionGap)
-                        }
-                        // Artifacts belongs to Views/Artifacts: it is only placed here.
-                        ArtifactsSection(orchestrator: orchestrator)
-                        // Real tabs often have no plan, several agents, or Workers: always list who is in the tab.
-                        if plan == nil || orchestrator.agents.count > 1 || !orchestrator.spawned.isEmpty {
-                            AgentsWorkersPanel(orchestrator: orchestrator, chatPane: chatPane)
-                        }
-                    }
-                    .padding(.horizontal, DetailColumnMetrics.side)
-                    .padding(.bottom, 24)
-                    // The Session's PR section hides until it has a PR, so the read starts here, only while that section is the one shown.
-                    .loadsWorkspacePullRequests(orchestrator.workspaceId, active: plan?.pullRequests.isEmpty != false)
-                    // Sections coming and going (a plan arriving, the first Worker) settle rather than jump.
-                    .motion(Motion.standard, value: plan == nil)
-                    .motion(Motion.standard, value: orchestrator.spawned.count)
-                }
-                .scrollIndicators(.never)
-                .background(Theme.canvas)
-                .task(id: orchestrator.workspaceId) { await store.loadAttention(workspaceId: orchestrator.workspaceId) }
+                detailColumn(plan: plan, chatPane: chatPane)
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            }
         }
+    }
+
+    /// The details column: this Session's cards, todos, PRs, artifacts and agents. Beside the chat, or (taken over) floating over the terminal.
+    @ViewBuilder private func detailColumn(plan: ProjectPlan?, chatPane: String) -> some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 0) {
+                // Cards this Session raised, as the aqua bar sliding in from the right (nothing when none).
+                SessionNeedsYouBar(workspaceId: orchestrator.workspaceId, orchestratorId: orchestrator.id)
+                // The Session's own living list first (its agent keeps it); the plan's waves below.
+                SessionTodosSection(todos: orchestrator.todos, showsEmpty: orchestrator.session != nil)
+                if let plan {
+                    TodosSection(plan: plan)
+                    PullRequestsSection(plan: plan)
+                } else if orchestrator.session == nil {
+                    NoPlanYet()
+                }
+                // The Session's PRs as GitHub has them now (open or merged, ready to merge or not); the plan's own list above is what its agent reported.
+                if plan?.pullRequests.isEmpty != false {
+                    WorkspacePullRequestsSection(workspaceId: orchestrator.workspaceId, orchestratorId: orchestrator.id)
+                        .padding(.top, DetailColumnMetrics.sectionGap)
+                }
+                // Artifacts belongs to Views/Artifacts: it is only placed here.
+                ArtifactsSection(orchestrator: orchestrator)
+                // Real tabs often have no plan, several agents, or Workers: always list who is in the tab.
+                if plan == nil || orchestrator.agents.count > 1 || !orchestrator.spawned.isEmpty {
+                    AgentsWorkersPanel(orchestrator: orchestrator, chatPane: chatPane)
+                }
+            }
+            .padding(.horizontal, DetailColumnMetrics.side)
+            .padding(.bottom, 24)
+            // The Session's PR section hides until it has a PR, so the read starts here, only while that section is the one shown.
+            .loadsWorkspacePullRequests(orchestrator.workspaceId, active: plan?.pullRequests.isEmpty != false)
+            // Sections coming and going (a plan arriving, the first Worker) settle rather than jump.
+            .motion(Motion.standard, value: plan == nil)
+            .motion(Motion.standard, value: orchestrator.spawned.count)
+        }
+        .scrollIndicators(.never)
+        .background(Theme.canvas)
+        .task(id: orchestrator.workspaceId) { await store.loadAttention(workspaceId: orchestrator.workspaceId) }
     }
 
     private var agentName: String { AgentHeader.agentTitle(orchestrator, plan: store.plan(for: orchestrator)) }
@@ -362,7 +375,6 @@ struct AgentsWorkersPanel: View {
                 .buttonStyle(DetailRowButtonStyle())
                 .contextMenu { OpenInSideChatMenuItem(paneId: a.paneId) }
                 .motionTransition(Motion.item)
-                Hairline()
             }
 
             DetailHead(title: "Workers", note: "\(orchestrator.spawned.count)") {
@@ -387,7 +399,6 @@ struct AgentsWorkersPanel: View {
                     OpenInSideChatMenuItem(paneId: w.paneId)
                 }
                 .motionTransition(Motion.item)
-                Hairline()
             }
         }
         .motion(Motion.standard, value: orchestrator.agents.map(\.paneId))

@@ -18,21 +18,24 @@
  * Nothing listens for the box: delivery is a loopback request from this server to its own routes (with `X-Shephrd`
  * and the mirror pane as `X-Shephrd-Pane`), so `guard.ts` and `scope.ts` apply exactly as for a local Session.
  */
+import { isAppleWork } from './worker-runner.ts';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
-import type { AgentStatus, CloudLink, Orchestrator, RunnerChosenBy, SessionOutcome, WorkKind, Workspace } from '@shephrd/shared';
+import type { AgentStatus, CloudChatState, CloudLink, Orchestrator, RunnerChosenBy, SessionOutcome, WorkKind, Workspace } from '@shephrd/shared';
 import { config } from '../config.ts';
 import { closeTab, createTab, getSnapshot, paneProcessInfo, readPane, reportAgent, sendKeys, sendText, stampPane } from '../herdr/client.ts';
-import { BOX_TOKEN, BRANCH_TOKEN, KIND_TOKEN, OUTCOME_TOKEN, PARENT_TOKEN, REQUEST_TOKEN, RUNNER_BY_TOKEN, RUNNER_REASON_TOKEN, RUNNER_TOKEN } from '../herdr/model.ts';
+import { BOX_TOKEN, BRANCH_TOKEN, KIND_TOKEN, OUTCOME_TOKEN, PARENT_TOKEN, REQUEST_TOKEN, RUNNER_BY_TOKEN, RUNNER_REASON_TOKEN, RUNNER_TOKEN, SHORT_NAME_TOKEN } from '../herdr/model.ts';
 import type { HerdrSnapshot } from '../herdr/types.ts';
 import { CloudBridge, type PaneAgentState } from './bridge.ts';
 import { type Loopback, httpLoopback } from './calls.ts';
 import { InstaboxProvider } from './instabox.ts';
 import { instanceId } from './instance-id.ts';
 import { type CloseBoxOutcome, CloudBoxes, CloudError } from './lifecycle.ts';
+import { processCpuSeconds } from './cpu.ts';
 import { ATTACH_COMMAND } from './prework.ts';
 import type { BoxProvider } from './provider.ts';
 import { LastScreens } from './last-screen.ts';
+import { type BoxChat, BoxTranscripts, chatState } from './transcript.ts';
 import { type MirrorEscalation, type MirrorPane, MirrorReattach, ReattachError } from './reattach.ts';
 import { originRepo } from './repo.ts';
 import { redact } from './secrets.ts';
@@ -46,6 +49,7 @@ export const CLOUD_FOOTER = [
   'You are a cloud Session started by the Workspace agent in Shephrd, in your own sandbox box on your own branch (already checked out). Work only on this branch; never push to main.',
   'Deliver through GitHub: commit, `git push -u origin HEAD`, and open the PR with `gh pr create`. Nothing on this box is copied back, so unpushed work is lost when the Session closes. The box is deleted 24 hours after it started whatever its state, so push your branch at every milestone and always before you stop to wait for the user.',
   'Report back with the shephrd MCP tool `report_to_workspace` when you start, when you are blocked on a decision, when you open a PR, and when you are done. Every shephrd tool works from a box: each call is queued and answered by Shephrd, and the request/response ones (hierarchy, recall, list_open_cards and the rest) may take a few seconds. If one returns `pending: true`, Shephrd has not answered yet; carry on and do not repeat it. `request_secret` writes the value into `~/.config/shephrd/env` in this box. To hand a slice of the work to a Worker, use `spawn_worker`: Shephrd starts it in its own sibling box on its own branch, under you in the hierarchy.',
+  'Tool names are case-sensitive: shell work is `Bash` (capital B; there is no lowercase `bash`), and the shephrd tools are the MCP tools `mcp__plugin_shephrd_shephrd__*` (`report_to_workspace`, `todo_*`, `recall`, `ask_decision`, `publish_artifact` and the rest).',
   'For Railway, Vercel and GitHub Actions, use the `host_cli` tool instead of asking for keys: it runs on the Shephrd server, which is logged in (read-only commands run at once; a change raises an approval card for the user). Do not use `request_secret` for these.',
   'If `npm run lint` shows a missing tsc or 0-byte package files, check `df /tmp` first: this box sets TMPDIR=/data/tmp, so rerun `npm ci` in a shell that has it.',
   'When the work is delivered, end with a short summary of what changed and where (branch, PR).',
@@ -94,6 +98,7 @@ export function cloud(provider: BoxProvider = new InstaboxProvider()) {
   const bridge = new CloudBridge(provider, {
     loopback,
     reportState: (pane, state) => reportAgent(pane, 'claude', state),
+    transcriptPath: (box, file) => transcripts(provider).notePath(box, file),
     offsets: {
       load: (b) => offsets[b] ?? 0,
       save: (b, o) => {
@@ -125,6 +130,8 @@ let liveBoxes: (() => string[]) | null = null;
 export interface CloudSpawnInput {
   ws: Workspace;
   title: string;
+  /** Its short name (`shephrd_short_name`). */
+  shortName?: string;
   kind: WorkKind;
   /** What it ends in; stamped `shephrd_outcome`. Default `pr`. */
   outcome?: SessionOutcome;
@@ -232,6 +239,7 @@ export async function spawnCloud(input: CloudSpawnInput, rt: CloudRuntime = clou
     branch: input.branch,
     base: input.base,
     brief: input.brief,
+    needsMac: isAppleWork(input.title, input.brief),
     // ~/.shephrd/context.json in the box: the SessionStart hook's level line (prework.ts contextJson).
     context: { level: 'project', workspace: input.ws.name, parent: input.ws.id, skill: 'shephrd-project' },
   });
@@ -247,6 +255,7 @@ export async function spawnCloud(input: CloudSpawnInput, rt: CloudRuntime = clou
       [KIND_TOKEN]: input.kind,
       [OUTCOME_TOKEN]: input.outcome ?? 'pr',
       [BRANCH_TOKEN]: input.branch,
+      ...(input.shortName ? { [SHORT_NAME_TOKEN]: input.shortName } : {}),
       ...(input.runnerReason ? { [RUNNER_REASON_TOKEN]: input.runnerReason.slice(0, 300) } : {}),
       ...(input.runnerBy ? { [RUNNER_BY_TOKEN]: input.runnerBy } : {}),
     },
@@ -290,6 +299,7 @@ export async function startCloudWorker(input: CloudWorkerInput, rt: CloudRuntime
     base: input.base,
     brief: input.brief,
     parentPaneId: input.parentPaneId,
+    needsMac: isAppleWork(input.title, input.brief),
     // #191 adds `context` to the prework input: a Worker's is {level: 'worker', parent: input.parentPaneId, …}.
     context: { level: 'worker', workspace: input.ws.name, parent: input.parentPaneId, skill: 'shephrd-project' },
   });
@@ -348,6 +358,11 @@ export const attachLine = (provider: Pick<BoxProvider, 'attachArgv'>, boxId: str
 let watch: MirrorReattach | null = null;
 /** The last attached screen of every mirror pane, by box (`last-screen.ts`). */
 export const lastScreens = new LastScreens();
+/** How long a chat read waits for a slow box before serving the messages it already has. */
+const SLOW_READ_MS = 1500;
+/** What each box's own Claude transcript says, read over exec (`transcript.ts`): the chat of every cloud Session. */
+let boxTranscripts: BoxTranscripts | null = null;
+const transcripts = (provider: BoxProvider = instance?.boxes.provider ?? new InstaboxProvider()) => (boxTranscripts ??= new BoxTranscripts(provider));
 
 /** What the watcher needs from the fleet: the last herdr snapshot, and a way to republish when a link changes. */
 export interface MirrorFleet {
@@ -355,6 +370,8 @@ export interface MirrorFleet {
   refreshNow?(): void;
   cloudLink?: ((paneId: string) => CloudLink | null) | null;
   cloudLastScreen?: ((paneId: string) => { text: string; at: number } | null) | null;
+  cloudTranscript?: ((paneId: string, working: boolean) => Promise<BoxChat | null>) | null;
+  cloudChat?: ((paneId: string) => CloudChatState | null) | null;
   /** Fleet is an EventEmitter: `cloud-link-escalated` carries a `MirrorEscalation` to the Workspace agent's reports. */
   emit?(event: 'cloud-link-escalated', e: MirrorEscalation): unknown;
 }
@@ -368,6 +385,7 @@ export function mirrorWatch(fleet: MirrorFleet, provider: BoxProvider = instance
   watch = new MirrorReattach({
     herdr: { processInfo: paneProcessInfo, readScreen: (p) => readPane(p, 80), sendText, sendKeys },
     provider,
+    cpuSeconds: processCpuSeconds,
     // No snapshot yet (herdr is down or starting): unknown, not "no mirror panes".
     panes: () => (fleet.snapshot ? mirrorPanes(fleet.snapshot) : null),
     attachLine: (boxId) => attachLine(provider, boxId),
@@ -422,7 +440,10 @@ export async function closeCloud(o: Orchestrator, opts: { discard: boolean }): P
   const out = await boxes.close(box, repo || 'unknown/unknown', opts);
   if (out.closed) {
     bridge.untrack(box);
-    if (out.deleted) lastScreens.forget(box);
+    if (out.deleted) {
+      lastScreens.forget(box);
+      boxTranscripts?.forget(box);
+    }
   }
   return out;
 }
@@ -453,6 +474,21 @@ export function startCloud(fleet: { orchestrators(): Orchestrator[]; on?(event: 
   fleet.cloudLastScreen = (paneId) => {
     const box = mirrorPanes(fleet.snapshot ?? null).find((p) => p.paneId === paneId)?.boxId;
     return box ? lastScreens.get(box) : null;
+  };
+  const boxOf = (paneId: string) => mirrorPanes(fleet.snapshot ?? null).find((p) => p.paneId === paneId)?.boxId ?? null;
+  fleet.cloudTranscript = async (paneId, working) => {
+    const box = boxOf(paneId);
+    if (!box) return null;
+    const state = fleet.cloudLink?.(paneId)?.state;
+    const t = transcripts();
+    // A paused or deleted box is not asked, and `read` checks any other is running before its exec; a slow box is waited for a moment, then the messages already read are served.
+    await Promise.race([t.read(box, { working, running: state !== 'paused' && state !== 'deleted' }), new Promise((r) => setTimeout(r, SLOW_READ_MS).unref?.())]);
+    return t.get(box);
+  };
+  fleet.cloudChat = (paneId) => {
+    const box = boxOf(paneId);
+    if (!box) return null;
+    return chatState({ chat: transcripts().get(box), linkState: fleet.cloudLink?.(paneId)?.state ?? null, screenAt: lastScreens.get(box)?.at ?? null });
   };
   mirrors.start();
   const run = async () => {

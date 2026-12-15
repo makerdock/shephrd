@@ -36,6 +36,19 @@ final class ScrollFollowTests: XCTestCase {
         XCTAssertFalse(s.following)
     }
 
+    /// The wheel over a chat that fits moves nothing: asked again a moment later (`WheelScrollReporter`), it still follows.
+    func testAWheelUpThatMovedNothingKeepsFollowing() {
+        var s = atEnd()
+        s.userScrolled(up: true)
+        XCTAssertFalse(s.following)
+        s.markerMoved()
+        XCTAssertTrue(s.following)
+        s.userScrolled(up: true)
+        s.markerTop += 10
+        s.markerMoved()
+        XCTAssertFalse(s.following, "it did move")
+    }
+
     /// The lazy stack moves the offset on its own as it re-estimates rows: that's not you scrolling.
     func testOffsetChangesNobodyMadeDoNotPause() {
         var s = atEnd()
@@ -55,7 +68,74 @@ final class ScrollFollowTests: XCTestCase {
         s.scrolled(from: 14_500, to: 14_960)
         s.markerTop = 672
         s.markerMoved()
+        XCTAssertFalse(s.following, "not while the hand is still on it")
+        s.phaseChanged(userScrolling: false)
         XCTAssertTrue(s.following)
+    }
+
+    /// The jitter: a hand scroll down toward the end over rows of mixed heights. The lazy stack builds rows as they come
+    /// near, and each time moves the offset up (an extent change) or the marker. Following must not flip, and the size
+    /// anchor (which moves the content) must stay off until the hand lifts and the reader is at the end.
+    func testScrollingDownTowardTheEndNeverEngagesTheAnchorOrFlipsFollowing() {
+        var s = atEnd()
+        s.phaseChanged(userScrolling: true)
+        s.scrolled(from: 15_000, to: 14_000)       // up, by hand: paused
+        s.markerTop = 1_631
+        s.markerMoved()
+        XCTAssertFalse(s.following)
+        var offset: CGFloat = 14_000
+        var engaged = 0, flips = 0
+        for step in 0..<40 {
+            let wasFollowing = s.following
+            // A hand step down 25pt; every third frame the lazy stack re-estimates: the offset goes back up, the extent moves.
+            s.scrolled(from: offset, to: offset + 25)
+            offset += 25
+            if step % 3 == 0 {
+                let re: CGFloat = step % 2 == 0 ? 120 : -90
+                s.scrolled(from: offset, to: offset - 40, extentDelta: re)
+                offset -= 40
+            }
+            s.markerTop = 1_631 - CGFloat(step + 1) * 25    // 1631 → 631: the end, within the last 40 steps
+            s.markerMoved()
+            if s.anchorsToEnd { engaged += 1 }
+            if s.following != wasFollowing { flips += 1 }
+        }
+        s.markerTop = 640                            // at the end, hand still down
+        s.markerMoved()
+        XCTAssertEqual(engaged, 0, "the size anchor engaged mid-scroll")
+        XCTAssertEqual(flips, 0, "following flipped mid-scroll")
+        XCTAssertFalse(s.anchorsToEnd)
+        s.phaseChanged(userScrolling: false)
+        XCTAssertTrue(s.anchorsToEnd, "following resumes once the hand lifts at the end")
+    }
+
+    /// An offset move that comes with an extent change is the lazy stack's, even in the middle of a hand scroll.
+    func testAnOffsetMoveWithAnExtentChangeIsNotAScrollUp() {
+        var s = atEnd()
+        s.phaseChanged(userScrolling: true)
+        s.scrolled(from: 15_000, to: 14_700, extentDelta: 11_000)
+        XCTAssertTrue(s.following)
+    }
+
+    /// On the phone a hand scroll has no second signal: a scroll up larger than the growth it coincides with still pauses.
+    func testAScrollUpLargerThanTheGrowthPausesWhileStreaming() {
+        var s = atEnd()
+        s.phaseChanged(userScrolling: true)
+        s.scrolled(from: 15_000, to: 14_940, extentDelta: 22)
+        XCTAssertFalse(s.following)
+    }
+
+    /// A reply grew while a still finger held the chat at its end: lifting it lands on the new end.
+    func testGrowthUnderAStillHandLandsOnRelease() {
+        var s = atEnd()
+        s.phaseChanged(userScrolling: true)
+        s.markerTop = 931
+        s.markerMoved()
+        XCTAssertFalse(s.landsOnRelease, "not while the hand is on it")
+        s.phaseChanged(userScrolling: false)
+        XCTAssertTrue(s.landsOnRelease)
+        s.markerTop = 680
+        XCTAssertFalse(s.landsOnRelease, "about at the end: left where it is")
     }
 
     func testScrollingDownButStoppingShortStaysPaused() {
@@ -183,6 +263,43 @@ final class ScrollFollowTests: XCTestCase {
         h.userScrolling = true
         XCTAssertFalse(h.jumped(from: 6_000, to: 0, extentDelta: 0), "a hand scroll is userScrolled's to judge")
     }
+
+    /// A hard flick down to the end bounces past it; the way back moves the offset up, and counted as scrolling up.
+    func testTheWayBackFromABouncePastTheEndIsNotAScrollUp() {
+        var s = atEnd()
+        s.phaseChanged(userScrolling: true)
+        s.scrolled(from: 15_040, to: 15_010, end: 15_000)
+        s.scrolled(from: 15_010, to: 15_000, end: 15_000)
+        XCTAssertTrue(s.following)
+        s.scrolled(from: 15_005, to: 14_990, end: 15_000)
+        XCTAssertFalse(s.following, "past the bounce it is a scroll up")
+    }
+
+    /// Opening a fold at the end: it grows downward, and the first points of its growth (or its animation) are still "at
+    /// the end", which must not resume following.
+    func testOpeningAFoldAtTheEndReadsFromItsHeader() {
+        var s = atEnd()
+        s.tracksIntent = true
+        s.unfolded()
+        XCTAssertFalse(s.following)
+        s.markerMoved()
+        XCTAssertFalse(s.following, "not resumed before it has its height")
+        s.markerTop = 1_400
+        s.markerMoved()
+        s.foldSettled()
+        XCTAssertFalse(s.following)
+        s.markerTop = 631 // closed again
+        s.markerMoved()
+        XCTAssertTrue(s.following)
+    }
+
+    func testAFoldTooSmallToLeaveTheEndKeepsFollowing() {
+        var s = atEnd()
+        s.tracksIntent = true
+        s.unfolded()
+        s.foldSettled()
+        XCTAssertTrue(s.following)
+    }
 }
 
 @MainActor
@@ -196,6 +313,20 @@ final class PinToEndTests: XCTestCase {
         XCTAssertEqual(runs, 0, "never inline")
         RunLoop.main.run(until: Date().addingTimeInterval(0.1))
         XCTAssertEqual(runs, PinToEnd.maxStreak)
+    }
+
+    /// A ↓ click right after a burst of pins was dropped with them: following, off the end, and no button.
+    func testAStreakDoesNotSwallowAPinSomeoneAskedFor() {
+        let pin = PinToEnd()
+        var runs = 0
+        func again() { pin.request { runs += 1; again() } }
+        again()
+        RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+        XCTAssertEqual(runs, PinToEnd.maxStreak)
+        pin.renew()
+        pin.request { runs += 1 }
+        RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+        XCTAssertEqual(runs, PinToEnd.maxStreak + 1)
     }
 
     /// A pin queued before the reader scrolls away never runs, and the next request after it does.

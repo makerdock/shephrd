@@ -378,10 +378,12 @@ struct Orchestrator: Codable, Hashable, Identifiable, Sendable {
     /// What its harness mark shows: `harness`, else the Lead's.
     var harnessId: String { Harness.id(harness, kind: lead?.harnessId) }
 
-    /// The tab label without a leading fleet tag: "[blocked] compute plan on Stripe" → "compute plan on Stripe".
+    /// The tab label without a leading fleet tag or the server's cloud prefix: "[blocked] compute plan on Stripe" →
+    /// "compute plan on Stripe", "☁︎ Todos" → "Todos". The runner mark (`ExecutionMark`, the tab's ☁︎ and its link
+    /// state) is the one cloud marker on screen; the stored `name` keeps its "☁︎ " so the herdr tab stays recognisable.
     var displayName: String {
-        guard let tag = labelTag else { return name }
-        let rest = name.dropFirst(tag.count + 2).trimmingCharacters(in: .whitespaces)
+        guard let tag = labelTag else { return name.withoutCloudMark }
+        let rest = name.dropFirst(tag.count + 2).trimmingCharacters(in: .whitespaces).withoutCloudMark
         return rest.isEmpty ? name : rest
     }
 
@@ -411,7 +413,9 @@ struct Workspace: Codable, Hashable, Identifiable, Sendable {
     var workspaceAgent: WorkspaceAgentState?
     /// Recently closed Projects and Sessions, newest first. Reopenable: same folder, same agent conversation.
     @DefaultEmpty var closedSessions: [ClosedSession] = []
-    /// Reminders and routines for the "Scheduled" section (absent on older servers).
+    /// The Session tracker: every Session the Workspace agent started, active first, newest first (the first 100; `GET workspaces/:id/agent-sessions` has all).
+    @DefaultEmpty var agentSessions: [AgentSessionRow] = []
+    /// Reminders and routines for the "Automations" section (absent on older servers).
     var scheduled: ScheduledItems?
     var profile: WorkspaceProfile?
     /// The project's logo, found once by the server's logo run (absent on older servers and for Workspaces with no repo).
@@ -504,11 +508,12 @@ struct WorkspacePatch: Decodable, Hashable, Sendable {
     var workspaceAgentId: String??
     var workspaceAgent: WorkspaceAgentState??
     var closedSessions: [ClosedSession]?
+    var agentSessions: [AgentSessionRow]?
     var scheduled: ScheduledItems??
     var profile: WorkspaceProfile??
     var logo: WorkspaceLogo??
 
-    private enum Keys: String, CodingKey { case id, name, root, orchestrators, workspaceAgentId, workspaceAgent, closedSessions, scheduled, profile, logo }
+    private enum Keys: String, CodingKey { case id, name, root, orchestrators, workspaceAgentId, workspaceAgent, closedSessions, agentSessions, scheduled, profile, logo }
 
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: Keys.self)
@@ -524,6 +529,7 @@ struct WorkspacePatch: Decodable, Hashable, Sendable {
         workspaceAgentId = try field(.workspaceAgentId)
         workspaceAgent = try field(.workspaceAgent)
         closedSessions = c.contains(.closedSessions) ? DecodeIssues.list(c, .closedSessions) : nil
+        agentSessions = c.contains(.agentSessions) ? DecodeIssues.list(c, .agentSessions) : nil
         scheduled = try field(.scheduled)
         profile = try field(.profile)
         logo = try field(.logo)
@@ -536,6 +542,7 @@ struct WorkspacePatch: Decodable, Hashable, Sendable {
         if let workspaceAgentId { ws.workspaceAgentId = workspaceAgentId }
         if let workspaceAgent { ws.workspaceAgent = workspaceAgent }
         if let closedSessions { ws.closedSessions = closedSessions }
+        if let agentSessions { ws.agentSessions = agentSessions }
         if let scheduled { ws.scheduled = scheduled }
         if let profile { ws.profile = profile }
         if let logo { ws.logo = logo }
@@ -560,9 +567,21 @@ struct OpenWorkspaceRequest: Codable, Hashable, Sendable {
     var root: String?
     var repoUrl: String?
     var parentDir: String?
+    /// The "Open anyway" of a refused duplicate repo; omitted (nil) otherwise.
+    var allowDuplicateRepo: Bool?
 
-    init(root: String) { self.root = root }
-    init(repoUrl: String, parentDir: String) { self.repoUrl = repoUrl; self.parentDir = parentDir }
+    init(root: String, allowDuplicateRepo: Bool? = nil) { self.root = root; self.allowDuplicateRepo = allowDuplicateRepo }
+    init(repoUrl: String, parentDir: String, allowDuplicateRepo: Bool? = nil) {
+        self.repoUrl = repoUrl; self.parentDir = parentDir; self.allowDuplicateRepo = allowDuplicateRepo
+    }
+}
+
+/// The 409 body of a repo that already has a Workspace. `code`: `duplicate_repo` ("Open anyway" works) or
+/// `inside_open_repo` (a subfolder or linked worktree: it doesn't).
+struct DuplicateRepoError: Codable, Hashable, Sendable {
+    var error: String
+    var code: String
+    var workspaceId: String
 }
 
 struct OpenWorkspaceResult: Codable, Hashable, Sendable {
@@ -1042,8 +1061,10 @@ struct MessageAck: Decodable, Hashable, Sendable {
 enum ChannelContent: Decodable, Hashable, Sendable {
     case transcript(sessionId: String, messages: [ChatMessage])
     case terminal(text: String)
+    /// The agent is gone (a finished or disconnected Session) and no transcript could be read.
+    case offline
 
-    private enum Keys: String, CodingKey { case mode, sessionId, messages, text }
+    private enum Keys: String, CodingKey { case mode, sessionId, messages, text, offline }
 
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: Keys.self)
@@ -1054,6 +1075,7 @@ enum ChannelContent: Decodable, Hashable, Sendable {
                 messages: DecodeIssues.list(c, .messages)
             )
         default:
+            if try c.decodeIfPresent(Bool.self, forKey: .offline) == true { self = .offline; return }
             self = .terminal(text: try c.decodeIfPresent(String.self, forKey: .text) ?? "")
         }
     }
@@ -1111,6 +1133,8 @@ struct QueuedInput: Codable, Hashable, Sendable, Identifiable {
     var kind: QueuedInputKind
     var text: String
     var at: Double
+    /// True when your message was steered into the turn that is running (eve only); absent otherwise and on older servers.
+    var joined: Bool?
 }
 
 struct WorkspaceAgentState: Codable, Hashable, Sendable {
@@ -1160,6 +1184,8 @@ struct TranscriptPage: Codable, Hashable, Sendable {
 /// The `page` of a transcript `ChannelContent`, read beside it from the same JSON.
 struct PagedContent: Decodable, Sendable {
     var page: TranscriptPage?
+    /// The agent is gone: `messages` are its last known conversation (`ChannelContent` `offline`).
+    var offline: Bool?
 }
 
 /// Mirrors `SessionChat` in `packages/shared/src/index.ts`: `GET /sessions/:id/chat`, a live Session's Lead chat (the
@@ -1288,6 +1314,27 @@ struct SessionInfo: Codable, Hashable, Sendable {
     /// Why it runs where it does and who chose it (`shephrd_runner_reason` / `shephrd_runner_by`); nil on older Sessions.
     var runnerReason: String?
     var runnerBy: String?
+    /// Its name in 2–4 words ("Image viewer", `shephrd_short_name`); nil on Sessions from before short names.
+    var shortName: String?
+}
+
+/// What the server remembers of a Session by tab id after the tab closes (`GET /session-records`): the chat's Session
+/// rows name a closed Session from it, and show its PRs.
+struct SessionRecord: Codable, Hashable, Sendable {
+    struct PR: Codable, Hashable, Sendable { var url: String; var number: Int?; var title: String? }
+    var id: String
+    var workspaceId: String
+    var title: String
+    var shortName: String
+    var branch: String?
+    var requestId: String?
+    /// Set once closed: its `ClosedSession` id and when.
+    var closedId: String?
+    var closedAt: Double?
+    @DefaultEmpty var prs: [PR] = []
+    var openedAt: Double
+
+    struct Reply: Codable, Sendable { var records: [String: SessionRecord] }
 }
 
 /// A cloud Session's box (`SessionInfo.cloud`): the tab's pane runs `instabox ssh <box> -- tmux attach`.
@@ -1296,6 +1343,20 @@ struct CloudSessionInfo: Codable, Hashable, Sendable {
     var provider: String?
     /// Set while the tab is not attached to its box (its `instabox ssh` dropped); nil when attached.
     var link: CloudLink?
+    /// Where the chat comes from and why it may be empty (`server/src/cloud/transcript.ts`); nil from an older server.
+    var chat: CloudChatState?
+}
+
+/// Mirrors `CloudChatState` in `packages/shared/src/shephrd.ts`. The chat is the box's own transcript read over exec
+/// (`transcript`); only when that has nothing is it the mirror's last screen (`screen`) or empty (`none`). `reason`, when
+/// set: `mirror-down`, `reading-failed`, `no-transcript`, `box-paused`, `box-deleted` or `idle-empty`. Times are epoch ms.
+struct CloudChatState: Codable, Hashable, Sendable {
+    var source: String
+    var reason: String?
+    var readAt: Double?
+    var screenAt: Double?
+    var failures: Int?
+    var nextReadAt: Double?
 }
 
 /// Why a cloud Session's tab is not attached to its box (`CloudSessionInfo.link`): `reconnecting` (Shephrd is putting
@@ -1307,6 +1368,9 @@ struct CloudLink: Codable, Hashable, Sendable {
     var detail: String
     var canReconnect: Bool?
     var since: Double?
+    /// Reattach attempts made so far (0: none yet) and when the next is due (epoch ms).
+    var attempt: Int?
+    var nextAt: Double?
 
     /// The tab strip's short word for the state, after the ☁︎.
     var word: String {
@@ -1396,6 +1460,17 @@ struct AttentionGroupEntry: Codable, Hashable, Sendable, Identifiable {
     var chat: ChatQuestion
 }
 
+/// `TriageDecision` in packages/shared: how intake routed a request.
+struct TriageDecision: Codable, Hashable, Sendable {
+    /// `direct` or `planned`.
+    var `class`: String
+    var reason: String
+    /// `model` or `heuristic`.
+    var source: String
+    var requestId: String
+    var at: Double?
+}
+
 struct RequestRecord: Codable, Hashable, Sendable, Identifiable {
     var id: String
     var workspaceId: String
@@ -1405,6 +1480,9 @@ struct RequestRecord: Codable, Hashable, Sendable, Identifiable {
     var enrichment: String?
     var kind: WorkKind?
     var outcome: SessionOutcome?
+    /// The intake triage (direct or planned) and the plan registered for it.
+    var triage: TriageDecision?
+    var planId: String?
     var status: RequestStatus
     @DefaultEmpty var sessions: [RequestSession] = []
     @DefaultEmpty var prs: [RequestPR] = []
@@ -1522,9 +1600,384 @@ struct SessionPr: Codable, Hashable, Identifiable, Sendable {
     }
 }
 
+/// A PR of the Workspace's repo that no Session here raised (`RepoPr` in packages/shared): an open one, or one merged or
+/// closed in the last 14 days. The Pull requests section's repo rows, and a row of the orchestrators' `pr_list`.
+struct RepoPr: Codable, Hashable, Identifiable, Sendable {
+    var url: String
+    var number: Int
+    var repo: String?
+    var title: String
+    var author: String?
+    /// `open` / `draft`, or `merged` / `closed` for the recent rows.
+    var state: String
+    /// `passing`, `failing`, `pending`, or nil when there are no checks.
+    var checks: String?
+    /// False when it conflicts with its base; nil when GitHub hasn't worked it out.
+    var mergeable: Bool?
+    /// `APPROVED`, `CHANGES_REQUESTED`, `REVIEW_REQUIRED`, or nil.
+    var reviewDecision: String?
+    var ready: Bool
+    var blocker: String?
+    var additions: Int?
+    var deletions: Int?
+    var head: String?
+    var createdAt: Double?
+    var updatedAt: Double?
+    /// When it merged / was closed, ms epoch (absent on older servers).
+    var mergedAt: Double?
+    var closedAt: Double?
+    var id: String { url }
+
+    /// Merged or closed: a recent row, not an open one.
+    var isSettled: Bool { state == "merged" || state == "closed" }
+
+    /// The same row colour and status word as a Session's own PR (`SessionPr.tone` / `statusText`).
+    var asSessionPr: SessionPr {
+        SessionPr(url: url, number: number, repo: repo, title: title, state: state, checks: checks, ready: ready, blocker: blocker,
+                  additions: additions, deletions: deletions, session: .init(orchestratorId: nil, name: "", requestId: nil), worker: nil,
+                  mergedAt: mergedAt, updatedAt: updatedAt)
+    }
+    /// "Checks passing", "Checks failing", "Checks running"; nil when there are none.
+    var checksText: String? {
+        switch checks {
+        case "passing": return "Checks passing"
+        case "failing": return "Checks failing"
+        case "pending": return "Checks running"
+        default: return nil
+        }
+    }
+    /// "Approved", "Changes requested", "Review required"; nil when no review is required.
+    var reviewText: String? {
+        switch reviewDecision {
+        case "APPROVED": return "Approved"
+        case "CHANGES_REQUESTED": return "Changes requested"
+        case "REVIEW_REQUIRED": return "Review required"
+        default: return nil
+        }
+    }
+}
+
 struct WorkspacePrs: Codable, Hashable, Sendable {
     var workspaceId: String
     var prs: [SessionPr]
+    /// The rest of the repo, never one in `prs`: other open PRs, then ones merged or closed in the last 14 days. Optional:
+    /// absent from older servers, and the list still decodes.
+    var repoPrs: [RepoPr]?
+    /// True while the server's first repo read is still out: ask again in a few seconds.
+    var repoPrsPending: Bool?
+}
+
+// MARK: - PR viewer (`packages/shared/src/pull-requests.ts`, docs/API.md "PR viewer")
+
+/// One check on a PR's head commit (a check run or a commit status).
+struct PrCheck: Codable, Hashable, Sendable {
+    var name: String
+    var workflow: String?
+    /// `queued`, `in_progress`, `waiting`, `pending`, `requested`, `completed`.
+    var status: String
+    /// `success`, `failure`, `neutral`, `cancelled`, `skipped`, `timed_out`, `action_required`, `stale`, `error`; nil while it runs.
+    var conclusion: String?
+    var url: String?
+}
+
+/// One changed file. `patch` is nil for a binary file (`binary`) or one GitHub left out as too large (`tooLarge`).
+struct PrFile: Codable, Hashable, Identifiable, Sendable {
+    var path: String
+    var previousPath: String?
+    /// `added`, `removed`, `modified`, `renamed`, `copied`, `changed`, `unchanged`.
+    var status: String
+    var additions: Int
+    var deletions: Int
+    var patch: String?
+    var binary: Bool
+    var tooLarge: Bool
+    var id: String { path }
+}
+
+/// One comment in a review thread. `databaseId` is what a reply names.
+struct PrThreadComment: Codable, Hashable, Identifiable, Sendable {
+    var id: String
+    var databaseId: Int?
+    var author: String?
+    var avatarUrl: String?
+    var body: String
+    var createdAt: Double?
+    var url: String?
+}
+
+/// A review thread on a file line (or range), with resolved and outdated state.
+struct PrThread: Codable, Hashable, Identifiable, Sendable {
+    var id: String
+    var path: String
+    /// nil when outdated; `originalLine` still says where it was written.
+    var line: Int?
+    var startLine: Int?
+    var originalLine: Int?
+    /// `LEFT` (base) or `RIGHT` (head).
+    var side: String?
+    var isResolved: Bool
+    var isOutdated: Bool
+    var diffHunk: String?
+    var resolvedBy: String?
+    var viewerCanResolve: Bool
+    var viewerCanUnresolve: Bool
+    var viewerCanReply: Bool
+    @DefaultEmpty var comments: [PrThreadComment] = []
+    var commentsTruncated: Bool
+}
+
+/// A submitted review. `state`: `APPROVED`, `CHANGES_REQUESTED`, `COMMENTED`, `DISMISSED`, `PENDING`.
+struct PrReview: Codable, Hashable, Identifiable, Sendable {
+    var id: String
+    var databaseId: Int?
+    var author: String?
+    var avatarUrl: String?
+    var state: String
+    var body: String
+    var submittedAt: Double?
+    var url: String?
+}
+
+/// A conversation comment on the PR.
+struct PrIssueComment: Codable, Hashable, Identifiable, Sendable {
+    var id: String
+    var databaseId: Int?
+    var author: String?
+    var avatarUrl: String?
+    var body: String
+    var createdAt: Double?
+    var url: String?
+}
+
+/// The Session that raised the PR: live (`orchestratorId`) or closed (`closedId`, reopened to take a comment).
+struct PrSessionLink: Codable, Hashable, Sendable {
+    var orchestratorId: String?
+    var name: String
+    var requestId: String?
+    var live: Bool
+    var closedId: String?
+}
+
+struct PrTruncated: Codable, Hashable, Sendable {
+    var files: Bool
+    var threads: Bool
+    var reviews: Bool
+    var comments: Bool
+    var checks: Bool
+}
+
+/// `GET /workspaces/:id/pull-requests/:number?repo=`: one PR in full for the viewer.
+struct PullRequestDetail: Codable, Hashable, Identifiable, Sendable {
+    var repo: String
+    var number: Int
+    var url: String
+    var title: String
+    var body: String
+    /// `open`, `draft`, `merged`, `closed`.
+    var state: String
+    var draft: Bool
+    var author: String?
+    var authorAvatarUrl: String?
+    var baseRef: String
+    var headRef: String
+    var headSha: String
+    var crossRepository: Bool
+    var mergeable: Bool?
+    var mergeStateStatus: String?
+    var reviewDecision: String?
+    var additions: Int
+    var deletions: Int
+    var changedFiles: Int
+    var createdAt: Double?
+    var updatedAt: Double?
+    var mergedAt: Double?
+    var closedAt: Double?
+    var checksState: String?
+    @DefaultEmpty var checks: [PrCheck] = []
+    @DefaultEmpty var files: [PrFile] = []
+    @DefaultEmpty var threads: [PrThread] = []
+    @DefaultEmpty var reviews: [PrReview] = []
+    @DefaultEmpty var comments: [PrIssueComment] = []
+    var session: PrSessionLink?
+    var truncated: PrTruncated
+    var viewer: String?
+    var viewerCanMerge: Bool?
+    var readAt: Double
+    var id: String { url }
+}
+
+/// The diff route's 413 body: render each `PrFile.patch` instead.
+struct PullRequestDiffTooLarge: Codable, Hashable, Sendable {
+    var error: String
+    var message: String
+}
+
+/// Where a comment written in the viewer was also sent. `to`: `session`, `workspace-agent`, or nil (skipped or failed: `error`).
+struct PrDelivery: Codable, Hashable, Sendable {
+    var to: String?
+    var orchestratorId: String?
+    var reopened: Bool
+    var error: String?
+}
+
+/// Every PR viewer write's answer. `delivered` is nil for resolve and merge, and with `sendToSession: false`.
+struct PrWriteResult<T: Codable & Hashable & Sendable>: Codable, Hashable, Sendable {
+    var posted: T
+    var delivered: PrDelivery?
+}
+
+/// A line comment: on `line` (the end of a range from `startLine`), `side` `LEFT` or `RIGHT` (default `RIGHT`).
+struct PrLineComment: Codable, Hashable, Sendable {
+    var path: String
+    var line: Int
+    var side: String?
+    var startLine: Int?
+    var startSide: String?
+    var body: String
+}
+
+/// `POST …/comments`.
+struct PrCommentRequest: Encodable, Sendable {
+    var body: String
+    var sendToSession: Bool?
+}
+
+/// `POST …/review-comments`. `commitId` defaults to the head commit.
+struct PrInlineCommentRequest: Encodable, Sendable {
+    var path: String
+    var line: Int
+    var side: String?
+    var startLine: Int?
+    var startSide: String?
+    var body: String
+    var commitId: String?
+    var sendToSession: Bool?
+}
+
+/// `POST …/review-comments/:commentId/replies`.
+struct PrReplyRequest: Encodable, Sendable {
+    var body: String
+    var sendToSession: Bool?
+}
+
+/// `POST …/reviews`. `event`: `APPROVE`, `REQUEST_CHANGES`, `COMMENT`.
+struct PrReviewRequest: Encodable, Sendable {
+    var event: String
+    var body: String?
+    var comments: [PrLineComment]?
+    var commitId: String?
+    var sendToSession: Bool?
+}
+
+/// `POST …/threads/:threadId/resolve` and `/unresolve` → `PrWriteResult<PrThreadState>`.
+struct PrThreadState: Codable, Hashable, Sendable {
+    var id: String
+    var isResolved: Bool
+}
+
+/// `POST …/merge`. `method`: `squash`, `merge`, `rebase`.
+struct PrMergeRequest: Encodable, Sendable {
+    var method: String
+    var deleteBranch: Bool?
+    var expectedHeadSha: String?
+}
+
+struct PrMergeResult: Codable, Hashable, Sendable {
+    var merged: Bool
+    var sha: String?
+    var message: String
+    var branchDeleted: Bool
+    var branchError: String?
+}
+
+/// Where a tracked Session stands (`AgentSessionState` in packages/shared). `needs-you`: it waits on you; `done` and
+/// `closed` both stay in the list, struck out.
+enum AgentSessionState: String, LenientEnum {
+    case queued, running, blocked, done, closed, unknown
+    case needsYou = "needs-you"
+    static let unknownCase = AgentSessionState.unknown
+    var isActive: Bool { self == .queued || self == .running || self == .blocked || self == .needsYou }
+}
+
+/// One row of the Workspace's Session history (`AgentSessionRow` in packages/shared).
+struct AgentSessionRow: Codable, Hashable, Identifiable, Sendable {
+    /// A PR chip with the state the server last read (`AgentSessionPr`): `state` / `checks` nil until a read has seen it.
+    struct PR: Codable, Hashable, Sendable {
+        var url: String
+        var number: Int?
+        var state: String?
+        var checks: String? = nil
+        var title: String? = nil
+    }
+    /// The Session's tab id; a `queued` one has no tab yet: its queue record's id.
+    var id: String
+    var requestId: String?
+    var title: String
+    var branch: String?
+    var state: AgentSessionState
+    var outcome: String?
+    @DefaultEmpty var prs: [PR] = []
+    /// The lead agent's harness (`claude`, `codex`, …); nil when unknown or from an older server.
+    var harness: String? = nil
+    var startedAt: Double
+    var endedAt: Double?
+    /// The `ClosedSession.id` that opens its transcript, when it was closed.
+    var closedId: String?
+    var archived: Bool
+    var cloud: Bool
+}
+
+/// `GET /workspaces/:id/agent-sessions`.
+struct AgentSessionsResponse: Codable, Sendable {
+    var total: Int
+    var sessions: [AgentSessionRow]
+}
+
+/// A PR as the Workspace todo list draws its chip (`TodoPr` in packages/shared).
+struct TodoPr: Codable, Hashable, Sendable {
+    var number: Int
+    var url: String
+    /// `open`, `draft`, `merged`, `closed`.
+    var state: String
+    /// `passing`, `failing`, `pending`, or nil when there are no checks.
+    var checks: String?
+}
+
+/// One item of a Session's list in the combined Workspace list (`WorkspaceTodoItem`).
+struct WorkspaceTodoItem: Codable, Hashable, Identifiable, Sendable {
+    var id: String
+    var title: String
+    /// `pending`, `in_progress`, `done`.
+    var status: String
+    var parentId: String?
+    var pr: TodoPr?
+}
+
+/// One live Session's todos: open items, the done fold and its PRs (`WorkspaceTodoGroup`).
+struct WorkspaceTodoGroup: Codable, Hashable, Identifiable, Sendable {
+    var orchestratorId: String
+    var name: String
+    var items: [WorkspaceTodoItem]
+    var done: [WorkspaceTodoItem]
+    var prs: [TodoPr]
+    var id: String { orchestratorId }
+}
+
+/// A Needs-you card as a todo row (`WorkspaceTodoNeeds`); `id` is the card's `AttentionItem.id`.
+struct WorkspaceTodoNeeds: Codable, Hashable, Identifiable, Sendable {
+    var id: String
+    var kind: String
+    var title: String
+    var at: Double
+    var orchestratorId: String?
+    var pr: TodoPr?
+}
+
+/// `GET /api/workspaces/:id/todos` (`WorkspaceTodos`).
+struct WorkspaceTodos: Codable, Hashable, Sendable {
+    var workspaceId: String
+    var needsYou: [WorkspaceTodoNeeds]
+    var sessions: [WorkspaceTodoGroup]
 }
 
 /// A closed Project or Session (`ClosedSession` in packages/shared). Closing is reversible.
@@ -1608,7 +2061,7 @@ struct CloseSessionResult: Codable, Hashable, Sendable {
     var preview: ClosePreview?
 }
 
-// MARK: - Scheduled: reminders and routines (shephrd.ts)
+// MARK: - Automations: reminders and routines (shephrd.ts)
 
 /// When a reminder fires (`ReminderSchedule`), discriminated by `kind`. Unknown kinds decode as `.unknown`.
 enum ReminderSchedule: Codable, Hashable, Sendable {
@@ -1808,7 +2261,7 @@ struct SchedulerRunPage: Codable, Hashable, Sendable {
     var nextBefore: Int?
 }
 
-/// `GET /workspaces/:id/scheduled`, and `Workspace.scheduled`: what the "Scheduled" section shows.
+/// `GET /workspaces/:id/scheduled`, and `Workspace.scheduled`: what the "Automations" section shows.
 struct ScheduledItems: Codable, Hashable, Sendable {
     /// Active reminders (the paused built-in included), soonest first; paused last.
     @DefaultEmpty var reminders: [Reminder] = []
@@ -2859,6 +3312,42 @@ struct RunArtifactActionResult: Codable, Sendable {
     var name: String
 }
 
+/// One question of a plan page's Needs-you band, as the page answered it (`ArtifactDecisionAnswer` in packages/shared).
+struct ArtifactDecisionAnswer: Codable, Equatable, Sendable {
+    var id: String
+    var question: String
+    var answer: String
+}
+
+/// `POST /artifacts/:id/decision`: a plan page decides itself (`approve` / `request-changes` only). `ArtifactDecisionRequest`.
+struct ArtifactDecisionRequest: Codable, Equatable, Sendable {
+    var choice: String
+    /// The artifact version the viewer opened; 409 when it isn't the current one.
+    var version: Int
+    /// The plan and delivery the confirmation was about, from the `ArtifactDecisionState` read for it; 409 when they changed.
+    var planId: String
+    var deliveredAt: Double
+    var note: String?
+    var answers: [ArtifactDecisionAnswer]
+}
+
+/// `GET /artifacts/:id/decision`: the plan this artifact is. `status` is `draft` / `approved` / `dispatched` / `done`;
+/// `decidable` only while its delivery waits for the user's decision.
+struct ArtifactDecisionState: Codable, Equatable, Sendable {
+    var planId: String
+    var requestId: String
+    var title: String
+    var status: String
+    var decidable: Bool
+    /// When the plan was last delivered (ms); sent back with the decision. Nil before a delivery.
+    var deliveredAt: Double?
+}
+
+struct ArtifactDecisionResult: Codable, Equatable, Sendable {
+    var ok: Bool
+    var status: String
+}
+
 enum ServerEvent: Decodable, Sendable {
     case state(FleetState)
     /// Part of the state changed (`FleetState.applying`); a whole `state` follows on anything else.
@@ -2886,6 +3375,8 @@ enum ServerEvent: Decodable, Sendable {
     case standups(workspaceId: String, standups: [Standup])
     /// The Overview's Slack summary changed (a refresh started or finished): it replaces the card's summary whole.
     case slackSummary(SlackSummary)
+    /// The Overview's Action items (Granola, Wispr) changed: it replaces the card's summary whole.
+    case actionItems(ActionItemsSummary)
     /// A Needs-you card appeared for the first time: the Mac posts a notification (`Notifications.swift`).
     case notify(AttentionNotification)
     /// Every idea, whole, after any of them changed (`Ideas.swift`; `GET /api/ideas` gives the same list on connect).
@@ -2935,6 +3426,7 @@ enum ServerEvent: Decodable, Sendable {
         case "standups":
             self = .standups(workspaceId: try c.decode(String.self, forKey: .workspaceId), standups: DecodeIssues.list(c, .standups))
         case "slack-summary": self = .slackSummary(try c.decode(SlackSummary.self, forKey: .summary))
+        case "action-items": self = .actionItems(try c.decode(ActionItemsSummary.self, forKey: .summary))
         case "notify": self = .notify(try c.decode(AttentionNotification.self, forKey: .notification))
         case "ideas": self = .ideas(DecodeIssues.list(c, .ideas))
         case "capabilities": self = .capabilities(try c.decode(AgentCapabilities.self, forKey: .agent))
@@ -2944,5 +3436,14 @@ enum ServerEvent: Decodable, Sendable {
             self = .serverLifecycle(ServerLifecycle(phase: try c.decode(String.self, forKey: .phase), step: try c.decodeIfPresent(String.self, forKey: .step)))
         default: self = .unknown(type)
         }
+    }
+}
+
+extension String {
+    /// A Session name without the "☁︎ " the server puts on a cloud Session's tab (`cloud/session.ts`); the runner mark draws it.
+    var withoutCloudMark: String {
+        guard hasPrefix("☁︎") else { return self }
+        let rest = dropFirst("☁︎".count).trimmingCharacters(in: .whitespaces)
+        return rest.isEmpty ? self : rest
     }
 }

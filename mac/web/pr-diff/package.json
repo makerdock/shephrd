@@ -1,0 +1,13 @@
+{
+  "name": "shephrd-pr-diff",
+  "private": true,
+  "version": "1.0.0",
+  "description": "Builds the Mac PR viewer's diff page (Sources/Shephrd/Resources/PRDiff): @pierre/diffs + Shiki in one offline bundle (not a workspace; run build.sh).",
+  "type": "module",
+  "dependencies": {
+    "@pierre/diffs": "1.7.3"
+  },
+  "devDependencies": {
+    "esbuild": "0.25.12"
+  }
+}

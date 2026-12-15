@@ -1,6 +1,6 @@
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
-import type { Agent, AgentStatus, AttentionCleared, AttentionFailureCode, AttentionFixProblem, AttentionFixResult, AttentionItem, AttentionMedia, AttentionPr, ChatMessage, OutcomeDecisionKind, Orchestrator, RequestRecord, ServerEvent, SessionPr, WorkspacePrs } from '@shephrd/shared';
+import type { Agent, AgentStatus, AttentionCleared, AttentionFailureCode, AttentionFixProblem, AttentionFixResult, AttentionItem, AttentionMedia, AttentionPr, ChatMessage, OutcomeDecisionKind, Orchestrator, PrSessionLink, RequestRecord, ServerEvent, SessionPr, WorkspacePrs } from '@shephrd/shared';
 import { SUPERVISOR_ID } from '@shephrd/shared';
 import { screenIsStale } from '../cloud/link-card.ts';
 import type { Fleet } from '../fleet.ts';
@@ -11,18 +11,21 @@ import { stuckPrompts } from '../prompts/stuck.ts';
 import { secretCard, secretRequests } from '../secrets/requests.ts';
 import type { WorkspaceAgents } from './agent.ts';
 import { query } from '@anthropic-ai/claude-agent-sdk';
+import { setPlanStatus } from './plan-registry.ts';
 import { getRequest, listChatRequests, listRequests, requestForSession, saveRequest } from './ledger.ts';
 import { feedbackProgress, fixRequestFor, listFeedback } from './feedback.ts';
 import { anchorMessage, answerItem, decisionItem, pendingChat, resolveDecision } from './chat-cards.ts';
+import { cachedRepoPr, cachedWorkspaceRepoPrs, repoGroups } from './repo-prs.ts';
+import { agentSessionRows, sessionsByBranch } from './session-tracker.ts';
 import { betterSource, MAX_SESSION_PRS, openedPrUrls, orderPrs, pool, toSessionPr, type PrSource } from './session-prs.ts';
-import { friendlyMergeError, gateMerge, mergeBlocker, mergeChoice, mergeDetail, mergeFailureCode, OTHER_REPO, pickCardPr, prRefUrls, settled } from './merge-gate.ts';
+import { friendlyMergeError, gateMerge, mergeBlocker, mergeChoice, mergeDetail, mergeApproval, mergeFailureCode, OTHER_REPO, pickCardPr, prRefUrls, settled } from './merge-gate.ts';
 import { asksUser, markActed, markDone, onActed, phaseOf, showsCards, stillRunning } from './phase.ts';
 import { closeSession, closeTarget, sendToSession, unsaved } from './sessions.ts';
 import { nomacLowNow } from '../cloud/nomac.ts';
 import { keptCard } from '../worktrees/sweep.ts';
 import { worktreeSweep } from '../worktrees/live.ts';
 import { applyDecision, approvalMessage, autoCloseReason, awaitingUser, closeReady, decisionPrompt, decisionReport, decisionsFor, deliveryTitle, OutcomeError, outcomeOf } from './outcomes.ts';
-import { closedTab, getClosed, reopenSession, wasReopened } from './archive.ts';
+import { closedTab, getClosed, listClosed, reopenSession, wasReopened } from './archive.ts';
 import { deliverWhenReady } from '../herdr/client.ts';
 import { systemTurn } from '../transcripts/notice.ts';
 import { closedForGood, follow, resolveTarget, retarget, type TargetSources } from './card-targets.ts';
@@ -222,6 +225,9 @@ export async function prInfo(url: string, maxAgeMs = PR_TTL_MS, settledMaxAgeMs 
   return read;
 }
 
+/** A PR as `prInfo` last read it, never calling `gh`: undefined when it was never read, null when the read failed. */
+export const cachedPr = (url: string): AttentionPr | null | undefined => prCache.get(url)?.pr;
+
 /** When a PR merged (ms epoch), once read as merged. */
 export const prMergedAtOf = (url: string): number | null => prMergedAt.get(url) ?? null;
 
@@ -311,7 +317,7 @@ export const nomacLow: { fn: typeof nomacLowNow } = { fn: nomacLowNow };
  */
 export const cardGithubCache: { fn: (list: readonly AttentionMedia[]) => unknown } = { fn: (l) => void cacheGithubImages(l) };
 
-export async function mergePr(ref: string, cwd?: string): Promise<{ merged: boolean; url?: string; reason?: string; output?: string }> {
+export async function mergePr(ref: string, cwd?: string): Promise<{ merged: boolean; url?: string; reason?: string; output?: string; approval?: 'auto' | 'user' }> {
   let url = ref.trim();
   if (!cwd) return { merged: false, reason: 'No Workspace repo to check this PR against; refusing to merge.' };
   const scope = await workspaceRepos(cwd);
@@ -342,7 +348,7 @@ export async function mergePr(ref: string, cwd?: string): Promise<{ merged: bool
     const { stdout, stderr } = await run('gh', ['pr', 'merge', url, `--${method}`], { timeout: 60_000, env: { ...process.env, PATH, GH_PROMPT_DISABLED: '1' } });
     prCache.delete(url);
     prMerged.fn?.({ ...pr, state: 'merged' });
-    return { merged: true, url, output: (stdout || stderr).trim() };
+    return { merged: true, url, output: (stdout || stderr).trim(), approval: mergeApproval(pr.base) };
   } catch (err) {
     return { merged: false, url, reason: (err as Error).message.slice(0, 400) };
   }
@@ -1255,6 +1261,7 @@ export class Attention {
     const card = this.find(id);
     const decision = applyDecision(r, kind, note);
     saveRequest(r);
+    if (d.outcome === 'plan') setPlanStatus(r.id, kind === 'approve' ? 'approved' : 'draft');
     // An approval (or a "not now") of a step is logged: who, when and the exact command, in the ledger (the request's
     // decision) and in the card's Cleared history.
     if ((kind === 'approve-step' || kind === 'not-now') && card) {
@@ -1309,6 +1316,85 @@ export class Attention {
    */
   async workspacePrs(workspaceId: string): Promise<WorkspacePrs> {
     const ws = this.fleet.state.workspaces.find((w) => w.id === workspaceId);
+    const found = await this.prSources(workspaceId);
+    const scope = await workspaceRepos(ws?.root ?? null);
+    const urls = [...found.keys()].filter((u) => prInScope(u, scope)).sort((a, b) => found.get(b)!.at - found.get(a)!.at).slice(0, MAX_SESSION_PRS);
+    const read = await pool(urls, 6, async (u) => {
+      const pr = await prInfo(u, PR_TTL_MS, SETTLED_PR_TTL_MS);
+      return pr ? toSessionPr(pr, found.get(u)!, prMergedAtOf(u)) : null;
+    });
+    const sessionPrs = read.filter((p): p is SessionPr => !!p);
+    // The rest of the repo from the repo reads' cache (repo-prs.ts), never waiting on a cold `gh pr list`: every other open
+    // PR, then the ones merged or closed in the last 14 days. Matched against every PR a Session raised here, not only the
+    // capped list, so none shows up twice; a repo PR whose head branch is a Session's joins the Session PRs, tagged.
+    const own = [...found.keys()].map((u) => ({ url: u, number: Number(u.match(/\/pull\/(\d+)/)?.[1]) || null, repo: prRepo(u) }));
+    const cached = await cachedWorkspaceRepoPrs(ws?.root ?? null);
+    const branches = sessionsByBranch(agentSessionRows(workspaceId, ws?.orchestrators ?? [], []));
+    // `scope`: a renamed repo's names, so a PR raised under the old one is never listed twice.
+    const groups = repoGroups([...sessionPrs, ...own], cached.open, cached.recent, branches, Date.now(), scope);
+    const prs = orderPrs([...sessionPrs, ...groups.owned], MAX_SESSION_PRS + groups.owned.length);
+    this.lastPrs.set(workspaceId, prs);
+    return { workspaceId, prs, repoPrs: groups.repoPrs, repoPrsPending: cached.pending };
+  }
+
+  /** The Pull requests list's last answer per Workspace: the Session history joins its PR chips to it (no `gh` call). */
+  private lastPrs = new Map<string, SessionPr[]>();
+
+  /** The Session PRs the last list put under a Session's tab, as URLs. */
+  sessionPrUrls(workspaceId: string, orchestratorId: string): string[] {
+    return (this.lastPrs.get(workspaceId) ?? []).flatMap((p) => (p.session.orchestratorId === orchestratorId ? [p.url] : []));
+  }
+
+  /** A PR's state from the last list, `prInfo`'s cache or the repo reads, never calling `gh` (the history's PR chips). */
+  lookupPr(workspaceId: string, url: string): { state: AttentionPr['state']; checks: AttentionPr['checks']; title: string } | undefined {
+    const listed = this.lastPrs.get(workspaceId)?.find((p) => p.url === url);
+    if (listed) return { state: listed.state, checks: listed.checks, title: listed.title };
+    const read = cachedPr(url);
+    if (read) return { state: read.state, checks: read.checks, title: read.title };
+    const repo = cachedRepoPr(url);
+    return repo ? { state: repo.state, checks: repo.checks, title: repo.title } : undefined;
+  }
+
+  /**
+   * The Session that owns a PR, for the PR viewer (workspace-agent/pr-review.ts): who raised it by the Pull requests
+   * list's own sources (`prSources`: the "Opened PR" record, then a live Session over a closed one), followed through
+   * closes and reopens to its live tab or its closed record. With no source, the live Session on the PR's `head` branch,
+   * then the newest closed one on it (`head` is null for a fork's PR, whose branch name says nothing). Null when no
+   * Session raised it.
+   */
+  async prSession(workspaceId: string, url: string, head: string | null): Promise<PrSessionLink | null> {
+    const found = await this.prSources(workspaceId);
+    const lower = url.toLowerCase();
+    const src = found.get(url) ?? [...found].find(([u]) => u.toLowerCase() === lower)?.[1];
+    const targets = this.targets(workspaceId);
+    const link = (hit: { live: Orchestrator | null; closedId: string | null }, name: string, requestId: string | null): PrSessionLink | null => {
+      if (hit.live) return { orchestratorId: hit.live.id, name: hit.live.name, requestId: hit.live.session?.requestId ?? requestId, live: true, closedId: null };
+      if (hit.closedId) return { orchestratorId: null, name: getClosed(hit.closedId)?.name ?? name, requestId, live: false, closedId: hit.closedId };
+      return null;
+    };
+    if (src) {
+      if (src.orchestratorId) {
+        const hit = link(follow(src.orchestratorId, targets), src.name, src.requestId);
+        if (hit) return hit;
+      }
+      const req = src.requestId ? getRequest(src.requestId) : null;
+      for (const s of [...(req?.sessions ?? [])].reverse()) {
+        const hit = link(follow(s.orchestratorId, targets), s.label || src.name, src.requestId);
+        if (hit) return hit;
+      }
+    }
+    if (head) {
+      const live = targets.orchestrators.find((o) => o.level === 'project' && o.session?.branch === head);
+      if (live) return link({ live, closedId: null }, live.name, null);
+      const closed = listClosed(workspaceId, 125).find((c) => c.branch === head);
+      if (closed) return link(follow(closed.orchestratorId, targets), closed.name, closed.requestId ?? null);
+    }
+    return null;
+  }
+
+  /** Who raised each PR of a Workspace, by URL (unscoped): the sources `workspacePrs` lists and `prSession` routes by. */
+  private async prSources(workspaceId: string): Promise<Map<string, PrSource>> {
+    const ws = this.fleet.state.workspaces.find((w) => w.id === workspaceId);
     const found = new Map<string, PrSource>();
     const add = (url: string, src: PrSource) => found.set(url, betterSource(found.get(url), src));
     const live = new Map((ws?.orchestrators ?? []).filter((o) => o.level === 'project').map((o) => [o.id, o]));
@@ -1334,13 +1420,7 @@ export class Attention {
         }
       }),
     );
-    const scope = await workspaceRepos(ws?.root ?? null);
-    const urls = [...found.keys()].filter((u) => prInScope(u, scope)).sort((a, b) => found.get(b)!.at - found.get(a)!.at).slice(0, MAX_SESSION_PRS);
-    const read = await pool(urls, 6, async (u) => {
-      const pr = await prInfo(u, PR_TTL_MS, SETTLED_PR_TTL_MS);
-      return pr ? toSessionPr(pr, found.get(u)!, prMergedAtOf(u)) : null;
-    });
-    return { workspaceId, prs: orderPrs(read.filter((p): p is SessionPr => !!p)) };
+    return found;
   }
 
   /** Every PR URL a Project or Session mentions, from any source, before scoping. */

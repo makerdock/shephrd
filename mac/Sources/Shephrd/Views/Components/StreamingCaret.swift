@@ -1,18 +1,14 @@
 import SwiftUI
 
-/// The block caret after a reply that is still arriving (`ChatMessage.streaming`), as eve's own chat shows one: it pulses
-/// while text grows and is gone the moment the finished message replaces the draft. Pure SwiftUI, shared with the iPhone.
+/// The marker after a reply that is still arriving (`ChatMessage.streaming`): a small steady dot, gone the moment the
+/// finished message replaces the draft. It does not blink or pulse: a repeating animation re-ran the layout on every
+/// frame and drew the eye away from the text. Pure SwiftUI, shared with the iPhone.
 struct StreamingCaret: View {
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State private var dim = false
-
     var body: some View {
-        RoundedRectangle(cornerRadius: 1.5)
-            .fill(Color.primary.opacity(0.55))
-            .frame(width: 7, height: 15)
-            .opacity(reduceMotion || !dim ? 1 : 0.25)
-            .animation(reduceMotion ? nil : .easeInOut(duration: 0.55).repeatForever(autoreverses: true), value: dim)
-            .onAppear { dim = true }
+        Circle()
+            .fill(Color.primary.opacity(0.4))
+            .frame(width: 6, height: 6)
+            .frame(height: 15)
             .accessibilityLabel("Reply in progress")
     }
 }

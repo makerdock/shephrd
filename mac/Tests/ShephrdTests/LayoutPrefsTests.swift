@@ -24,6 +24,17 @@ final class LayoutPrefsTests: XCTestCase {
         XCTAssertEqual(prefs.sideChatWidth, LayoutPrefs.defaultSideChatWidth)
     }
 
+    func testTakeoverDetailIsClosedByDefaultAndSurvivesRelaunch() {
+        let prefs = LayoutPrefs(defaults: defaults)
+        XCTAssertFalse(prefs.takeoverDetailOpen)
+        prefs.toggleTakeoverDetail()
+        XCTAssertTrue(LayoutPrefs(defaults: defaults).takeoverDetailOpen)
+        prefs.toggleTakeoverDetail()
+        XCTAssertFalse(LayoutPrefs(defaults: defaults).takeoverDetailOpen)
+        // Kept apart from the chat layout's own column pref.
+        XCTAssertFalse(defaults.bool(forKey: "layout.project.detailHidden"))
+    }
+
     func testStateSurvivesRelaunch() {
         let prefs = LayoutPrefs(defaults: defaults)
         prefs.toggleSidebar()

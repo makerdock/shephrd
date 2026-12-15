@@ -137,12 +137,15 @@ test('no box script ever rm -rf an empty variable, $HOME, ~ or /', async () => {
   const samples: Record<string, unknown[]> = {
     preworkScript: [ok],
     outboxReadScript: [10],
+    transcriptReadScript: [null, 0, 524288, 262144],
     inboxWriteScript: [[{ id: 'a-1', json: '{}' }]],
     unpushedScript: ['makerdock/shephrd'],
     pluginRefreshScript: ['main'],
     skillsInstallScript: [],
     ensureToolsScript: [],
     ensureNomacScript: [],
+    ensureGitTlsScript: ['makerdock/shephrd'],
+    nomacStatusScript: ['the daily cap was reached'],
     boxEnvScript: [],
     npmCiScript: [],
     envWriteScript: ['SOME_KEY', 'value'],
@@ -243,11 +246,11 @@ test('the tool check runs before anything in prework uses tmux or claude', () =>
   assert.ok(ensure < s.indexOf('git clone'));
 });
 
-test('prework installs the NoMac CLI only for a box that was given its Secret', () => {
-  assert.ok(!preworkScript(ok).includes('nomac'));
-  const script = preworkScript({ ...ok, nomac: true });
-  assert.match(script, /command -v nomac/);
-  assert.ok(!/NOMAC_API_KEY/.test(script));
+test('prework installs the NoMac CLI in every box, with or without the key, and never holds a key', () => {
+  for (const script of [preworkScript(ok), preworkScript({ ...ok, nomacReason: 'the daily cap was reached' })]) {
+    assert.match(script, /command -v nomac/);
+    assert.ok(!/NOMAC_API_KEY/.test(script));
+  }
 });
 
 test('the box env keeps TMPDIR and the npm cache off the small /tmp tmpfs', () => {
@@ -284,4 +287,10 @@ test('the env and npm ci script parts are valid bash and export the env', () => 
 
 test('both briefs tell the agent to check df /tmp when lint shows missing tsc or 0-byte files', () => {
   for (const f of [CLOUD_FOOTER, cloudWorkerFooter('p', 'main')]) assert.match(f, /missing tsc or 0-byte package files, check `df \/tmp` first/);
+});
+
+test('the Session handover names the shell tool and the shephrd MCP prefix; the Worker footer does not', () => {
+  assert.match(CLOUD_FOOTER, /shell work is `Bash` \(capital B; there is no lowercase `bash`\)/);
+  assert.match(CLOUD_FOOTER, /`mcp__plugin_shephrd_shephrd__\*`/);
+  assert.doesNotMatch(cloudWorkerFooter('p', 'main'), /mcp__plugin_shephrd_shephrd__/);
 });

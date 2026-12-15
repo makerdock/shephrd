@@ -2,7 +2,7 @@ import { execFile } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import { promisify } from 'node:util';
-import type { ChannelContent, ClosedSession, ReopenResult, RequestRecord, SessionOutcome, WorkKind, Workspace } from '@shephrd/shared';
+import type { ChannelContent, ClosedSession, ReopenResult, RequestRecord, SessionOutcome, SessionRecord, WorkKind, Workspace } from '@shephrd/shared';
 import type { Fleet } from '../fleet.ts';
 import { createTab, getSnapshot, stampPane } from '../herdr/client.ts';
 import { BRANCH_TOKEN, KIND_TOKEN, PARENT_TOKEN, REQUEST_TOKEN } from '../herdr/model.ts';
@@ -12,6 +12,7 @@ import { getPlan } from '../store/plans.ts';
 import { closedItem, listItemsIsNew } from '../store/list-items.ts';
 import { startWithHandoff } from '../machine-move/handoff.ts';
 import { getTracker } from '../transcripts/claude.ts';
+import { keptBySession } from '../transcripts/retained.ts';
 import { OpencodeTracker, locateOpencodeSession } from '../transcripts/opencode.ts';
 import { CodexTracker, locateCodexRollout } from '../transcripts/codex.ts';
 import { DevinTracker, locateDevinSession } from '../transcripts/devin.ts';
@@ -26,6 +27,7 @@ import { withWorktrees } from '../worktrees/retire.ts';
 import { acceptOwnWorktreeTrust, briefFor, repoFolder, startWhenShellReady, worktreeDir } from './sessions.ts';
 import { deliverNote } from './outcomes.ts';
 import { carryTodos } from '../store/session-todos.ts';
+import { getRecord, recordOpened, shortenTitle } from '../store/session-records.ts';
 
 /**
  * Closed Projects and Sessions, so closing is reversible. `closeSession` records one before it closes anything;
@@ -87,6 +89,20 @@ export function closedTab(tabId: string): { closedId: string; reopenedAs: string
   return row ? { closedId: row.id, reopenedAs: row.reopened_as } : null;
 }
 
+/**
+ * A record for a Session closed before `session_records` existed, from its closed-session row (by `cs_…` id, or the tab
+ * id it had: its newest). Its name is the closed Session's, shortened; null when no such Session was ever closed.
+ */
+export function legacyRecord(id: string): SessionRecord | null {
+  const row = db
+    .prepare(`SELECT json FROM closed_sessions WHERE id = ? OR json_extract(json, '$.orchestratorId') = ? ORDER BY closed_at DESC LIMIT 1`)
+    .get(id, id) as { json: string } | undefined;
+  if (!row) return null;
+  const cs = parseJson<ClosedSession>(row.json);
+  const title = cs.name.replace(/^☁︎\s*/, '');
+  return { id: cs.orchestratorId ?? cs.id, workspaceId: cs.workspaceId, title, shortName: shortenTitle(title), branch: cs.branch, requestId: cs.requestId, closedId: cs.id, closedAt: cs.closedAt, prs: cs.prs.map((p) => ({ url: p.url, number: p.number, title: null })), openedAt: cs.closedAt };
+}
+
 /** How many archived closed ones each Workspace lists (done ones not yet archived are always listed, up to `OPEN_LIMIT`). */
 const LIST_LIMIT = 25;
 const OPEN_LIMIT = 100;
@@ -127,32 +143,41 @@ export function getClosed(id: string): ClosedSession | null {
  * A closed Session's conversation, read-only: its agent's own transcript (it outlives the tab and the worktree). Null
  * for an unknown id, an agent with no session id, or a harness with no transcript to read. OpenCode, Codex and Devin
  * are read by their session id only, never "the newest in the folder", which could be another Session's.
+ * When the harness's own transcript is gone, the copy Shephrd kept (`transcripts/retained.ts`), marked `offline`.
  */
 export async function closedContent(id: string): Promise<ChannelContent | null> {
   const cs = getClosed(id);
   if (!cs?.agentSessionId) return null;
+  const own = await harnessContent(cs, cs.agentSessionId);
+  if (own?.messages.length) return own;
+  const kept = keptBySession(cs.agentSessionId);
+  return kept?.messages.length ? { mode: 'transcript', sessionId: cs.agentSessionId, messages: kept.messages, offline: true } : own;
+}
+
+/** A closed Session's transcript from its harness's own files; null when there is none to read. */
+async function harnessContent(cs: ClosedSession, sessionId: string): Promise<Extract<ChannelContent, { mode: 'transcript' }> | null> {
   if (cs.agentKind === 'claude') {
-    const tracker = getTracker(cs.agentSessionId, cs.cwd, { pane: true });
+    const tracker = getTracker(sessionId, cs.cwd, { pane: true });
     if (!tracker) return null;
     await tracker.refresh();
     return { mode: 'transcript', sessionId: tracker.sessionId, messages: tracker.messages };
   }
   if (cs.agentKind === 'opencode') {
-    const located = locateOpencodeSession(cs.agentSessionId, cs.cwd);
-    if (!located || located.sessionId !== cs.agentSessionId) return null;
+    const located = locateOpencodeSession(sessionId, cs.cwd);
+    if (!located || located.sessionId !== sessionId) return null;
     const tracker = new OpencodeTracker(located);
     await tracker.refresh();
     return { mode: 'transcript', sessionId: tracker.sessionId, messages: tracker.messages };
   }
   if (cs.agentKind === 'codex') {
-    const file = locateCodexRollout(cs.agentSessionId, '');
+    const file = locateCodexRollout(sessionId, '');
     if (!file) return null;
-    const tracker = new CodexTracker(file, cs.agentSessionId);
+    const tracker = new CodexTracker(file, sessionId);
     await tracker.refresh();
     return { mode: 'transcript', sessionId: tracker.sessionId, messages: tracker.messages };
   }
   if (cs.agentKind === 'devin') {
-    const session = locateDevinSession(cs.agentSessionId, '');
+    const session = locateDevinSession(sessionId, '');
     if (!session) return null;
     const tracker = new DevinTracker(session);
     await tracker.refresh();
@@ -179,6 +204,14 @@ export function listClosed(workspaceId: string, limit = LIST_LIMIT): ClosedSessi
     const c = parseJson<ClosedSession>(r.json);
     return closedItem(c, getPlan(c.orchestratorId));
   });
+}
+
+/** One closed Session as a list item, however old (`listClosed` is capped); null for an unknown id or one reopened since. */
+export function closedOne(id: string): ClosedSession | null {
+  const row = db.prepare(`SELECT json FROM closed_sessions WHERE id = ? AND reopened_at IS NULL`).get(id) as { json: string } | undefined;
+  if (!row) return null;
+  const c = parseJson<ClosedSession>(row.json);
+  return closedItem(c, getPlan(c.orchestratorId));
 }
 
 /** The flags that resume an agent's own conversation. */
@@ -255,9 +288,28 @@ async function worktreeFor(ws: Workspace, branch: string): Promise<string> {
   return dir;
 }
 
+/** Closed records being reopened right now: a second reopen of one would start its conversation twice in one folder. */
+const reopening = new Set<string>();
+
+/**
+ * Reopen a closed Session in a new tab. Refused while the same record is already being reopened, and for a record that
+ * was reopened already (its tab, or what that tab became, is where it lives now; `card-targets.ts` `follow`).
+ */
 export async function reopenSession(fleet: Fleet, id: string, deps: ReopenDeps = realReopenDeps): Promise<ReopenResult> {
   const cs = getClosed(id);
   if (!cs) throw new Error(`No closed session ${id}`);
+  if (reopening.has(id)) throw new Error(`"${cs.name}" is already being reopened`);
+  const done = db.prepare(`SELECT reopened_as FROM closed_sessions WHERE id = ? AND reopened_at IS NOT NULL`).get(id) as { reopened_as: string | null } | undefined;
+  if (done) throw new Error(`"${cs.name}" was already reopened${done.reopened_as ? ` as ${done.reopened_as}` : ''}`);
+  reopening.add(id);
+  try {
+    return await reopenClosed(fleet, cs, deps);
+  } finally {
+    reopening.delete(id);
+  }
+}
+
+async function reopenClosed(fleet: Fleet, cs: ClosedSession, deps: ReopenDeps): Promise<ReopenResult> {
   const ws = fleet.state.workspaces.find((w) => w.id === cs.workspaceId);
   if (!ws) throw new Error(`Its Workspace (${cs.workspaceId}) isn't open in herdr`);
   const req = cs.requestId ? getRequest(cs.requestId) : null;
@@ -361,6 +413,9 @@ async function finishReopen(
   db.prepare(`UPDATE closed_sessions SET reopened_at = ?, reopened_as = ? WHERE id = ?`).run(Date.now(), tab.tabId, cs.id);
   // Its todo list is keyed by tab id, and this is a new tab: the list comes with it (store/session-todos.ts).
   if (cs.orchestratorId) carryTodos(cs.orchestratorId, tab.tabId);
+  // Its name comes back too: the record of the closed tab, else one made from the closed Session's name.
+  const was = getRecord(cs.id);
+  recordOpened({ id: tab.tabId, workspaceId: cs.workspaceId, title: was?.title ?? cs.name, shortName: was?.shortName, branch: cs.branch, requestId: cs.requestId });
   if (req) {
     if (req.status === 'done') req.status = 'in-progress';
     req.sessions.push({ orchestratorId: tab.tabId, paneId: tab.paneId, label: cs.name });
@@ -370,4 +425,25 @@ async function finishReopen(
   remember({ kind: 'note', ref: cs.id, workspaceId: cs.workspaceId, text: `Reopened "${cs.name}" as ${tab.tabId} ${r.where === 'cloud' ? `in a new box ${r.box}` : r.where === 'worktree' ? `in a worktree (${r.cwd})` : `in ${r.cwd}`}${resumed ? ' (same conversation)' : ' (a new conversation)'}.` });
   fleet.refreshNow?.();
   return { ...tab, resumed, where: r.where, cwd: r.cwd, ...(r.box ? { box: r.box } : {}), branch: cs.branch, warning: r.warning };
+}
+
+/**
+ * Every closed Session of a Workspace, archived or not, newest first, as stored (no list-item times): the Session
+ * tracker's read. Unlike `listClosed` it has no cap, so nothing drops out of the list; `archived` comes from the list item.
+ */
+export function listClosedAll(workspaceId: string): { closed: ClosedSession; archived: boolean }[] {
+  const rows = db
+    .prepare(
+      `SELECT c.json, l.archived_at FROM closed_sessions c
+       LEFT JOIN list_items l ON l.orchestrator_id = json_extract(c.json, '$.orchestratorId')
+       WHERE c.workspace_id = ? AND c.reopened_at IS NULL ORDER BY c.closed_at DESC`,
+    )
+    .all(workspaceId) as { json: string; archived_at: number | null }[];
+  return rows.map((r) => ({ closed: parseJson<ClosedSession>(r.json), archived: r.archived_at !== null }));
+}
+
+/** The tab ids of this Workspace's closed Sessions that were reopened (they live on as another tab). */
+export function reopenedTabIds(workspaceId: string): Set<string> {
+  const rows = db.prepare(`SELECT json_extract(json, '$.orchestratorId') AS id FROM closed_sessions WHERE workspace_id = ? AND reopened_at IS NOT NULL`).all(workspaceId) as { id: string | null }[];
+  return new Set(rows.flatMap((r) => (r.id ? [r.id] : [])));
 }

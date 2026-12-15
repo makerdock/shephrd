@@ -7,9 +7,12 @@ import type { Fleet } from '../fleet.ts';
 import { createMeeting, readMeeting } from '../store/meetings.ts';
 import { getRequest, recallAsync, remember, saveRequest } from './ledger.ts';
 import { attachReleaseAsset } from '../handoff/release.ts';
+import { NEEDS } from '@shephrd/shared';
+import { parseNeeds, needsNote } from '../machines/caps.ts';
 import { closeSession, readAgentText, sendToSession, resolveRunner, spawnSession } from './sessions.ts';
 import { reopenSession } from './archive.ts';
 import { mergePr } from './attention.ts';
+import { PR_LIST_HELP, listPrs, parsePrFilter } from './repo-prs.ts';
 import { planPrInScope, workspaceRepos } from './scope.ts';
 import { stillRunning } from './phase.ts';
 import { openCardSummaries, recordAnswer, recordDecision, resolveCard } from './chat-ask.ts';
@@ -49,6 +52,8 @@ export interface OrchestratorToolContext {
   findSession(ref: string): Orchestrator | undefined;
   activity(): Activity | null;
   report(message: string): void;
+  /** Set for an orchestrator that has no skills of its own (eve): `skill_list` / `skill_get` then cover the Workspace's folders' skills too. */
+  readonly fileSkills?: boolean;
 }
 
 /**
@@ -150,9 +155,10 @@ export function orchestratorTools(ctx: OrchestratorToolContext): OrchestratorToo
         }),
         def(
           'spawn_session',
-          'Start a new Session for a new feature, bug, plan, ops task or question: a new herdr tab in this Workspace running Claude Code (or another harness) in its own git worktree on a `feat/…` or `fix/…` branch from origin\'s default branch, given your refined prompt and its `outcome`. In a repo with no commits it runs in the primary checkout instead (`worktree: false`). Returns its id, branch, outcome and request id. While the Mac is overloaded (the `## Mac load` line in your context) or when the local agent limit is full (the `## Local agents` line), a local Session is not started (with Instabox on and no explicit local runner it goes to a box instead): it returns `{queued: true, id, position, reason}` and starts by itself when a slot frees or load drops, with a [report] to you then; tell the user it is queued.',
+          'Start a new Session for a new feature, bug, plan, ops task or question: a new herdr tab in this Workspace running Claude Code (or another harness) in its own git worktree on a `feat/…` or `fix/…` branch from origin\'s default branch, given your refined prompt and its `outcome`. In a repo with no commits it runs in the primary checkout instead (`worktree: false`). Returns its id, short name, branch, outcome and request id. While the Mac is overloaded (the `## Mac load` line in your context) or when the local agent limit is full (the `## Local agents` line), a local Session is not started (with Instabox on and no explicit local runner it goes to a box instead): it returns `{queued: true, id, position, reason}` and starts by itself when a slot frees or load drops, with a [report] to you then; tell the user it is queued.',
           {
             title: z.string().describe('Short name for the Session tab, e.g. "Share links staging".'),
+            shortName: z.string().max(40).optional().describe('Its name in 2–4 words for chat rows and lists, e.g. "Image viewer", "Pager top right", "Draft persistence". Leave it out and Shephrd shortens `title`.'),
             kind: z.enum(['feature', 'bug']).describe('Your call: `bug` when something is broken or wrong, `feature` for new or changed behaviour. Sets the branch prefix (fix/ or feat/) and how the Session approaches it.'),
             outcome: z
               .enum(['pr', 'plan', 'ops', 'answer'])
@@ -169,14 +175,20 @@ export function orchestratorTools(ctx: OrchestratorToolContext): OrchestratorToo
               .enum(['local', 'cloud'])
               .optional()
               .describe('Where it runs. Leave it out and Shephrd picks: this Workspace\'s pinned runner (Auto / This machine / Instabox), else an Instabox box when the user turned that on (Settings → Instabox), else this Mac (`runnerNote` in the result says why when a box was on but not used). Pass `local` when the work needs this machine: the iOS/macOS Simulator, local services or ports, uncommitted work, files outside the repo, or a repo with no GitHub origin; or when the user asked for it, or a box was refused. Pass `cloud` when a box is the right place. Whenever you pass `runner` you must also pass `runnerReason`. Swift/Xcode builds do not need a local Session: use NoMac (docs/nomac.md), a cloud Mac. Whatever runner the Session has, its Workers (`spawn_worker`) start on Instabox boxes by default, and fall back to this Mac with a reason shown in the Session tab. `local`: a git worktree on this Mac. `cloud`: its own Instabox sandbox box (Claude Code only; the repo needs a GitHub origin), shown as a ☁︎ tab; it delivers through a pushed branch and PR. Refused past the cloud caps (boxes at once, daily spend); then run it locally.'),
+            needs: z.array(z.string()).optional().describe(`What the work needs from its machine, from: ${NEEDS.join(', ')}. Recorded in the Session's runner reason for now; it does not change where the Session runs yet. An unknown value is an error.`),
             runnerReason: z.string().max(200).optional().describe('Required with `runner`: one line on why, shown in the Session tab ("needs this machine: uses the Simulator", "no local state needed, a box is fine").'),
           },
           async (a) => {
             if (a.runner && !a.runnerReason?.trim()) throw new Error('runnerReason is required whenever you pass runner: give one line on why (e.g. "needs this machine: uses the Simulator").');
             // A cloud box doesn't load this Mac. A local one waits in the load guard's queue while the Mac is overloaded
             // (system/load-guard.ts): `{queued: true, …}` now, and a [report] here once it has started.
-            const { runner, note, reason: runnerReason, chosenBy: runnerBy } = await resolveRunner(ctx.ws(), a);
-            const placed = { ...a, runner, runnerReason, runnerBy };
+            const parsed = parseNeeds(a.needs);
+            if (!parsed.ok) throw new Error(parsed.error);
+            const { runner, note, reason: choiceReason, chosenBy: runnerBy } = await resolveRunner(ctx.ws(), a);
+            // `needs` is audit only (placement phase 0): it joins the stored reason after the choice is made.
+            const runnerReason = choiceReason + needsNote(parsed.needs);
+            const { needs: _needs, ...rest } = a;
+            const placed = { ...rest, runner, runnerReason, runnerBy };
             if (runner === 'cloud') return text(JSON.stringify(await spawnSession(ctx.ws(), placed)));
             // Local on purpose (the agent asked, or the Workspace is pinned to this machine) never moves to a box, and neither
             // does a Session that fell back here because a box can't run it (no GitHub origin, no commit, another harness).
@@ -187,7 +199,7 @@ export function orchestratorTools(ctx: OrchestratorToolContext): OrchestratorToo
               (s, err) => ctx.report(err ? `Queued Session "${a.title}" could not start: ${err.message}` : `Queued Session "${a.title}" started now that a local slot is free: ${JSON.stringify(s)}`),
               // The limit is full and Instabox is on: a box instead of waiting, unless it is local on purpose (above).
               readInstaboxPrefs().enabled && !deliberate && (a.harness ?? 'claude') === 'claude'
-                ? () => spawnSession(ctx.ws(), { ...a, runner: 'cloud', runnerReason: 'the local-agent limit was full, so a box instead of waiting', runnerBy: 'server-fallback' })
+                ? () => spawnSession(ctx.ws(), { ...rest, runner: 'cloud', runnerReason: 'the local-agent limit was full, so a box instead of waiting', runnerBy: 'server-fallback' })
                 : undefined,
             );
             return text(JSON.stringify({ ...(out.queued ? out : out.result), ...(note ? { runnerNote: note } : {}) }));
@@ -309,8 +321,23 @@ export function orchestratorTools(ctx: OrchestratorToolContext): OrchestratorToo
           },
         ),
         def(
+          'pr_list',
+          PR_LIST_HELP,
+          {
+            state: z.enum(['open', 'closed', 'merged', 'all']).optional(),
+            author: z.string().optional(),
+            checks: z.enum(['passing', 'failing', 'pending', 'none']).optional(),
+            mergeable: z.boolean().optional(),
+            ready: z.boolean().optional(),
+            draft: z.boolean().optional(),
+            query: z.string().optional(),
+            limit: z.number().optional(),
+          },
+          async (a) => text(JSON.stringify(await listPrs(ctx.ws().root, parsePrFilter(a as Record<string, unknown>)))),
+        ),
+        def(
           'merge_pr',
-          'Squash-merge a PR on the remote (GitHub) — the only way main changes — only after the user says to merge it. Only merges when it is open, not a draft, mergeable, and its checks pass (or it has none); otherwise says why so you can send the Session to fix it. The Session then auto-closes.',
+          'Squash-merge a PR on the remote (GitHub) — the only way main changes. A ticket PR into a fleet root branch (`fleet/…`) is non-destructive: merge it as soon as it is green, without asking the user. A PR into main (or the default branch) is a hard rule: only after the user says to merge it. Only merges when it is open, not a draft, mergeable, and its checks pass (or it has none); otherwise says why so you can send the Session to fix it. The Session then auto-closes.',
           { pr: z.string().describe('PR URL, or number in this repo.') },
           async (a) => text(JSON.stringify(await mergePr(a.pr, ctx.ws().root ?? undefined))),
         ),
@@ -624,7 +651,7 @@ export function orchestratorTools(ctx: OrchestratorToolContext): OrchestratorToo
           },
         ),
         def('skill_list', 'List the skills you can use here (this Workspace\'s and the owner\'s): name, description, the live version and any draft waiting for approval.', {}, async () =>
-          text(JSON.stringify(skillList(ctx.workspaceId))),
+          text(JSON.stringify(skillList(ctx.workspaceId, ctx.fileSkills ? { id: ctx.workspaceId, root: ctx.ws().root } : undefined))),
         ),
         def(
           'skill_get',
@@ -632,7 +659,7 @@ export function orchestratorTools(ctx: OrchestratorToolContext): OrchestratorToo
           { name: z.string(), version: z.number().int().optional() },
           async (a) => {
             try {
-              return text(JSON.stringify(skillGet(ctx.workspaceId, a.name, a.version)));
+              return text(JSON.stringify(skillGet(ctx.workspaceId, a.name, a.version, ctx.fileSkills ? { id: ctx.workspaceId, root: ctx.ws().root } : undefined)));
             } catch (err) {
               return text((err as Error).message);
             }

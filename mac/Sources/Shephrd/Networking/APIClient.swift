@@ -115,7 +115,11 @@ struct APIClient: Sendable {
     func request(_ method: String, _ path: String, query: [URLQueryItem] = [], body: Encodable? = nil,
                  timeout: TimeInterval = APIClient.timeout) -> URLRequest {
         var components = URLComponents(url: baseURL.appendingPathComponent(path), resolvingAgainstBaseURL: false)!
-        if !query.isEmpty { components.queryItems = query }
+        if !query.isEmpty {
+            components.queryItems = query
+            // `queryItems` leaves "+" as it is, which the server reads as a space (a search for "C++").
+            components.percentEncodedQuery = components.percentEncodedQuery?.replacingOccurrences(of: "+", with: "%2B")
+        }
         var req = URLRequest(url: components.url!)
         req.httpMethod = method
         req.timeoutInterval = timeout
@@ -224,25 +228,37 @@ struct APIClient: Sendable {
 
     /// One page of a pane's chat: the newest `limit` messages before `before` (the newest overall without it).
     /// A closed Session's pane is `closed:<id>`: its transcript, read-only, from `GET /closed-sessions/:id/content`.
-    func content(paneId: String, limit: Int, before: String?) async throws -> (ChannelContent, TranscriptPage?) {
+    func content(paneId: String, limit: Int, before: String?) async throws -> (ChannelContent, TranscriptPage?, offline: Bool) {
         let path = AppStore.closedSessionId(ofPane: paneId).map { "closed-sessions/\($0)/content" } ?? "agents/\(paneId)/content"
         let data = try await raw("GET", path, query: Self.pageQuery(limit: limit, before: before))
         do {
             let content = try JSONDecoder().decode(ChannelContent.self, from: data)
-            return (content, try? JSONDecoder().decode(PagedContent.self, from: data).page)
+            let paged = try? JSONDecoder().decode(PagedContent.self, from: data)
+            return (content, paged?.page, paged?.offline == true)
         } catch let error as DecodingError {
             throw APIError.decoding(DecodeDiagnostics.describe(error, type: "GET /\(path)"))
         }
+    }
+
+    /// Names for the chat's Session rows: records by tab id or closed-session id (`GET /session-records`); unknown ids are absent.
+    func sessionRecords(ids: [String]) async throws -> [String: SessionRecord] {
+        try await send(SessionRecord.Reply.self, "GET", "session-records", query: [URLQueryItem(name: "ids", value: ids.joined(separator: ","))]).records
     }
 
     static func pageQuery(limit: Int, before: String?) -> [URLQueryItem] {
         [URLQueryItem(name: "limit", value: String(limit))] + (before.map { [URLQueryItem(name: "before", value: $0)] } ?? [])
     }
 
-    /// The pane's raw screen (`{text}`), for the "Show terminal" disclosure.
+    /// The pane's raw screen (`{text}`), for the "Show screen" disclosure.
     func screen(paneId: String, lines: Int = 80) async throws -> String {
         struct Screen: Decodable { var text: String? }
         return try await send(Screen.self, "GET", "agents/\(paneId)/screen", query: [URLQueryItem(name: "lines", value: String(lines))]).text ?? ""
+    }
+
+    /// `GET /stats/transcripts`: how chats were read since the server started. Only the fallbacks are decoded.
+    func transcriptFallbacks() async throws -> TranscriptFallbacks {
+        struct Stats: Decodable { var fallbacks: TranscriptFallbacks }
+        return try await send(Stats.self, "GET", "stats/transcripts").fallbacks
     }
 
     func panePrompt(paneId: String) async throws -> PanePrompt {
@@ -562,13 +578,13 @@ struct APIClient: Sendable {
     func knownWorkspaces() async throws -> KnownWorkspaces { try await send(KnownWorkspaces.self, "GET", "workspaces/known") }
 
     /// `POST /workspaces`: opens a Workspace on an existing git repo under home. Errors carry the server's `{error}`.
-    func openWorkspace(root: String) async throws -> OpenWorkspaceResult {
-        try await send(OpenWorkspaceResult.self, "POST", "workspaces", body: OpenWorkspaceRequest(root: root), timeout: APIClient.slowTimeout)
+    func openWorkspace(root: String, allowDuplicateRepo: Bool? = nil) async throws -> OpenWorkspaceResult {
+        try await send(OpenWorkspaceResult.self, "POST", "workspaces", body: OpenWorkspaceRequest(root: root, allowDuplicateRepo: allowDuplicateRepo), timeout: APIClient.slowTimeout)
     }
 
-    func cloneWorkspace(repoUrl: String, parentDir: String) async throws -> OpenWorkspaceResult {
+    func cloneWorkspace(repoUrl: String, parentDir: String, allowDuplicateRepo: Bool? = nil) async throws -> OpenWorkspaceResult {
         try await send(OpenWorkspaceResult.self, "POST", "workspaces",
-                       body: OpenWorkspaceRequest(repoUrl: repoUrl, parentDir: parentDir), timeout: 360)
+                       body: OpenWorkspaceRequest(repoUrl: repoUrl, parentDir: parentDir, allowDuplicateRepo: allowDuplicateRepo), timeout: 360)
     }
 
     // MARK: Add a Workspace from GitHub (docs/API.md "GitHub"). Errors carry the server's plain-English `{error}`.

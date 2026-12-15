@@ -1,7 +1,8 @@
+import { listPrs, parsePrFilter } from './repo-prs.ts';
 import express, { type Request, type Response } from 'express';
 import { onKeyChange } from '../secrets/registry.ts';
 import { OUTCOME_DECISION_KINDS } from '@shephrd/shared';
-import type { AttentionMergeError, AttentionPrStatus, AttentionSnoozeResult, ChannelContent, OutcomeDecisionKind, ServerEvent } from '@shephrd/shared';
+import type { PlanStatus, AttentionMergeError, AttentionPrStatus, AttentionSnoozeResult, ChannelContent, OutcomeDecisionKind, ServerEvent } from '@shephrd/shared';
 import { SUPERVISOR_ID } from '@shephrd/shared';
 import type { Fleet } from '../fleet.ts';
 import type { PromptParser } from '../prompts/parse.ts';
@@ -16,7 +17,7 @@ import { stripSupervisorTag } from '../transcripts/notice.ts';
 import { ScopeError, resolveCaller } from '../hierarchy/scope.ts';
 import { WorkspaceAgents } from './agent.ts';
 import { OrchestratorModelError, orchestratorModelStatus, parseOrchestratorModel, updateOrchestratorModel } from './model.ts';
-import { applyOrchestratorHarness, orchestratorHarnessStatus, parseOrchestratorHarness, updateOrchestratorHarness } from './orchestrator-harness.ts';
+import { applyOrchestratorHarness, followPrimaryHarness, orchestratorHarnessStatus, parseOrchestratorHarness } from './orchestrator-harness.ts';
 import { phoneSettingsRouter } from '../phone-settings.ts';
 import { instabox } from '../cloud/service.ts';
 import { onHarnessSettingsChange } from '../settings.ts';
@@ -24,15 +25,24 @@ import { MigrationQueue } from './migration-queue.ts';
 import { migrationHarness, migrationsFor } from './migration.ts';
 import { setAgentApprover } from '../composio/routes.ts';
 import { composio } from '../composio/service.ts';
-import { Attention, MergeError, prInfo } from './attention.ts';
+import { Attention, MergeError, onPrMerged, prInfo, prMerged } from './attention.ts';
+import { PrReview, prReviewRouter } from './pr-review.ts';
+import { PrGithub } from '../github/pr-detail.ts';
+import { messageLead } from '../http/session-chat.ts';
+import { deliverWhenReady } from '../herdr/client.ts';
+import { buildWorkspaceTodos } from './workspace-todos.ts';
+import { listPlans, registerPlan } from './plan-registry.ts';
+import { serveSummary, trackIdeaCards } from './summary.ts';
 import { listRequests, memoriesOf, newRequest, recallAsync, remember, requestForSession, saveRequest } from './ledger.ts';
 import { learnOutcome, learnPlaybookChange } from '../memory/learn.ts';
 import { startConsolidation } from '../memory/consolidate.ts';
+import { memoryRouter } from '../memory/routes.ts';
 import { onPlaybookChange } from '../playbook/store.ts';
 import { OutcomeError, applyDelivery, outcomeOf, readDelivery } from './outcomes.ts';
 import { getArtifact } from '../artifacts/store.ts';
 import { setCommentDelivery } from '../public-host/delivery.ts';
 import { publishAndAnnounce, publisherFor } from '../artifacts/routes.ts';
+import { artifactDecisionRouter } from '../artifacts/decision.ts';
 import { ArtifactSuggestions, SUGGEST_MODEL, artifactActionRouter } from '../artifacts/actions.ts';
 import { promptPane } from '../cloud/prompt.ts';
 import { askHaiku } from './cheap-model.ts';
@@ -47,6 +57,9 @@ import { mergeMedia, readMedia } from '../media/media.ts';
 import { UploadError, attachmentPaths, withAttachments } from '../uploads/uploads.ts';
 import { withReply } from '../transcripts/reply.ts';
 import { listClosed, reopenSession } from './archive.ts';
+import { STATE_ROWS, agentSessionRows } from './session-tracker.ts';
+import { recordMergedPr } from '../store/merged-prs.ts';
+import { loadGuard } from '../system/live.ts';
 import { archiveItem, unarchiveItem } from '../store/list-items.ts';
 import { getTodos, unfinishedMessage } from '../store/session-todos.ts';
 import { closeFromApp, closePreview, readAgentText, sendToSession } from './sessions.ts';
@@ -73,8 +86,8 @@ import { logSendFailure } from '../devlog/request-log.ts';
  * events under the pseudo pane id `agent:<workspaceId>`.
  */
 
-/** The first turn of an auto-started Workspace agent: get oriented, cheaply. */
-const KICKOFF =
+/** The first turn of an auto-started Workspace agent: get oriented, cheaply. `distilMessage` skips it by its first sentence. */
+export const KICKOFF =
   'This Workspace was just opened in herdr. Get oriented: skim README / CLAUDE.md / docs and `git log --oneline -15`, call `list_sessions`, then reply in at most 4 lines with what this repo is and what is in flight. Do not start any work.';
 
 export const agentPane = (workspaceId: string) => `agent:${workspaceId}`;
@@ -106,7 +119,8 @@ export function workspaceAgentRouter(fleet: Fleet, prompts: PromptParser) {
   const migrations = new MigrationQueue(fleet);
   onHarnessSettingsChange((next, previous, source) => {
     if (next.orchestrator === previous.orchestrator) return;
-    if (source === 'primary' && next.orchestrator !== 'opencode') updateOrchestratorHarness({ driver: next.orchestrator === 'claude' ? 'sdk' : 'acpx', harness: next.orchestrator, model: null });
+    // The Workspace agents follow the primary, except on eve, which stays until the user leaves it (`followPrimaryHarness`).
+    if (source === 'primary') followPrimaryHarness(next.orchestrator);
     for (const a of agents.all()) a.reconfigure();
     if (migrationHarness(next.orchestrator)) migrations.applyPrimary(next.orchestrator);
   });
@@ -185,6 +199,15 @@ export function workspaceAgentRouter(fleet: Fleet, prompts: PromptParser) {
   watchDecisions(fleet);
   fleet.sessionPhase = (o) => attention.phase(o);
   fleet.closedSessions = (id) => listClosed(id);
+  // Session launches still waiting: for the load to drop, then for a local-agent slot (system/launchers.ts).
+  const queuedSpawns = () => {
+    const l = loadGuard.snapshot();
+    return [...l.queue, ...l.slots.queue];
+  };
+  onPrMerged((pr, merged) => recordMergedPr(pr.url, merged.at));
+  // The Session history's PR chips join the Pull requests list and the PR caches: a state build never calls `gh`.
+  const historyJoin = (id: string) => ({ lookupPr: (u: string) => attention.lookupPr(id, u), prsOf: (o: string) => attention.sessionPrUrls(id, o) });
+  fleet.agentSessions = (id, orchestrators) => agentSessionRows(id, orchestrators, queuedSpawns(), STATE_ROWS, historyJoin(id));
   fleet.scheduled = (id) => scheduledItems(id);
   // Long-term memory: a playbook rule added is a standing preference, one removed is forgotten; upkeep every 6 h.
   onPlaybookChange((_ws, change) => learnPlaybookChange(change));
@@ -197,6 +220,13 @@ export function workspaceAgentRouter(fleet: Fleet, prompts: PromptParser) {
       toSession: (paneId, text) => promptPane(paneId, text),
       toWorkspaceAgent: (workspaceId, text) => agents.get(workspaceId).send(text),
       hasWorkspace: (id) => fleet.state.workspaces.some((w) => w.id === id),
+    }),
+  );
+  // A plan page decides itself from inside the app (artifacts/decision.ts): same ledger path as `/attention/outcome`.
+  r.use(
+    artifactDecisionRouter({
+      hasWorkspace: (id) => fleet.state.workspaces.some((w) => w.id === id),
+      decide: (id, kind, note) => attention.decide(id, kind, note),
     }),
   );
   // The built-in Session health check (health.ts): classify every active Session, wake the agent only with changes.
@@ -439,11 +469,22 @@ export function workspaceAgentRouter(fleet: Fleet, prompts: PromptParser) {
     res.json(listRequests(w.id, Number(req.query.limit ?? 50)));
   });
 
+  // The plan registry (plan-registry.ts): every plan fleet-planner produced, with its request and status.
+  r.get('/workspaces/:id/plans', (req, res) => {
+    const w = ws(req, res);
+    if (!w) return;
+    const status = typeof req.query.status === 'string' ? req.query.status : undefined;
+    res.json(listPlans(w.id, status as PlanStatus | undefined, Number(req.query.limit ?? 50)));
+  });
+
   r.get('/recall', async (req, res) => {
     const q = typeof req.query.q === 'string' ? req.query.q : '';
     const workspaceId = typeof req.query.workspaceId === 'string' ? req.query.workspaceId : null;
     res.json(await recallAsync(q, workspaceId, Number(req.query.limit ?? 10)));
   });
+
+  // List and delete what was learned (Settings → Memory). Not on the phone's allowlist.
+  r.use(memoryRouter());
 
   // ---- Needs you -----------------------------------------------------------------------------
   /** `attentionFeedId`, answering 404 when it is null. */
@@ -458,6 +499,17 @@ export function workspaceAgentRouter(fleet: Fleet, prompts: PromptParser) {
     if (id) res.json(attention.list(id));
   });
 
+  // Everything waiting across Workspaces in one answer, for the widgets (summary.ts): the same lists the app's badge adds
+  // up (every Workspace's Needs-you, the idea cards, the Supervisor's), cut to redacted titles. ETag → 304. Read-only; also on the LAN.
+  const ideaCardsNow = trackIdeaCards(fleet);
+  r.get('/attention/summary', (req, res) => {
+    serveSummary(req, res, {
+      workspaces: () => fleet.state.workspaces,
+      list: (scope) => attention.list(scope),
+      ideas: ideaCardsNow,
+    });
+  });
+
   // The Pull requests list (attention.ts `workspacePrs`): what the Workspace's Sessions and Workers raised, open or merged,
   // with state and merge-readiness; GitHub is read through the server's cache. Read-only; also on the LAN.
   r.get('/workspaces/:id/pull-requests', async (req, res) => {
@@ -465,6 +517,60 @@ export function workspaceAgentRouter(fleet: Fleet, prompts: PromptParser) {
     if (!id) return;
     try {
       res.json(await attention.workspacePrs(id));
+    } catch (err) {
+      res.status(500).json({ error: (err as Error).message });
+    }
+  });
+
+  // The PR viewer (pr-review.ts): one PR of the Workspace's repo in full, its diff, and the review writes, each comment
+  // also sent to the Session that owns the PR (its chat path; a closed one is reopened, as the app's Reopen does) or,
+  // with none, to the Workspace agent. The reads are also on the LAN; the writes are not.
+  r.use(
+    prReviewRouter(
+      new PrReview({
+        github: new PrGithub(),
+        workspaceRoot: (id) => {
+          const w = fleet.state.workspaces.find((x) => x.id === id);
+          return w ? (w.root ?? null) : undefined;
+        },
+        repos: workspaceRepos,
+        session: (id, url, head) => attention.prSession(id, url, head),
+        toSession: async (orchestratorId, text) => {
+          const o = fleet.orchestrators().find((x) => x.id === orchestratorId && x.level !== 'workspace');
+          if (!o) throw new Error('its tab is gone');
+          await messageLead(fleet, o, text, { answersDecision: false });
+        },
+        reopen: async (closedId, text) => {
+          const out = await reopenSession(fleet, closedId);
+          deliverWhenReady(out.paneId, text);
+          markActed(out.tabId);
+          fleet.publishStateSoon();
+          return { tabId: out.tabId, paneId: out.paneId };
+        },
+        toReopened: (tab, text) => deliverWhenReady(tab.paneId, text),
+        toWorkspaceAgent: (id, text) => {
+          agents.get(id).send(text);
+        },
+        afterMerge: (url) =>
+          void prInfo(url, 0)
+            .then((pr) => {
+              if (pr?.state === 'merged') prMerged.fn?.(pr);
+            })
+            .catch(() => {}),
+      }),
+    ),
+  );
+
+  // The Workspace's combined todo list (workspace-todos.ts): every live Session's open todos grouped by Session, with the PR
+  // chips the Pull requests list already knows (cached `prInfo`: no GitHub poll of its own) and the open Needs-you cards
+  // as rows (the same `attention.list` cards). Read-only; also on the LAN.
+  r.get('/workspaces/:id/todos', async (req, res) => {
+    const id = feedOf(req, res);
+    if (!id) return;
+    try {
+      const prs = await attention.workspacePrs(id).then((p) => p.prs, () => []);
+      const orchestrators = fleet.state.workspaces.find((w) => w.id === id)?.orchestrators ?? [];
+      res.json(buildWorkspaceTodos(id, orchestrators, prs, attention.list(id)));
     } catch (err) {
       res.status(500).json({ error: (err as Error).message });
     }
@@ -682,6 +788,15 @@ export function workspaceAgentRouter(fleet: Fleet, prompts: PromptParser) {
     res.json(listClosed(w.id, Number(req.query.limit ?? 25)));
   });
 
+  // The Session history: every Session (live, queued, done, closed, archived), uncapped, with live PR state.
+  r.get('/workspaces/:id/agent-sessions', (req, res) => {
+    const w = ws(req, res);
+    if (!w) return;
+    const rows = agentSessionRows(w.id, w.orchestrators, queuedSpawns(), undefined, historyJoin(w.id));
+    const limit = Number(req.query.limit);
+    res.json({ total: rows.length, sessions: Number.isFinite(limit) && limit > 0 ? rows.slice(0, limit) : rows });
+  });
+
   r.post('/closed-sessions/:id/reopen', async (req, res) => {
     try {
       const out = await reopenSession(fleet, String(req.params.id));
@@ -718,7 +833,7 @@ export function workspaceAgentRouter(fleet: Fleet, prompts: PromptParser) {
     }
   });
 
-  // ---- Scheduled: reminders and routines (docs/API.md) ----------------------------------------
+  // ---- Automations: reminders and routines (docs/API.md) ----------------------------------------
   /** A reminder route's failure: 400 for a bad `when`, the cap or the floor; 500 otherwise. */
   const fail = (res: Response, err: unknown) => res.status(isBadRequest(err) ? 400 : 500).json({ error: (err as Error).message });
   /** Reply with a changed reminder (404 when unknown) and push the new state to the app. */
@@ -1032,6 +1147,7 @@ export function workspaceAgentRouter(fleet: Fleet, prompts: PromptParser) {
         const redelivered = !!reqRec.delivery && !reqRec.decision;
         applyDelivery(reqRec, d);
         saveRequest(reqRec);
+        if (d.outcome === 'plan') registerPlan(reqRec, { title: typeof body.headline === 'string' && body.headline.trim() ? body.headline.trim() : d.summary, artifactId: d.artifactId, path: d.path });
         // A Prod watch research Session's answer is read by the anomaly pipeline (prodwatch/pipeline.ts).
         if (d.outcome === 'answer') deliveryTap.delivered?.({ requestId: reqRec.id, requestText: reqRec.text, text: `${d.summary}\n${d.details ?? ''}` });
         // A delivery is one card per request (re-delivering updates it). Cards it covers go as superseded: a decision
@@ -1110,6 +1226,24 @@ export function workspaceAgentRouter(fleet: Fleet, prompts: PromptParser) {
       const pane = req.headers['x-shephrd-pane'];
       const caller = resolveCaller(fleet, typeof pane === 'string' ? pane : undefined);
       res.json(openCardSummaries(fleet, caller.workspace.id));
+    } catch (err) {
+      res.status(err instanceof ScopeError ? err.status : 500).json({ error: (err as Error).message });
+    }
+  });
+
+  // `pr_list`: every PR of the caller's Workspace repo (repo-prs.ts), filtered by state, author, checks, mergeable. Read-only; any level.
+  r.get('/mcp/prs', async (req, res) => {
+    try {
+      const pane = req.headers['x-shephrd-pane'];
+      const caller = resolveCaller(fleet, typeof pane === 'string' ? pane : undefined);
+      let filter;
+      try {
+        filter = parsePrFilter(req.query as Record<string, unknown>);
+      } catch (err) {
+        res.status(400).json({ error: (err as Error).message });
+        return;
+      }
+      res.json(await listPrs(caller.workspace.root ?? null, filter));
     } catch (err) {
       res.status(err instanceof ScopeError ? err.status : 500).json({ error: (err as Error).message });
     }

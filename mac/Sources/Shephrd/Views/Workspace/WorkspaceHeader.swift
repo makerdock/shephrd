@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// "lumen-app  Workspace agent   [3 scheduled · Prod watch off]" and "N sessions · M working · K need you · <agent status>".
+/// "lumen-app  Workspace agent   [3 automations · Prod watch off]" and "N sessions · M working · K need you · <agent status>".
 ///
 /// Two lines, the same pattern as the Session/Project header (`ProjectHeader`, #155):
 /// 1. The logo and the Workspace's name in full (`ProjectHeaderTitleLine`), the actions on the right
@@ -25,6 +25,8 @@ struct WorkspaceHeader: View {
     /// The side drawer is open (owned by `WorkspaceAgentView`, which draws it); off-screen renders have none.
     @Binding var drawerOpen: Bool
     var prodWatch: ProdWatchModel? = nil
+    /// The ⋯ menu's viewer (Rules and instructions, Skills); the Agent tools chip opens it on Skills.
+    @State private var infoPage: AgentInfoPage?
 
     init(workspace: Workspace, inVoice: Bool, detail: DetailColumn? = nil, total: CGFloat = 0,
          drawerOpen: Binding<Bool> = .constant(false), prodWatch: ProdWatchModel? = nil) {
@@ -43,11 +45,12 @@ struct WorkspaceHeader: View {
                 titleLine(titleMinWidth: nil, compact: false)
                 titleLine(titleMinWidth: 0, compact: true)
             }
-            WorkspaceHeaderMeta(workspace: workspace, inVoice: inVoice)
+            WorkspaceHeaderMeta(workspace: workspace, inVoice: inVoice, openSkills: { infoPage = .skills })
         }
         .padding(.horizontal, 40)
         .padding(.top, 30)
         .padding(.bottom, 16)
+        .sheet(item: $infoPage) { page in AgentInfoSheet(workspace: workspace, page: page) }
         // The drawer closing (Esc, a click outside, the chip) gives the composer its focus back.
         .onChange(of: drawerOpen) { if !drawerOpen { store.requestComposerFocus(force: true) } }
     }
@@ -68,7 +71,8 @@ struct WorkspaceHeader: View {
                 .padding(.leading, -3)
                 .frame(maxWidth: .infinity, alignment: .leading)
             WorkspaceHeaderActions(workspace: workspace, detail: detail, total: total, compact: compact,
-                                   drawerOpen: $drawerOpen, prodWatch: prodWatch)
+                                   drawerOpen: $drawerOpen, prodWatch: prodWatch,
+                                   infoPage: $infoPage)
                 .padding(.top, 10)
         }
     }

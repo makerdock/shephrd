@@ -5,7 +5,8 @@ import { HerdrError } from '../herdr/client.ts';
 import { promptPane } from '../cloud/prompt.ts';
 import { addPost } from '../feed/store.ts';
 import { pageOf, pageQuery } from '../transcripts/page.ts';
-import { closedContent } from '../workspace-agent/archive.ts';
+import { closedContent, closedOne, legacyRecord } from '../workspace-agent/archive.ts';
+import { recordsFor } from '../store/session-records.ts';
 import { markActed } from '../workspace-agent/phase.ts';
 import { replyToDecision } from '../workspace-agent/chat-ask.ts';
 import { UploadError, attachmentPaths, withAttachments } from '../uploads/uploads.ts';
@@ -28,11 +29,15 @@ function sessionTab(fleet: Fleet, id: string): Orchestrator | undefined {
   return fleet.orchestrators().find((o) => o.id === id && o.level !== 'workspace');
 }
 
-/** Types `text` into an Orchestrator's Lead agent and logs it in the Group chat as yours (`/orchestrators/:id/message`). */
-export async function messageLead(fleet: Fleet, o: Orchestrator, text: string): Promise<void> {
+/**
+ * Types `text` into an Orchestrator's Lead agent and logs it in the Group chat as yours (`/orchestrators/:id/message`).
+ * `answersDecision: false` (the PR viewer's comments, workspace-agent/pr-review.ts) keeps it from answering a decision
+ * the Session asked: it is about the PR, not a reply.
+ */
+export async function messageLead(fleet: Fleet, o: Orchestrator, text: string, opts: { answersDecision?: boolean } = {}): Promise<void> {
   await promptPane(o.leadPaneId, text);
   // A reply in the Session's own chat answers a decision it asked, in your own words or a tapped choice (chat-ask.ts).
-  replyToDecision(fleet, o.workspaceId, text, o.leadPaneId, o.level === 'project');
+  if (opts.answersDecision !== false) replyToDecision(fleet, o.workspaceId, text, o.leadPaneId, o.level === 'project');
   markActed(o.id);
   const post = addPost({ workspaceId: o.workspaceId, kind: 'message', paneId: o.leadPaneId, orchestratorId: o.id, author: 'You', role: 'you', text, detail: null });
   fleet.emit('event', { type: 'feed', post });
@@ -89,6 +94,22 @@ export function sessionChatRouter(fleet: Fleet) {
       logSendFailure(`session ${o.id}`, (err as Error).message);
       fail(res, err);
     }
+  });
+
+  /**
+   * Names for the chat's Session rows: `?ids=w1:t64,cs_1a2b` (tab ids or closed-session ids) → `{records: {<id>: SessionRecord}}`.
+   * A Session closed before records existed is answered from its closed-session row; an unknown id is left out.
+   */
+  r.get('/session-records', (req, res) => {
+    const ids = String(req.query.ids ?? '').split(',').map((x) => x.trim()).filter(Boolean).slice(0, 100);
+    res.json({ records: recordsFor(ids, legacyRecord) });
+  });
+
+  /** One closed Session by id: the Session tracker opens one past the cap of `Workspace.closedSessions` with it. */
+  r.get('/closed-sessions/:id', (req, res) => {
+    const closed = closedOne(req.params.id);
+    if (!closed) return void res.status(404).json({ error: 'That Session is not in the closed list any more.' });
+    res.json(closed);
   });
 
   /** A closed Session's transcript, read-only (`ChannelContent`, paged). 404 for an unknown id or no transcript on disk. */
