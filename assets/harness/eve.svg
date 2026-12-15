@@ -1,5 +1,5 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" width="16" height="16" role="img" aria-label="eve">
   <title>eve</title>
   <rect x="0.3" y="0.3" width="15.4" height="15.4" rx="4.18" fill="#9B6BDF" fill-opacity="0.16" stroke="#9B6BDF" stroke-opacity="0.38" stroke-width="0.6"/>
-  <path d="M8 4.9 L11.7 11.1 L4.3 11.1 L8 4.9" fill="#9B6BDF" stroke="#9B6BDF" stroke-width="1" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M8 3.6029 L12.5 11.3971 L3.5 11.3971 L8 3.6029 Z" fill="#9B6BDF"/>
 </svg>
