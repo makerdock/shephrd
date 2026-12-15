@@ -390,6 +390,7 @@ struct SettingsView: View {
             case .skills: SkillsSettingsView()
             case .supervisor: SupervisorSettingsView()
             case .prodwatch: ProdWatchSettingsView()
+            case .automations: AutomationsSettingsView()
             case .move: MachineMoveView()
             }
         }
