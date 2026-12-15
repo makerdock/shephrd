@@ -210,7 +210,7 @@ enum DemoData {
                 // Levanto finished 35 minutes ago and is still in the list, checked, until archived.
                 o.id == "wA:levanto" ? withItem(o, completedAt: ago(minutes: 35)) : withItem(o)
             },
-            workspaceAgentId: nil, workspaceAgent: agentState(), closedSessions: closedSessions(), scheduled: scheduled(), profile: nil
+            workspaceAgentId: nil, workspaceAgent: agentState(), closedSessions: closedSessions(), agentSessions: WorkspaceSessionsSnapshot.mixed(), scheduled: scheduled(), profile: nil
         )
         let contracts = Workspace(id: "wB", name: "lumen-contracts", root: nil, orchestrators: [
             orch("wB:vault", "wB", "Vault upgrade", .working),

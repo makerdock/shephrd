@@ -1030,6 +1030,34 @@ export interface WorkspacePrs {
  * Closing never loses work: a worktree with uncommitted or unpushed changes stays on disk, and reopening starts the
  * same agent conversation again (`claude --resume`) in a new tab at the same folder.
  */
+/** Where a tracked Session stands (`AgentSessionRow.state`). `done` and `closed` both stay in the list, struck out. */
+export type AgentSessionState = 'queued' | 'running' | 'blocked' | 'done' | 'closed';
+
+/**
+ * One row of the Workspace agent's Session tracker (server `workspace-agent/session-tracker.ts`): a Session the
+ * Workspace agent started, live, closed or only in the request ledger. Nothing hides: archived and closed Sessions are
+ * rows too. Newest first inside two groups: active (`queued`/`running`/`blocked`), then ended (`done`/`closed`).
+ */
+export interface AgentSessionRow {
+  /** The Session's orchestrator (tab) id: the row key. */
+  id: string;
+  requestId: string | null;
+  title: string;
+  branch: string | null;
+  state: AgentSessionState;
+  outcome: SessionOutcome | null;
+  prs: { url: string; number: number | null; state: AttentionPr['state'] | null }[];
+  /** ms: when its request was made (else when it was closed). */
+  startedAt: number;
+  /** ms: when it finished or was closed; null while active. */
+  endedAt: number | null;
+  /** The `ClosedSession.id` to open its transcript with, when it was closed. */
+  closedId: string | null;
+  archived: boolean;
+  /** Runs in its own cloud box. */
+  cloud: boolean;
+}
+
 export interface ClosedSession {
   id: string;
   workspaceId: string;

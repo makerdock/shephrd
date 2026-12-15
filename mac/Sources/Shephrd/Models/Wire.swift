@@ -411,6 +411,8 @@ struct Workspace: Codable, Hashable, Identifiable, Sendable {
     var workspaceAgent: WorkspaceAgentState?
     /// Recently closed Projects and Sessions, newest first. Reopenable: same folder, same agent conversation.
     @DefaultEmpty var closedSessions: [ClosedSession] = []
+    /// The Session tracker: every Session the Workspace agent started, active first, newest first (the first 100; `GET workspaces/:id/agent-sessions` has all).
+    @DefaultEmpty var agentSessions: [AgentSessionRow] = []
     /// Reminders and routines for the "Scheduled" section (absent on older servers).
     var scheduled: ScheduledItems?
     var profile: WorkspaceProfile?
@@ -504,11 +506,12 @@ struct WorkspacePatch: Decodable, Hashable, Sendable {
     var workspaceAgentId: String??
     var workspaceAgent: WorkspaceAgentState??
     var closedSessions: [ClosedSession]?
+    var agentSessions: [AgentSessionRow]?
     var scheduled: ScheduledItems??
     var profile: WorkspaceProfile??
     var logo: WorkspaceLogo??
 
-    private enum Keys: String, CodingKey { case id, name, root, orchestrators, workspaceAgentId, workspaceAgent, closedSessions, scheduled, profile, logo }
+    private enum Keys: String, CodingKey { case id, name, root, orchestrators, workspaceAgentId, workspaceAgent, closedSessions, agentSessions, scheduled, profile, logo }
 
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: Keys.self)
@@ -524,6 +527,7 @@ struct WorkspacePatch: Decodable, Hashable, Sendable {
         workspaceAgentId = try field(.workspaceAgentId)
         workspaceAgent = try field(.workspaceAgent)
         closedSessions = c.contains(.closedSessions) ? DecodeIssues.list(c, .closedSessions) : nil
+        agentSessions = c.contains(.agentSessions) ? DecodeIssues.list(c, .agentSessions) : nil
         scheduled = try field(.scheduled)
         profile = try field(.profile)
         logo = try field(.logo)
@@ -536,6 +540,7 @@ struct WorkspacePatch: Decodable, Hashable, Sendable {
         if let workspaceAgentId { ws.workspaceAgentId = workspaceAgentId }
         if let workspaceAgent { ws.workspaceAgent = workspaceAgent }
         if let closedSessions { ws.closedSessions = closedSessions }
+        if let agentSessions { ws.agentSessions = agentSessions }
         if let scheduled { ws.scheduled = scheduled }
         if let profile { ws.profile = profile }
         if let logo { ws.logo = logo }
@@ -1544,6 +1549,37 @@ struct WorkspacePrs: Codable, Hashable, Sendable {
 }
 
 /// A closed Project or Session (`ClosedSession` in packages/shared). Closing is reversible.
+/// Where a tracked Session stands (`AgentSessionState` in packages/shared). `done` and `closed` both stay in the list, struck out.
+enum AgentSessionState: String, LenientEnum {
+    case queued, running, blocked, done, closed, unknown
+    static let unknownCase = AgentSessionState.unknown
+    var isActive: Bool { self == .queued || self == .running || self == .blocked }
+}
+
+/// One row of the Workspace agent's Session tracker (`AgentSessionRow` in packages/shared).
+struct AgentSessionRow: Codable, Hashable, Identifiable, Sendable {
+    struct PR: Codable, Hashable, Sendable { var url: String; var number: Int?; var state: String? }
+    var id: String
+    var requestId: String?
+    var title: String
+    var branch: String?
+    var state: AgentSessionState
+    var outcome: String?
+    @DefaultEmpty var prs: [PR] = []
+    var startedAt: Double
+    var endedAt: Double?
+    /// The `ClosedSession.id` that opens its transcript, when it was closed.
+    var closedId: String?
+    var archived: Bool
+    var cloud: Bool
+}
+
+/// `GET /workspaces/:id/agent-sessions`.
+struct AgentSessionsResponse: Codable, Sendable {
+    var total: Int
+    var sessions: [AgentSessionRow]
+}
+
 struct ClosedSession: Codable, Hashable, Identifiable, Sendable {
     struct PR: Codable, Hashable, Sendable { var url: String; var number: Int?; var state: String? }
     var id: String
