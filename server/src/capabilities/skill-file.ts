@@ -3,7 +3,7 @@ import path from 'node:path';
 import type { SkillFolder } from './inventory.ts';
 
 /**
- * The one guarded reader for a skill's SKILL.md (`skill-catalog.ts`). A repo is untrusted, and what is read here reaches a
+ * The one guarded reader for a skill's SKILL.md (`skill-catalog.ts`, `agent-instructions/read.ts`). A repo is untrusted, and what is read here reaches a
  * model or a client, so a link out of the allowed folder, a device or an endless file is never read.
  */
 

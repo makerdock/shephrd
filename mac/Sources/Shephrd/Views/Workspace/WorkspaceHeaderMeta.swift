@@ -12,6 +12,8 @@ struct WorkspaceHeaderMeta: View {
     @Environment(AppStore.self) private var store
     var workspace: Workspace
     var inVoice: Bool
+    /// The Agent tools chip opens the Skills viewer (nil: its own popover, as in a Project's header).
+    var openSkills: (() -> Void)? = nil
 
     var body: some View {
         let sessions = store.projects(in: workspace)
@@ -37,7 +39,7 @@ struct WorkspaceHeaderMeta: View {
                 HarnessChip(harness: harness, size: 14, font: Theme.font(13.5)).frame(minHeight: 24)
             }
             // The Workspace agent's MCP servers and skills (`AgentToolsChip.swift`).
-            AgentToolsChip(paneId: AgentToolsChip.workspaceAgentPane(workspace.id)).frame(minHeight: 24)
+            AgentToolsChip(paneId: AgentToolsChip.workspaceAgentPane(workspace.id), onOpen: openSkills).frame(minHeight: 24)
             if inVoice { Text("In a voice call").frame(minHeight: 24) }
         }
         .font(Theme.font(13.5)).foregroundStyle(Theme.text)

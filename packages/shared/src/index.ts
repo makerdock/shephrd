@@ -32,6 +32,7 @@ export type * from './orchestrator-model.ts';
 export type * from './orchestrator-harness.ts';
 export type * from './capabilities.ts';
 export type * from './skills.ts';
+export type * from './agent-instructions.ts';
 export type * from './ideas.ts';
 export type * from './actionItems.ts';
 export type * from './slack.ts';
