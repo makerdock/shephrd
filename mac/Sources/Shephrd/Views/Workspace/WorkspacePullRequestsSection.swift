@@ -34,8 +34,9 @@ private struct PrRowStyle: ButtonStyle {
 }
 
 /// "Pull requests" in the right column, above Artifacts: every PR the Workspace's Sessions (and their Workers) raised, open
-/// ones first with whether each is ready to merge, then merged and closed. A row opens the PR on GitHub. With `orchestratorId`
-/// it is one Session's PRs only (a Session page's column) and hides when there are none.
+/// ones first with whether each is ready to merge, then merged and closed, each tagged with its Session; under them the rest
+/// of the repo: "Other open PRs", then "Merged or closed" in the last 14 days. A row opens the PR through `store.showPR`.
+/// With `orchestratorId` it is one Session's PRs only (a Session page's column) and hides when there are none.
 /// It only draws `store.workspacePrs`; the column it sits in reads the list with `.loadsWorkspacePullRequests(_:)`.
 struct WorkspacePullRequestsSection: View {
     @Environment(AppStore.self) private var store
@@ -72,13 +73,13 @@ struct WorkspacePullRequestsSection: View {
                 }
                 .padding(.bottom, 12) }
                 if list.isEmpty {
-                    Text("No pull requests yet. PRs your Sessions open, and their state, land here.")
+                    Text(orchestratorId == nil ? "No Session PRs yet. PRs your Sessions open, and their state, land here." : "No pull requests yet. PRs your Sessions open, and their state, land here.")
                         .font(Theme.font(12.5)).foregroundStyle(Theme.textFaint)
                         .fixedSize(horizontal: false, vertical: true).padding(.vertical, 14)
                 } else {
                     ForEach(shown) { pr in
                         VStack(spacing: 0) {
-                            SessionPrRow(pr: pr, showSession: orchestratorId == nil)
+                            SessionPrRow(pr: pr, showSession: orchestratorId == nil, workspaceId: workspaceId)
                         }
                         .motionTransition(Motion.item)
                     }
@@ -91,9 +92,16 @@ struct WorkspacePullRequestsSection: View {
                         .buttonStyle(.plain)
                     }
                 }
-                // Every other live PR of the repo, in its own collapsed sub-section: a Session's column shows only its own.
+                // The rest of the repo, after the Session PRs: other open PRs (open), then the ones merged or closed in the last
+                // 14 days (collapsed). A Session's column shows only its own.
                 if orchestratorId == nil, !hidesRepoGroup, let others = store.workspaceRepoPrs[workspaceId], !others.isEmpty {
-                    RepoPrsGroup(prs: others)
+                    let split = RepoPrsGroup.split(others)
+                    if !split.open.isEmpty {
+                        RepoPrsGroup(prs: split.open, title: "Other open PRs", note: "in this repo", workspaceId: workspaceId, startsOpen: true)
+                    }
+                    if !split.settled.isEmpty {
+                        RepoPrsGroup(prs: split.settled, title: "Merged or closed", note: "last 14 days", workspaceId: workspaceId)
+                    }
                 }
             }
             // Rows entering and leaving (a PR opened, merged away) and the section itself arriving after the first read.
@@ -150,20 +158,30 @@ extension View {
     }
 }
 
-/// "Other open PRs": the live PRs of the repo that none of this Workspace's Sessions raised (`WorkspacePrs.repoPrs`, from the
-/// same read as the list above, so it refreshes with it). Collapsed until opened, so a busy repo never pushes the rest of the
-/// column down; open, it shows the first `collapsedCount` and "Show all".
+/// A group of the repo's PRs that none of this Workspace's Sessions raised (`WorkspacePrs.repoPrs`, from the same read as the
+/// list above, so it refreshes with it): "Other open PRs" (starts open) or "Merged or closed" in the last 14 days (starts
+/// collapsed, so a busy repo never pushes the rest of the column down). Open, it shows the first `collapsedCount` and "Show all".
 struct RepoPrsGroup: View {
     var prs: [RepoPr]
+    var title = "Other open PRs"
+    var note = "in this repo"
+    var workspaceId: String? = nil
     @State private var open: Bool
     @State private var all = false
     @State private var hover = false
     static let collapsedCount = 8
 
-    /// `startsOpen` is for the snapshots; the app starts it collapsed.
-    init(prs: [RepoPr], startsOpen: Bool = false) {
+    init(prs: [RepoPr], title: String = "Other open PRs", note: String = "in this repo", workspaceId: String? = nil, startsOpen: Bool = false) {
         self.prs = prs
+        self.title = title
+        self.note = note
+        self.workspaceId = workspaceId
         _open = State(initialValue: startsOpen)
+    }
+
+    /// The server's order split in two: open (and draft) ones, then merged and closed ones.
+    static func split(_ prs: [RepoPr]) -> (open: [RepoPr], settled: [RepoPr]) {
+        (prs.filter { !$0.isSettled }, prs.filter { $0.isSettled })
     }
 
     var body: some View {
@@ -173,22 +191,22 @@ struct RepoPrsGroup: View {
                 HStack(spacing: 8) {
                     Image(systemName: "chevron.right").font(.system(size: 10, weight: .semibold)).foregroundStyle(Theme.textFaint)
                         .rotationEffect(.degrees(open ? 90 : 0))
-                    Text("Other open PRs").font(Theme.font(13.5, .semibold)).foregroundStyle(Theme.textStrong)
+                    Text(title).font(Theme.font(13.5, .semibold)).foregroundStyle(Theme.textStrong)
                     Text("\(prs.count)").font(Theme.font(12.5, .medium)).foregroundStyle(Theme.text).monospacedDigit()
-                    Text("in this repo").font(Theme.font(12)).foregroundStyle(Theme.textFaint)
+                    Text(note).font(Theme.font(12)).foregroundStyle(Theme.textFaint)
                     Spacer(minLength: 0)
                 }
                 .padding(.vertical, 12).padding(.horizontal, 6).contentShape(Rectangle())
             }
             .buttonStyle(PrRowStyle(hover: hover))
             .onHover { hover = $0 }
-            .accessibilityLabel("Other open pull requests, \(prs.count)")
+            .accessibilityLabel("\(title), \(prs.count) pull request\(prs.count == 1 ? "" : "s")")
             .accessibilityHint(open ? "Collapses the list" : "Shows the list")
             Rectangle().fill(Theme.line).frame(height: 1)
             if open {
                 ForEach(shown) { pr in
                     VStack(spacing: 0) {
-                        RepoPrRow(pr: pr)
+                        RepoPrRow(pr: pr, workspaceId: workspaceId)
                         Rectangle().fill(Theme.line).frame(height: 1)
                     }
                     .motionTransition(Motion.item)
@@ -207,10 +225,11 @@ struct RepoPrsGroup: View {
     }
 }
 
-/// One of the repo's other PRs: number, status word (ready, draft, conflicts, checks failing …), then author, checks, review and
-/// age. Opens the PR on GitHub, like a Session's own row.
+/// One of the repo's other PRs: number, status word (ready, draft, conflicts, checks failing …, or "Merged 2d ago"), then
+/// author, checks, review and age. Opens the PR through `store.showPR`, like a Session's own row.
 struct RepoPrRow: View {
     var pr: RepoPr
+    var workspaceId: String? = nil
     @Environment(AppStore.self) private var store
     @State private var hover = false
 
@@ -220,14 +239,22 @@ struct RepoPrRow: View {
     private var detail: String {
         var parts: [String] = []
         if let a = pr.author { parts.append("@\(a)") }
+        if pr.isSettled { return parts.joined(separator: "  ·  ") }
         if let c = pr.checksText { parts.append(c) }
         if let r = pr.reviewText { parts.append(r) }
         if let at = pr.createdAt ?? pr.updatedAt { parts.append(Fmt.ago(at)) }
         return parts.joined(separator: "  ·  ")
     }
 
+    /// "Merged 2d ago" / "Closed 3d ago" for a recent row, else the open row's status word.
+    private var status: String {
+        if pr.state == "merged", let at = pr.mergedAt ?? pr.closedAt ?? pr.updatedAt { return "Merged \(Fmt.ago(at))" }
+        if pr.state == "closed", let at = pr.closedAt ?? pr.updatedAt { return "Closed \(Fmt.ago(at))" }
+        return session.statusText
+    }
+
     var body: some View {
-        Button { if let url { NSWorkspace.shared.open(url) } } label: {
+        Button { store.showPR(url: pr.url, workspaceId: workspaceId, orchestratorId: nil) } label: {
             HStack(alignment: .top, spacing: 10) {
                 Image(systemName: SessionPrStyle.symbol(session))
                     .font(.system(size: 13, weight: .medium)).foregroundStyle(SessionPrStyle.color(session))
@@ -238,7 +265,7 @@ struct RepoPrRow: View {
                     HStack(spacing: 0) {
                         Text("#\(pr.number)").monospacedDigit().foregroundStyle(Theme.text)
                         Text("  ·  ").foregroundStyle(Theme.textFaint)
-                        Text(session.statusText).foregroundStyle(SessionPrStyle.color(session)).fixedSize()
+                        Text(status).foregroundStyle(SessionPrStyle.color(session)).fixedSize()
                     }
                     .font(Theme.font(12)).lineLimit(1)
                     if !detail.isEmpty {
@@ -259,23 +286,25 @@ struct RepoPrRow: View {
                 Label("Copy link", systemImage: "link")
             }
         }
-        .help("\(session.displayTitle)\n\(pr.repo ?? "")#\(pr.number) · \(session.statusText)")
+        .help("\(session.displayTitle)\n\(pr.repo ?? "")#\(pr.number) · \(status)")
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel("\(session.displayTitle), number \(pr.number), \(session.statusText), \(detail)")
-        .accessibilityHint("Opens the pull request on GitHub")
+        .accessibilityLabel("\(session.displayTitle), number \(pr.number), \(status), \(detail)")
+        .accessibilityHint("Opens the pull request")
     }
 }
 
 struct SessionPrRow: View {
     var pr: SessionPr
     var showSession = true
+    /// The Workspace whose list it is in, for `store.showPR`.
+    var workspaceId: String? = nil
     @Environment(AppStore.self) private var store
     @State private var hover = false
 
     private var url: URL? { URL(string: pr.url) }
 
     var body: some View {
-        Button { if let url { NSWorkspace.shared.open(url) } } label: {
+        Button { store.showPR(url: pr.url, workspaceId: workspaceId, orchestratorId: pr.session.orchestratorId) } label: {
             HStack(alignment: .top, spacing: 10) {
                 Image(systemName: SessionPrStyle.symbol(pr))
                     .font(.system(size: 13, weight: .medium)).foregroundStyle(SessionPrStyle.color(pr))
@@ -312,7 +341,7 @@ struct SessionPrRow: View {
         .help("\(pr.displayTitle)\n\(pr.repo ?? "")\(pr.number.map { "#\($0)" } ?? "") · \(status)")
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("\(pr.displayTitle), \(pr.number.map { "number \($0), " } ?? "")\(status)")
-        .accessibilityHint("Opens the pull request on GitHub")
+        .accessibilityHint("Opens the pull request")
     }
 
     /// "Ready to merge", "Checks failing", "Merged 2h ago".
@@ -386,6 +415,14 @@ enum WorkspacePullRequestsSnapshot {
         drawRepo("12-repo-many", ws, mixed, manyOthers, open: true, store, out)
         drawRepo("13-repo-worst", ws, mixed, worstOthers, open: true, store, out)
         drawRepo("14-repo-only", ws, [], others, open: true, store, out)
+        // Recently merged and closed rows under the open ones (the section as the app draws it: open group open, recent collapsed),
+        // then the recent group itself open.
+        var recent = [repoPr(480, "Bump version to 0.4.0", state: "merged", author: "dev", checks: nil, mergeable: nil, ago: 600),
+                      repoPr(476, "Agent telemetry (dropped)", state: "closed", author: "bot", checks: nil, mergeable: nil, ago: 60 * 50)]
+        recent[0].mergedAt = now - 600 * 60_000
+        recent[1].closedAt = now - 60 * 50 * 60_000
+        drawRepo("15-repo-recent", ws, mixed, others + recent, open: false, store, out)
+        shoot("16-repo-recent-open", RepoPrsGroup(prs: recent, title: "Merged or closed", note: "last 14 days", startsOpen: true).padding(14), out, store)
         store.workspaceRepoPrs[ws.id] = nil
         draw("1-mixed", ws, mixed, nil, store, out)
         draw("2-empty", ws, [], nil, store, out)

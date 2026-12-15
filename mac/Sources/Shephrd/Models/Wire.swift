@@ -1543,15 +1543,15 @@ struct SessionPr: Codable, Hashable, Identifiable, Sendable {
     }
 }
 
-/// A live PR of the Workspace's repo that no Session here raised (`RepoPr` in packages/shared): a row of the Pull requests
-/// section's "Other open PRs", and of the orchestrators' `pr_list`.
+/// A PR of the Workspace's repo that no Session here raised (`RepoPr` in packages/shared): an open one, or one merged or
+/// closed in the last 14 days. The Pull requests section's repo rows, and a row of the orchestrators' `pr_list`.
 struct RepoPr: Codable, Hashable, Identifiable, Sendable {
     var url: String
     var number: Int
     var repo: String?
     var title: String
     var author: String?
-    /// `open` or `draft` here.
+    /// `open` / `draft`, or `merged` / `closed` for the recent rows.
     var state: String
     /// `passing`, `failing`, `pending`, or nil when there are no checks.
     var checks: String?
@@ -1566,13 +1566,19 @@ struct RepoPr: Codable, Hashable, Identifiable, Sendable {
     var head: String?
     var createdAt: Double?
     var updatedAt: Double?
+    /// When it merged / was closed, ms epoch (absent on older servers).
+    var mergedAt: Double?
+    var closedAt: Double?
     var id: String { url }
+
+    /// Merged or closed: a recent row, not an open one.
+    var isSettled: Bool { state == "merged" || state == "closed" }
 
     /// The same row colour and status word as a Session's own PR (`SessionPr.tone` / `statusText`).
     var asSessionPr: SessionPr {
         SessionPr(url: url, number: number, repo: repo, title: title, state: state, checks: checks, ready: ready, blocker: blocker,
                   additions: additions, deletions: deletions, session: .init(orchestratorId: nil, name: "", requestId: nil), worker: nil,
-                  mergedAt: nil, updatedAt: updatedAt)
+                  mergedAt: mergedAt, updatedAt: updatedAt)
     }
     /// "Checks passing", "Checks failing", "Checks running"; nil when there are none.
     var checksText: String? {
@@ -1597,21 +1603,32 @@ struct RepoPr: Codable, Hashable, Identifiable, Sendable {
 struct WorkspacePrs: Codable, Hashable, Sendable {
     var workspaceId: String
     var prs: [SessionPr]
-    /// Every other live PR in the repo, never one in `prs`.
-    var repoPrs: [RepoPr]
+    /// The rest of the repo, never one in `prs`: other open PRs, then ones merged or closed in the last 14 days. Optional:
+    /// absent from older servers, and the list still decodes.
+    var repoPrs: [RepoPr]?
+    /// True while the server's first repo read is still out: ask again in a few seconds.
+    var repoPrsPending: Bool?
 }
 
 /// A closed Project or Session (`ClosedSession` in packages/shared). Closing is reversible.
 /// Where a tracked Session stands (`AgentSessionState` in packages/shared). `done` and `closed` both stay in the list, struck out.
 enum AgentSessionState: String, LenientEnum {
     case queued, running, blocked, done, closed, unknown
+    case needsYou = "needs-you"
     static let unknownCase = AgentSessionState.unknown
-    var isActive: Bool { self == .queued || self == .running || self == .blocked }
+    var isActive: Bool { self == .queued || self == .running || self == .blocked || self == .needsYou }
 }
 
-/// One row of the Workspace agent's Session tracker (`AgentSessionRow` in packages/shared).
+/// One row of the Workspace's Session history (`AgentSessionRow` in packages/shared).
 struct AgentSessionRow: Codable, Hashable, Identifiable, Sendable {
-    struct PR: Codable, Hashable, Sendable { var url: String; var number: Int?; var state: String? }
+    /// A PR chip with the state the server last read (`AgentSessionPr`): `state` / `checks` nil until a read has seen it.
+    struct PR: Codable, Hashable, Sendable {
+        var url: String
+        var number: Int?
+        var state: String?
+        var checks: String? = nil
+        var title: String? = nil
+    }
     var id: String
     var requestId: String?
     var title: String
@@ -1619,6 +1636,8 @@ struct AgentSessionRow: Codable, Hashable, Identifiable, Sendable {
     var state: AgentSessionState
     var outcome: String?
     @DefaultEmpty var prs: [PR] = []
+    /// The lead agent's harness (`claude`, `codex`, …); nil when unknown or from an older server.
+    var harness: String? = nil
     var startedAt: Double
     var endedAt: Double?
     /// The `ClosedSession.id` that opens its transcript, when it was closed.

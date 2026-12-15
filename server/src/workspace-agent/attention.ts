@@ -15,7 +15,8 @@ import { setPlanStatus } from './plan-registry.ts';
 import { getRequest, listChatRequests, listRequests, requestForSession, saveRequest } from './ledger.ts';
 import { feedbackProgress, fixRequestFor, listFeedback } from './feedback.ts';
 import { anchorMessage, answerItem, decisionItem, pendingChat, resolveDecision } from './chat-cards.ts';
-import { otherPrs, workspaceRepoPrs } from './repo-prs.ts';
+import { cachedRepoPr, cachedWorkspaceRepoPrs, repoGroups } from './repo-prs.ts';
+import { agentSessionRows, sessionsByBranch } from './session-tracker.ts';
 import { betterSource, MAX_SESSION_PRS, openedPrUrls, orderPrs, pool, toSessionPr, type PrSource } from './session-prs.ts';
 import { friendlyMergeError, gateMerge, mergeBlocker, mergeChoice, mergeDetail, mergeApproval, mergeFailureCode, OTHER_REPO, pickCardPr, prRefUrls, settled } from './merge-gate.ts';
 import { asksUser, markActed, markDone, onActed, phaseOf, showsCards, stillRunning } from './phase.ts';
@@ -223,6 +224,9 @@ export async function prInfo(url: string, maxAgeMs = PR_TTL_MS, settledMaxAgeMs 
   prInflight.set(url, read);
   return read;
 }
+
+/** A PR as `prInfo` last read it, never calling `gh`: undefined when it was never read, null when the read failed. */
+export const cachedPr = (url: string): AttentionPr | null | undefined => prCache.get(url)?.pr;
 
 /** When a PR merged (ms epoch), once read as merged. */
 export const prMergedAtOf = (url: string): number | null => prMergedAt.get(url) ?? null;
@@ -1343,12 +1347,35 @@ export class Attention {
       const pr = await prInfo(u, PR_TTL_MS, SETTLED_PR_TTL_MS);
       return pr ? toSessionPr(pr, found.get(u)!, prMergedAtOf(u)) : null;
     });
-    const prs = orderPrs(read.filter((p): p is SessionPr => !!p));
-    // The same refresh also carries every other live PR in the repo (repo-prs.ts), a separate list from the Sessions' own.
-    // Matched against every PR a Session raised here, not only the capped list, so none shows up in both groups.
+    const sessionPrs = read.filter((p): p is SessionPr => !!p);
+    // The rest of the repo from the repo reads' cache (repo-prs.ts), never waiting on a cold `gh pr list`: every other open
+    // PR, then the ones merged or closed in the last 14 days. Matched against every PR a Session raised here, not only the
+    // capped list, so none shows up twice; a repo PR whose head branch is a Session's joins the Session PRs, tagged.
     const own = [...found.keys()].map((u) => ({ url: u, number: Number(u.match(/\/pull\/(\d+)/)?.[1]) || null, repo: prRepo(u) }));
-    const repoPrs = otherPrs([...prs, ...own], await workspaceRepoPrs(ws?.root ?? null));
-    return { workspaceId, prs, repoPrs };
+    const cached = await cachedWorkspaceRepoPrs(ws?.root ?? null);
+    const branches = sessionsByBranch(agentSessionRows(workspaceId, ws?.orchestrators ?? []));
+    const groups = repoGroups([...sessionPrs, ...own], cached.open, cached.recent, branches);
+    const prs = orderPrs([...sessionPrs, ...groups.owned], MAX_SESSION_PRS + groups.owned.length);
+    this.lastPrs.set(workspaceId, prs);
+    return { workspaceId, prs, repoPrs: groups.repoPrs, repoPrsPending: cached.pending };
+  }
+
+  /** The Pull requests list's last answer per Workspace: the Session history joins its PR chips to it (no `gh` call). */
+  private lastPrs = new Map<string, SessionPr[]>();
+
+  /** The Session PRs the last list put under a Session's tab, as URLs. */
+  sessionPrUrls(workspaceId: string, orchestratorId: string): string[] {
+    return (this.lastPrs.get(workspaceId) ?? []).flatMap((p) => (p.session.orchestratorId === orchestratorId ? [p.url] : []));
+  }
+
+  /** A PR's state from the last list, `prInfo`'s cache or the repo reads, never calling `gh` (the history's PR chips). */
+  lookupPr(workspaceId: string, url: string): { state: AttentionPr['state']; checks: AttentionPr['checks']; title: string } | undefined {
+    const listed = this.lastPrs.get(workspaceId)?.find((p) => p.url === url);
+    if (listed) return { state: listed.state, checks: listed.checks, title: listed.title };
+    const read = cachedPr(url);
+    if (read) return { state: read.state, checks: read.checks, title: read.title };
+    const repo = cachedRepoPr(url);
+    return repo ? { state: repo.state, checks: repo.checks, title: repo.title } : undefined;
   }
 
   /** Every PR URL a Project or Session mentions, from any source, before scoping. */

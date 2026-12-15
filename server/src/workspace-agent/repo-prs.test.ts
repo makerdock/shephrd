@@ -4,7 +4,7 @@ import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import type { RepoPr, SessionPr } from '@shephrd/shared';
-import { filterPrs, listPrs, otherPrs, parsePrFilter, readRepoPrs, setRepoPrRunnerForTest, toRepoPr, workspaceRepoPrs } from './repo-prs.ts';
+import { cachedRepoPr, filterPrs, listPrs, otherPrs, parsePrFilter, peekRepoPrs, readRepoPrs, repoGroups, setRepoPrRunnerForTest, toRepoPr, workspaceRepoPrs } from './repo-prs.ts';
 import { orchestratorTools, type OrchestratorToolContext } from './orchestrator-tools.ts';
 import { setWorkspaceReposForTest } from './scope.ts';
 
@@ -66,14 +66,56 @@ test('reads are newest-update first and cached: one gh call for repeated reads',
   assert.equal(calls.length, 1);
 });
 
-test('a failing gh is an empty list and is read again next time', async () => {
+test('a failing gh serves the last good list, backs off, and reads again after the backoff', async (t) => {
   let n = 0;
+  let fail = true;
   setRepoPrRunnerForTest(async () => {
-    if (n++ === 0) throw new Error('offline');
+    n++;
+    if (fail) throw new Error('offline');
     return JSON.stringify(rows);
   });
+  t.mock.timers.enable({ apis: ['Date'], now: 1_000_000 });
   assert.deepEqual(await readRepoPrs('o/r'), []);
+  assert.deepEqual(peekRepoPrs('o/r'), [], 'a failed first read is empty, not pending');
+  assert.deepEqual(await readRepoPrs('o/r'), []);
+  assert.equal(n, 1, 'no second gh call inside the backoff');
+  fail = false;
+  t.mock.timers.tick(31_000);
   assert.equal((await readRepoPrs('o/r')).length, 6);
+  fail = true;
+  t.mock.timers.tick(61_000);
+  assert.equal((await readRepoPrs('o/r')).length, 6, 'a failure keeps the last good list');
+  assert.equal(n, 3);
+  t.mock.timers.reset();
+});
+
+test('peek never waits: null before the first read, then the cached list; a stale one refreshes in the background', async () => {
+  let n = 0;
+  setRepoPrRunnerForTest(async () => {
+    n++;
+    return JSON.stringify(rows);
+  });
+  assert.equal(peekRepoPrs('o/r'), null);
+  await new Promise((r) => setTimeout(r, 10));
+  assert.equal(peekRepoPrs('o/r')?.length, 6);
+  assert.equal(n, 1);
+  assert.equal(cachedRepoPr('https://github.com/O/R/pull/3')?.number, 3);
+});
+
+test('repoGroups: open first, then recent merged/closed within 14 days; own and branch-owned PRs leave the repo rows', () => {
+  const now = Date.parse('2026-12-15T00:00:00Z');
+  const open = rows.map((r) => toRepoPr(r, 'o/r')!);
+  const recent = [
+    toRepoPr(row(30, { state: 'MERGED', mergedAt: '2026-12-14T00:00:00Z', closedAt: '2026-12-14T00:00:00Z' }), 'o/r')!,
+    toRepoPr(row(31, { state: 'CLOSED', closedAt: '2026-11-01T00:00:00Z' }), 'o/r')!,
+    toRepoPr(row(32, { state: 'CLOSED', closedAt: '2026-12-10T00:00:00Z', headRefName: 'feat/x' }), 'o/r')!,
+    toRepoPr(row(1, { state: 'MERGED' }), 'o/r')!,
+  ];
+  const s = { orchestratorId: 't1', name: 'X', requestId: null };
+  const g = repoGroups([{ url: 'https://github.com/o/r/pull/1', number: 1, repo: 'o/r' }], open, recent, new Map([['feat/x', s], ['b2', s], ['main', s]]), now);
+  assert.deepEqual(g.repoPrs.map((p) => p.number), [3, 4, 5, 6, 30], 'own #1 out; #2 is a Session branch; #31 too old');
+  assert.deepEqual(g.owned.map((p) => [p.number, p.session.orchestratorId]), [[2, 't1'], [32, 't1']]);
+  assert.equal(g.repoPrs.at(-1)?.mergedAt, Date.parse('2026-12-14T00:00:00Z'));
 });
 
 test('grouping: a Session\'s own PRs never show in the repo list; drafts do, settled ones do not', async () => {

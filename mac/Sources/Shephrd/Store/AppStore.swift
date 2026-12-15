@@ -97,8 +97,10 @@ final class AppStore {
     @ObservationIgnored var artifactsLoadedAt: [String: Date] = [:]
     /// Per Workspace: the PRs its Sessions raised, open first (`GET /workspaces/:id/pull-requests`). `WorkspacePrs.swift`. Absent until the first read.
     var workspacePrs: [String: [SessionPr]] = [:]
-    /// Per Workspace: the repo's other live PRs, from the same read (`WorkspacePrs.repoPrs`).
+    /// Per Workspace: the rest of the repo's PRs (other open, then recently merged or closed), from the same read (`WorkspacePrs.repoPrs`).
     var workspaceRepoPrs: [String: [RepoPr]] = [:]
+    /// Per Workspace: how many quick re-reads were spent waiting for the server's first repo read (`repoPrsPending`).
+    @ObservationIgnored var workspaceRepoPrsRetries: [String: Int] = [:]
     @ObservationIgnored var workspacePrsLoadedAt: [String: Date] = [:]
     // MARK: Coverage
     /// The JSON of the latest `state` event, for the self-check's raw counts.
@@ -1417,6 +1419,7 @@ extension AppStore {
         artifactsLoadedAt = [:]
         workspacePrs = [:]
         workspaceRepoPrs = [:]
+        workspaceRepoPrsRetries = [:]
         workspacePrsLoadedAt = [:]
         lastStateJSON = nil
         rawWorkspaceCounts = nil

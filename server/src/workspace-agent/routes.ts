@@ -188,7 +188,9 @@ export function workspaceAgentRouter(fleet: Fleet, prompts: PromptParser) {
   watchDecisions(fleet);
   fleet.sessionPhase = (o) => attention.phase(o);
   fleet.closedSessions = (id) => listClosed(id);
-  fleet.agentSessions = (id, orchestrators) => agentSessionRows(id, orchestrators, STATE_ROWS);
+  // The Session history's PR chips join the Pull requests list and the PR caches: a state build never calls `gh`.
+  const historyJoin = (id: string) => ({ lookupPr: (u: string) => attention.lookupPr(id, u), prsOf: (o: string) => attention.sessionPrUrls(id, o) });
+  fleet.agentSessions = (id, orchestrators) => agentSessionRows(id, orchestrators, STATE_ROWS, historyJoin(id));
   fleet.scheduled = (id) => scheduledItems(id);
   // Long-term memory: a playbook rule added is a standing preference, one removed is forgotten; upkeep every 6 h.
   onPlaybookChange((_ws, change) => learnPlaybookChange(change));
@@ -697,11 +699,11 @@ export function workspaceAgentRouter(fleet: Fleet, prompts: PromptParser) {
     res.json(listClosed(w.id, Number(req.query.limit ?? 25)));
   });
 
-  // The Session tracker: every Session the Workspace agent started (live, queued, done, closed, archived), uncapped.
+  // The Session history: every Session (live, queued, done, closed, archived), uncapped, with live PR state.
   r.get('/workspaces/:id/agent-sessions', (req, res) => {
     const w = ws(req, res);
     if (!w) return;
-    const rows = agentSessionRows(w.id, w.orchestrators);
+    const rows = agentSessionRows(w.id, w.orchestrators, undefined, historyJoin(w.id));
     const limit = Number(req.query.limit);
     res.json({ total: rows.length, sessions: Number.isFinite(limit) && limit > 0 ? rows.slice(0, limit) : rows });
   });
