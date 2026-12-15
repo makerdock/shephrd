@@ -31,6 +31,7 @@ import { type Loopback, httpLoopback } from './calls.ts';
 import { InstaboxProvider } from './instabox.ts';
 import { instanceId } from './instance-id.ts';
 import { type CloseBoxOutcome, CloudBoxes, CloudError } from './lifecycle.ts';
+import { processCpuSeconds } from './cpu.ts';
 import { ATTACH_COMMAND } from './prework.ts';
 import type { BoxProvider } from './provider.ts';
 import { LastScreens } from './last-screen.ts';
@@ -371,6 +372,7 @@ export function mirrorWatch(fleet: MirrorFleet, provider: BoxProvider = instance
   watch = new MirrorReattach({
     herdr: { processInfo: paneProcessInfo, readScreen: (p) => readPane(p, 80), sendText, sendKeys },
     provider,
+    cpuSeconds: processCpuSeconds,
     // No snapshot yet (herdr is down or starting): unknown, not "no mirror panes".
     panes: () => (fleet.snapshot ? mirrorPanes(fleet.snapshot) : null),
     attachLine: (boxId) => attachLine(provider, boxId),
