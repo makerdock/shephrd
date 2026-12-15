@@ -188,8 +188,10 @@ final class PRDiffBrowser: NSObject, WKNavigationDelegate, WKUIDelegate {
             ready = true
             let q = queued
             queued = []
-            // What was waiting for the page is its render; only a page with nothing queued (a reload) asks for one.
-            if !q.isEmpty {
+            // A queue with a render in it is what the page was waiting for: run it. Anything else (a reload after the
+            // page died, with only updates or draftDone queued for a page that no longer exists) is dropped, and the
+            // model is told the page is ready so it renders in full.
+            if q.contains(where: { $0.contains("prDiff.render(") }) {
                 for js in q { webView.evaluateJavaScript(js) }
                 return
             }
@@ -250,6 +252,7 @@ final class PRDiffBrowser: NSObject, WKNavigationDelegate, WKUIDelegate {
     func reload() {
         failure = nil
         ready = false
+        queued = []
         webView.load(URLRequest(url: PRDiffResources.entryURL))
     }
 }

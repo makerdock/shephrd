@@ -149,6 +149,12 @@ extension AppStore {
     @discardableResult
     func open(_ url: URL) -> Bool {
         guard url.scheme == "shephrd" else {
+            // A GitHub PR link (chat text, a card) opens in the in-app viewer; `showPR` hands anything it can't read to
+            // the browser. Every "Open on GitHub" calls NSWorkspace itself, never this.
+            if PRRef.parse(url.absoluteString) != nil, state != nil || demo {
+                showPR(url: url.absoluteString, workspaceId: nil, orchestratorId: nil)
+                return true
+            }
             NSWorkspace.shared.open(url)
             return true
         }

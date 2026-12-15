@@ -96,6 +96,9 @@ final class AppStore {
     var viewingArtifact: Artifact?
     /// The PR open in the in-app PR viewer (`Store/PRViewer.swift`, `Views/PullRequests/`), over the page like the artifact reader.
     var viewingPR: PRRef?
+    /// Per PR URL: the review, comment and replies written in its viewer and not sent yet (`PRReviewDraft`). Outlives the
+    /// viewer, so closing it or a page change doesn't lose them.
+    @ObservationIgnored var prDrafts: [String: PRReviewDraft] = [:]
     @ObservationIgnored var artifactsLoadedAt: [String: Date] = [:]
     /// Per Workspace: the PRs its Sessions raised, open first (`GET /workspaces/:id/pull-requests`). `WorkspacePrs.swift`. Absent until the first read.
     var workspacePrs: [String: [SessionPr]] = [:]
@@ -1419,6 +1422,7 @@ extension AppStore {
         artifacts = [:]
         viewingArtifact = nil
         viewingPR = nil
+        prDrafts = [:]
         artifactsLoadedAt = [:]
         workspacePrs = [:]
         workspaceRepoPrs = [:]

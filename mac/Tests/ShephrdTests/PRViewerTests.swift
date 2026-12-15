@@ -73,6 +73,48 @@ final class PRViewerTests: XCTestCase {
         XCTAssertEqual(store.viewingPR?.orchestratorId, "wA:t1")
     }
 
+    func testAPRLinkInChatOpensTheViewer() {
+        let (store, _) = fixture(chat: false)
+        XCTAssertTrue(store.open(URL(string: url)!))
+        XCTAssertEqual(store.viewingPR?.number, 412, "a GitHub PR link opens in the viewer, not the browser")
+    }
+
+    func testOnlyTheTabsPresenceChangingKeepsThePage() {
+        XCTAssertTrue(ShellRoute.samePage("wA/closed:cs_1", "wA/closed:cs_1?"), "the viewer's write reopened the Session")
+        XCTAssertTrue(ShellRoute.samePage("wA/project:t1?", "wA/project:t1"))
+        XCTAssertFalse(ShellRoute.samePage("wA/project:t1", "wA/project:t2"))
+        XCTAssertFalse(ShellRoute.samePage("wA/agent", "overview"))
+    }
+
+    func testTheUnsentReviewOutlivesTheViewerAndKeepsItsCommit() {
+        var d = PRViewerFixtures.detail()
+        let ref = PRRef(url: url, repo: "acme/app", number: 412, workspaceId: "wA", orchestratorId: nil)
+        var saved: PRReviewDraft?
+        let m = PRViewerModel(ref: ref, api: APIClient(), demo: true, detail: d)
+        m.onDraftChange = { saved = $0 }
+        let first = d.headSha
+        m.pending = [PrLineComment(path: "a", line: 120, side: "RIGHT", startLine: nil, startSide: nil, body: "x")]
+        m.reviewBody = "Summary"
+        XCTAssertEqual(saved?.pending.count, 1)
+        XCTAssertEqual(saved?.commitId, first)
+        XCTAssertTrue(m.hasUnsent)
+        // The branch moves on: the review still goes to the commit the comments were written against.
+        d.headSha = String(repeating: "b", count: 40)
+        m.detail = d
+        XCTAssertTrue(m.pendingOnOlderHead)
+        XCTAssertEqual(m.reviewCommit, first)
+
+        let again = PRViewerModel(ref: ref, api: APIClient(), demo: true, detail: d)
+        again.restore(saved)
+        XCTAssertEqual(again.pending.count, 1)
+        XCTAssertEqual(again.reviewBody, "Summary")
+        XCTAssertEqual(again.reviewCommit, first)
+        again.onDraftChange = { saved = $0 }
+        again.discardDraft()
+        XCTAssertNil(saved, "discarding leaves nothing kept")
+        XCTAssertEqual(again.reviewCommit, d.headSha)
+    }
+
     // MARK: Pure pieces
 
     func testParsesPRLinks() {

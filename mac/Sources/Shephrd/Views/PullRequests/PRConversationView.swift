@@ -223,13 +223,14 @@ struct PRConversationView: View {
                 .background(RoundedRectangle(cornerRadius: Theme.radiusMd).fill(Theme.ink1))
                 .overlay(RoundedRectangle(cornerRadius: Theme.radiusMd).strokeBorder(Theme.line))
             if !empty {
-                Button("Reply") {
+                Button(model.replying.contains(t.id) ? "Sending…" : "Reply") {
                     let body = text.wrappedValue
                     Task {
                         if let e = await model.reply(threadId: t.id, commentId: commentId, body: body) { model.flash(e, error: true) }
                     }
                 }
                 .buttonStyle(InkCapsuleButtonStyle(size: 12, height: 26))
+                .disabled(model.replying.contains(t.id))
             }
         }
         .padding(.horizontal, 12).padding(.top, 2).padding(.bottom, 10)

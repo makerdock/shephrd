@@ -101,7 +101,8 @@ struct RootView: View {
                             .id(a.id)
                             .motionTransition(Motion.overlay)
                     } else if let pr = store.viewingPR {
-                        PullRequestViewer(ref: pr, api: store.api, demo: store.demo, onClose: { store.viewingPR = nil })
+                        PullRequestViewer(ref: pr, api: store.api, demo: store.demo, draft: store.prDrafts[pr.url],
+                                          saveDraft: { store.prDrafts[pr.url] = $0 }, onClose: { store.viewingPR = nil })
                             .id(pr.id)
                             .motionTransition(Motion.overlay)
                     }
@@ -143,7 +144,14 @@ struct RootView: View {
             set: { store.subagentsFor = $0?.id }
         )) { item in SubagentsSheet(orchestratorId: item.id) }
         // Picking another page (tab, Workspace, Overview, idea) leaves the artifact reader and the PR viewer (shown over the page area above).
-        .onChange(of: ShellRoute.of(store)) { store.viewingArtifact = nil; store.viewingPR = nil }
+        // The PR viewer's unsent review stays in `store.prDrafts`.
+        // Not when only the tab's presence changed ("…?" on or off): a Session the viewer's own write reopened, or one a
+        // merge closed, is still the same page.
+        .onChange(of: ShellRoute.of(store)) { old, new in
+            guard !ShellRoute.samePage(old, new) else { return }
+            store.viewingArtifact = nil
+            store.viewingPR = nil
+        }
         .motion(Motion.standard, value: store.showPalette)
         // Keyboard focus goes back to the composer after a switch, when a sheet or the palette closes, and when the
         // app becomes active (each one skipped while another field is being typed into; see `requestComposerFocus`).

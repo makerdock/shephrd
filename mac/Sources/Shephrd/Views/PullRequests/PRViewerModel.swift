@@ -1,6 +1,24 @@
 import AppKit
 import Foundation
 
+/// What you were writing in a PR's viewer and haven't sent: kept by the store per PR URL (`AppStore.prDrafts`), so
+/// closing the viewer, opening an artifact over it, or a page change it caused (a reopened or closed Session) doesn't
+/// throw it away. `commitId` is the head the pending line comments were written against; the review goes to it.
+struct PRReviewDraft: Hashable, Sendable {
+    var pending: [PrLineComment] = []
+    var reviewBody = ""
+    var reviewEvent = PRViewerModel.ReviewEvent.comment.rawValue
+    var comment = ""
+    var replies: [String: String] = [:]
+    var commitId: String?
+
+    var isEmpty: Bool {
+        pending.isEmpty && reviewBody.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            && comment.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            && !replies.values.contains { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+    }
+}
+
 /// The PR viewer's state for one PR (`PullRequestViewer`): the detail read, the tab, the pending review, the composers,
 /// and every write (docs/API.md "PR viewer"). Each comment, reply and review also goes to the Session that owns the PR
 /// while `sendToSession` is on (the server's `PrDelivery` says where it went; `notice` puts that in words).
@@ -41,11 +59,18 @@ final class PRViewerModel {
     /// Sends what you write here to the PR's Session too (`sendToSession`). On by default.
     var sendToSession = true
     /// Line comments added to the review, not yet sent (`POST …/reviews` sends them with the summary).
-    var pending: [PrLineComment] = []
-    var reviewEvent: ReviewEvent = .comment
-    var reviewBody = ""
+    var pending: [PrLineComment] = [] {
+        didSet {
+            if pending.isEmpty { pendingCommit = nil } else if pendingCommit == nil { pendingCommit = detail?.headSha }
+            saveDraft()
+        }
+    }
+    /// The head the pending comments were written against (their line numbers are that commit's): the review goes to it.
+    private(set) var pendingCommit: String?
+    var reviewEvent: ReviewEvent = .comment { didSet { saveDraft() } }
+    var reviewBody = "" { didSet { saveDraft() } }
     var submittingReview = false
-    var comment = ""
+    var comment = "" { didSet { saveDraft() } }
     var postingComment = false
     var merging = false
     /// The last write's outcome, in words ("Sent to Price alerts", "Reopened Billing and sent"). Clears itself.
@@ -54,8 +79,13 @@ final class PRViewerModel {
     /// `split` or `unified`, remembered across viewers.
     var diffStyle: String
     /// Replies typed in the Conversation tab's threads, by thread id.
-    var replies: [String: String] = [:]
+    var replies: [String: String] = [:] { didSet { saveDraft() } }
     var busyThreads: Set<String> = []
+    /// Threads whose reply is being sent (one at a time: a second click doesn't post it twice).
+    var replying: Set<String> = []
+    /// Where the unsent review lives between viewers (`AppStore.prDrafts`); nil in renders and tests.
+    @ObservationIgnored var onDraftChange: ((PRReviewDraft?) -> Void)?
+    @ObservationIgnored private var restoring = false
     /// The Files changed page, made on first use (SwiftUI may build this model more than once; only the kept one gets a web view).
     var diff: PRDiffBrowser {
         if let d = diffBrowser { return d }
@@ -66,6 +96,8 @@ final class PRViewerModel {
     }
     @ObservationIgnored private var diffBrowser: PRDiffBrowser?
     @ObservationIgnored private var rawDiff: String?
+    /// The head `rawDiff` was read at: a new head reads it again.
+    @ObservationIgnored private var rawDiffSha: String?
     @ObservationIgnored private var renderedKey: String?
     @ObservationIgnored private var dark = false
     @ObservationIgnored private var noticeTask: Task<Void, Never>?
@@ -80,6 +112,48 @@ final class PRViewerModel {
         diffStyle = UserDefaults.standard.string(forKey: Self.diffStyleKey) == "unified" ? "unified" : "split"
     }
 
+    /// Puts back what was being written the last time this PR was open.
+    func restore(_ draft: PRReviewDraft?) {
+        guard let draft else { return }
+        restoring = true
+        defer { restoring = false }
+        pending = draft.pending
+        pendingCommit = draft.pending.isEmpty ? nil : draft.commitId
+        reviewBody = draft.reviewBody
+        reviewEvent = ReviewEvent(rawValue: draft.reviewEvent) ?? .comment
+        comment = draft.comment
+        replies = draft.replies
+    }
+
+    var draft: PRReviewDraft {
+        PRReviewDraft(pending: pending, reviewBody: reviewBody, reviewEvent: reviewEvent.rawValue, comment: comment, replies: replies, commitId: pendingCommit)
+    }
+
+    /// Something unsent would be lost if the draft were dropped (Done asks first).
+    var hasUnsent: Bool { !draft.isEmpty }
+
+    /// Drop the unsent review, summary, comment and replies.
+    func discardDraft() {
+        pending = []
+        reviewBody = ""
+        reviewEvent = .comment
+        comment = ""
+        replies = [:]
+        pushToDiff()
+    }
+
+    private func saveDraft() {
+        guard !restoring, let onDraftChange else { return }
+        let d = draft
+        onDraftChange(d.isEmpty ? nil : d)
+    }
+
+    /// The pending comments were written against an older head than the one shown now.
+    var pendingOnOlderHead: Bool {
+        guard !pending.isEmpty, let c = pendingCommit, let head = detail?.headSha else { return false }
+        return c != head
+    }
+
     // MARK: Reading
 
     func load(fresh: Bool = false) async {
@@ -90,7 +164,14 @@ final class PRViewerModel {
             let d = try await api.prDetail(ref, fresh: fresh)
             detail = d
             loadError = nil
-            if d.truncated.files, rawDiff == nil { rawDiff = try? await api.prDiff(ref) }
+            if d.truncated.files, rawDiffSha != d.headSha {
+                // The whole diff, read again for each new head (a stale one would put threads and comments on old lines).
+                rawDiff = try? await api.prDiff(ref)
+                rawDiffSha = rawDiff == nil ? nil : d.headSha
+            } else if !d.truncated.files {
+                rawDiff = nil
+                rawDiffSha = nil
+            }
             pushToDiff()
         } catch {
             if detail == nil { loadError = error.localizedDescription } else { flash(error.localizedDescription, error: true) }
@@ -187,8 +268,11 @@ final class PRViewerModel {
         }
     }
 
-    /// Nil when it went through, else why not.
+    /// Nil when it went through, else why not. One reply per thread at a time.
     func reply(threadId: String, commentId: Int, body: String) async -> String? {
+        guard !replying.contains(threadId) else { return "That reply is still being sent." }
+        replying.insert(threadId)
+        defer { replying.remove(threadId) }
         do {
             let r = try await api.prReply(ref, commentId: commentId, PrReplyRequest(body: body, sendToSession: send))
             replies[threadId] = nil
@@ -230,7 +314,7 @@ final class PRViewerModel {
         let body = reviewBody.trimmingCharacters(in: .whitespacesAndNewlines)
         do {
             let r = try await api.prReview(ref, PrReviewRequest(event: reviewEvent.rawValue, body: body.isEmpty ? nil : body,
-                                                                comments: pending.isEmpty ? nil : pending, commitId: detail?.headSha, sendToSession: send))
+                                                                comments: pending.isEmpty ? nil : pending, commitId: reviewCommit, sendToSession: send))
             pending = []
             reviewBody = ""
             let what: String
@@ -246,6 +330,9 @@ final class PRViewerModel {
             flash(error.localizedDescription, error: true)
         }
     }
+
+    /// The commit a review goes to: the one its pending comments were written against, else the head shown.
+    var reviewCommit: String? { pending.isEmpty ? detail?.headSha : (pendingCommit ?? detail?.headSha) }
 
     /// Merge is offered while the PR is open, not a draft, not known to conflict, and the login may merge.
     var canMerge: Bool {

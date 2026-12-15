@@ -26,6 +26,13 @@ enum ShellRoute {
         }
     }
 
+    /// The same page, the tab's presence aside: "w/closed:X" and "w/closed:X?" (the Session was reopened, or its tab
+    /// closed) name one page.
+    static func samePage(_ a: String, _ b: String) -> Bool {
+        let strip = { (s: String) in s.hasSuffix("?") ? String(s.dropLast()) : s }
+        return strip(a) == strip(b)
+    }
+
     /// Which sidebar row is the selected one: "overview", "machines", "idea:<id>" or "workspace:<id>".
     @MainActor static func sidebarSelection(_ store: AppStore) -> String {
         if let idea = store.selectedIdea { return "idea:\(idea.id)" }

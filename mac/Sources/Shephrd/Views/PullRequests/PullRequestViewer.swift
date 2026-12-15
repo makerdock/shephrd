@@ -14,12 +14,23 @@ struct PullRequestViewer: View {
     @State private var model: PRViewerModel
     /// The merge method waiting for its confirmation (`squash`, `merge`, `rebase`).
     @State private var confirmMerge: String?
+    /// Done or Esc with an unsent review: asks whether to keep it for later or discard it.
+    @State private var confirmClose = false
 
-    init(ref: PRRef, api: APIClient, demo: Bool = false, onClose: @escaping () -> Void) {
+    /// `draft`: what was being written the last time this PR was open (`AppStore.prDrafts`); `saveDraft` keeps it there.
+    init(ref: PRRef, api: APIClient, demo: Bool = false, draft: PRReviewDraft? = nil, saveDraft: ((PRReviewDraft?) -> Void)? = nil,
+         onClose: @escaping () -> Void) {
         self.onClose = onClose
         let model = PRViewerModel(ref: ref, api: api, demo: demo, detail: demo ? PRViewerFixtures.detail(url: ref.url) : nil)
         if demo { model.tab = PRViewerFixtures.startTab }
+        model.restore(draft)
+        model.onDraftChange = saveDraft
         _model = State(initialValue: model)
+    }
+
+    /// Done and Esc: straight away with nothing unsent, else ask (the draft is kept either way unless you discard it).
+    private func close() {
+        if model.hasUnsent { confirmClose = true } else { onClose() }
     }
 
     /// Off-screen renders and tests: a model built by the caller.
@@ -70,10 +81,22 @@ struct PullRequestViewer: View {
         } message: { _ in
             Text("\(model.detail?.headRef ?? "The branch") goes into \(model.detail?.baseRef ?? "the base") on GitHub.")
         }
+        .confirmationDialog(unsentTitle, isPresented: $confirmClose, titleVisibility: .visible) {
+            Button("Keep it for later") { onClose() }
+            Button("Discard", role: .destructive) { model.discardDraft(); onClose() }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("Nothing of it is on GitHub yet. Kept, it is here when you open this PR again.")
+        }
     }
 
     private func merge(_ method: String, deleteBranch: Bool) {
         Task { await model.merge(method: method, deleteBranch: deleteBranch) }
+    }
+
+    private var unsentTitle: String {
+        let n = model.pending.count
+        return n > 0 ? "Close with \(n) pending comment\(n == 1 ? "" : "s") not sent?" : "Close with an unsent review or comment?"
     }
 
     private var confirmTitle: String { "Merge #\(model.ref.number) into \(model.detail?.baseRef ?? "the base")?" }
@@ -134,7 +157,7 @@ struct PullRequestViewer: View {
                 .buttonStyle(OutlineCapsuleButtonStyle())
                 .help("Open on GitHub")
                 .fixedSize()
-            Button("Done") { onClose() }
+            Button("Done") { close() }
                 .buttonStyle(OutlineCapsuleButtonStyle())
                 .help("Back to the page (Esc)")
                 .fixedSize()
@@ -246,7 +269,7 @@ struct PullRequestViewer: View {
             Button("") { model.tab = .conversation }.keyboardShortcut("1", modifiers: .command)
             Button("") { model.tab = .files }.keyboardShortcut("2", modifiers: .command)
             Button("") { model.tab = .checks }.keyboardShortcut("3", modifiers: .command)
-            Button("") { onClose() }.keyboardShortcut(.cancelAction).disabled(store.showPalette)
+            Button("") { close() }.keyboardShortcut(.cancelAction).disabled(store.showPalette || confirmClose || confirmMerge != nil)
         }
         .buttonStyle(.plain)
         .frame(width: 0, height: 0)
@@ -336,11 +359,13 @@ struct PRReviewBar: View {
                 .background(RoundedRectangle(cornerRadius: Theme.radiusMd).fill(Theme.ink1))
                 .overlay(RoundedRectangle(cornerRadius: Theme.radiusMd).strokeBorder(Theme.line))
             if !model.pending.isEmpty {
-                Text("\(model.pending.count) pending")
-                    .font(Theme.font(12, .semibold)).foregroundStyle(Theme.accent)
+                Text(model.pendingOnOlderHead ? "\(model.pending.count) pending · older commit" : "\(model.pending.count) pending")
+                    .font(Theme.font(12, .semibold)).foregroundStyle(model.pendingOnOlderHead ? Theme.warning : Theme.accent)
                     .padding(.horizontal, 8).frame(height: 22)
-                    .background(Capsule().fill(Theme.accent.opacity(0.14)))
-                    .help("Line comments added to this review; they are sent with it")
+                    .background(Capsule().fill((model.pendingOnOlderHead ? Theme.warning : Theme.accent).opacity(0.14)))
+                    .help(model.pendingOnOlderHead
+                          ? "Written before the branch moved on: the review goes to the commit they were written against, so they land on the lines you saw"
+                          : "Line comments added to this review; they are sent with it")
                     .fixedSize()
             }
             Button(model.submittingReview ? "Submitting…" : "Submit review") { Task { await model.submitReview() } }
