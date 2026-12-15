@@ -26,8 +26,11 @@ const DECISION =
 const FACT =
   /\b(lives in|is hosted on|(?:runs|run) on|deploys? (?:to|via|from|with)|is deployed (?:to|on|via)|(?:the|our) (?:staging|prod(?:uction)?|api|backend|frontend|database|db|repo|domain|stack|client|customer|ci|app|server)\w* (?:is|are|uses|runs|lives|needs|has|requires)|is owned by|(?:our|the) (?:main|default) branch is|port \d{2,5})\b/i;
 
-/** Prompts Shephrd itself writes into the Workspace agent's chat: never the user's words. */
-const MACHINE = /^\s*(\[(?:report|reminder|routine|shephrd|from [^\]]*)\]|Re: .*\(approval ask:|<shephrd-)/i;
+/**
+ * Prompts Shephrd itself writes into the Workspace agent's chat (every `SystemTag`, `[shephrd approval]`, the first turn
+ * of an auto-started agent): never the user's words. Learned from, they would bring back a memory the user deleted.
+ */
+const MACHINE = /^\s*(\[(?:report|reminder|routine|prodwatch|shephrd[^\]]*|from [^\]]*)\]|Re: .*\(approval ask:|<shephrd-|This Workspace was just opened in herdr\.)/i;
 
 /** Split into sentences, keeping out code blocks, quotes and list markers. */
 export function sentences(text: string): string[] {

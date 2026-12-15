@@ -111,6 +111,10 @@ enum CardPrimary: Equatable {
 }
 
 extension AppStore {
+    /// A full-window view lies over the Needs-you field: the image viewer (← → step through its images), an artifact
+    /// (arrows scroll it), ⌘K or the version-mismatch screen. Whatever has key focus in it, also while it still loads.
+    var coversNeedsYou: Bool { mediaViewer != nil || viewingArtifact != nil || showPalette || mismatchCovers }
+
     /// Runs a card's `CardPrimary` the way its button does. False when the card has none.
     @discardableResult
     func runPrimary(_ item: AttentionItem) -> Bool {
@@ -159,6 +163,8 @@ private struct NeedsYouKeyboardModifier: ViewModifier {
     }
 
     private func handle(_ action: NeedsKeyboard.Action) -> Bool {
+        // Something covers the cards: the arrows (and Return, Esc) are that view's, not a hidden card's.
+        if store.coversNeedsYou { return false }
         let items = store.attentionItems(workspaceId)
         switch action {
         case .previous, .next:

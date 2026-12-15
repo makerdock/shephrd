@@ -1,12 +1,13 @@
 import SwiftUI
 
 /// The Workspace agent tab's right column as an exclusive accordion: "Needs you" (the aqua field), "PRs" and
-/// "Artifacts". Only one section is open at a time: opening one closes the others, and clicking the open header closes
-/// it. Each section is a sticky header over a content area that scrolls inside its own bounded region; the open one
-/// takes the column's remaining height, a closed one is a compact header strip (Needs you stays an aqua strip with its
-/// count while anything waits). The open section is remembered per Workspace; with no stored choice it is Needs you
-/// while anything waits, else PRs. A card arriving after an empty queue, or a notification / `focusNeedsYou`, opens
-/// Needs you without changing the stored choice.
+/// "Artifacts". Exactly one section is open at any time, never none: opening one closes the others, and clicking the
+/// open PRs / Artifacts header opens Needs you instead (clicking Needs you while it is open does nothing). Each section
+/// is a sticky header over a content area that scrolls inside its own bounded region; the open one takes the column's
+/// remaining height, a closed one is a compact header strip (Needs you stays an aqua strip with its count while
+/// anything waits). The open section is remembered per Workspace; with no usable stored choice it is Needs you. A card
+/// arriving after an empty queue, or a notification / `focusNeedsYou`, opens Needs you without changing the stored
+/// choice.
 enum WorkspaceAccordionSection: String, CaseIterable {
     case needsYou, prs, artifacts
 
@@ -18,20 +19,28 @@ enum WorkspaceAccordionSection: String, CaseIterable {
         }
     }
 
-    /// The section open when nothing is stored for the Workspace.
-    static func defaultOpen(waiting: Bool) -> WorkspaceAccordionSection { waiting ? .needsYou : .prs }
+    /// The section open when nothing usable is stored for the Workspace.
+    static let defaultOpen = WorkspaceAccordionSection.needsYou
 
-    /// UserDefaults key of the open section for one Workspace; the value is a raw value, or "" for all closed.
-    static func storageKey(_ workspaceId: String) -> String { "layout.workspace.accordion.\(workspaceId)" }
-
-    /// The stored choice: nil when nothing is stored, `.some(nil)` when the user closed every section.
-    static func stored(_ workspaceId: String, defaults: UserDefaults = .standard) -> WorkspaceAccordionSection?? {
-        guard let raw = defaults.string(forKey: storageKey(workspaceId)) else { return nil }
-        return .some(WorkspaceAccordionSection(rawValue: raw))
+    /// The section a header click leaves open: the tapped one, or Needs you when it was the open one already.
+    static func afterTapping(_ tapped: WorkspaceAccordionSection, open: WorkspaceAccordionSection) -> WorkspaceAccordionSection {
+        tapped == open ? .needsYou : tapped
     }
 
-    static func store(_ section: WorkspaceAccordionSection?, for workspaceId: String, defaults: UserDefaults = .standard) {
-        defaults.set(section?.rawValue ?? "", forKey: storageKey(workspaceId))
+    /// UserDefaults key of the open section for one Workspace; the value is a raw value.
+    static func storageKey(_ workspaceId: String) -> String { "layout.workspace.accordion.\(workspaceId)" }
+
+    /// The section to open for a Workspace. A missing or unreadable value (including the old "" for all closed) is Needs
+    /// you, and an unreadable one is rewritten as such.
+    static func stored(_ workspaceId: String, defaults: UserDefaults = .standard) -> WorkspaceAccordionSection {
+        guard let raw = defaults.string(forKey: storageKey(workspaceId)) else { return defaultOpen }
+        if let section = WorkspaceAccordionSection(rawValue: raw) { return section }
+        store(defaultOpen, for: workspaceId, defaults: defaults)
+        return defaultOpen
+    }
+
+    static func store(_ section: WorkspaceAccordionSection, for workspaceId: String, defaults: UserDefaults = .standard) {
+        defaults.set(section.rawValue, forKey: storageKey(workspaceId))
     }
 }
 
@@ -42,20 +51,16 @@ struct WorkspaceAccordionColumn: View {
     var workspace: Workspace
     /// Fixed by the off-screen renders: no default is applied and nothing is stored.
     private let pinned: Bool
-    @State private var open: WorkspaceAccordionSection?
-    @State private var settled = false
+    @State private var open: WorkspaceAccordionSection
     /// Off-screen renders only: draws Needs you part-way through its fold (0 open, 1 closed) at a fixed height.
     private let foldPreview: Double?
     private static let foldPreviewHeight: CGFloat = 300
 
-    init(workspace: Workspace, open: WorkspaceAccordionSection?? = nil, foldPreview: Double? = nil) {
+    init(workspace: Workspace, open: WorkspaceAccordionSection? = nil, foldPreview: Double? = nil) {
         self.workspace = workspace
         self.foldPreview = foldPreview
         pinned = open != nil
-        let initial: WorkspaceAccordionSection?
-        if let open { initial = open } else if let stored = WorkspaceAccordionSection.stored(workspace.id) { initial = stored } else { initial = nil }
-        _open = State(initialValue: initial)
-        _settled = State(initialValue: pinned)
+        _open = State(initialValue: open ?? WorkspaceAccordionSection.stored(workspace.id))
     }
 
     private var count: Int { store.attentionItems(workspace.id).count + store.systemCards.count }
@@ -92,16 +97,9 @@ struct WorkspaceAccordionColumn: View {
                 }
                 .scrollIndicators(.never)
             }
-            // All closed: the headers sit at the top, the rest of the column is empty.
-            if open == nil { Spacer(minLength: 0) }
         }
         // On the column, not the section: the section draws nothing (so runs no task) until the first read is in.
         .loadsWorkspacePullRequests(workspace.id)
-        .onAppear {
-            guard !settled else { return }
-            settled = true
-            if WorkspaceAccordionSection.stored(workspace.id) == nil { open = .defaultOpen(waiting: waiting) }
-        }
         // Something arrived after an empty queue: open Needs you so it is seen.
         .onChange(of: waiting) { _, now in
             if now && !pinned { withAnimation(curve) { open = .needsYou } }
@@ -115,7 +113,7 @@ struct WorkspaceAccordionColumn: View {
     }
 
     private func toggle(_ kind: WorkspaceAccordionSection) {
-        let next: WorkspaceAccordionSection? = open == kind ? nil : kind
+        let next = WorkspaceAccordionSection.afterTapping(kind, open: open)
         withAnimation(curve) { open = next }
         if !pinned { WorkspaceAccordionSection.store(next, for: workspace.id) }
     }

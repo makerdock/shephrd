@@ -35,8 +35,10 @@ struct RootView: View {
         .motion(Motion.page, value: store.setupScreen)
     }
 
-    /// The banner under the header row: offline, or the server is up and herdr is not. Nil when all is well.
+    /// The banner under the header row: the server updating or restarting, offline, or the server is up and herdr is
+    /// not. Nil when all is well.
     private var bannerKey: String? {
+        if let notice = store.serverNotice { return notice == .restarting ? "restarting" : "updating" }
         if case .offline = store.connection { return "offline" }
         if store.connection == .online, let state = store.state, !state.herdrConnected { return "herdr" }
         return nil
@@ -74,7 +76,9 @@ struct RootView: View {
                     SideChatHeaderSlot()
                 }
                 // The banners slide in under the header and out again (`Motion.item`); the page below moves with them.
-                if case .offline(let reason) = store.connection { OfflineBanner(reason: reason).motionTransition(Motion.item) }
+                // The server said why it is away (or busy) before the offline banner gets to say "unreachable".
+                if let notice = store.serverNotice { ServerNoticeBanner(notice: notice, name: store.serverName).motionTransition(Motion.item) }
+                else if case .offline(let reason) = store.connection { OfflineBanner(reason: reason).motionTransition(Motion.item) }
                 else if store.connection == .online, let state = store.state, !state.herdrConnected {
                     HerdrBanner(start: state.herdrStart).motionTransition(Motion.item)
                 }
@@ -83,15 +87,28 @@ struct RootView: View {
                 // `Motion.page`). A page that stays the same view (another Workspace or tab of the same kind) is not
                 // rebuilt for it: its composer, draft and columns stay; only the transcript is keyed by pane (`ChatView`).
                 ZStack {
+                    // Under the reader the page stays mounted (chat scroll, tab, draft) but can't be reached.
                     content
+                        .allowsHitTesting(store.viewingArtifact == nil)
+                        .accessibilityHidden(store.viewingArtifact != nil)
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .modifier(PageSwap(route: ShellRoute.of(store)))
+                // The artifact reader: full size over the page area, under the tab strip. Not a sheet.
+                .overlay {
+                    if let a = store.viewingArtifact {
+                        ArtifactViewer(artifact: a, api: store.api, onClose: { store.viewingArtifact = nil })
+                            .id(a.id)
+                            .motionTransition(Motion.overlay)
+                    }
+                }
+                .motion(Motion.standard, value: store.viewingArtifact?.id)
             }
             .frame(minWidth: 0, maxWidth: .infinity)
             .background(Theme.surface)
             .motion(Motion.standard, value: bannerKey)
-            if layout.sideChatOpen {
+            // The reader covers the side chat too; the preference is untouched, so it comes back on close.
+            if layout.sideChatOpen && store.viewingArtifact == nil {
                 // The side chat's slot, now holding the real panel: the selected Workspace's chats (`SideChatPanel`).
                 // On the Overview or an idea page it keeps showing the last selected Workspace's.
                 SideChatContainer { SideChatPanel() }
@@ -101,7 +118,7 @@ struct RootView: View {
         .background(Theme.canvas)
         // The panels open and close at the pace of a page (`Motion.page`), whatever animation asked for it.
         .motion(Motion.page, value: layout.sidebarCollapsed)
-        .motion(Motion.page, value: layout.sideChatOpen)
+        .motion(Motion.page, value: layout.sideChatOpen && store.viewingArtifact == nil)
         // Collapsed: the left edge peeks the sidebar in over the page (its own hover state; the page never relayouts).
         .overlay(alignment: .topLeading) {
             if layout.sidebarCollapsed { SidebarPeek() }
@@ -120,8 +137,8 @@ struct RootView: View {
             get: { store.subagentsFor.map { IdentifiedString(id: $0) } },
             set: { store.subagentsFor = $0?.id }
         )) { item in SubagentsSheet(orchestratorId: item.id) }
-        // The in-app browser for an HTML artifact (rows, chat chips, `shephrd://artifact/<id>`).
-        .sheet(item: $store.viewingArtifact) { a in ArtifactViewer(artifact: a, api: store.api).id(a.id) }
+        // Picking another page (tab, Workspace, Overview, idea) leaves the artifact reader (shown over the page area above).
+        .onChange(of: ShellRoute.of(store)) { store.viewingArtifact = nil }
         .motion(Motion.standard, value: store.showPalette)
         // Keyboard focus goes back to the composer after a switch, when a sheet or the palette closes, and when the
         // app becomes active (each one skipped while another field is being typed into; see `requestComposerFocus`).
@@ -302,6 +319,33 @@ struct OfflineBanner: View {
         }
         .modifier(BannerStrip())
         .sheet(isPresented: $showRepair) { PairServerSheet(replacing: store.server) }
+    }
+}
+
+/// The server is updating itself or restarting (`ServerNotice`, from its `server-lifecycle` events and
+/// `UpdateStatus.running`): a spinner and what it is doing, in place of "unreachable" for an absence it announced.
+struct ServerNoticeBanner: View {
+    var notice: ServerNotice
+    var name: String
+
+    var body: some View {
+        HStack(spacing: 10) {
+            Spinner(size: 12)
+            switch notice {
+            case .updating(let step):
+                Text("Updating \(name)").font(Theme.font(13, .semibold)).foregroundStyle(Theme.textStrong)
+                Text("\(step.map { "\($0). " } ?? "")It restarts when this is done, and is away for a few seconds.")
+                    .font(Theme.font(13)).foregroundStyle(Theme.text).lineLimit(1).truncationMode(.tail)
+            case .restarting:
+                Text("\(name) is restarting").font(Theme.font(13, .semibold)).foregroundStyle(Theme.textStrong)
+                Text("It will be back in a few seconds. Reconnecting…").font(Theme.font(13)).foregroundStyle(Theme.text)
+                    .lineLimit(1).truncationMode(.tail)
+            }
+            Spacer()
+        }
+        .modifier(BannerStrip())
+        .motion(value: notice)
+        .accessibilityElement(children: .combine)
     }
 }
 

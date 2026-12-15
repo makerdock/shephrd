@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { describe, it } from 'node:test';
-import { assistantLine, toolResultLine, toolUseLine, userLine } from './acpx-backend.ts';
+import { AcpxBackend, assistantLine, toolResultLine, toolUseLine, userLine } from './acpx-backend.ts';
 import { TranscriptTracker } from '../transcripts/claude.ts';
 
 /**
@@ -46,6 +46,22 @@ describe('the acpx backend’s synthesized transcript', () => {
     const assistant = tracker.messages[2]!;
     assert.equal(assistant.text, 'Two Sessions are in flight.');
     assert.equal(tracker.lastAssistantText(), 'Two Sessions are in flight.');
+  });
+
+  it('names every input a prompt held when it ends, and works without ids too (the Supervisor sends none)', async () => {
+    const ended: unknown[] = [];
+    const b = new AcpxBackend(
+      // Fails before acpx would run: the whole batch fails with it.
+      { cwd: os.tmpdir(), workspaceId: 'w-acpx-ids', harness: 'codex', env: {}, model: null, systemPromptAppend: '', resume: undefined, contextForTurn: () => { throw new Error('no context'); } },
+      { sessionReady: () => {}, turnActivity: () => {}, processEnded: (settling) => ended.push(settling), failed: () => {}, turnEnded: (err, input) => ended.push([err, input]) },
+    );
+    b.pushSystem('R', 'q2'); // reaches the backend ahead of a message listed before it
+    b.pushUser('M', 'q1');
+    b.pushUser('no id');
+    b.start();
+    await new Promise((r) => setTimeout(r, 10));
+    b.close();
+    assert.deepEqual(ended, [['no context', { id: 'q2' }], ['no context', { id: 'q1' }], ['no context', undefined], []]);
   });
 
   it('reads incrementally: lines appended later join the same chat', async () => {

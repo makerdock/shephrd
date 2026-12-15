@@ -130,9 +130,8 @@ final class NeedsYouKeyboardTests: XCTestCase {
     }
 
     @MainActor func testFocusKinds() {
-        let window = NSWindow(contentRect: .init(x: 0, y: 0, width: 200, height: 200), styleMask: [.titled], backing: .buffered, defer: true)
-        window.isReleasedWhenClosed = false
-        defer { window.close() }
+        let window = TestWindow.make(host: NSView(), size: NSSize(width: 200, height: 200))
+        defer { TestWindow.closeAll() }
         XCTAssertEqual(NeedsKeyboard.focus(window, composerFocused: false), .idle)
         let text = NSTextView(frame: .init(x: 0, y: 0, width: 100, height: 20))
         window.contentView?.addSubview(text)
@@ -149,6 +148,16 @@ final class NeedsYouKeyboardTests: XCTestCase {
         window.contentView?.addSubview(table)
         window.makeFirstResponder(table)
         XCTAssertEqual(NeedsKeyboard.focus(window, composerFocused: false), .control)
+    }
+
+    /// The image viewer's own ← → (its scroll view, or the empty composer while the image loads, has focus) must reach it.
+    @MainActor func testTheImageViewerCoversTheCards() {
+        let store = AppStore(demo: true)
+        XCTAssertFalse(store.coversNeedsYou)
+        store.mediaViewer = ChatMediaViewerState(items: [], index: 0)
+        XCTAssertTrue(store.coversNeedsYou)
+        store.mediaViewer = nil
+        XCTAssertFalse(store.coversNeedsYou)
     }
 
     // MARK: Return's choice

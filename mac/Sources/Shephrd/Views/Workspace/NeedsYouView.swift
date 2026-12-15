@@ -98,7 +98,6 @@ struct NeedsYouView: View {
                 if clearedOpen {
                     VStack(alignment: .leading, spacing: 0) {
                         ForEach(cleared) { item in
-                            Rectangle().fill(ink.line).frame(height: 1)
                             ClearedItemRow(item: item)
                         }
                     }
@@ -307,11 +306,11 @@ struct NeedsYouCard: View {
     @ViewBuilder private var pager: some View {
         if count > 1 && showsPager {
             HStack(spacing: 2) {
-                if paging { iconButton("chevron.left", "Previous (← or ⌥←)") { withAnimation(Motion.standard) { store.pageAttention(item.workspaceId, by: -1) } } }
+                if paging { iconButton("chevron.left", "Previous") { withAnimation(Motion.standard) { store.pageAttention(item.workspaceId, by: -1) } } }
                 Text("\(index + 1) / \(count)").font(Theme.mono(11.5)).foregroundStyle(Theme.textFaint).monospacedDigit()
                     .contentTransition(.numericText())
                     .accessibilityLabel("\(index + 1) of \(count)")
-                if paging { iconButton("chevron.right", "Next (→ or ⌥→)") { withAnimation(Motion.standard) { store.pageAttention(item.workspaceId, by: 1) } } }
+                if paging { iconButton("chevron.right", "Next") { withAnimation(Motion.standard) { store.pageAttention(item.workspaceId, by: 1) } } }
             }
             .fixedSize()
         }
@@ -859,7 +858,6 @@ struct NeedsYouQueueRow: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .overlay(alignment: .bottom) { Rectangle().fill(ink.line).frame(height: 1) }
         .onHover { hovering = $0 }
         .motion(Motion.quick, value: hovering)
         .help("Show this card")

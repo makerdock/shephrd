@@ -2,7 +2,7 @@ import SwiftUI
 
 /// "‹ 7 / 8 ›": the place of the current card in the Workspace's Needs-you feed, in the field's top row to the left of
 /// the sidebar toggle. Nothing while the feed holds one card or none. The chevrons are 24 × 24 pt hit targets; the same
-/// paging as ⌥← / ⌥→ (`needsYouKeyboard`).
+/// paging as ←/→, ↑/↓ and ⌥ with them (`needsYouKeyboard`).
 struct NeedsYouPager: View {
     @Environment(AppStore.self) private var store
     var workspaceId: String
