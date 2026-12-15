@@ -93,7 +93,7 @@ enum ChatContentLoads {
 
 /// One agent's conversation, ovis-style: text turns, work blocks folding tool calls, inline cards, the blocked
 /// agent's question as a card at the end, and the composer. Never a raw terminal for Claude Code / OpenCode: before
-/// their session exists the chat shows an empty state, with the screen behind "Show terminal".
+/// their session exists the chat shows an empty state, with the screen behind "Show screen".
 struct ChatView: View {
     @Environment(AppStore.self) private var store
     /// The pane whose transcript this is, and where messages go by default.
@@ -205,7 +205,8 @@ struct ChatView: View {
             store.openChats.insert(paneId)
             await store.loadContent(paneId: paneId)
             // No transcript yet (terminal mode): no `messages` events arrive, so re-read until one exists.
-            while !Task.isCancelled, store.terminals[paneId] != nil, store.transcripts[paneId]?.isEmpty ?? true {
+            // An offline pane too: a dropped cloud mirror with no screen kept comes back by itself.
+            while !Task.isCancelled, store.terminals[paneId] != nil || store.offlinePanes.contains(paneId), store.transcripts[paneId]?.isEmpty ?? true {
                 try? await Task.sleep(nanoseconds: 4_000_000_000)
                 if Task.isCancelled { break }
                 await store.loadContent(paneId: paneId)
@@ -388,15 +389,17 @@ private struct ChatTranscriptRows: View, Equatable {
                     } else if store.hasOlder(paneId) {
                         OlderMessagesRow(paneId: paneId)
                     }
+                    if !messages.isEmpty, store.offlinePanes.contains(paneId) { OfflineNote().padding(.bottom, 14) }
                     if messages.isEmpty, let ws = agentWorkspaceId {
                         WorkspaceAgentEmptyChat(workspaceId: ws, paneId: paneId, compact: style == .compact)
                     } else if messages.isEmpty {
-                        NoTranscriptView(paneId: paneId, agent: agent, cloudLink: orchestrator?.session?.cloud?.link)
+                        NoTranscriptView(paneId: paneId, agent: agent, cloudLink: orchestrator?.session?.cloud?.link, cloudChat: orchestrator?.session?.cloud?.chat)
                     }
                     ForEach(items[..<split]) { item in row(item, items: items, openWork: openWork) }
                     }
                     VStack(alignment: .leading, spacing: style.rowSpacing) {
                         ForEach(items[split...]) { item in row(item, items: items, openWork: openWork) }
+                        if !messages.isEmpty { CloudChatStrip(chat: orchestrator?.session?.cloud?.chat, link: orchestrator?.session?.cloud?.link) }
                         if let ws = agentWorkspaceId, let wsAgent {
                             AgentActivityRow(workspaceId: ws, state: wsAgent)
                         }

@@ -50,8 +50,14 @@ struct ScrollBottomState {
     mutating func markerMoved() {
         if unfolding { return }
         if !tracksIntent { following = atBottom(slack: Self.followSlack); return }
-        if !following && (movedDown && atBottom(slack: Self.followSlack) || !userScrolling && atBottom(slack: 1)) { following = true }
+        // Never while a hand is on it: following turns the size anchor on, which moves the content under the reader's
+        // scroll. It resumes when the gesture ends (`phaseChanged`).
+        if !following && !userScrolling && (movedDown && atBottom(slack: Self.followSlack) || atBottom(slack: 1)) { following = true }
     }
+
+    /// Whether the size anchor holds the end in view: following, and nobody scrolling. A scroll by hand always wins; the
+    /// anchor engaging mid-gesture (following resumed near the end) moved the content against the reader's own scroll.
+    var anchorsToEnd: Bool { following && !userScrolling }
 
     /// The reader scrolled by hand: up pauses following at once, down may resume it near the end.
     mutating func userScrolled(up: Bool) {
@@ -97,12 +103,16 @@ struct ScrollBottomState {
     }
 
     /// The scroll offset moved from `old` to `new`. It counts as the reader's only while they're scrolling
-    /// (`userScrolling`): the lazy stack moves it on its own as it re-estimates rows. `end` is the furthest the view can
-    /// scroll: the way back from a bounce past it goes up too, and is nobody scrolling up.
-    mutating func scrolled(from old: CGFloat, to new: CGFloat, end: CGFloat = .infinity) {
+    /// (`userScrolling`) and the change of the scrollable extent can't explain it: while the reader scrolls down, the lazy
+    /// stack builds rows and re-estimates the ones it hasn't, which moves the offset up by no more than the extent changes.
+    /// That is not a scroll up (it paused following and flipped it on and off near the end). A move larger than the extent
+    /// change is the reader's, also while a reply streams in. `end` is the furthest the view can scroll: the way back from
+    /// a bounce past it goes up too, and is nobody scrolling up.
+    mutating func scrolled(from old: CGFloat, to new: CGFloat, end: CGFloat = .infinity, extentDelta: CGFloat = 0) {
         tracksIntent = true
         let dy = min(new, end) - min(old, end)
-        if userScrolling, abs(dy) > 0.5 { userScrolled(up: dy < 0) }
+        let byLayout = abs(extentDelta) > 0.5 && abs(dy) <= abs(extentDelta)
+        if userScrolling, abs(dy) > 0.5, !byLayout { userScrolled(up: dy < 0) }
     }
 
     /// The offset moved from `old` to `new` while the scrollable extent (content less viewport) changed by `extentDelta`,
@@ -135,6 +145,10 @@ struct ScrollBottomState {
         userScrolling = now
         if !now { markerMoved() }
     }
+
+    /// The hand just lifted with the chat still following, but the content grew under it: no anchor and no pin held the
+    /// end meanwhile, so scroll there now. Within `followSlack` the view is left where the reader put it.
+    var landsOnRelease: Bool { anchorsToEnd && !atBottom(slack: Self.followSlack) }
 }
 
 extension View {
@@ -182,14 +196,17 @@ private struct FollowsScrollBottom: ViewModifier {
     func body(content: Content) -> some View {
         if #available(iOS 18, macOS 15, *) {
             content
-                .defaultScrollAnchor(state.following ? .bottom : nil, for: .sizeChanges)
+                .defaultScrollAnchor(state.anchorsToEnd ? .bottom : nil, for: .sizeChanges)
                 .onScrollPhaseChange { _, phase in
                     state.phaseChanged(userScrolling: phase == .interacting || phase == .decelerating || phase == .tracking)
                     if state.userScrolling { pin.cancel() }
+                    if let toEnd, state.landsOnRelease {
+                        pin.request { [state = $state] in if state.wrappedValue.landsOnRelease { toEnd() } }
+                    }
                 }
                 // Offset and extent in one reading, so a jump away can be told from content growing under it.
                 .onScrollGeometryChange(for: ScrollSpot.self) { ScrollSpot(offset: $0.contentOffset.y, extent: $0.contentSize.height - $0.containerSize.height, bottomInset: $0.contentInsets.bottom) } action: { old, new in
-                    state.scrolled(from: old.offset, to: new.offset, end: max(old.end, new.end))
+                    state.scrolled(from: old.offset, to: new.offset, end: max(old.end, new.end), extentDelta: new.extent - old.extent)
                     guard let toEnd else {
                         state.jumped(from: old.offset, to: new.offset, extentDelta: new.extent - old.extent)
                         return

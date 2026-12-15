@@ -22,7 +22,7 @@ export async function admitLocal<T, C = T>(
   notify: (result: T | null, err: Error | null) => void,
   cloud?: () => Promise<C>,
 ): Promise<{ queued: false; result: T | C; routed?: 'cloud' } | QueuedSpawnResult> {
-  const guarded = async (): Promise<GuardOut> => loadGuard.admit({ kind: what.kind === 'project' ? 'project' : 'session', label: what.label, workspaceId: what.workspaceId }, start, notify as (r: unknown, e: Error | null) => void);
+  const guarded = async (): Promise<GuardOut> => loadGuard.admit({ kind: what.kind, label: what.label, workspaceId: what.workspaceId }, start, notify as (r: unknown, e: Error | null) => void);
   const out = await localSlots.admit<GuardOut>({
     what,
     start: guarded,
@@ -91,5 +91,5 @@ export function registerLaunchers(fleet: Fleet) {
 
 /** A restored record's start: the load guard in front of `start`, telling the caller when it runs. */
 function admitLocalStart(rec: QueueRecord, start: () => Promise<unknown>, notify: (r: unknown, err: Error | null) => void): Promise<GuardOut> {
-  return loadGuard.admit({ kind: rec.kind === 'project' ? 'project' : 'session', label: rec.label, workspaceId: rec.workspaceId }, start, notify);
+  return loadGuard.admit({ kind: rec.kind, label: rec.label, workspaceId: rec.workspaceId }, start, notify);
 }

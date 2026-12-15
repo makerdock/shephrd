@@ -45,6 +45,8 @@ extension AppStore {
     /// A `messages` event for one pane. One from a new session replaces the thread (the server sends a new session's
     /// first messages only to who asks): the chat is read again, and what arrives meanwhile is merged after it.
     func receiveMessages(_ messages: [ChatMessage], sessionId: String, into paneId: String) {
+        // Only a live agent's messages are pushed: a pane that was offline is back, so its note goes.
+        if offlinePanes.contains(paneId) { offlinePanes.remove(paneId) }
         guard Self.isOtherSession(sessionId, than: transcriptSessions[paneId]) else { return merge(messages, into: paneId) }
         let reading = newSession[paneId] != nil
         newSession[paneId, default: []].append((sessionId, messages))
@@ -85,7 +87,7 @@ extension AppStore {
                 if case .transcript(_, let m)? = r.content { messages = m }
                 next = r.page
             } else {
-                let (content, p) = try await api.content(paneId: paneId, limit: Self.chatPageSize, before: cursor)
+                let (content, p, _) = try await api.content(paneId: paneId, limit: Self.chatPageSize, before: cursor)
                 if case .transcript(_, let m) = content { messages = m }
                 next = p
             }

@@ -278,7 +278,7 @@ struct OverviewRow: View {
             .motion(Motion.quick, value: count > 0)
         }
         .buttonStyle(SidebarRowStyle(selected: selected))
-        .help("Needs you and each project's standup, across every Workspace")
+        .help("Inbox and each project's standup, across every Workspace")
         .accessibilityLabel(count > 0 ? "Overview, \(count) need you" : "Overview")
         .accessibilityAddTraits(selected ? .isSelected : [])
     }
@@ -345,6 +345,11 @@ struct WorkspaceRow: View {
 /// them, in the accent, only while something waits; the update line only while there is one.
 struct FleetSummary: View {
     @Environment(AppStore.self) private var store
+    @State private var credits: CreditsStore?
+
+    /// The server whose credits to poll: none in demo mode or while it is away.
+    private var creditsServer: String? { !store.demo && store.connection == .online ? store.serverId : nil }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
             HStack(spacing: 5) {
@@ -362,7 +367,19 @@ struct FleetSummary: View {
             }
             // This Mac's load (the server's load guard): CPU, thermal, disk; opens Pause all / Resume all.
             LoadIndicator()
+            // Credits and quota: the worst provider in one line (Views/Shell/CreditsStatus.swift).
+            if let credits, credits.serverId == store.serverId { CreditsStatus(store: credits) }
             UpdateIndicator()
+        }
+        .task(id: creditsServer) {
+            guard let id = creditsServer else { return }
+            let app = store
+            // `api` is read at call time (it can be swapped). A reconnect keeps the last reading on screen.
+            let polled = credits?.serverId == id ? credits! : CreditsStore(serverId: id) { range, refresh in
+                try await app.api.credits(range: range, refresh: refresh)
+            }
+            credits = polled
+            await polled.poll()
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.horizontal, 20)
