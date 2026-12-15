@@ -1,6 +1,7 @@
 import type { AgentStatus, Idea, IdeaArchiveReason } from '@shephrd/shared';
 import type { Fleet } from '../fleet.ts';
 import { closeTab, getSnapshot } from '../herdr/client.ts';
+import { closingScratch } from '../scratch/live.ts';
 import { IDEA_TOKEN } from '../herdr/model.ts';
 import type { HerdrSnapshot } from '../herdr/types.ts';
 import { IDEA_JOB_TOKEN } from './agent.ts';
@@ -196,7 +197,9 @@ export function fleetArchiveDeps(fleet: Fleet): ArchiveDeps {
       return ideaAgentsOf(snap).map((a) => ({ ...a, lastActivityAt: activity.get(a.paneId) ?? 0 }));
     },
     closeTab: async (tabId) => {
+      const freeScratch = closingScratch(fleet, { tab: tabId });
       await closeTab(tabId);
+      freeScratch();
       await fleet.sync().catch(() => {});
     },
     now: Date.now,

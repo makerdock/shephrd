@@ -37,4 +37,39 @@ final class PendingSendTests: XCTestCase {
         XCTAssertEqual(p.shown, "look\n\n/u/a.png")
         XCTAssertEqual(PendingSend.unechoed([p], by: [user("u1", "look\n\n/u/a.png", ts: 1_000_010)]), [])
     }
+
+    /// The server's transcript reader rewrites what was typed (`cleanUserText`): the echo still resolves it.
+    func testAnEchoTheServerRewroteStillResolvesIt() {
+        for (typed, shown) in [("look at [Image #1] please", "look at 🖼 please"),
+                               ("<pasted_content id=\"1\">line one</pasted_content> fix it", "line one fix it"),
+                               ("!git  status", "! git status"), ("two\n\n\nlines ", "two\nlines")] {
+            let p = PendingSend(text: typed, existing: [], id: "c", sentAt: 1_000_000)
+            XCTAssertEqual(PendingSend.echoes(of: [p], in: [user("u1", shown, ts: 1_000_010)]), ["u1": "c"], typed)
+        }
+    }
+
+    // MARK: The Mac's `AppStore.pending`
+
+    /// "ok" twice: the server sends the first one again when its ack changes, and that dropped the second one's bubble.
+    @MainActor func testAnOldMessageSentAgainByTheServerDoesNotDropANewOneWithItsWords() throws {
+        let store = AppStore(demo: true)
+        let now = Date().timeIntervalSince1970 * 1000
+        store.merge([user("u1", "ok", ts: now - 5_000)], into: "p")
+        store.send("ok", to: "p", showIn: "p")
+        let sent = try XCTUnwrap(store.pending["p"]?.first?.id)
+        store.merge([user("u1", "ok", ts: now - 5_000)], into: "p")
+        XCTAssertEqual(store.pending["p"]?.map(\.id), [sent], "still waiting for its own echo")
+        store.merge([user("u2", "ok", ts: now + 50)], into: "p")
+        XCTAssertEqual(store.pending["p"]?.count, 0)
+        XCTAssertEqual(store.echoes, ["u2"], "its bubble is already on screen, so the echo does not fade in again")
+        XCTAssertNil(store.pendingSends[sent])
+    }
+
+    @MainActor func testOneEchoLeavesTheOtherOfTwoEqualMessages() {
+        let store = AppStore(demo: true)
+        store.send("again", to: "p", showIn: "p")
+        store.send("again", to: "p", showIn: "p")
+        store.merge([user("u1", "again", ts: Date().timeIntervalSince1970 * 1000)], into: "p")
+        XCTAssertEqual(store.pending["p"]?.count, 1)
+    }
 }

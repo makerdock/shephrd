@@ -44,20 +44,36 @@ struct PendingSend: Identifiable, Hashable, Sendable {
     /// Whether `m` is this message come back: one of yours, new since it was sent, holding its words.
     func isEcho(_ m: ChatMessage) -> Bool {
         guard m.role == .user, !earlier.contains(m.id), m.ts >= sentAt - Self.skewMs else { return false }
-        let mine = shown.trimmingCharacters(in: .whitespacesAndNewlines)
-        return mine.isEmpty ? false : m.text.contains(mine)
+        let mine = Self.comparable(shown)
+        return mine.isEmpty ? false : Self.comparable(m.text).contains(mine)
+    }
+
+    /// A text as the server's transcript reader shows it (`cleanUserText`, server/src/transcripts/claude.ts: paste tags
+    /// dropped, `[Image #1]` as 🖼, `!ls` as `! ls`), in single spaces: what was sent and its echo then compare.
+    static func comparable(_ text: String) -> String {
+        var t = text
+        if t.contains("pasted_content") {
+            t = t.replacingOccurrences(of: "</?pasted_content[^>]*>", with: "", options: .regularExpression)
+        }
+        if t.contains("[Image #") { t = t.replacingOccurrences(of: "\\[Image #\\d+\\]", with: "🖼", options: .regularExpression) }
+        t = t.split(whereSeparator: \.isWhitespace).joined(separator: " ")
+        guard t.hasPrefix("!") else { return t }
+        return "! " + String(t.dropFirst()).trimmingCharacters(in: .whitespaces)
     }
 
     /// `pending` without the ones `messages` echo, each echo taken by one pending message only (oldest first).
     static func unechoed(_ pending: [PendingSend], by messages: [ChatMessage]) -> [PendingSend] {
+        let echoed = Set(echoes(of: pending, in: messages).values)
+        return pending.filter { !echoed.contains($0.id) }
+    }
+
+    /// Which of `messages` is which pending message come back: message id → pending id.
+    static func echoes(of pending: [PendingSend], in messages: [ChatMessage]) -> [String: String] {
         var left = pending
-        var used = Set<String>()
-        for m in messages where m.role == .user && !used.contains(m.id) {
-            if let i = left.firstIndex(where: { $0.isEcho(m) }) {
-                left.remove(at: i)
-                used.insert(m.id)
-            }
+        var found: [String: String] = [:]
+        for m in messages where m.role == .user && found[m.id] == nil {
+            if let i = left.firstIndex(where: { $0.isEcho(m) }) { found[m.id] = left.remove(at: i).id }
         }
-        return left
+        return found
     }
 }

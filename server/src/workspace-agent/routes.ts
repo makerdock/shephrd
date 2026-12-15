@@ -16,7 +16,7 @@ import { stripSupervisorTag } from '../transcripts/notice.ts';
 import { ScopeError, resolveCaller } from '../hierarchy/scope.ts';
 import { WorkspaceAgents } from './agent.ts';
 import { OrchestratorModelError, orchestratorModelStatus, parseOrchestratorModel, updateOrchestratorModel } from './model.ts';
-import { applyOrchestratorHarness, orchestratorHarnessStatus, parseOrchestratorHarness, updateOrchestratorHarness } from './orchestrator-harness.ts';
+import { applyOrchestratorHarness, followPrimaryHarness, orchestratorHarnessStatus, parseOrchestratorHarness } from './orchestrator-harness.ts';
 import { phoneSettingsRouter } from '../phone-settings.ts';
 import { instabox } from '../cloud/service.ts';
 import { onHarnessSettingsChange } from '../settings.ts';
@@ -26,9 +26,11 @@ import { setAgentApprover } from '../composio/routes.ts';
 import { composio } from '../composio/service.ts';
 import { Attention, MergeError, prInfo } from './attention.ts';
 import { listPlans, registerPlan } from './plan-registry.ts';
+import { serveSummary, trackIdeaCards } from './summary.ts';
 import { listRequests, memoriesOf, newRequest, recallAsync, remember, requestForSession, saveRequest } from './ledger.ts';
 import { learnOutcome, learnPlaybookChange } from '../memory/learn.ts';
 import { startConsolidation } from '../memory/consolidate.ts';
+import { memoryRouter } from '../memory/routes.ts';
 import { onPlaybookChange } from '../playbook/store.ts';
 import { OutcomeError, applyDelivery, outcomeOf, readDelivery } from './outcomes.ts';
 import { getArtifact } from '../artifacts/store.ts';
@@ -73,8 +75,8 @@ import { logSendFailure } from '../devlog/request-log.ts';
  * events under the pseudo pane id `agent:<workspaceId>`.
  */
 
-/** The first turn of an auto-started Workspace agent: get oriented, cheaply. */
-const KICKOFF =
+/** The first turn of an auto-started Workspace agent: get oriented, cheaply. `distilMessage` skips it by its first sentence. */
+export const KICKOFF =
   'This Workspace was just opened in herdr. Get oriented: skim README / CLAUDE.md / docs and `git log --oneline -15`, call `list_sessions`, then reply in at most 4 lines with what this repo is and what is in flight. Do not start any work.';
 
 export const agentPane = (workspaceId: string) => `agent:${workspaceId}`;
@@ -106,7 +108,8 @@ export function workspaceAgentRouter(fleet: Fleet, prompts: PromptParser) {
   const migrations = new MigrationQueue(fleet);
   onHarnessSettingsChange((next, previous, source) => {
     if (next.orchestrator === previous.orchestrator) return;
-    if (source === 'primary' && next.orchestrator !== 'opencode') updateOrchestratorHarness({ driver: next.orchestrator === 'claude' ? 'sdk' : 'acpx', harness: next.orchestrator, model: null });
+    // The Workspace agents follow the primary, except on eve, which stays until the user leaves it (`followPrimaryHarness`).
+    if (source === 'primary') followPrimaryHarness(next.orchestrator);
     for (const a of agents.all()) a.reconfigure();
     if (migrationHarness(next.orchestrator)) migrations.applyPrimary(next.orchestrator);
   });
@@ -453,6 +456,9 @@ export function workspaceAgentRouter(fleet: Fleet, prompts: PromptParser) {
     res.json(await recallAsync(q, workspaceId, Number(req.query.limit ?? 10)));
   });
 
+  // List and delete what was learned (Settings → Memory). Not on the phone's allowlist.
+  r.use(memoryRouter());
+
   // ---- Needs you -----------------------------------------------------------------------------
   /** `attentionFeedId`, answering 404 when it is null. */
   const feedOf = (req: Request, res: Response): string | null => {
@@ -464,6 +470,17 @@ export function workspaceAgentRouter(fleet: Fleet, prompts: PromptParser) {
   r.get('/workspaces/:id/attention', (req, res) => {
     const id = feedOf(req, res);
     if (id) res.json(attention.list(id));
+  });
+
+  // Everything waiting across Workspaces in one answer, for the widgets (summary.ts): the same lists the app's badge adds
+  // up (every Workspace's Needs-you, the idea cards, the Supervisor's), cut to redacted titles. ETag → 304. Read-only; also on the LAN.
+  const ideaCardsNow = trackIdeaCards(fleet);
+  r.get('/attention/summary', (req, res) => {
+    serveSummary(req, res, {
+      workspaces: () => fleet.state.workspaces,
+      list: (scope) => attention.list(scope),
+      ideas: ideaCardsNow,
+    });
   });
 
   // The Pull requests list (attention.ts `workspacePrs`): what the Workspace's Sessions and Workers raised, open or merged,
@@ -726,7 +743,7 @@ export function workspaceAgentRouter(fleet: Fleet, prompts: PromptParser) {
     }
   });
 
-  // ---- Scheduled: reminders and routines (docs/API.md) ----------------------------------------
+  // ---- Automations: reminders and routines (docs/API.md) ----------------------------------------
   /** A reminder route's failure: 400 for a bad `when`, the cap or the floor; 500 otherwise. */
   const fail = (res: Response, err: unknown) => res.status(isBadRequest(err) ? 400 : 500).json({ error: (err as Error).message });
   /** Reply with a changed reminder (404 when unknown) and push the new state to the app. */

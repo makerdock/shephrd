@@ -87,15 +87,28 @@ struct RootView: View {
                 // `Motion.page`). A page that stays the same view (another Workspace or tab of the same kind) is not
                 // rebuilt for it: its composer, draft and columns stay; only the transcript is keyed by pane (`ChatView`).
                 ZStack {
+                    // Under the reader the page stays mounted (chat scroll, tab, draft) but can't be reached.
                     content
+                        .allowsHitTesting(store.viewingArtifact == nil)
+                        .accessibilityHidden(store.viewingArtifact != nil)
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .modifier(PageSwap(route: ShellRoute.of(store)))
+                // The artifact reader: full size over the page area, under the tab strip. Not a sheet.
+                .overlay {
+                    if let a = store.viewingArtifact {
+                        ArtifactViewer(artifact: a, api: store.api, onClose: { store.viewingArtifact = nil })
+                            .id(a.id)
+                            .motionTransition(Motion.overlay)
+                    }
+                }
+                .motion(Motion.standard, value: store.viewingArtifact?.id)
             }
             .frame(minWidth: 0, maxWidth: .infinity)
             .background(Theme.surface)
             .motion(Motion.standard, value: bannerKey)
-            if layout.sideChatOpen {
+            // The reader covers the side chat too; the preference is untouched, so it comes back on close.
+            if layout.sideChatOpen && store.viewingArtifact == nil {
                 // The side chat's slot, now holding the real panel: the selected Workspace's chats (`SideChatPanel`).
                 // On the Overview or an idea page it keeps showing the last selected Workspace's.
                 SideChatContainer { SideChatPanel() }
@@ -105,7 +118,7 @@ struct RootView: View {
         .background(Theme.canvas)
         // The panels open and close at the pace of a page (`Motion.page`), whatever animation asked for it.
         .motion(Motion.page, value: layout.sidebarCollapsed)
-        .motion(Motion.page, value: layout.sideChatOpen)
+        .motion(Motion.page, value: layout.sideChatOpen && store.viewingArtifact == nil)
         // Collapsed: the left edge peeks the sidebar in over the page (its own hover state; the page never relayouts).
         .overlay(alignment: .topLeading) {
             if layout.sidebarCollapsed { SidebarPeek() }
@@ -124,8 +137,8 @@ struct RootView: View {
             get: { store.subagentsFor.map { IdentifiedString(id: $0) } },
             set: { store.subagentsFor = $0?.id }
         )) { item in SubagentsSheet(orchestratorId: item.id) }
-        // The in-app browser for an HTML artifact (rows, chat chips, `shephrd://artifact/<id>`).
-        .sheet(item: $store.viewingArtifact) { a in ArtifactViewer(artifact: a, api: store.api).id(a.id) }
+        // Picking another page (tab, Workspace, Overview, idea) leaves the artifact reader (shown over the page area above).
+        .onChange(of: ShellRoute.of(store)) { store.viewingArtifact = nil }
         .motion(Motion.standard, value: store.showPalette)
         // Keyboard focus goes back to the composer after a switch, when a sheet or the palette closes, and when the
         // app becomes active (each one skipped while another field is being typed into; see `requestComposerFocus`).

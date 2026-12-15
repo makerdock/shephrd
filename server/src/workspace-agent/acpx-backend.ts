@@ -32,6 +32,8 @@ import { config } from '../config.ts';
 interface QueuedInput {
   kind: 'user' | 'system';
   text: string;
+  /** The agent's id for it, handed back in `turnEnded`. */
+  id?: string;
 }
 
 export interface AcpxBackendOptions {
@@ -91,6 +93,8 @@ export class AcpxBackend implements AgentBackend {
   private readonly events: BackendEvents;
   private readonly sessionId: string;
   private readonly inbox: QueuedInput[] = [];
+  /** What the prompt running now holds. */
+  private running: QueuedInput[] = [];
   private readonly mcpConfig: string;
   private draining = false;
   private closed = false;
@@ -149,13 +153,13 @@ export class AcpxBackend implements AgentBackend {
     void this.drain();
   }
 
-  pushUser(content: BackendUserContent) {
-    this.inbox.push({ kind: 'user', text: typeof content === 'string' ? content : content.filter((p) => p.type === 'text').map((p) => (p as { text: string }).text).join('\n') });
+  pushUser(content: BackendUserContent, id?: string) {
+    this.inbox.push({ kind: 'user', id, text: typeof content === 'string' ? content : content.filter((p) => p.type === 'text').map((p) => (p as { text: string }).text).join('\n') });
     void this.drain();
   }
 
-  pushSystem(text: string) {
-    this.inbox.push({ kind: 'system', text });
+  pushSystem(text: string, id?: string) {
+    this.inbox.push({ kind: 'system', id, text });
     void this.drain();
   }
 
@@ -168,7 +172,7 @@ export class AcpxBackend implements AgentBackend {
     // Nothing to shut down: the named session persists in acpx's own storage and its queue owner idles out on the
     // ttl. A turn in flight finishes; its outcome events still land (they only adjust the agent's state machine).
     this.closed = true;
-    this.events.processEnded();
+    this.events.processEnded(this.running.flatMap((i) => i.id ?? []));
   }
 
   /** The transcript this chat is read from, at exactly the path `locateTranscript` resolves for this cwd. */
@@ -194,6 +198,7 @@ export class AcpxBackend implements AgentBackend {
     try {
       while (this.inbox.length && !this.closed) {
         const items = this.inbox.splice(0);
+        this.running = items;
         const text = items.map((i) => i.text).join('\n\n');
         let errorDetail: string | null = null;
         try {
@@ -233,7 +238,8 @@ export class AcpxBackend implements AgentBackend {
           errorDetail = (err as Error).message;
         }
         // One turnEnded per consumed input: the agent counts its queue down exactly, a batch failure failing all of it.
-        for (const _ of items) this.events.turnEnded(errorDetail);
+        this.running = [];
+        for (const i of items) this.events.turnEnded(errorDetail, i.id ? { id: i.id } : undefined);
       }
     } finally {
       this.draining = false;

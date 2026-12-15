@@ -49,7 +49,7 @@ started, progress, settled), `interaction.*`, `task.*` / `child.*` (subagents), 
 | Subagents (`task.*`, `child.*`, `agent` tool) | ✅ | ✅ | the `agent` call is a step; Sessions / Workers have their own chats |
 | Plan / task progress (coding agent status, tasks page) | ✅ | ✅ | `TodoListView` / Todo tab |
 | Schedules (`schedules/*`, dynamic schedules, tasks page) | ✅ | ✅ | `ScheduledList` / `ScheduledSection` |
-| Memory: `save_memory` card, memory page, import (personal), file memory (memory-agent, mem0) | ➖ | ➖ | eve's file memory is private to the agent and holds no secrets-safe edit path; Recall + the playbook are Shephrd's user-visible memory (`/recall`, Playbook page) |
+| Memory: `save_memory` card, memory page, import (personal), file memory (memory-agent, mem0) | ➖ | ➖ | eve's file memory is not used; Recall + the playbook are Shephrd's only, user-visible memory (`/recall`, Playbook page) |
 | Skills (`extensions/skills.ts`) | ✅ | ✅ | `WorkspaceSkillsSection` / `SkillsView`, `AgentToolsChip` |
 | Connections / integrations settings (chat, personal) | ✅ | ✅ | Connected apps / Keys pages |
 | Token usage / cost (`usage.recorded`) (openinstinct dashboards) | ➖ | ➖ | logged per turn on the server; no template chat shows it |
