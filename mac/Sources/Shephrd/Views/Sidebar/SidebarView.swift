@@ -278,7 +278,7 @@ struct OverviewRow: View {
             .motion(Motion.quick, value: count > 0)
         }
         .buttonStyle(SidebarRowStyle(selected: selected))
-        .help("Needs you and each project's standup, across every Workspace")
+        .help("Inbox and each project's standup, across every Workspace")
         .accessibilityLabel(count > 0 ? "Overview, \(count) need you" : "Overview")
         .accessibilityAddTraits(selected ? .isSelected : [])
     }

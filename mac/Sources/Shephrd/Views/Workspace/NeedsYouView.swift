@@ -145,7 +145,7 @@ struct NeedsYouCard: View {
     var item: AttentionItem
     var index: Int
     var count: Int
-    /// "Needs you" before the position; off when the section above already carries that title.
+    /// "Inbox" before the position; off when the section above already carries that title.
     var titled = true
     /// The inline merge confirm is showing (`MergeControl`): the footer drops Dismiss to make room.
     /// `--render-merge-confirm` starts it true.
@@ -300,10 +300,10 @@ struct NeedsYouCard: View {
         }
     }
 
-    /// The meta line: "Needs you" where no header above says it, the age, the Session it came from.
+    /// The meta line: "Inbox" where no header above says it, the age, the Session it came from.
     private var meta: String {
         let source = item.orchestratorId.flatMap(store.orchestrator).flatMap { $0.isWorkspaceAgent ? nil : $0.displayName }
-        return [titled ? "Needs you" : nil, Fmt.agoLong(item.at), source].compactMap { $0 }.joined(separator: " · ")
+        return [titled ? "Inbox" : nil, Fmt.agoLong(item.at), source].compactMap { $0 }.joined(separator: " · ")
     }
 
     /// "‹ 1 / 11 ›": the card's place in its feed, with the chevrons where it pages (`paging`). In the footer.

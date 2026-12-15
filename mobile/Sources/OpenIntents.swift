@@ -35,7 +35,7 @@ struct OpenWorkspaceIntent: AppIntent {
 /// "What needs me in Shephrd": the app with the Needs-you inbox open, every project.
 struct OpenNeedsYouIntent: AppIntent {
     static let title: LocalizedStringResource = "Show what needs you"
-    static let description = IntentDescription("Opens Shephrd's Needs you inbox across every project.")
+    static let description = IntentDescription("Opens Shephrd's Inbox across every project.")
     static let openAppWhenRun = true
 
     @MainActor

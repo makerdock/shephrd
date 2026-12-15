@@ -2,7 +2,7 @@ import SwiftUI
 
 /// "Needs you" on the phone as the Mac's right-panel card (`NeedsYouCard` in mac/…/NeedsYouView.swift; here `AttentionCard`,
 /// since `NeedsYouCard` is the Todo view's card of blocked Sessions), one at a time:
-/// `NeedsYouDeck` pages through the items sideways, with page dots and the card's own "Needs you i/N". The inbox, a
+/// `NeedsYouDeck` pages through the items sideways, with page dots and the card's own "Inbox i/N". The inbox, a
 /// project page's strip (through the inbox sheet) and the Overview all show this deck.
 ///
 /// The card's parts are the ones the phone already shares with the Mac: `OutcomeRowDetail` (a delivered plan/ops/answer
@@ -132,7 +132,7 @@ struct AttentionCard: View {
 
     private var headline: String { item.cardHeadline }
 
-    /// "Needs you  2/5" (the Mac card's header), the project when the deck mixes them, and ⋯.
+    /// "Inbox  2/5" (the Mac card's header), the project when the deck mixes them, and ⋯.
     private var header: some View {
         HStack(spacing: 8) {
             Text("Inbox").font(.subheadline.weight(.semibold)).foregroundStyle(Theme.text)

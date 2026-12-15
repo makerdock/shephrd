@@ -88,7 +88,7 @@ struct NeedsYouDock<Page: View, Panel: View>: View {
     }
 }
 
-/// The panel's title row: "Needs you" and its count, then the collapse button.
+/// The panel's title row: "Inbox" and its count, then the collapse button.
 struct NeedsYouBarHeader: View {
     var count: Int
 
@@ -118,7 +118,7 @@ struct NeedsYouCollapseButton: View {
     }
 }
 
-/// The collapsed bar: a small floating pill, "Needs you" with its count (amber while anything waits). Click expands.
+/// The collapsed bar: a small floating pill, "Inbox" with its count (amber while anything waits). Click expands.
 /// The count is read here, in the pill's own body, so a new card re-evaluates the pill and not the page.
 struct NeedsYouPill: View {
     @Environment(LayoutPrefs.self) private var layout: LayoutPrefs?
@@ -150,7 +150,7 @@ struct NeedsYouPill: View {
         .motion(Motion.quick, value: hovering)
         .motion(Motion.quick, value: count)
         .help("Show Inbox (⌥⌘N)")
-        .accessibilityLabel(count > 0 ? "Show Inbox, \(count) waiting" : "Show Needs you")
+        .accessibilityLabel(count > 0 ? "Show Inbox, \(count) waiting" : "Show Inbox")
     }
 }
 
