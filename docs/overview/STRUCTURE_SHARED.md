@@ -326,7 +326,7 @@ Add a Workspace from GitHub (`/api/github/*`, docs/API.md "GitHub"): `GithubOwne
 
 ## artifacts.ts
 
-Plan-page decisions (docs/API.md "Artifact bridge"): `ARTIFACT_DECISION_LIMITS` (the one value export: note 4000, 40 answers, text 2000), `ArtifactDecisionChoice` (`approve` | `request-changes`), `ArtifactDecisionAnswer`, `ArtifactDecisionRequest`, `ArtifactDecisionState`, `ArtifactDecisionResult`. Swift mirrors in `Models/Wire.swift`.
+Plan-page decisions (docs/API.md "Artifact bridge"): `ARTIFACT_DECISION_LIMITS` (the one value export: note 4000, 40 answers, text 2000), `ArtifactDecisionChoice` (`approve` | `request-changes`), `ArtifactDecisionAnswer`, `ArtifactDecisionRequest` (with the `planId` and `deliveredAt` of the state the user confirmed), `ArtifactDecisionState`, `ArtifactDecisionResult`. Swift mirrors in `Models/Wire.swift`.
 
 HTML artifacts (docs/API.md "Artifacts"), re-exported from `index.ts`: `Artifact` (`id` `art-` + 12 hex, `workspaceId`,
 `orchestratorId` (null for the Workspace agent), `ownerName`, `title`, `kind`, `format`, `summary`, `files`, `bytes`,

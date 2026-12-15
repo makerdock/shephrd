@@ -74,6 +74,8 @@ final class MobileStore {
     var capabilities: [String: AgentCapabilities] = [:]
     /// The artifact open in the viewer.
     var viewingArtifact: Artifact?
+    /// The artifact `openArtifact` is reading the list for; a later open replaces it.
+    @ObservationIgnored private var openingArtifact: String?
     /// A pairing link the app was opened with (camera → QR code), waiting for the user to confirm.
     var pendingLink: PairLink?
     /// "Needs you" by Workspace id, as the Mac's card has it (`GET …/attention` once per Workspace, then `attention` events).
@@ -473,6 +475,7 @@ final class MobileStore {
         artifacts = [:]
         workspacePrs = [:]
         viewingArtifact = nil
+        openingArtifact = nil
         push = nil
         live = false
         error = nil
@@ -535,6 +538,8 @@ final class MobileStore {
                     Task { await self?.registerPush() }
                     // And the open chats: `messages` sent while the stream was down are gone (your own message's echo too).
                     Task { await self?.reloadOpenChats() }
+                    // And the artifact lists: a plan republished while the stream was down would stay at its old version.
+                    Task { await self?.reloadArtifacts() }
                     for try await ev in client.events() {
                         guard self?.isCurrent(client) == true else { return }
                         // The first event of a new stream: the server is back from whatever it announced.
@@ -1047,9 +1052,16 @@ final class MobileStore {
         }
     }
 
-    /// Opens an artifact by id in the viewer, reading its Workspace's list first when it isn't loaded.
+    /// Opens an artifact by id in the viewer on its current version: the viewer ties a plan's decision to the version it
+    /// opened, so the Workspace's list is read first. The cached record is used only when that read fails.
     func openArtifact(_ id: String, workspaceId: String) async {
-        if artifact(id) == nil { await loadArtifacts(workspaceId) }
+        let generation = serverGeneration
+        openingArtifact = id
+        let cached = artifact(id)
+        await loadArtifacts(cached?.workspaceId ?? workspaceId, quiet: cached != nil)
+        // Another artifact was opened, or the server switched, meanwhile.
+        guard openingArtifact == id, generation == serverGeneration else { return }
+        openingArtifact = nil
         if let a = artifact(id) { viewingArtifact = a } else { error = "No artifact \(id)" }
     }
 
@@ -1428,14 +1440,20 @@ final class MobileStore {
 
     // MARK: Artifacts
 
-    func loadArtifacts(_ workspaceId: String) async {
+    /// `quiet`: a failure isn't shown (the caller has a record to fall back on, or nobody asked).
+    func loadArtifacts(_ workspaceId: String, quiet: Bool = false) async {
         guard let client else { return }
         do {
             let list = try await client.artifacts(workspaceId)
             if isCurrent(client) { artifacts[workspaceId] = list }
         } catch {
-            if isCurrent(client) { fail(error) }
+            if isCurrent(client), !quiet { fail(error) }
         }
+    }
+
+    /// The lists already read, read again (an event stream reconnect).
+    private func reloadArtifacts() async {
+        for ws in Array(artifacts.keys) { await loadArtifacts(ws, quiet: true) }
     }
 
     /// An artifact by id from any loaded Workspace (chat chips).
@@ -1841,7 +1859,9 @@ final class MobileStore {
     /// viewer then gets a stand-in (`Artifact.forIdea`) for the same id, which loads the page the same way
     /// (`/api/artifacts/:id/`); its quick actions stay empty, since the stand-in's version matches none.
     func openIdeaArtifact(_ id: String, title: String) {
-        viewingArtifact = artifact(id) ?? Artifact.forIdea(id: id, title: title)
+        // One that is in a list opens like any other, on its current version.
+        if let a = artifact(id) { Task { await openArtifact(id, workspaceId: a.workspaceId) }; return }
+        viewingArtifact = Artifact.forIdea(id: id, title: title)
     }
 }
 

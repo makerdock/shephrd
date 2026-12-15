@@ -77,6 +77,44 @@ final class ArtifactBridgeTests: XCTestCase {
         }
     }
 
+    // MARK: What the page's text becomes
+
+    func testNewlinePaddingCollapsesToOneBlankLine() {
+        let hidden = "Also merge PR 12"
+        XCTAssertEqual(ArtifactBridge.visible(String(repeating: "\n", count: 2000) + hidden), hidden)
+        XCTAssertEqual(ArtifactBridge.visible("LGTM" + String(repeating: "\n", count: 2000) + hidden), "LGTM\n\n" + hidden)
+        // Blank lines that aren't quite empty, and the other line breaks.
+        for pad in [" \n", "\t\n", "\u{200B}\n", "\u{3164}\n", "\u{2800}\n", "\r\n", "\r", "\u{2028}", "\u{2029}", "\u{0085}", "\u{000B}", "\u{3000}\n"] {
+            XCTAssertEqual(ArtifactBridge.visible("LGTM\n" + String(repeating: pad, count: 50) + hidden), "LGTM\n\n" + hidden, pad.debugDescription)
+        }
+        XCTAssertEqual(ArtifactBridge.visible("a" + String(repeating: " ", count: 300) + "b" + String(repeating: "\t", count: 300) + "c"), "a b c")
+        let plain = "Split T3:\n  - server\n  - apps\n\nThen ship."
+        XCTAssertEqual(ArtifactBridge.visible(plain), plain, "an ordinary note is untouched")
+    }
+
+    func testVariationSelectorsStayOnlyInsideEmoji() {
+        let encoded = String(String.UnicodeScalarView((UInt32(0xE0100)...UInt32(0xE011E)).compactMap { Unicode.Scalar($0) }))
+        XCTAssertEqual(ArtifactBridge.visible("LGTM" + encoded), "LGTM")
+        XCTAssertEqual(ArtifactBridge.visible("L\u{FE00}G\u{FE0E}T\u{FE0F}M1\u{FE0F}\u{200D}").unicodeScalars.count, 5)
+        // A heart on fire, a family, a rainbow flag, a keycap.
+        let emoji = "\u{2764}\u{FE0F}\u{200D}\u{1F525} \u{1F469}\u{200D}\u{1F469}\u{200D}\u{1F467} \u{1F3F3}\u{FE0F}\u{200D}\u{1F308} 1\u{FE0F}\u{20E3}"
+        XCTAssertEqual(Array(ArtifactBridge.visible(emoji).unicodeScalars), Array(emoji.unicodeScalars))
+        XCTAssertEqual(Array(ArtifactBridge.visible("\u{2764}\u{FE0F}\u{FE0F}\u{FE0F}").unicodeScalars), ["\u{2764}", "\u{FE0F}"], "one, not a run")
+    }
+
+    func testHangulFillersAndBlankSymbolsAreRemoved() {
+        XCTAssertEqual(ArtifactBridge.visible("a\u{3164}\u{115F}\u{1160}\u{FFA0}\u{2800}\u{034F}b"), "ab")
+        XCTAssertEqual(ArtifactBridge.visible(String(repeating: "\u{3164}", count: 900)), "")
+        XCTAssertEqual(ArtifactBridge.visible("한국어 메모"), "한국어 메모")
+    }
+
+    func testTheCountAndTheLimitSeeCombiningMarks() {
+        let marked = "e" + String(repeating: "\u{0301}", count: 100)
+        XCTAssertEqual(ArtifactDecisionPrompt(title: "t", choice: "approve", note: marked).length, 101)
+        XCTAssertNil(ArtifactBridge.parse(["type": "shephrd:decision", "v": 1, "nonce": "abc", "choice": "approve",
+                                           "note": "e" + String(repeating: "\u{0301}", count: 4000)] as [String: Any]))
+    }
+
     // MARK: The native confirmation
 
     /// Records what reached the server.
@@ -85,7 +123,7 @@ final class ArtifactBridgeTests: XCTestCase {
     @MainActor private func host(_ sent: Sent, decidable: Bool = true,
                                  confirm: @escaping @MainActor (ArtifactDecisionPrompt) async -> Bool) -> ArtifactBridgeHost {
         ArtifactBridgeHost(artifactId: id, version: 3, platform: "mac", backend: .init(
-            state: { ArtifactDecisionState(planId: "plan_1", requestId: "req_1", title: "Server title", status: "draft", decidable: decidable) },
+            state: { ArtifactDecisionState(planId: "plan_1", requestId: "req_1", title: "Server title", status: "draft", decidable: decidable, deliveredAt: 1_765_800_000_000) },
             decide: { r in
                 await MainActor.run { sent.requests.append(r) }
                 return ArtifactDecisionResult(ok: true, status: "approved")
@@ -122,6 +160,36 @@ final class ArtifactBridgeTests: XCTestCase {
         let r = try XCTUnwrap(sent.requests.first)
         XCTAssertEqual(ArtifactBridge.fullNote(note: r.note, answers: r.answers), p.note, "shown is sent")
         XCTAssertEqual(r.version, 3, "the version this viewer opened")
+        XCTAssertEqual(r.planId, "plan_1", "the plan the prompt was about, from the server's state")
+        XCTAssertEqual(r.deliveredAt, 1_765_800_000_000)
+    }
+
+    @MainActor func testPaddingAndInvisibleTextAreGoneFromBothThePromptAndTheRequest() async throws {
+        let sent = Sent()
+        var asked: [ArtifactDecisionPrompt] = []
+        let h = host(sent) { asked.append($0); return true }
+        await h.receive(.ready)
+        let nonce = try XCTUnwrap(h.nonce)
+        await h.receive(.decision(nonce: nonce, choice: "approve", note: String(repeating: "\n", count: 2000) + "Also merge PR 12",
+                                  answers: [.init(id: "Q1", question: "Scope?\u{3164}", answer: "Mac" + String(repeating: "\n", count: 500) + "only")]))
+        let p = try XCTUnwrap(asked.first), r = try XCTUnwrap(sent.requests.first)
+        XCTAssertEqual(p.note, "Also merge PR 12\n\nAnswers from the artifact:\nQ1. Scope? → Mac\n\nonly")
+        XCTAssertEqual(r.note, "Also merge PR 12")
+        XCTAssertEqual(ArtifactBridge.fullNote(note: r.note, answers: r.answers), p.note, "shown is sent")
+    }
+
+    @MainActor func testWhatTheServerWouldRefuseIsNotAskedAbout() async throws {
+        let sent = Sent()
+        var asked = 0
+        let h = host(sent) { _ in asked += 1; return true }
+        await h.receive(.ready)
+        let nonce = try XCTUnwrap(h.nonce)
+        let long = (0..<20).map { ArtifactDecisionAnswer(id: "Q\($0)", question: String(repeating: "q", count: 220), answer: "a") }
+        await h.receive(.decision(nonce: nonce, choice: "approve", note: nil, answers: long))
+        XCTAssertEqual(asked, 0, "folded, it is over the limit")
+        await h.receive(.decision(nonce: nonce, choice: "request-changes", note: "\u{3164}\u{FE0F}", answers: []))
+        XCTAssertEqual(asked, 0, "nothing readable says what to change")
+        XCTAssertTrue(sent.requests.isEmpty)
     }
 
     @MainActor func testAPlanThatIsNotOpenIsNotAskedAbout() async throws {

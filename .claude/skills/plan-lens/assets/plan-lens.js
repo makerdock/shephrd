@@ -530,8 +530,10 @@
       const send = (choice) => {
         if (!ctx) return;
         // The host drops a message over its limits without a reply (build.py refuses such a page too).
-        if (asks.length > 40) { state.textContent = 'Too many questions to send (40 at most). Answer in chat.'; return; }
-        const body = { type: 'shephrd:decision', v: 1, nonce: ctx.nonce, choice, answers: answers() };
+        // Only answered cards go: open ones would fill the note's 4,000 characters by themselves.
+        const answered = answers().filter((x) => x.answer);
+        if (answered.length > 40) { state.textContent = 'Too many answers to send (40 at most). Answer in chat.'; return; }
+        const body = { type: 'shephrd:decision', v: 1, nonce: ctx.nonce, choice, answers: answered };
         const n = note.value.trim();
         if (n) body.note = n.slice(0, 4000);
         state.textContent = 'Confirm in Shephrd…';

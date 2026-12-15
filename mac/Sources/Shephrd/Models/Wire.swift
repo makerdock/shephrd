@@ -2889,6 +2889,9 @@ struct ArtifactDecisionRequest: Codable, Equatable, Sendable {
     var choice: String
     /// The artifact version the viewer opened; 409 when it isn't the current one.
     var version: Int
+    /// The plan and delivery the confirmation was about, from the `ArtifactDecisionState` read for it; 409 when they changed.
+    var planId: String
+    var deliveredAt: Double
     var note: String?
     var answers: [ArtifactDecisionAnswer]
 }
@@ -2901,6 +2904,8 @@ struct ArtifactDecisionState: Codable, Equatable, Sendable {
     var title: String
     var status: String
     var decidable: Bool
+    /// When the plan was last delivered (ms); sent back with the decision. Nil before a delivery.
+    var deliveredAt: Double?
 }
 
 struct ArtifactDecisionResult: Codable, Equatable, Sendable {

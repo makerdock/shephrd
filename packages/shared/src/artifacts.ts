@@ -119,6 +119,9 @@ export interface ArtifactDecisionRequest {
   choice: ArtifactDecisionChoice;
   /** The artifact version the host opened; 409 when it isn't the current one (republished since). */
   version: number;
+  /** The plan and delivery the user confirmed, as the host read them (`ArtifactDecisionState`) for the prompt, never from the page; 409 when either changed since. */
+  planId: string;
+  deliveredAt: number;
   /** Required for `request-changes`. */
   note?: string | null;
   answers?: ArtifactDecisionAnswer[];
@@ -131,6 +134,8 @@ export interface ArtifactDecisionState {
   title: string;
   status: PlanStatus;
   decidable: boolean;
+  /** When the plan was last delivered (`OutcomeDelivery.deliveredAt`, ms); the host sends it back with the decision. Null before a delivery. */
+  deliveredAt: number | null;
 }
 
 /** `POST /artifacts/:id/decision` → the plan's status after the decision. */

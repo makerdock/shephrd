@@ -95,6 +95,8 @@ final class AppStore {
     /// The artifact open in the in-app viewer sheet.
     var viewingArtifact: Artifact?
     @ObservationIgnored var artifactsLoadedAt: [String: Date] = [:]
+    /// The artifact `openArtifact` is reading the list for; a later open replaces it.
+    @ObservationIgnored var openingArtifact: String?
     /// Per Workspace: the PRs its Sessions raised, open first (`GET /workspaces/:id/pull-requests`). `WorkspacePrs.swift`. Absent until the first read.
     var workspacePrs: [String: [SessionPr]] = [:]
     @ObservationIgnored var workspacePrsLoadedAt: [String: Date] = [:]
@@ -451,6 +453,8 @@ final class AppStore {
             Task { await loadSupervisorCards() }
             // The load guard (`LoadStore.swift`): its reading and system cards, and this Mac's thermal state.
             Task { await loadSystemLoad() }
+            // `artifact` events sent while the stream was down are gone too: a republished plan would stay at its old version.
+            Task { await reloadArtifacts() }
             // `messages` events sent while the stream was down are gone: read the open chats again, and those with a
             // message still waiting for its echo.
             Task { await reloadOpenChats() }
@@ -1412,6 +1416,7 @@ extension AppStore {
         prStatusAt = [:]
         artifacts = [:]
         viewingArtifact = nil
+        openingArtifact = nil
         artifactsLoadedAt = [:]
         workspacePrs = [:]
         workspacePrsLoadedAt = [:]

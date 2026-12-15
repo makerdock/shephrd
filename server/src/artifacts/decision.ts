@@ -14,8 +14,9 @@ import { ArtifactError, getArtifact } from './store.ts';
  * `Attention.decide`: the same ledger update and message to the Session as the chat card's buttons.
  *
  * - `GET /artifacts/:id/decision` → `ArtifactDecisionState` (404 when no plan is this artifact).
- * - `POST /artifacts/:id/decision` `{choice, version, note?, answers?}` → `ArtifactDecisionResult`; 400 for a bad body
- *   or a folded note over the stored limit, 409 for a `version` that isn't current (republished since the host opened it) and
+ * - `POST /artifacts/:id/decision` `{choice, version, planId, deliveredAt, note?, answers?}` → `ArtifactDecisionResult`; 400 for a bad body
+ *   or a folded note over the stored limit, 409 for a `version` that isn't current (republished since the host opened it), for
+ *   a `planId` / `deliveredAt` other than the current plan's (another delivery arrived while the confirmation was up) and
  *   once the plan isn't waiting for a decision (decided, dispatched, done, or changes requested and not delivered again).
  * Both are on the LAN (lan/app.ts) like `/attention/outcome`; the phone is the only other client.
  */
@@ -37,6 +38,8 @@ const text = (v: unknown, max: number, what: string): string => {
 export interface ReadDecision {
   choice: ArtifactDecisionChoice;
   version: number;
+  planId: string;
+  deliveredAt: number;
   note: string | null;
   answers: ArtifactDecisionAnswer[];
 }
@@ -45,9 +48,11 @@ export interface ReadDecision {
 export function readDecision(body: unknown): ReadDecision {
   if (!body || typeof body !== 'object' || Array.isArray(body)) throw new ArtifactError(400, 'a JSON object is required');
   const b = body as Record<string, unknown>;
-  for (const k of Object.keys(b)) if (!['choice', 'version', 'note', 'answers'].includes(k)) throw new ArtifactError(400, `unknown field ${k}`);
+  for (const k of Object.keys(b)) if (!['choice', 'version', 'planId', 'deliveredAt', 'note', 'answers'].includes(k)) throw new ArtifactError(400, `unknown field ${k}`);
   if (!CHOICES.includes(b.choice as ArtifactDecisionChoice)) throw new ArtifactError(400, `choice must be ${CHOICES.join(' or ')}`);
   if (!Number.isInteger(b.version)) throw new ArtifactError(400, 'version is required (the artifact version the decision is about)');
+  if (typeof b.planId !== 'string' || !b.planId) throw new ArtifactError(400, 'planId is required (from GET /artifacts/:id/decision)');
+  if (typeof b.deliveredAt !== 'number' || !Number.isFinite(b.deliveredAt)) throw new ArtifactError(400, 'deliveredAt is required (from GET /artifacts/:id/decision)');
   const note = b.note == null ? null : text(b.note, L.note, 'note') || null;
   const rawAnswers = b.answers ?? [];
   if (!Array.isArray(rawAnswers) || rawAnswers.length > L.answers) throw new ArtifactError(400, `answers is a list of at most ${L.answers}`);
@@ -58,7 +63,7 @@ export function readDecision(body: unknown): ReadDecision {
     return { id: text(r.id, 40, `answers[${i}].id`), question: text(r.question, L.text, `answers[${i}].question`), answer: text(r.answer, L.text, `answers[${i}].answer`) };
   });
   if (b.choice === 'request-changes' && !note && !answers.some((a) => a.answer)) throw new ArtifactError(400, 'say what to change (note) for request-changes');
-  return { choice: b.choice as ArtifactDecisionChoice, version: b.version as number, note, answers };
+  return { choice: b.choice as ArtifactDecisionChoice, version: b.version as number, planId: b.planId, deliveredAt: b.deliveredAt, note, answers };
 }
 
 /** What the Session reads: the note, then each answered question, secrets redacted. The viewer's confirmation shows the same text (`ArtifactBridge.fullNote`). */
@@ -86,8 +91,8 @@ export function artifactDecisionRouter(deps: DecisionDeps) {
 
   r.get('/artifacts/:id/decision', (req, res) => {
     try {
-      const { plan, open } = load(String(req.params.id));
-      const out: ArtifactDecisionState = { planId: plan.id, requestId: plan.requestId, title: plan.title, status: plan.status, decidable: open };
+      const { plan, req: request, open } = load(String(req.params.id));
+      const out: ArtifactDecisionState = { planId: plan.id, requestId: plan.requestId, title: plan.title, status: plan.status, decidable: open, deliveredAt: request.delivery?.deliveredAt ?? null };
       res.json(out);
     } catch (err) {
       fail(res, err);
@@ -96,9 +101,11 @@ export function artifactDecisionRouter(deps: DecisionDeps) {
 
   r.post('/artifacts/:id/decision', async (req, res) => {
     try {
-      const { artifact, plan, open } = load(String(req.params.id));
+      const { artifact, plan, req: request, open } = load(String(req.params.id));
       const d = readDecision(req.body);
       if (d.version !== artifact.version) throw new ArtifactError(409, `This plan is at v${artifact.version} now. Close it and open it again to read that version before you decide.`);
+      // The newest plan naming this artifact is looked up again here: it must still be the one whose title the user confirmed.
+      if (d.planId !== plan.id || d.deliveredAt !== request.delivery?.deliveredAt) throw new ArtifactError(409, 'This plan was delivered again while you were deciding. Check it and decide again.');
       if (!open) throw new ArtifactError(409, plan.status === 'draft' ? 'this plan is not waiting for a decision' : `this plan is ${plan.status}; it can't be decided again`);
       const note = decisionNote(d);
       // `applyDecision` keeps this many characters: refuse rather than drop the last answers.

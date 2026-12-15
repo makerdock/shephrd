@@ -22,7 +22,8 @@ import WebKit
 enum ArtifactBridge {
     static let handlerName = "shephrd"
     static let version = 1
-    /// `ARTIFACT_DECISION_LIMITS` in packages/shared/src/artifacts.ts.
+    /// `ARTIFACT_DECISION_LIMITS` in packages/shared/src/artifacts.ts. Counted in UTF-16 units, as the server does: a Swift
+    /// `count` sees one character in a letter with a thousand marks on it.
     static let maxNote = 4000
     static let maxAnswers = 40
     static let maxText = 2000
@@ -42,12 +43,12 @@ enum ArtifactBridge {
         case "shephrd:decision":
             let allowed: Set<String> = ["type", "v", "nonce", "choice", "note", "answers"]
             guard Set(dict.keys).isSubset(of: allowed),
-                  let nonce = dict["nonce"] as? String, !nonce.isEmpty, nonce.count <= 128,
+                  let nonce = dict["nonce"] as? String, !nonce.isEmpty, nonce.utf16.count <= 128,
                   let choice = dict["choice"] as? String, choice == "approve" || choice == "request-changes"
             else { return nil }
             var note: String?
             if let raw = dict["note"] {
-                guard let n = raw as? String, n.count <= maxNote else { return nil }
+                guard let n = raw as? String, n.utf16.count <= maxNote else { return nil }
                 note = n.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : n
             }
             var answers: [ArtifactDecisionAnswer] = []
@@ -55,9 +56,9 @@ enum ArtifactBridge {
                 guard let list = raw as? [[String: Any]], list.count <= maxAnswers else { return nil }
                 for item in list {
                     guard Set(item.keys) == ["id", "question", "answer"],
-                          let id = item["id"] as? String, id.count <= maxId,
-                          let q = item["question"] as? String, q.count <= maxText,
-                          let a = item["answer"] as? String, a.count <= maxText
+                          let id = item["id"] as? String, id.utf16.count <= maxId,
+                          let q = item["question"] as? String, q.utf16.count <= maxText,
+                          let a = item["answer"] as? String, a.utf16.count <= maxText
                     else { return nil }
                     answers.append(ArtifactDecisionAnswer(id: id, question: q, answer: a))
                 }
@@ -85,13 +86,68 @@ enum ArtifactBridge {
 
     /// The page's text with nothing hidden in it: control and invisible format characters (bidi overrides, tag characters)
     /// go, so what the confirmation shows is what is sent. Newlines, tabs and the emoji joiners stay.
+    /// The other characters that draw nothing go too (variation selectors, Hangul fillers, the braille blank), and padding
+    /// that would push text out of sight is collapsed (`tidy`). The host runs it once, before the prompt and the request.
     static func visible(_ s: String) -> String {
+        let all = Array(s.unicodeScalars)
         var out = String.UnicodeScalarView()
-        for u in s.unicodeScalars {
-            let hidden = u.properties.generalCategory == .control || u.properties.generalCategory == .format
-            if !hidden || u == "\n" || u == "\t" || u.value == 0x200C || u.value == 0x200D { out.append(u) }
+        var last: Unicode.Scalar?
+        for (i, u) in all.enumerated() {
+            let next: Unicode.Scalar? = i + 1 < all.count ? all[i + 1] : nil
+            guard let kept = shown(u, after: last, before: next) else { continue }
+            out.append(kept)
+            last = kept
         }
-        return String(out)
+        return tidy(String(out))
+    }
+
+    /// `u` as it is kept after `last` (the scalar kept before it) and before `next`, or nil when it draws nothing.
+    private static func shown(_ u: Unicode.Scalar, after last: Unicode.Scalar?, before next: Unicode.Scalar?) -> Unicode.Scalar? {
+        switch u.value {
+        case 0x09, 0x0A:
+            return u
+        case 0x0D:
+            return next?.value == 0x0A ? nil : "\n"
+        case 0x0B, 0x0C, 0x85, 0x2028, 0x2029: // every other line break, as the plain one, so `tidy` counts it
+            return "\n"
+        case 0x2800, 0x1D159: // the braille blank and the null notehead: symbols that draw as empty space
+            return nil
+        case 0xFE0F: // emoji style: only right after an emoji, or in a keycap (digit, FE0F, 20E3)
+            guard let last, last.properties.isEmoji, !last.isASCII || next?.value == 0x20E3 else { return nil }
+            return u
+        case 0x200D: // the joiner: only between two emoji
+            guard let last, let next, last.value == 0xFE0F || isPicture(last), isPicture(next) else { return nil }
+            return u
+        default:
+            let p = u.properties
+            let hidden = p.generalCategory == .control || p.generalCategory == .format || p.isDefaultIgnorableCodePoint
+            return hidden ? nil : u
+        }
+    }
+
+    /// An emoji that isn't a plain digit, `#` or `*`.
+    private static func isPicture(_ u: Unicode.Scalar) -> Bool { !u.isASCII && u.properties.isEmoji }
+
+    /// Spaces or tabs in a row that stay as typed (an indent); a longer run becomes one space.
+    static let maxBlankRun = 4
+
+    /// Trimmed, no spaces at line ends, long runs of spaces or tabs as one space, and at most one blank line in a row.
+    private static func tidy(_ s: String) -> String {
+        var lines: [String] = []
+        for line in s.split(separator: "\n", omittingEmptySubsequences: false) {
+            var out = String.UnicodeScalarView()
+            var blanks: [Unicode.Scalar] = []
+            for u in line.unicodeScalars {
+                if u.value == 0x09 || u.properties.generalCategory == .spaceSeparator { blanks.append(u); continue }
+                if blanks.count > maxBlankRun { out.append(" ") } else { out.append(contentsOf: blanks) }
+                blanks.removeAll()
+                out.append(u)
+            }
+            let text = String(out)
+            if text.isEmpty && lines.last?.isEmpty == true { continue }
+            lines.append(text)
+        }
+        return lines.joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
     /// Everything a decision sends, as the server folds it (`decisionNote` in server/src/artifacts/decision.ts).
@@ -145,6 +201,8 @@ struct ArtifactDecisionPrompt: Identifiable, Equatable {
     var note: String
 
     var approves: Bool { choice == "approve" }
+    /// How long the note is, for the sheet: code points, so marks stacked on a letter each count.
+    var length: Int { note.unicodeScalars.count }
     var question: String { approves ? "Approve this plan?" : "Request changes to this plan?" }
     var confirmLabel: String { approves ? "Approve" : "Request changes" }
 }
@@ -227,10 +285,11 @@ final class ArtifactBridgeHost: NSObject, WKScriptMessageHandler {
             guard nonce == self.nonce, !sending else { return }
             sending = true
             defer { sending = false }
-            await decide(ArtifactDecisionRequest(
-                choice: choice, version: version, note: note.map(ArtifactBridge.visible),
-                answers: answers.map { ArtifactDecisionAnswer(id: ArtifactBridge.visible($0.id), question: ArtifactBridge.visible($0.question),
-                                                              answer: ArtifactBridge.visible($0.answer)) }))
+            // Cleaned once, here: the prompt and the request are both built from these.
+            let shown = note.map(ArtifactBridge.visible) ?? ""
+            await decide(choice, note: shown.isEmpty ? nil : shown,
+                         answers: answers.map { ArtifactDecisionAnswer(id: ArtifactBridge.visible($0.id), question: ArtifactBridge.visible($0.question),
+                                                                       answer: ArtifactBridge.visible($0.answer)) })
         }
     }
 
@@ -245,13 +304,22 @@ final class ArtifactBridgeHost: NSObject, WKScriptMessageHandler {
     }
 
     /// Asks the user natively, then calls the server. Nothing is sent without that yes.
-    private func decide(_ request: ArtifactDecisionRequest) async {
+    private func decide(_ choice: String, note: String?, answers: [ArtifactDecisionAnswer]) async {
         guard declined < Self.maxDeclined else { return refuse("Not sent. Close this page and open it again to decide.") }
+        // What the server would refuse is said before the sheet, not after the user confirmed it.
+        if choice == "request-changes" && note == nil && !answers.contains(where: { !$0.answer.isEmpty }) { return refuse("Say what to change first.") }
+        let full = ArtifactBridge.fullNote(note: note, answers: answers)
+        guard full.utf16.count <= ArtifactBridge.maxNote else {
+            return refuse("The note and answers are \(full.utf16.count) characters together; the limit is \(ArtifactBridge.maxNote). Shorten them.")
+        }
         do {
             let state = try await backend.state()
-            guard state.decidable else { return refuse("This plan is not open for a decision.") }
-            let prompt = ArtifactDecisionPrompt(title: state.title, choice: request.choice,
-                                                note: ArtifactBridge.fullNote(note: request.note, answers: request.answers))
+            guard state.decidable, let deliveredAt = state.deliveredAt else { return refuse("This plan is not open for a decision.") }
+            let prompt = ArtifactDecisionPrompt(title: ArtifactBridge.visible(state.title), choice: choice, note: full)
+            // The plan and delivery this prompt is about, from the server's state (never the page): it answers 409 when
+            // another one took their place while the sheet was up.
+            let request = ArtifactDecisionRequest(choice: choice, version: version, planId: state.planId, deliveredAt: deliveredAt,
+                                                  note: note, answers: answers)
             guard await confirm(prompt) else {
                 declined += 1
                 return refuse("Not sent.")

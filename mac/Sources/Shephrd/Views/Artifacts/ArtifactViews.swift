@@ -49,7 +49,7 @@ struct ArtifactRow: View {
     @State private var hover = false
 
     var body: some View {
-        Button { store.viewingArtifact = artifact } label: {
+        Button { store.openArtifact(artifact.id) } label: {
             HStack(alignment: .top, spacing: 12) {
                 // Aqua: text-only rows, as in the Workspace column (`WorkspaceArtifactRow`); the title moves on hover.
                 VStack(alignment: .leading, spacing: 3) {
@@ -390,10 +390,13 @@ struct ArtifactViewer: View {
 
 /// Confirms a plan page's Approve / Request changes. The page's script can post a decision by itself, so this sheet is what
 /// makes it the user's: the server's plan title, the choice and everything that will be sent. Return confirms nothing (a
-/// key typed into the page must not approve), Esc cancels.
+/// key typed into the page must not approve), Esc cancels. A note longer than its box has to be scrolled to its end before
+/// the confirm button works (`ReadToEnd`).
 struct ArtifactDecisionSheet: View {
     var prompt: ArtifactDecisionPrompt
     var answer: (Bool) -> Void
+    @State private var readToEnd = false
+    private var canConfirm: Bool { prompt.note.isEmpty || readToEnd }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
@@ -406,8 +409,8 @@ struct ArtifactDecisionSheet: View {
                 Text("No note goes with it.").font(Theme.font(12.5)).foregroundStyle(Theme.text)
             } else {
                 VStack(alignment: .leading, spacing: 6) {
-                    Text("Sent as your words (\(prompt.note.count) characters)").font(Theme.font(11.5, .semibold)).foregroundStyle(Theme.textFaint)
-                    ScrollView {
+                    Text("Sent as your words (\(prompt.length) characters)").font(Theme.font(11.5, .semibold)).foregroundStyle(Theme.textFaint)
+                    ReadToEnd(reached: $readToEnd) {
                         Text(verbatim: prompt.note).font(Theme.font(12.5)).foregroundStyle(Theme.textStrong)
                             .textSelection(.enabled)
                             .frame(maxWidth: .infinity, alignment: .leading)
@@ -421,6 +424,9 @@ struct ArtifactDecisionSheet: View {
                 Spacer()
                 Button("Cancel") { answer(false) }.buttonStyle(OutlineCapsuleButtonStyle()).keyboardShortcut(.cancelAction)
                 Button(prompt.confirmLabel) { answer(true) }.buttonStyle(InkCapsuleButtonStyle())
+                    .disabled(!canConfirm)
+                    .help(canConfirm ? "" : "Read to the end of the note first")
+                    .accessibilityHint(canConfirm ? "" : "Read to the end of the note first")
             }
         }
         .padding(22)
