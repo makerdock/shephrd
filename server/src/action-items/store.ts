@@ -21,6 +21,8 @@ export interface ItemMark {
 export interface ActionItemStore {
   items(): StoredItem[];
   add(items: StoredItem[]): void;
+  /** `items` become all there is under `prefix` (one note's ids); rows with a mark (dismissed, worked on) stay. */
+  replace(prefix: string, items: StoredItem[]): void;
   /** Whether this source text was read before (`granola:<note>:<updated>`, `wispr:<entry>`). */
   seen(key: string): boolean;
   markSeen(key: string, at: number): void;
@@ -36,6 +38,9 @@ db.exec(`
   CREATE TABLE IF NOT EXISTS action_item_marks (id TEXT PRIMARY KEY, updated_at INTEGER NOT NULL, json TEXT NOT NULL);
 `);
 
+/** `prefix…` as a LIKE pattern (`ESCAPE '\\'`), its own wildcards taken literally. */
+const startsWith = (prefix: string) => `${prefix.replace(/[\\%_]/g, '\\$&')}%`;
+
 export class SqliteActionItemStore implements ActionItemStore {
   items(): StoredItem[] {
     db.prepare(`DELETE FROM action_items WHERE at < ?`).run(Date.now() - KEEP_MS);
@@ -48,6 +53,11 @@ export class SqliteActionItemStore implements ActionItemStore {
     for (const i of items) ins.run(i.id, i.at, JSON.stringify(i));
   }
 
+  replace(prefix: string, items: StoredItem[]): void {
+    db.prepare(`DELETE FROM action_items WHERE id LIKE ? ESCAPE '\\' AND id NOT IN (SELECT id FROM action_item_marks)`).run(startsWith(prefix));
+    this.add(items);
+  }
+
   seen(key: string): boolean {
     return !!db.prepare(`SELECT 1 FROM action_item_seen WHERE key = ?`).get(key);
   }
@@ -57,7 +67,7 @@ export class SqliteActionItemStore implements ActionItemStore {
   }
 
   lastSeen(prefix: string): number | null {
-    const r = db.prepare(`SELECT MAX(at) AS at FROM action_item_seen WHERE key LIKE ? ESCAPE '\\'`).get(`${prefix.replace(/[\\%_]/g, '\\$&')}%`) as { at: number | null };
+    const r = db.prepare(`SELECT MAX(at) AS at FROM action_item_seen WHERE key LIKE ? ESCAPE '\\'`).get(startsWith(prefix)) as { at: number | null };
     return r.at ?? null;
   }
 
@@ -81,6 +91,10 @@ export class MemoryActionItemStore implements ActionItemStore {
   }
   add(items: StoredItem[]) {
     for (const i of items) this.rows.set(i.id, i);
+  }
+  replace(prefix: string, items: StoredItem[]) {
+    for (const id of [...this.rows.keys()]) if (id.startsWith(prefix) && !this.marks.has(id)) this.rows.delete(id);
+    this.add(items);
   }
   seen(key: string) {
     return this.keys.has(key);

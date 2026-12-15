@@ -1,8 +1,9 @@
+import { createHash } from 'node:crypto';
 import type { ActionItem, ActionItemSource, ActionItemWork, ActionItemSourceStatus, ActionItemsSummary, WisprEntry, WisprIngestResult } from '@shephrd/shared';
 import { redact, redactDeep } from '../redact.ts';
 import { factsExtract, type Extractor } from './extract.ts';
 import { readGranolaNotes, type FetchLike } from './sources/granola.ts';
-import { MIN_ENTRY_TEXT } from './sources/wispr.ts';
+import { MAX_ENTRIES, MIN_ENTRY_TEXT } from './sources/wispr.ts';
 import { KEEP_MS, type ActionItemStore, type StoredItem } from './store.ts';
 
 /**
@@ -16,6 +17,14 @@ export const REFRESH_MS = 15 * MINUTE;
 export const MIN_GAP_MS = MINUTE;
 /** The first Granola read looks back this far; later ones only see notes changed since (and skip the ones read). */
 export const LOOKBACK_MS = 7 * 24 * 3_600_000;
+
+/**
+ * `<source>:<note or entry>:<hash of the line>`. From the words, not the position: an edited note is extracted again, and
+ * a new line must never take over the dismissal or the request of the one that stood in its place. Safe in a URL path.
+ */
+const notePrefix = (source: ActionItemSource, key: string) => `${source}:${key.replace(/[^\w.-]/g, '_')}:`;
+export const itemId = (source: ActionItemSource, key: string, summary: string) =>
+  notePrefix(source, key) + createHash('sha256').update(summary.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim()).digest('hex').slice(0, 12);
 
 export type RequestState = Pick<ActionItemWork, 'status' | 'orchestratorId' | 'paneId' | 'sessionLabel'>;
 export type RequestLookup = (requestId: string) => RequestState | null;
@@ -36,6 +45,10 @@ export class ActionItems {
   private inflight: Promise<ActionItemsSummary> | null = null;
   private lastAttempt = 0;
   private granola: { at: number | null; error: string | null } = { at: null, error: null };
+  /** Every note changed before this was read (ms epoch). Unlike `granola.at`, it stays put while a backlog is left. */
+  private granolaReadTo: number | null = null;
+  /** The Wispr posts run one after the other: the Mac retries one that timed out while the first is still reading. */
+  private wispr: Promise<unknown> = Promise.resolve();
   private timer: NodeJS.Timeout | null = null;
 
   constructor(deps: ActionItemDeps) {
@@ -99,23 +112,38 @@ export class ActionItems {
     return this.deps.store.items().some((i) => this.deps.store.mark(i.id)?.work?.requestId === requestId);
   }
 
-  /** Text → items under `<source>:<key>:<n>`; the text is dropped on return. Facts take over when the model fails. */
+  /** Text → items under `itemId`s, a repeated line once; the text is dropped on return. Facts take over when the model fails. */
   private async extractInto(source: ActionItemSource, key: string, title: string, at: number, text: string): Promise<StoredItem[]> {
     const lines = (await this.deps.extract(text, { source, title }).catch(() => null)) ?? factsExtract(text);
-    return lines.map((summary, n) => ({ id: `${source}:${key}:${n}`, source, summary: redact(summary), title, at }));
+    const byId = new Map(lines.map((l) => redact(l)).map((summary) => [itemId(source, key, summary), summary]));
+    return [...byId].map(([id, summary]) => ({ id, source, summary, title, at }));
   }
 
-  /** Wispr: new dictations from the Mac app (or the data export). Entries read before, and very short ones, are skipped. */
-  async ingestWispr(entries: WisprEntry[]): Promise<WisprIngestResult> {
-    const fresh = entries.filter((e) => !this.deps.store.seen(`wispr:${e.id}`));
-    const found: StoredItem[] = [];
+  /**
+   * Wispr: new dictations from the Mac app (or the data export). Entries read before, and very short ones, are skipped.
+   * At most `MAX_ENTRIES` new ones a call; `remaining` says how many are left for the next.
+   */
+  ingestWispr(entries: WisprEntry[]): Promise<WisprIngestResult> {
+    const run = this.wispr.then(() => this.readWispr(entries));
+    this.wispr = run.catch(() => {});
+    return run;
+  }
+
+  private async readWispr(entries: WisprEntry[]): Promise<WisprIngestResult> {
+    const unread = entries.filter((e) => !this.deps.store.seen(`wispr:${e.id}`));
+    const fresh = unread.slice(0, MAX_ENTRIES);
+    let items = 0;
     for (const e of fresh) {
-      if (e.text.trim().length >= MIN_ENTRY_TEXT) found.push(...(await this.extractInto('wispr', e.id, 'Dictation', e.at, e.text)));
+      // Saved before the entry counts as read: a restart halfway through a batch must not lose its to-dos.
+      if (e.text.trim().length >= MIN_ENTRY_TEXT) {
+        const found = await this.extractInto('wispr', e.id, 'Dictation', e.at, e.text);
+        this.deps.store.add(found);
+        items += found.length;
+      }
       this.deps.store.markSeen(`wispr:${e.id}`, this.now());
     }
-    this.deps.store.add(found);
     if (fresh.length) this.changed();
-    return { ok: true, accepted: fresh.length, items: found.length };
+    return { ok: true, accepted: fresh.length, items, remaining: unread.length - fresh.length };
   }
 
   stale(): boolean {
@@ -146,13 +174,16 @@ export class ActionItems {
   private async readGranola(): Promise<void> {
     const key = this.deps.granolaKey();
     if (!key) return;
-    const since = this.granola.at ? this.granola.at - 10 * MINUTE : this.now() - LOOKBACK_MS;
-    const notes = await readGranolaNotes(this.deps.fetch ?? fetch, key, since, (id, updated) => this.deps.store.seen(`granola:${id}:${updated}`));
+    const started = this.now();
+    const since = this.granolaReadTo ? this.granolaReadTo - 10 * MINUTE : started - LOOKBACK_MS;
+    const { notes, complete } = await readGranolaNotes(this.deps.fetch ?? fetch, key, since, (id, updated) => this.deps.store.seen(`granola:${id}:${updated}`));
     for (const n of notes) {
-      const found = n.text.trim() ? await this.extractInto('granola', n.id, n.title, n.at, n.text) : [];
-      this.deps.store.add(found);
+      // An edited note's lines replace its old ones, except those the user dismissed or sent off.
+      if (n.text.trim()) this.deps.store.replace(notePrefix('granola', n.id), await this.extractInto('granola', n.id, n.title, n.at, n.text));
       this.deps.store.markSeen(`granola:${n.id}:${n.updatedAt}`, this.now());
     }
+    // Cut short: the older notes are still to read, so the next read starts from the same place (the read ones are skipped).
+    if (complete) this.granolaReadTo = started;
     this.granola = { at: this.now(), error: null };
   }
 

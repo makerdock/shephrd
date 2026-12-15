@@ -130,12 +130,12 @@ struct TranscriptView: View, Equatable {
 
     var body: some View {
         let items = ChatItem.build(messages)
-        let lastWork = items.last { if case .work = $0 { return true } else { return false } }?.id
+        let openWork = ChatItem.openWork(items, working: working)
         VStack(alignment: .leading, spacing: spacing) {
             ForEach(items) { item in
                 TranscriptRow(item: item, orchestratorId: orchestrator?.id, workspaceId: orchestrator?.workspaceId,
-                              live: working && item.id == lastWork && items.last?.id == item.id,
-                              open: working && item.id == lastWork)
+                              live: item.id == openWork && items.last?.id == item.id,
+                              open: item.id == openWork)
             }
         }
     }
@@ -156,7 +156,7 @@ struct TranscriptRow: View {
 
     var body: some View {
         switch item {
-        case .text(let m) where m.id.hasPrefix("local-"):
+        case .text(let m) where m.isLocal:
             // Yours, not back in the chat yet: one that never came back says so, with Retry and Dismiss.
             VStack(alignment: .trailing, spacing: 6) {
                 MessageView(message: m, orchestratorId: orchestratorId, workspaceId: workspaceId, paneId: paneId)
@@ -213,7 +213,7 @@ struct MessageView: View, Equatable {
 
     /// Reply needs a chat, and a message the server knows (not one still waiting for its echo).
     private var canReply: Bool {
-        paneId != nil && !message.id.hasPrefix("local-") && (message.role == .user || message.role == .assistant)
+        paneId != nil && !message.isLocal && (message.role == .user || message.role == .assistant)
     }
 
     private func reply() {
@@ -300,7 +300,7 @@ struct MessageView: View, Equatable {
                 .frame(maxWidth: .infinity, alignment: .leading)
         case .assistant, .unknown:
             VStack(alignment: .leading, spacing: 12) {
-                if let thinking = message.reasoning, !thinking.isEmpty { ReasoningFold(text: thinking, streaming: message.streaming == true) }
+                if let thinking = message.reasoning, !thinking.isEmpty { ReasoningFold(text: thinking, streaming: message.streaming == true, id: message.id) }
                 if let rich = message.rich, !rich.isEmpty {
                     RichMessageView(segments: rich)
                 } else if !message.text.isEmpty {

@@ -16,9 +16,12 @@ import { SqliteActionItemStore, type ActionItemStore } from './store.ts';
  * - `GET /action-items`: the list; starts a Granola read in the background when it is older than 15 min (SSE `action-items`).
  * - `POST /action-items/refresh`: waits up to ~25 s for a Granola read (at most one a minute).
  * - `POST /action-items/items/:id/work {workspaceId}` / `.../dismiss`: like the Slack card.
- * - `POST /action-items/wispr/ingest`: the Mac app's Wispr reader (or a data export) posts dictations. Localhost only:
- *   it is not on the phone's allowlist (`lan/app.ts`).
+ * - `POST /action-items/wispr/ingest`: the Mac app's Wispr reader (or a data export) posts dictations. Not for phones: it
+ *   is not on their allowlist (`lan/app.ts`). A full-scope device could reach it, but the Mac app only posts to its own server.
  */
+
+/** The card's events carry private to-dos, and its routes are closed to a phone-scope device: so is its part of `/events`. */
+export const hiddenFromDevice = (ev: ServerEvent, device: { scope?: string } | undefined): boolean => ev.type === 'action-items' && !!device && device.scope !== 'full';
 
 export const extractWithHaiku: Extractor = async (text, ctx) => {
   try {

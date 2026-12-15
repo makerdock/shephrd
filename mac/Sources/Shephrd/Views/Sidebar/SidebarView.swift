@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// Left column: the window strip and server switcher, "Overview" (Needs you and each project's standup across every
+/// Left column: the window strip and server switcher (also the Machines entry), "Overview" (Needs you and each project's standup across every
 /// Workspace), then the Workspaces | Ideas tabs (`SidebarTabs`: the Workspaces with "Today with agents", and the ideas
 /// being shaped), then, pinned above the fleet summary footer (with the load indicator), the selected Workspace's
 /// "Closed & archived" Sessions (`ClosedSessionsSection`). Overview, Closed & archived and the footer apply to both
@@ -26,8 +26,10 @@ struct SidebarView: View {
                     .padding(.trailing, 10)
                 }
 
-            // Which server the whole window shows (This Mac, or a paired remote box); `ServerSwitcher.swift`.
-            ServerSwitcher()
+            // Which server the whole window shows (This Mac, or a paired remote box); `ServerSwitcher.swift`. It is also
+            // the Machines entry: the name opens the Machines page (servers, paired devices, Instabox boxes and NoMac,
+            // `Views/Machines`), the chevron switches server.
+            ServerSwitcher(opensMachines: true)
                 .padding(.horizontal, 10)
                 .padding(.bottom, 6)
 
@@ -41,10 +43,6 @@ struct SidebarView: View {
             // The selected Workspace's closed and archived Sessions, collapsed by default (ClosedSessionsSection.swift):
             // the way back to them since the Projects list left the Workspace tab (#177).
             ClosedSessionsSection()
-            // Machines: servers, paired devices, Instabox boxes and NoMac (`Views/Machines`).
-            SidebarMachinesRow()
-                .padding(.horizontal, 10)
-                .padding(.bottom, 6)
             FleetSummary()
         }
         // The floating panel (`floatingPanel()`) draws the fill; none here, so the sidebar reads as one panel.
@@ -286,25 +284,6 @@ struct OverviewRow: View {
     }
 }
 
-/// The sidebar's Machines entry, just above the footer (⌘⇧M): opens the Machines page in the main area.
-struct SidebarMachinesRow: View {
-    @Environment(AppStore.self) private var store
-
-    var body: some View {
-        let selected = ShellRoute.sidebarSelection(store) == "machines"
-        Button { store.openMachines() } label: {
-            HStack(spacing: 10) {
-                Text("Machines").font(Theme.font(14, .medium)).foregroundStyle(SidebarRowInk.title(selected))
-                Spacer(minLength: 4)
-            }
-            .padding(.horizontal, 10).padding(.vertical, 8)
-        }
-        .buttonStyle(SidebarRowStyle(selected: selected))
-        .help("Servers, paired devices, Instabox boxes and NoMac (⇧⌘M)")
-        .accessibilityAddTraits(selected ? .isSelected : [])
-    }
-}
-
 struct WorkspaceRow: View {
     @Environment(AppStore.self) private var store
     var workspace: Workspace
@@ -366,6 +345,11 @@ struct WorkspaceRow: View {
 /// them, in the accent, only while something waits; the update line only while there is one.
 struct FleetSummary: View {
     @Environment(AppStore.self) private var store
+    @State private var credits: CreditsStore?
+
+    /// The server whose credits to poll: none in demo mode or while it is away.
+    private var creditsServer: String? { !store.demo && store.connection == .online ? store.serverId : nil }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
             HStack(spacing: 5) {
@@ -383,7 +367,19 @@ struct FleetSummary: View {
             }
             // This Mac's load (the server's load guard): CPU, thermal, disk; opens Pause all / Resume all.
             LoadIndicator()
+            // Credits and quota: the worst provider in one line (Views/Shell/CreditsStatus.swift).
+            if let credits, credits.serverId == store.serverId { CreditsStatus(store: credits) }
             UpdateIndicator()
+        }
+        .task(id: creditsServer) {
+            guard let id = creditsServer else { return }
+            let app = store
+            // `api` is read at call time (it can be swapped). A reconnect keeps the last reading on screen.
+            let polled = credits?.serverId == id ? credits! : CreditsStore(serverId: id) { range, refresh in
+                try await app.api.credits(range: range, refresh: refresh)
+            }
+            credits = polled
+            await polled.poll()
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.horizontal, 20)

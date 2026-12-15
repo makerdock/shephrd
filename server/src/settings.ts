@@ -8,7 +8,8 @@ import { config } from './config.ts';
  * `orchestrator` for orchestrator-level agents (the tab Workspace agent, `start_project`, `POST /workspaces/:id/tabs`,
  * `spawn_session`, an idea's planning agent), `worker` for a local `spawn_worker` Worker. The apps edit it
  * (`GET`/`PUT /api/settings`); it is global to Shephrd: nothing in a repo is ever read to decide which harness runs.
- * The primary also updates headless Workspace chats and queues open local sessions for migration. Cloud Sessions
+ * The primary also updates headless Workspace chats (unless they run on eve, which stays: `followPrimaryHarness`) and
+ * queues open local sessions for migration. Cloud Sessions
  * still require Claude. Explicit Worker settings are independent.
  */
 

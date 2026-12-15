@@ -35,7 +35,7 @@ export interface ActionItemWork {
 }
 
 export interface ActionItem {
-  /** Stable: `<source>:<note or entry id>:<n>`. */
+  /** `<source>:<note or entry id>:<hash of the summary>`: the same line keeps its id, a reworded one is a new item. */
   id: string;
   source: ActionItemSource;
   /** One plain line, in the extraction model's words (or the sentence's own words when the model didn't answer). */
@@ -85,4 +85,6 @@ export interface WisprIngestResult {
   accepted: number;
   /** Items they produced. */
   items: number;
+  /** New entries over the per-call cap, not read: send the same body again for them. */
+  remaining: number;
 }

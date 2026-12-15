@@ -7,7 +7,8 @@
 
 export const GRANOLA_BASE = 'https://public-api.granola.ai/v1';
 const PAGE_SIZE = 30;
-const MAX_PAGES = 2;
+/** A stop for a cursor that never ends. Pages of notes already read must be paged past to reach a backlog behind them. */
+const MAX_PAGES = 20;
 
 export interface GranolaNote {
   id: string;
@@ -54,12 +55,12 @@ async function get(fetchImpl: FetchLike, key: string, path: string): Promise<Jso
 
 /**
  * Notes updated since `since` (newest first, at most `limit`), each with its text. `skip` says which (id, updatedAt) were
- * already read, so their bodies aren't fetched again.
+ * already read, so their bodies aren't fetched again. `complete` is false when the read stopped before the last note.
  */
-export async function readGranolaNotes(fetchImpl: FetchLike, key: string, since: number, skip: (id: string, updatedAt: number) => boolean, limit = 20): Promise<GranolaNote[]> {
+export async function readGranolaNotes(fetchImpl: FetchLike, key: string, since: number, skip: (id: string, updatedAt: number) => boolean, limit = 20): Promise<{ notes: GranolaNote[]; complete: boolean }> {
   const out: GranolaNote[] = [];
   let cursor = '';
-  for (let page = 0; page < MAX_PAGES && out.length < limit; page++) {
+  for (let page = 0; page < MAX_PAGES; page++) {
     const q = new URLSearchParams({ page_size: String(PAGE_SIZE), updated_after: new Date(since).toISOString() });
     if (cursor) q.set('cursor', cursor);
     const body = await get(fetchImpl, key, `/notes?${q}`);
@@ -67,16 +68,16 @@ export async function readGranolaNotes(fetchImpl: FetchLike, key: string, since:
     for (const raw of Array.isArray(list) ? list : []) {
       const head = parseNote(raw);
       if (!head || skip(head.id, head.updatedAt)) continue;
+      if (out.length >= limit) return { notes: out, complete: false };
       let note = head;
       if (!note.text) {
         const full = parseNote(await get(fetchImpl, key, `/notes/${encodeURIComponent(head.id)}?include=transcript`));
         if (full) note = { ...head, text: full.text };
       }
       out.push(note);
-      if (out.length >= limit) break;
     }
     cursor = str(body.cursor ?? body.next_cursor ?? body.nextCursor);
-    if (!cursor) break;
+    if (!cursor) return { notes: out, complete: true };
   }
-  return out;
+  return { notes: out, complete: false };
 }

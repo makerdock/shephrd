@@ -9,10 +9,11 @@ import type { ActionItemResult, ActionItemsSummary, ServerEvent, WisprIngestResu
 import type { Fleet } from '../fleet.ts';
 import { getRequest } from '../workspace-agent/ledger.ts';
 import { extractPrompt, factsExtract, readExtract, type Extractor } from './extract.ts';
-import { actionItemsRouter } from './routes.ts';
+import { actionItemsRouter, hiddenFromDevice } from './routes.ts';
+import { ActionItems, itemId } from './service.ts';
 import { parseNote } from './sources/granola.ts';
-import { readIngest } from './sources/wispr.ts';
-import { MemoryActionItemStore } from './store.ts';
+import { MAX_ENTRIES, readIngest } from './sources/wispr.ts';
+import { MemoryActionItemStore, SqliteActionItemStore, type ActionItemStore } from './store.ts';
 
 /**
  * The Action items card end to end on the two fixtures (a sample Granola meeting, a sample Wispr dictation): a canned
@@ -45,6 +46,77 @@ describe('sources', () => {
     const r = readIngest({ export: { dictations: [{ uuid: 'a', createdAt: '2026-12-14T10:00:00Z', formattedText: 'Remind me to call Sam about the contract.' }] } });
     assert.ok('entries' in r && r.entries[0]?.id === 'a' && r.entries[0].at > 0);
     assert.ok('error' in readIngest({ nope: 1 }));
+  });
+});
+
+describe('ActionItems', () => {
+  const MIN = 60_000;
+  /** A Granola with `notes`, 30 a page, newest first, honouring `updated_after`; `asked` keeps each read's value. */
+  const granola = (notes: { id: string; updated_at: string; summary_markdown: string }[], asked: number[] = []) =>
+    (async (url: string) => {
+      const q = new URL(url).searchParams;
+      const after = Date.parse(q.get('updated_after')!);
+      const from = Number(q.get('cursor') ?? 0);
+      if (!from) asked.push(after);
+      const list = notes.filter((n) => Date.parse(n.updated_at) > after).sort((a, b) => Date.parse(b.updated_at) - Date.parse(a.updated_at));
+      return new Response(JSON.stringify({ notes: list.slice(from, from + 30), cursor: from + 30 < list.length ? String(from + 30) : null }), { status: 200 });
+    }) as unknown as typeof fetch;
+
+  for (const [name, make] of [['memory', () => new MemoryActionItemStore()], ['sqlite', () => new SqliteActionItemStore()]] as [string, () => ActionItemStore][]) {
+    it(`an edited note's new line never inherits a dismissal, and its old lines go (${name})`, async () => {
+      const clock = { t: Date.now() };
+      const note = { id: `edit-${name}`, updated_at: new Date(clock.t - MIN).toISOString(), summary_markdown: 'v1' };
+      let lines = ['Send the deck', 'Call Sam', 'Call  sam!'];
+      const items = new ActionItems({ store: make(), extract: async () => lines, granolaKey: () => 'k', fetch: granola([note]), now: () => clock.t });
+      const mine = (s: ActionItemsSummary) => s.items.filter((i) => i.id.startsWith(`granola:edit-${name}:`)).map((i) => i.summary).sort();
+      const first = await items.refresh();
+      assert.equal(mine(first).length, 2);
+      items.dismiss(itemId('granola', note.id, 'Send the deck'));
+      clock.t += 20 * MIN;
+      note.updated_at = new Date(clock.t - MIN).toISOString();
+      lines = ['Sign the contract', 'Send the deck'];
+      assert.deepEqual(mine(await items.refresh()), ['Sign the contract']);
+    });
+  }
+
+  it('a Granola backlog over the per-read cap is read over the next reads', async () => {
+    const clock = { t: Date.now() };
+    const notes = Array.from({ length: 75 }, (_, i) => ({ id: `n${i}`, updated_at: new Date(clock.t - (i + 1) * 60 * MIN).toISOString(), summary_markdown: `note ${i}` }));
+    const asked: number[] = [];
+    const items = new ActionItems({ store: new MemoryActionItemStore(), extract: async (t) => [`Do ${t}`], granolaKey: () => 'k', fetch: granola(notes, asked), now: () => clock.t });
+    const counts: number[] = [];
+    for (let i = 0; i < 5; i++) {
+      counts.push((await items.refresh()).items.length);
+      clock.t += 15 * MIN;
+    }
+    assert.deepEqual(counts, [20, 40, 60, 75, 75]);
+    assert.ok(asked[4]! > Date.parse(notes[0]!.updated_at), 'once caught up, only recent changes are asked for');
+  });
+
+  it("a Wispr batch cut off midway keeps the read entries' items", async () => {
+    const store = new MemoryActionItemStore();
+    let calls = 0;
+    const items = new ActionItems({ store, extract: () => (++calls === 1 ? Promise.resolve(['Call Sam']) : new Promise(() => {})), granolaKey: () => null });
+    const text = 'Remind me to call Sam about it.';
+    void items.ingestWispr([{ id: 'a', at: Date.now(), text }, { id: 'b', at: Date.now(), text }]);
+    while (calls < 2) await new Promise((r) => setTimeout(r, 1));
+    assert.ok(store.seen('wispr:a') && !store.seen('wispr:b'));
+    assert.deepEqual(store.items().map((i) => i.summary), ['Call Sam']);
+  });
+
+  it('a large export goes in over repeated posts; overlapping posts read an entry once', async () => {
+    let calls = 0;
+    const items = new ActionItems({ store: new MemoryActionItemStore(), extract: async () => (calls++, []), granolaKey: () => null });
+    const read = readIngest({ export: Array.from({ length: 60 }, (_, i) => ({ uuid: `e${i}`, createdAt: '2026-12-14T10:00:00Z', text: 'Remind me to call Sam about it.' })) });
+    assert.ok('entries' in read);
+    const got = await Promise.all([1, 2, 3, 4].map(() => items.ingestWispr(read.entries)));
+    assert.deepEqual(got.map((r) => [r.accepted, r.remaining]), [[MAX_ENTRIES, 35], [MAX_ENTRIES, 10], [10, 0], [0, 0]]);
+    assert.equal(calls, 60);
+  });
+
+  it("the card's events stay off a phone-scope device's stream", () => {
+    const ev: ServerEvent = { type: 'action-items', summary: { sources: [], refreshing: false, items: [] } };
+    assert.deepEqual([undefined, { scope: 'full' }, { scope: 'phone' }].map((d) => hiddenFromDevice(ev, d)), [false, false, true]);
   });
 });
 

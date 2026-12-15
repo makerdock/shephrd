@@ -62,6 +62,17 @@ struct ActionItemsCard: View {
     }
 }
 
+// Here, not in Models/ActionItems.swift: `Fmt` is Mac only, and the iPhone app compiles that file.
+extension ActionItem {
+    /// "Pricing sync with Maya · 35m", "Dictation · 1h".
+    var detail: String { "\(title) · \(Fmt.ago(at))" }
+    var accessibilityText: String {
+        var parts = ["\(sourceLabel): \(summary)", detail]
+        if let work { parts.append(work.statusLabel) }
+        return parts.joined(separator: ", ")
+    }
+}
+
 /// One item: the source glyph, the summary, "title · 35m", and its request's state once it's being worked on.
 struct ActionItemRow: View {
     @Environment(AppStore.self) private var store
@@ -171,6 +182,7 @@ struct ActionItemSourcesSettings: View {
                     Text("Read Wispr Flow dictation on this Mac").font(Theme.font(14, .semibold)).foregroundStyle(Theme.textStrong)
                 }
                 .toggleStyle(.switch)
+                .disabled(store.isRemote)
                 .onChange(of: wispr) { _, on in store.setWisprReader(on) }
                 Text(wisprLine).font(Theme.font(12)).foregroundStyle(store.wisprReaderState == nil ? Theme.text : Theme.warning)
                     .fixedSize(horizontal: false, vertical: true)
@@ -187,7 +199,8 @@ struct ActionItemSourcesSettings: View {
     }
 
     private var wisprLine: String {
-        store.wisprReaderState
-            ?? "Off by default. Wispr has no API for dictation history, so Shephrd reads Wispr's local data read-only, sends new dictation to this server to find your to-dos, and keeps only those. Needs Wispr to store history locally."
+        if store.isRemote { return "Dictation stays on this Mac, so only This Mac's own server can read it, not \(store.serverName). Switch to This Mac to change this." }
+        return store.wisprReaderState
+            ?? "Off by default. Wispr has no API for dictation history, so Shephrd reads Wispr's local data read-only, sends new dictation to the Shephrd server on this Mac to find your to-dos, and keeps only those. Needs Wispr to store history locally."
     }
 }

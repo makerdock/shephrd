@@ -6,6 +6,7 @@ import type { WisprEntry } from '@shephrd/shared';
  * "Download your data" export. This turns either body into entries. The text is used once and never kept.
  */
 
+/** New entries read per call (`ActionItems.ingestWispr`, which answers how many `remaining`). */
 export const MAX_ENTRIES = 25;
 export const MAX_ENTRY_TEXT = 3_000;
 export const MIN_ENTRY_TEXT = 20;
@@ -38,5 +39,5 @@ export function readIngest(body: unknown): { entries: WisprEntry[] } | { error: 
   }
   if (!Array.isArray(list)) return { error: 'Send {"entries": [{"id", "at", "text"}]} or {"export": <Wispr data export>}' };
   const entries = list.map(toEntry).filter((e): e is WisprEntry => !!e);
-  return { entries: entries.slice(0, MAX_ENTRIES) };
+  return { entries };
 }

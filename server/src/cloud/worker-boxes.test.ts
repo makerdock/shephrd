@@ -100,7 +100,7 @@ test('the pushed-work check ignores regenerated cloud-parity reports', async () 
   assert.match(script, /grep -v -E ' "\?docs\/reports\/cloud-parity\\\.'/);
   const { execFileSync } = await import('node:child_process');
   const { mkdtempSync, mkdirSync, writeFileSync } = await import('node:fs');
-  const dir = mkdtempSync('/tmp/wb-');
+  const dir = mkdtempSync(`${(await import('node:os')).tmpdir()}/wb-`);
   const git = (...a: string[]) => execFileSync('git', ['-C', dir, ...a], { stdio: 'pipe' });
   git('init', '-q');
   git('-c', 'user.email=a@b', '-c', 'user.name=a', 'commit', '-q', '--allow-empty', '-m', 'x');

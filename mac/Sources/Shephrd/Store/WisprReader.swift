@@ -2,7 +2,8 @@ import Foundation
 import SQLite3
 
 // Wispr Flow has no API for dictation history, so this reads Wispr's own local database on this Mac, read-only and only
-// when you switch it on (Settings → Apps → "Meetings & dictation"). New dictations are sent to the local Shephrd server
+// when you switch it on (Settings → Apps → "Meetings & dictation"). New dictations are sent to the Shephrd server on this
+// Mac only, never to a paired remote one
 // (`POST /api/action-items/wispr/ingest`), which pulls out your to-dos and drops the text; nothing is stored here but a
 // cursor (the newest dictation already sent). The database is `~/Library/Application Support/Wispr Flow/flow.sqlite`.
 // It is not a documented format: the reader looks for a `History` table with text and timestamp columns and says
@@ -44,11 +45,17 @@ enum WisprReader {
         guard sqlite3_prepare_v2(db, sql, -1, &stmt, nil) == SQLITE_OK, let stmt else { return .unrecognised }
         defer { sqlite3_finalize(stmt) }
         var out: [WisprEntry] = []
-        while sqlite3_step(stmt) == SQLITE_ROW, out.count < limit {
-            guard let at = millis(stmt, 1), at > after, let t = sqlite3_column_text(stmt, 2) else { continue }
+        var rows = 0, dated = 0
+        while out.count < limit, sqlite3_step(stmt) == SQLITE_ROW {
+            rows += 1
+            guard let at = millis(stmt, 1) else { continue }
+            dated += 1
+            guard at > after, let t = sqlite3_column_text(stmt, 2) else { continue }
             let rawId = sqlite3_column_text(stmt, 0).map { String(cString: $0) } ?? String(Int(at))
             out.append(WisprEntry(id: rawId, at: at, text: String(cString: t)))
         }
+        // Dictations, but not one readable time: say so instead of an empty list for ever.
+        if rows > 0, dated == 0 { return .unrecognised }
         return .entries(out)
     }
 
@@ -69,7 +76,7 @@ enum WisprReader {
         return names
     }
 
-    /// A timestamp column as ms epoch: a number (seconds or ms) or an ISO-8601 string.
+    /// A timestamp column as ms epoch: a number (seconds or ms) or a date string.
     private static func millis(_ stmt: OpaquePointer, _ col: Int32) -> Double? {
         switch sqlite3_column_type(stmt, col) {
         case SQLITE_INTEGER, SQLITE_FLOAT:
@@ -77,14 +84,24 @@ enum WisprReader {
             return v < 1e12 ? v * 1000 : v
         case SQLITE_TEXT:
             guard let c = sqlite3_column_text(stmt, col) else { return nil }
-            let s = String(cString: c)
-            let f = ISO8601DateFormatter()
-            f.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-            let g = ISO8601DateFormatter()
-            return (f.date(from: s) ?? g.date(from: s)).map { $0.timeIntervalSince1970 * 1000 } ?? Double(s)
+            return millis(String(cString: c))
         default:
             return nil
         }
+    }
+
+    /// ISO-8601, the same with spaces ("2026-12-14 10:00:00.000 +00:00", as SQLite libraries write it; UTC when it names
+    /// no zone), or a number as text.
+    static func millis(_ text: String) -> Double? {
+        if let v = Double(text) { return v < 1e12 ? v * 1000 : v }
+        var s = text.trimmingCharacters(in: .whitespaces)
+        if let gap = s.firstIndex(of: " ") { s.replaceSubrange(gap...gap, with: "T") }
+        s = s.replacingOccurrences(of: " ", with: "")
+        if s.range(of: "(Z|[+-][0-9]{2}:?[0-9]{2})$", options: .regularExpression) == nil { s += "Z" }
+        let f = ISO8601DateFormatter()
+        f.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        let g = ISO8601DateFormatter()
+        return (f.date(from: s) ?? g.date(from: s)).map { $0.timeIntervalSince1970 * 1000 }
     }
 }
 
@@ -99,9 +116,10 @@ extension AppStore {
         if on { startWisprReader() } else { wisprReaderState = nil }
     }
 
-    /// Starts the loop when it's switched on (idempotent): a pass at once, then every 5 minutes.
+    /// Starts the loop when it's switched on (idempotent): a pass at once, then every 5 minutes. Only on this Mac's own
+    /// server: dictation is never sent to a remote one, and the one cursor belongs to one server.
     func startWisprReader() {
-        guard !demo, wisprReaderEnabled, wisprReaderTask == nil else { return }
+        guard !demo, !isRemote, wisprReaderEnabled, wisprReaderTask == nil else { return }
         wisprReaderTask = Task { [weak self] in
             while !Task.isCancelled {
                 await self?.wisprPass()

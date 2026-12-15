@@ -21,6 +21,21 @@ final class ActionItemsTests: XCTestCase {
         XCTAssertEqual(s.items[1].work?.statusLabel, "In progress")
     }
 
+    /// The id's ":" must reach the server as it is, not encoded twice ("%253A").
+    func testAnItemIdIsNotEncodedTwice() {
+        let req = APIClient().request("POST", "action-items/items/granola:n1:0a1b2c/dismiss")
+        XCTAssertEqual(req.url?.absoluteString.contains("%25"), false)
+        XCTAssertEqual(req.url?.path, "/api/action-items/items/granola:n1:0a1b2c/dismiss")
+    }
+
+    func testWisprTimestampForms() {
+        let want = 1_797_242_400_000.0  // 2026-12-14T10:00:00Z
+        for s in ["2026-12-14T10:00:00Z", "2026-12-14T10:00:00.000Z", "2026-12-14 10:00:00.000 +00:00", "2026-12-14 10:00:00", "1797242400", "1797242400000"] {
+            XCTAssertEqual(WisprReader.millis(s), want, s)
+        }
+        XCTAssertNil(WisprReader.millis("yesterday"))
+    }
+
     func testHidesWithNoItemsAndReplacesOrRemovesOne() {
         XCTAssertFalse(ActionItemsSummary().showsCard)
         let s = ActionItemsSummary.demo()

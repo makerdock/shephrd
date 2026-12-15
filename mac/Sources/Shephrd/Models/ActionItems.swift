@@ -3,7 +3,8 @@ import Foundation
 // The Overview's Action items card: the Codable mirror of `ActionItemsSummary` in packages/shared (`actionItems.ts`), from
 // `GET /api/action-items`, `POST /api/action-items/refresh`, the item actions and the SSE `action-items` event. The to-dos
 // for you that Shephrd pulled out of Granola meetings and Wispr Flow dictation; only the extracted lines are kept.
-// Mac only for now: the phone has no Action items card (the routes are not on the LAN allowlist).
+// The phone has no Action items card (the routes are not on the LAN allowlist), but `ServerEvent` in Wire.swift names
+// `ActionItemsSummary`, so the iPhone app compiles this file too (mobile/project.yml): keep it Foundation only.
 
 struct ActionItemsSummary: Codable, Hashable, Sendable {
     @DefaultEmpty var sources: [ActionItemSourceStatus] = []
@@ -64,13 +65,6 @@ struct ActionItem: Codable, Hashable, Sendable, Identifiable {
 
     var sourceLabel: String { source == "granola" ? "Granola" : "Wispr" }
     var sourceSymbol: String { source == "granola" ? "person.2.wave.2" : "waveform" }
-    /// "Pricing sync with Maya · 35m", "Dictation · 1h".
-    var detail: String { "\(title) · \(Fmt.ago(at))" }
-    var accessibilityText: String {
-        var parts = ["\(sourceLabel): \(summary)", detail]
-        if let work { parts.append(work.statusLabel) }
-        return parts.joined(separator: ", ")
-    }
 }
 
 struct ActionItemWork: Codable, Hashable, Sendable {
@@ -120,4 +114,6 @@ struct WisprIngestResult: Decodable, Sendable {
     var ok: Bool
     var accepted: Int
     var items: Int
+    /// New entries over the server's per-call cap, not read.
+    var remaining: Int?
 }

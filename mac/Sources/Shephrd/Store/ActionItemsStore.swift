@@ -14,13 +14,14 @@ extension APIClient {
         try await send(ActionItemsSummary.self, "POST", "action-items/refresh", timeout: 40)
     }
 
+    /// `id` goes in as it is: `request` encodes the path, and encoding it here too made every call a 404.
     func workOnActionItem(_ id: String, workspaceId: String) async throws -> ActionItemResult {
-        try await send(ActionItemResult.self, "POST", "action-items/items/\(id.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? id)/work",
+        try await send(ActionItemResult.self, "POST", "action-items/items/\(id)/work",
                        body: ActionItemWorkRequest(workspaceId: workspaceId))
     }
 
     func dismissActionItem(_ id: String) async throws -> ActionItemResult {
-        try await send(ActionItemResult.self, "POST", "action-items/items/\(id.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? id)/dismiss")
+        try await send(ActionItemResult.self, "POST", "action-items/items/\(id)/dismiss")
     }
 
     func ingestWispr(_ entries: [WisprEntry]) async throws -> WisprIngestResult {

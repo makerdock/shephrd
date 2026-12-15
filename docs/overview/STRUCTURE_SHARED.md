@@ -96,6 +96,11 @@ also read-only on the LAN listener: `configured`, `keySource`, `userId`, `apps: 
 `ComposioWorkspaceRequest`. `ComposioStatus` also has `envFile` and `keySource: 'env-file'`; connections carry `name`/`logo`. None carries the API key.
 The Swift mirror is `mac/…/Models/Composio.swift`, compiled into both the Mac app and the iOS app.
 
+## credits.ts
+
+Credits and quota (docs/API.md "Credits and quota"), re-exported from `index.ts`: `CreditsResponse`, `CreditSnapshot`, `CreditPoint`, `CreditState`, `CreditRange`. Swift mirror: `mac/…/Models/Credits.swift` (lenient: unknown states read as `.unknown`, a bad provider is skipped).
+
+
 ## setup.ts
 
 Server setup (docs/API.md "Server setup"), re-exported from `index.ts`: `SetupStatus`, `SetupTool` (`SetupToolId`,
@@ -176,7 +181,7 @@ The file is the fleet run's shared contract: change it only together with its Sw
 
 Shephrd's own wire types, re-exported from `index.ts` (`export type *`): `AgentLevel`, `ProjectPlan` / `Wave` / `Todo` /
 `PullRequest`, `Meeting` / `NewMeetingRequest` / `MeetingKind`, `Alignment` / `AlignmentQuestion`, `OrbState`, `WorkerContent`,
-and `ShephrdEvent` (`plan`, `meetings`, `alignment`), which is part of `ServerEvent`. `Orchestrator` gained `level` and `plan`;
+and `ShephrdEvent` (`plan`, `meetings`, `alignment`), which is part of `ServerEvent`. `AttentionSummary` / `AttentionSummaryItem` / `AttentionVerb` are the widgets' one-request Needs-you (`GET /api/attention/summary`); Swift mirror `mac/…/Models/AttentionSummary.swift` (Foundation only). `Orchestrator` gained `level` and `plan`;
 `Workspace` gained `workspaceAgentId`; `TabAgentKind` gained `opencode`. The Mac app mirrors these as Codable structs
 (`mac/`, see STRUCTURE_MAC.md), so change both sides together. The routes are in `docs/API.md`.
 
@@ -189,7 +194,7 @@ with its live status and Session. `ShephrdEvent` has `slack-summary` `{summary}`
 
 `mac/Sources/Shephrd/Models/SlackSummary.swift` (shared into the iPhone app).
 
-`ActionItemsSummary` / `ActionItem` / `ActionItemSource` / `ActionItemSourceStatus` / `ActionItemWork` / `ActionItemWorkRequest` / `ActionItemResult` / `WisprEntry` / `WisprIngestRequest` / `WisprIngestResult` (`actionItems.ts`): the Overview's Action items card (`GET /api/action-items`): to-dos pulled from Granola meetings and Wispr dictation (`items` newest first, `sources` with each source's state; only extracted lines, never source text). `ServerEvent` has `action-items` `{summary}`. Swift mirror: `mac/Sources/Shephrd/Models/ActionItems.swift` (Mac only for now).
+`ActionItemsSummary` / `ActionItem` / `ActionItemSource` / `ActionItemSourceStatus` / `ActionItemWork` / `ActionItemWorkRequest` / `ActionItemResult` / `WisprEntry` / `WisprIngestRequest` / `WisprIngestResult` (`actionItems.ts`): the Overview's Action items card (`GET /api/action-items`): to-dos pulled from Granola meetings and Wispr dictation (`items` newest first, `sources` with each source's state; only extracted lines, never source text). `ServerEvent` has `action-items` `{summary}`. Swift mirror: `mac/Sources/Shephrd/Models/ActionItems.swift` (compiled into the iPhone app too, for `ServerEvent`; only the Mac has the card).
 
 `Standup` / `StandupPr`: one project's (Workspace's) standup for the Overview page (`GET /api/standups`), written about
 the project as a whole: `done` (last 24 h: merged PRs and delivered work), `doing`, `blocked` (needs you), `next` (string
@@ -254,8 +259,9 @@ Reminders + Session health check: `ReminderSchedule` (`once` `{at}` | `every` `{
 
 Long-term memory (server `memory/`): `MemoryKind` (raw events `request` | `report` | `pr` | `plan` | `reply` | `note`, and
 the distilled durable kinds `preference` | `decision` | `fact` | `outcome`) and `MemoryHit` (`GET /recall`, `/mcp/recall`,
-the `recall` tools; `score` is relevance × recency × importance, optional `importance` 0–1). No Swift mirror: the apps
-don't read it.
+the `recall` tools; `score` is relevance × recency × importance, optional `importance` 0–1). No Swift mirror of `MemoryHit`:
+the apps don't read it. Settings → Memory reads `MemoryEntry` / `MemoryPage` (`GET /memory`) and `MemoryDeleteResult`
+(`DELETE /memory/:id`), mirrored in `Models/Memory.swift` with `MemoryKind`.
 `Workspace.scheduled: ScheduledItems` (index.ts) is always present (`{reminders: [], routines: []}` from `herdr/model.ts`)
 and filled by `Fleet`'s `scheduled` hook, like `closedSessions`. All four, `Routine` included, now have Swift mirrors in
 `Wire.swift`.
@@ -377,7 +383,7 @@ cards, scope `"system"`; an orphan card adds the action `stop`). Swift mirror: `
 
 The Machines page (docs/API.md "Machines", server `src/machines/`), re-exported from `index.ts`: `MachineKind` (`server` |
 `device` | `box` | `nomac` | `ssh`, the last reserved), `MachineStatus`, `MachineAction` (only actions with a route:
-`revoke`, `stop`, `resume`, `delete`), `MachineActionRequest` / `MachineActionRefusal` (box stop / delete), `MachineCost` (always `estimated: true`), the per-kind blocks `MachineServerInfo`, `MachineDeviceInfo`,
+`revoke`, `stop`, `resume`, `delete`), `MachineActionRequest` / `MachineActionRefusal` (box stop / delete), `MachineCost` (always `estimated: true`), `MachineCaps` / `MachineCapacity` / `MachineHealth` (optional `caps`, `capacity`, `health` on `Machine`), `NEEDS` / `Need` (`spawn_session` `needs`), the per-kind blocks `MachineServerInfo`, `MachineDeviceInfo`,
 `MachineBoxInfo` (`orphan`, `ownerSessionId`, `worker`), `MachineNomacInfo`, `Machine` and `MachineList` (`GET
 /api/machines`: `machines`, `spend` for the whole Instabox account, `notes` for sources that couldn't be read). Swift mirror:
 `mac/…/Models/Machines.swift` (lenient decoding). Tests: `mac/Tests/ShephrdTests/MachinesDecodingTests.swift`.
