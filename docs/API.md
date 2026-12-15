@@ -167,6 +167,12 @@ request whose handler is gone answers 409. The box gets `{saved: true, name, pat
 `{cancelled: true, name, reason?}`. The plugin waits up to 18 minutes for this tool (the server's 15 plus grace), and the
 bridge keeps the box on the 1 s poll and holds its lease while the handler runs.
 
+## Credits and quota
+
+| Method | Path | Does |
+|---|---|---|
+| GET | `/credits?range=24h\|7d&refresh=1` | `CreditsResponse` (`packages/shared/src/credits.ts`): one `CreditSnapshot` per provider (`id`, `label`, SF Symbol `icon`, `state` `ok`/`warn`/`over`/`unknown`/`not_connected`/`error`, `used`, `limit`, `balance`, `unit`, `resetsAt`, `fetchedAt`, `stale`, `hint`, `error`, `history`) plus `worst`. Always 200: a failing provider is its own `error` (redacted, cut; never an upstream body or a key), and its last good reading is served with `stale: true`. A provider with no key or sign-in is `not_connected` with a `hint`. warn at ≥80% of `limit`, over above 100% (a balance-only provider such as NoMac uses fixed balances: warn under $3, over under $1). Readings are cached per provider (60 s; 5 min for GitHub and the LLM keys) and shared by every client; `refresh=1` skips the cache at most once per 15 s. `history` is the range's samples (one per 5 min, kept 8 days, at most 200 points). Providers: GitHub Actions (minutes this month from `gh api /users/{login}/settings/billing/usage`, the server's sign-in with the `user` scope; the report has no included-minutes figure, so `limit` is null), LLM API spend (`ANTHROPIC_ADMIN_KEY` / `OPENAI_ADMIN_KEY`, optional `SHEPHRD_LLM_BUDGET_USD`), Instabox (`instabox usage`), NoMac (`nomac whoami`). Code: `server/src/credits/`. |
+
 ## Host CLI (`host_cli`: a box borrows the server's Railway / Vercel / gh login)
 
 A cloud Session's box is not logged in to Railway, Vercel or GitHub Actions; the Shephrd server is. `host_cli {tool: 'railway' | 'vercel' | 'gh', args: string[], cwd?: 'repo'}` (the plugin's MCP tool; a box's call `kind: 'call'`, `tool: 'host_cli'`, a detached handler in `server/src/cloud/calls.ts`) asks the server to run one allowlisted command with its own login and send back `{exitCode, stdout, stderr, truncated?, timedOut?, note?}`. The box never gets a credential. Boxes only: a local Session is refused (400, "run the CLI directly"). Design and code: `server/src/hostcli/` (docs/overview/STRUCTURE_SERVER.md), box-side guidance: docs/host-cli.md.
