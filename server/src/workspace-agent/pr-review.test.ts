@@ -156,13 +156,14 @@ function fakeGh(opts: { files?: unknown[]; graphql?: () => unknown; writes?: Rec
 interface Sent {
   session: [string, string][];
   reopen: [string, string][];
+  reopened: [string, string][];
   agent: [string, string][];
   merged: string[];
 }
 
-function service(opts: { session?: PrSessionLink | null; gh?: ReturnType<typeof fakeGh>; now?: () => number; failSession?: boolean } = {}) {
+function service(opts: { session?: PrSessionLink | null; gh?: ReturnType<typeof fakeGh>; now?: () => number; failSession?: boolean; reopenDelay?: Promise<void> } = {}) {
   const gh = opts.gh ?? fakeGh();
-  const sent: Sent = { session: [], reopen: [], agent: [], merged: [] };
+  const sent: Sent = { session: [], reopen: [], reopened: [], agent: [], merged: [] };
   const sessionCalls: [string, string, string | null][] = [];
   const deps: PrReviewDeps = {
     github: new PrGithub({ run: gh.run, now: opts.now }),
@@ -178,8 +179,10 @@ function service(opts: { session?: PrSessionLink | null; gh?: ReturnType<typeof 
     },
     reopen: async (closedId, text) => {
       sent.reopen.push([closedId, text]);
-      return { tabId: 't-new' };
+      await opts.reopenDelay;
+      return { tabId: 't-new', paneId: 'p-new' };
     },
+    toReopened: (tab, text) => void sent.reopened.push([tab.paneId, text]),
     toWorkspaceAgent: (ws, text) => void sent.agent.push([ws, text]),
     afterMerge: (url) => void sent.merged.push(url),
   };
@@ -336,6 +339,13 @@ describe('PR viewer: writes call gh with the right arguments', () => {
     await assert.rejects(svc.review(t, { event: 'LGTM' }), /event must be/);
   });
 
+  it('a thread that is not on this PR is refused before the mutation', async () => {
+    const { svc, gh } = service({ session: LIVE });
+    const t = await svc.target('w1', '7');
+    await assert.rejects(svc.setResolved(t, 'PRRT_elsewhere', true), (e: Error & { status: number }) => e.status === 404);
+    assert.ok(!gh.calls.some((c) => c.path === 'graphql' && /resolveReviewThread/.test(String(c.input?.query ?? ''))));
+  });
+
   it('resolve and unresolve a thread (GraphQL), never delivered', async () => {
     const { svc, gh, sent } = service({ session: LIVE });
     const t = await svc.target('w1', '7');
@@ -409,6 +419,45 @@ describe('PR viewer: delivery to the Session that owns the PR', () => {
     assert.deepEqual(out.delivered, { to: 'session', orchestratorId: 't-new', reopened: true, error: null });
     assert.equal(sent.reopen[0]![0], 'cs_1');
     assert.match(sent.reopen[0]![1], /Fix the typo/);
+  });
+
+  it('two writes close together reopen a closed Session once; the second goes to the reopened tab', async () => {
+    let open!: () => void;
+    const { svc, sent } = service({ session: CLOSED, reopenDelay: new Promise((r) => (open = r)) });
+    const t = await svc.target('w1', '7');
+    const first = svc.comment(t, { body: 'one' });
+    const second = svc.comment(t, { body: 'two' });
+    await new Promise((r) => setImmediate(r));
+    open();
+    const [a, b] = await Promise.all([first, second]);
+    assert.equal(sent.reopen.length, 1);
+    assert.deepEqual(a.delivered, { to: 'session', orchestratorId: 't-new', reopened: true, error: null });
+    assert.deepEqual(b.delivered, { to: 'session', orchestratorId: 't-new', reopened: false, error: null });
+    assert.equal(sent.reopened[0]![0], 'p-new');
+    assert.match(sent.reopened[0]![1], /two/);
+    // Later, while the fleet's state still names the closed record: the same tab, not a second reopen.
+    await svc.comment(t, { body: 'three' });
+    assert.deepEqual([sent.reopen.length, sent.reopened.length], [1, 2]);
+  });
+
+  it('a plain approval is not delivered; an approval never reopens a Session or asks the Workspace agent', async () => {
+    for (const session of [LIVE, CLOSED, null]) {
+      const { svc, sent } = service({ session });
+      const out = await svc.review(await svc.target('w1', '7'), { event: 'APPROVE' });
+      assert.equal(out.delivered, null);
+      assert.deepEqual([sent.session.length, sent.reopen.length, sent.agent.length], [0, 0, 0]);
+    }
+    for (const session of [CLOSED, null]) {
+      const { svc, sent } = service({ session });
+      const out = await svc.review(await svc.target('w1', '7'), { event: 'APPROVE', body: 'LGTM' });
+      assert.equal(out.delivered, null);
+      assert.deepEqual([sent.reopen.length, sent.agent.length], [0, 0]);
+    }
+    const { svc, sent } = service({ session: LIVE });
+    const out = await svc.review(await svc.target('w1', '7'), { event: 'APPROVE', body: 'Nice, maybe rename foo' });
+    assert.equal(out.delivered?.to, 'session');
+    assert.match(sent.session[0]![1], /\nApproved\nThe user approved with this note: Nice, maybe rename foo\n\nThe user approved this PR\. Nothing blocks it/);
+    assert.doesNotMatch(sent.session[0]![1], /Address this/);
   });
 
   it('with no Session, the Workspace agent is asked to start one', async () => {

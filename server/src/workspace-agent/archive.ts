@@ -255,9 +255,28 @@ async function worktreeFor(ws: Workspace, branch: string): Promise<string> {
   return dir;
 }
 
+/** Closed records being reopened right now: a second reopen of one would start its conversation twice in one folder. */
+const reopening = new Set<string>();
+
+/**
+ * Reopen a closed Session in a new tab. Refused while the same record is already being reopened, and for a record that
+ * was reopened already (its tab, or what that tab became, is where it lives now; `card-targets.ts` `follow`).
+ */
 export async function reopenSession(fleet: Fleet, id: string, deps: ReopenDeps = realReopenDeps): Promise<ReopenResult> {
   const cs = getClosed(id);
   if (!cs) throw new Error(`No closed session ${id}`);
+  if (reopening.has(id)) throw new Error(`"${cs.name}" is already being reopened`);
+  const done = db.prepare(`SELECT reopened_as FROM closed_sessions WHERE id = ? AND reopened_at IS NOT NULL`).get(id) as { reopened_as: string | null } | undefined;
+  if (done) throw new Error(`"${cs.name}" was already reopened${done.reopened_as ? ` as ${done.reopened_as}` : ''}`);
+  reopening.add(id);
+  try {
+    return await reopenClosed(fleet, cs, deps);
+  } finally {
+    reopening.delete(id);
+  }
+}
+
+async function reopenClosed(fleet: Fleet, cs: ClosedSession, deps: ReopenDeps): Promise<ReopenResult> {
   const ws = fleet.state.workspaces.find((w) => w.id === cs.workspaceId);
   if (!ws) throw new Error(`Its Workspace (${cs.workspaceId}) isn't open in herdr`);
   const req = cs.requestId ? getRequest(cs.requestId) : null;

@@ -118,6 +118,25 @@ test('repoGroups: open first, then recent merged/closed within 14 days; own and 
   assert.equal(g.repoPrs.at(-1)?.mergedAt, Date.parse('2026-12-14T00:00:00Z'));
 });
 
+test('a renamed repo: rows carry the repo in their URL, so one PR read under both names is listed once', () => {
+  const j = (n: number) => row(n, { url: `https://github.com/new/x/pull/${n}` });
+  const open = [toRepoPr(j(7), 'old/x')!, toRepoPr(j(7), 'new/x')!, toRepoPr(j(9), 'old/x')!];
+  assert.deepEqual(open.map((p) => p.repo), ['new/x', 'new/x', 'new/x']);
+  const g = repoGroups([{ url: 'https://github.com/new/x/pull/9', number: 9, repo: 'new/x' }], open, []);
+  assert.deepEqual(g.repoPrs.map((p) => `${p.repo}#${p.number}`), ['new/x#7']);
+});
+
+test('listPrs reads only the name gh resolved a renamed repo to', async () => {
+  const root = mkdtempSync(path.join(tmpdir(), 'shephrd-repo-prs-renamed-'));
+  setWorkspaceReposForTest(root, ['old/x', 'new/x']);
+  calls.length = 0;
+  fake();
+  const out = await listPrs(root, {});
+  assert.deepEqual(out.repos, ['new/x']);
+  assert.ok(calls.every((c) => c.startsWith('new/x ')), calls.join(','));
+  setRepoPrRunnerForTest();
+});
+
 test('grouping: a Session\'s own PRs never show in the repo list; drafts do, settled ones do not', async () => {
   fake([...rows, row(7, { state: 'MERGED' })]);
   const all = await readRepoPrs('o/r');

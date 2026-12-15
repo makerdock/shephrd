@@ -46,6 +46,11 @@ export class PrReviewError extends Error {
   }
 }
 
+export interface ReopenedTab {
+  tabId: string;
+  paneId: string;
+}
+
 export interface PrReviewDeps {
   github: PrGithub;
   /** The Workspace's folder, or undefined when there is no such Workspace. */
@@ -57,7 +62,9 @@ export interface PrReviewDeps {
   /** Type into a live Session's Lead, as the user. */
   toSession: (orchestratorId: string, text: string) => Promise<void>;
   /** Reopen a closed Session; `text` reaches it when its agent is ready. Returns the new tab. */
-  reopen: (closedId: string, text: string) => Promise<{ tabId: string }>;
+  reopen: (closedId: string, text: string) => Promise<ReopenedTab>;
+  /** Type into a tab this service just reopened, once its agent is ready (it may not be in the fleet's state yet). */
+  toReopened: (tab: ReopenedTab, text: string) => Promise<void> | void;
   /** Send the Workspace agent a message, as the user. */
   toWorkspaceAgent: (workspaceId: string, text: string) => Promise<void> | void;
   /** After a merge: re-read the PR's status so cards and lists see it now. */
@@ -70,6 +77,11 @@ const MAX_REVIEW_COMMENTS = 100;
 const NUMBER = /^\d{1,9}$/;
 const SHA = /^[0-9a-f]{40}$/i;
 const NODE_ID = /^[A-Za-z0-9_=-]{1,200}$/;
+/**
+ * How long a reopen this service started is remembered: until the fleet's state lists the new tab, `prSession` still
+ * names the closed record, and a second write must go to that tab, not reopen the record again.
+ */
+const REOPEN_MEMORY_MS = 10 * 60_000;
 
 // ---- Messages (pure) ---------------------------------------------------------------------------
 
@@ -148,16 +160,37 @@ export function commentMessage(d: Pick<PullRequestDetail, 'number' | 'url'>, bod
 
 const EVENT_WORDS: Record<PrReviewEvent, string> = { APPROVE: 'Approved', REQUEST_CHANGES: 'Requested changes', COMMENT: 'Commented' };
 
-/** A review: its verdict, summary and every line comment, numbered, in one message. */
+/**
+ * A review: its verdict, summary and every line comment, numbered, in one message. An approval's body and comments are
+ * notes, not an assignment: the Session is told the PR is approved and to change something only if a note asks for it.
+ */
 export function reviewMessage(d: Pick<PullRequestDetail, 'number' | 'url' | 'files'>, event: PrReviewEvent, body: string, comments: readonly PrLineComment[]): string {
+  const approve = event === 'APPROVE';
   const out = [header('review', d), EVENT_WORDS[event]];
-  if (body.trim()) out.push(body.trim());
+  if (body.trim()) out.push(approve ? `The user approved with this note: ${body.trim()}` : body.trim());
   comments.forEach((c, i) => {
     const lines = excerpt(d.files.find((f) => f.path === c.path)?.patch, c.line, c.side, c.startLine);
     out.push('', `${i + 1}. ${where(c)}`, ...(lines ? [lines] : []), c.body.trim());
   });
-  out.push('', event === 'APPROVE' && !comments.length && !body.trim() ? 'The user approved this PR. Nothing to change.' : comments.length ? 'Address these on the PR branch, push, and reply on each thread when done.' : 'Address this on the PR branch, push, and reply on the PR when done.');
+  out.push(
+    '',
+    approve
+      ? 'The user approved this PR. Nothing blocks it: change something only if a note above asks for it.'
+      : comments.length
+        ? 'Address these on the PR branch, push, and reply on each thread when done.'
+        : 'Address this on the PR branch, push, and reply on the PR when done.',
+  );
   return out.join('\n');
+}
+
+/**
+ * Whether a review is sent anywhere, and where: a plain approval (no body, no line comments) is not sent at all, and an
+ * approval with notes goes only to a live Session. An approval never reopens a closed Session or asks the Workspace
+ * agent to start one (the PR may well be a teammate's).
+ */
+export function reviewDelivery(event: PrReviewEvent, body: string, comments: readonly unknown[]): 'none' | 'live-only' | 'any' {
+  if (event !== 'APPROVE') return 'any';
+  return body.trim() || comments.length ? 'live-only' : 'none';
 }
 
 /** The Workspace agent's version: no Session owns the PR, so it is asked to start one. */
@@ -223,6 +256,8 @@ export interface PrTarget {
 
 export class PrReview {
   private deps: PrReviewDeps;
+  /** Closed record → the tab it is being (or was just) reopened as, so two writes close together reopen it once. */
+  private reopened = new Map<string, Promise<ReopenedTab>>();
   constructor(deps: PrReviewDeps) {
     this.deps = deps;
   }
@@ -270,8 +305,11 @@ export class PrReview {
     return this.deps.github.cached(t.ref) ?? this.deps.github.detail(t.ref);
   }
 
-  /** Send `text` to the PR's Session (reopening a closed one), else to the Workspace agent. Never throws. */
-  async deliver(t: PrTarget, d: PullRequestDetail, text: string): Promise<PrDelivery> {
+  /**
+   * Send `text` to the PR's Session (reopening a closed one), else to the Workspace agent. Never throws. `liveOnly`: a
+   * live Session or nobody (null: not sent).
+   */
+  async deliver(t: PrTarget, d: PullRequestDetail, text: string, liveOnly = false): Promise<PrDelivery | null> {
     let session: PrSessionLink | null = null;
     try {
       session = await this.sessionOf(t, d);
@@ -279,8 +317,22 @@ export class PrReview {
         await this.deps.toSession(session.orchestratorId, text);
         return { to: 'session', orchestratorId: session.orchestratorId, reopened: false, error: null };
       }
+      if (liveOnly) return null;
       if (session?.closedId) {
-        const out = await this.deps.reopen(session.closedId, text);
+        const id = session.closedId;
+        const prior = this.reopened.get(id);
+        if (prior) {
+          const tab = await prior;
+          await this.deps.toReopened(tab, text);
+          return { to: 'session', orchestratorId: tab.tabId, reopened: false, error: null };
+        }
+        const p = this.deps.reopen(id, text);
+        this.reopened.set(id, p);
+        p.then(
+          () => void setTimeout(() => this.reopened.get(id) === p && this.reopened.delete(id), REOPEN_MEMORY_MS).unref?.(),
+          () => void (this.reopened.get(id) === p && this.reopened.delete(id)),
+        );
+        const out = await p;
         return { to: 'session', orchestratorId: out.tabId, reopened: true, error: null };
       }
       await this.deps.toWorkspaceAgent(t.workspaceId, workspaceAgentMessage(d, text));
@@ -333,12 +385,16 @@ export class PrReview {
     if (raw.commitId !== undefined && (typeof raw.commitId !== 'string' || !SHA.test(raw.commitId))) throw bad('commitId must be a commit sha');
     const d = await this.known(t);
     const posted = await this.deps.github.review(t.ref, event, b, comments, (raw.commitId as string | undefined) ?? d.headSha);
-    const delivered = sendOf(body) ? await this.deliver(t, d, reviewMessage(d, event, b, comments)) : PrReview.SKIPPED;
+    const how = sendOf(body) ? reviewDelivery(event, b, comments) : 'none';
+    const delivered = how === 'none' ? PrReview.SKIPPED : await this.deliver(t, d, reviewMessage(d, event, b, comments), how === 'live-only');
     return { posted, delivered } satisfies PrWriteResult<typeof posted>;
   }
 
   async setResolved(t: PrTarget, threadId: string, resolved: boolean) {
     if (!NODE_ID.test(threadId)) throw bad('That isn’t a thread id.');
+    // The thread must be this PR's: the mutation takes any node id the server's gh login can write to.
+    const has = (d: PullRequestDetail) => d.threads.some((x) => x.id === threadId);
+    if (!has(await this.known(t)) && !has(await this.deps.github.detail(t.ref, true))) throw new PrReviewError(404, 'That thread isn’t on this PR.');
     const posted = await this.deps.github.setResolved(t.ref, threadId, resolved);
     return { posted, delivered: null } satisfies PrWriteResult<typeof posted>;
   }

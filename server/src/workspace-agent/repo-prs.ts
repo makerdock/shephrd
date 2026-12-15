@@ -2,7 +2,7 @@ import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import type { AttentionPr, RepoPr, SessionPr } from '@shephrd/shared';
 import { readyBlocker } from './merge-gate.ts';
-import { workspaceRepos } from './scope.ts';
+import { prRepo, workspaceRepos } from './scope.ts';
 
 /**
  * Every PR of the Workspace's repo, not only the ones its Sessions raised: the repo rows of the Pull requests list (every
@@ -103,9 +103,13 @@ export function checksOf(rollup: GhPr['statusCheckRollup']): AttentionPr['checks
   return 'passing';
 }
 
-/** One `gh pr list` row as a `RepoPr`; null for a row without a number or URL. */
-export function toRepoPr(j: GhPr, repo: string): RepoPr | null {
+/**
+ * One `gh pr list` row as a `RepoPr`; null for a row without a number or URL. Its `repo` is the one in its URL (`gh`
+ * answers a renamed repo's old name with the new one's PRs), `repo` (the name asked for) only when the URL has none.
+ */
+export function toRepoPr(j: GhPr, asked: string): RepoPr | null {
   if (typeof j.number !== 'number' || !j.url) return null;
+  const repo = prRepo(j.url) ?? asked;
   const state: RepoPr['state'] = j.state === 'MERGED' ? 'merged' : j.state === 'CLOSED' ? 'closed' : j.isDraft ? 'draft' : 'open';
   const checks = checksOf(j.statusCheckRollup);
   const mergeable = j.mergeable === 'MERGEABLE' ? true : j.mergeable === 'CONFLICTING' ? false : null;
@@ -186,10 +190,19 @@ export function peekRepoPrs(repo: string, state: PrListState = 'open'): RepoPr[]
 /** A PR as the last repo read saw it, by URL; undefined when no read listed it. Never calls `gh`. */
 export const cachedRepoPr = (url: string): RepoPr | undefined => byUrl.get(url.toLowerCase());
 
-/** Every PR in `state` across the Workspace's repos; none when the repo is unknown (no GitHub remote). */
+/**
+ * The repo to list a Workspace's PRs from: what `gh` resolved the remote to (added last), else the remote as written.
+ * One name, never both: a renamed repo's two names list the same PRs. Empty when there is no GitHub remote.
+ */
+export async function listedRepos(root: string | null | undefined): Promise<string[]> {
+  const last = [...(await workspaceRepos(root))].at(-1);
+  return last ? [last] : [];
+}
+
+/** Every PR in `state` across the Workspace's repo; none when the repo is unknown (no GitHub remote). */
 export async function workspaceRepoPrs(root: string | null | undefined, state: PrListState = 'open'): Promise<RepoPr[]> {
-  const repos = await workspaceRepos(root);
-  return (await Promise.all([...repos].map((r) => readRepoPrs(r, state)))).flat().sort(byRecent);
+  const repos = await listedRepos(root);
+  return (await Promise.all(repos.map((r) => readRepoPrs(r, state)))).flat().sort(byRecent);
 }
 
 const prKey = (p: { url: string; number: number | null; repo: string | null }) => (p.number != null && p.repo ? `${p.repo.toLowerCase()}#${p.number}` : p.url.toLowerCase());
@@ -251,7 +264,7 @@ export function repoGroups(
  * repo's first read is still out (the apps ask again shortly).
  */
 export async function cachedWorkspaceRepoPrs(root: string | null | undefined): Promise<{ open: RepoPr[]; recent: RepoPr[]; pending: boolean }> {
-  const repos = [...(await workspaceRepos(root))];
+  const repos = await listedRepos(root);
   let pending = false;
   const take = (state: PrListState) =>
     repos.flatMap((r) => {
@@ -303,7 +316,7 @@ export interface PrListResult {
 
 /** `pr_list` / `GET /mcp/prs`: the Workspace's repo PRs in `state` (default open), filtered. */
 export async function listPrs(root: string | null | undefined, f: PrListFilter): Promise<PrListResult> {
-  const repos = [...(await workspaceRepos(root))];
+  const repos = await listedRepos(root);
   const all = (await Promise.all(repos.map((r) => readRepoPrs(r, f.state ?? 'open')))).flat().sort(byRecent);
   return { repos, total: filterPrs(all, { ...f, limit: 100 }).length, prs: filterPrs(all, f) };
 }

@@ -514,8 +514,9 @@ export function workspaceAgentRouter(fleet: Fleet, prompts: PromptParser) {
           deliverWhenReady(out.paneId, text);
           markActed(out.tabId);
           fleet.publishStateSoon();
-          return { tabId: out.tabId };
+          return { tabId: out.tabId, paneId: out.paneId };
         },
+        toReopened: (tab, text) => deliverWhenReady(tab.paneId, text),
         toWorkspaceAgent: (id, text) => {
           agents.get(id).send(text);
         },
