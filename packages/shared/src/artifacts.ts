@@ -117,12 +117,14 @@ export interface ArtifactDecisionAnswer {
 /** `POST /artifacts/:id/decision`: decide the plan this artifact is, as the chat card's buttons would. */
 export interface ArtifactDecisionRequest {
   choice: ArtifactDecisionChoice;
+  /** The artifact version the host opened; 409 when it isn't the current one (republished since). */
+  version: number;
   /** Required for `request-changes`. */
   note?: string | null;
   answers?: ArtifactDecisionAnswer[];
 }
 
-/** `GET /artifacts/:id/decision`: what the host tells the page (`shephrd:context`). `decidable` is false once the plan left `draft`. */
+/** `GET /artifacts/:id/decision`: what the host tells the page (`shephrd:context`). `decidable` is true only while the delivered plan waits for a decision. */
 export interface ArtifactDecisionState {
   planId: string;
   requestId: string;

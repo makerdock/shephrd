@@ -2887,11 +2887,14 @@ struct ArtifactDecisionAnswer: Codable, Equatable, Sendable {
 /// `POST /artifacts/:id/decision`: a plan page decides itself (`approve` / `request-changes` only). `ArtifactDecisionRequest`.
 struct ArtifactDecisionRequest: Codable, Equatable, Sendable {
     var choice: String
+    /// The artifact version the viewer opened; 409 when it isn't the current one.
+    var version: Int
     var note: String?
     var answers: [ArtifactDecisionAnswer]
 }
 
-/// `GET /artifacts/:id/decision`: the plan this artifact is. `status` is `draft` / `approved` / `dispatched` / `done`.
+/// `GET /artifacts/:id/decision`: the plan this artifact is. `status` is `draft` / `approved` / `dispatched` / `done`;
+/// `decidable` only while its delivery waits for the user's decision.
 struct ArtifactDecisionState: Codable, Equatable, Sendable {
     var planId: String
     var requestId: String

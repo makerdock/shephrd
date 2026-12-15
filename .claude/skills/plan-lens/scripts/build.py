@@ -35,6 +35,10 @@ def main() -> int:
     # the Needs-you band decides through the app's bridge or copies answers: it needs the .foot and its .copy button
     if 'class="sec needs"' in html and not re.search(r'<div class="foot">.*?class="btn copy"', html, re.S):
         problems.append('the Needs-you band needs <div class="foot"> with <button class="btn copy">Copy answers</button> (the runtime adds Approve / Request changes inside the app)')
+    # the app's bridge takes 40 answers per decision (ARTIFACT_DECISION_LIMITS in packages/shared)
+    asks = len(re.findall(r'<li[^>]*class="ask[" ]', html))
+    if asks > 40:
+        problems.append(f"the Needs-you band has {asks} .ask cards; 40 at most")
     # every lens data block must parse and reference real lanes/nodes
     for i, block in enumerate(re.findall(r'<script type="application/json" class="lens-data">(.*?)</script>', html, re.S)):
         try:

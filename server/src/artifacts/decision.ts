@@ -3,6 +3,7 @@ import { ARTIFACT_DECISION_LIMITS } from '@shephrd/shared';
 import type { ArtifactDecisionAnswer, ArtifactDecisionChoice, ArtifactDecisionResult, ArtifactDecisionState, OutcomeDecisionKind } from '@shephrd/shared';
 import { redact } from '../redact.ts';
 import { getRequest } from '../workspace-agent/ledger.ts';
+import { awaitingUser } from '../workspace-agent/outcomes.ts';
 import { planForArtifact } from '../workspace-agent/plan-registry.ts';
 import { ArtifactError, getArtifact } from './store.ts';
 
@@ -13,8 +14,9 @@ import { ArtifactError, getArtifact } from './store.ts';
  * `Attention.decide`: the same ledger update and message to the Session as the chat card's buttons.
  *
  * - `GET /artifacts/:id/decision` → `ArtifactDecisionState` (404 when no plan is this artifact).
- * - `POST /artifacts/:id/decision` `{choice, note?, answers?}` → `ArtifactDecisionResult`; 400 for a bad body, 409 once
- *   the plan is no longer a draft (decided, dispatched or done).
+ * - `POST /artifacts/:id/decision` `{choice, version, note?, answers?}` → `ArtifactDecisionResult`; 400 for a bad body
+ *   or a folded note over the stored limit, 409 for a `version` that isn't current (republished since the host opened it) and
+ *   once the plan isn't waiting for a decision (decided, dispatched, done, or changes requested and not delivered again).
  * Both are on the LAN (lan/app.ts) like `/attention/outcome`; the phone is the only other client.
  */
 
@@ -34,6 +36,7 @@ const text = (v: unknown, max: number, what: string): string => {
 
 export interface ReadDecision {
   choice: ArtifactDecisionChoice;
+  version: number;
   note: string | null;
   answers: ArtifactDecisionAnswer[];
 }
@@ -42,8 +45,9 @@ export interface ReadDecision {
 export function readDecision(body: unknown): ReadDecision {
   if (!body || typeof body !== 'object' || Array.isArray(body)) throw new ArtifactError(400, 'a JSON object is required');
   const b = body as Record<string, unknown>;
-  for (const k of Object.keys(b)) if (!['choice', 'note', 'answers'].includes(k)) throw new ArtifactError(400, `unknown field ${k}`);
+  for (const k of Object.keys(b)) if (!['choice', 'version', 'note', 'answers'].includes(k)) throw new ArtifactError(400, `unknown field ${k}`);
   if (!CHOICES.includes(b.choice as ArtifactDecisionChoice)) throw new ArtifactError(400, `choice must be ${CHOICES.join(' or ')}`);
+  if (!Number.isInteger(b.version)) throw new ArtifactError(400, 'version is required (the artifact version the decision is about)');
   const note = b.note == null ? null : text(b.note, L.note, 'note') || null;
   const rawAnswers = b.answers ?? [];
   if (!Array.isArray(rawAnswers) || rawAnswers.length > L.answers) throw new ArtifactError(400, `answers is a list of at most ${L.answers}`);
@@ -54,10 +58,10 @@ export function readDecision(body: unknown): ReadDecision {
     return { id: text(r.id, 40, `answers[${i}].id`), question: text(r.question, L.text, `answers[${i}].question`), answer: text(r.answer, L.text, `answers[${i}].answer`) };
   });
   if (b.choice === 'request-changes' && !note && !answers.some((a) => a.answer)) throw new ArtifactError(400, 'say what to change (note) for request-changes');
-  return { choice: b.choice as ArtifactDecisionChoice, note, answers };
+  return { choice: b.choice as ArtifactDecisionChoice, version: b.version as number, note, answers };
 }
 
-/** What the Session reads: the note, then each answered question, secrets redacted. */
+/** What the Session reads: the note, then each answered question, secrets redacted. The viewer's confirmation shows the same text (`ArtifactBridge.fullNote`). */
 export function decisionNote(d: ReadDecision): string | null {
   const lines = d.answers.map((a) => `${a.id}. ${a.question} → ${a.answer || 'open'}`);
   const out = [d.note, lines.length ? `Answers from the artifact:\n${lines.join('\n')}` : null].filter(Boolean).join('\n\n');
@@ -72,7 +76,8 @@ export function artifactDecisionRouter(deps: DecisionDeps) {
     const plan = planForArtifact(a.id);
     const req = plan ? getRequest(plan.requestId) : null;
     if (!plan || !req) throw new ArtifactError(404, 'this artifact is not a plan');
-    return { plan, req };
+    // Open = the card is up: a draft whose delivery has no decision yet. After "request changes" it waits for the next delivery.
+    return { artifact: a, plan, req, open: plan.status === 'draft' && req.delivery?.outcome === 'plan' && awaitingUser(req) };
   };
   const fail = (res: express.Response, err: unknown) => {
     const status = (err as { status?: number }).status;
@@ -81,8 +86,8 @@ export function artifactDecisionRouter(deps: DecisionDeps) {
 
   r.get('/artifacts/:id/decision', (req, res) => {
     try {
-      const { plan } = load(String(req.params.id));
-      const out: ArtifactDecisionState = { planId: plan.id, requestId: plan.requestId, title: plan.title, status: plan.status, decidable: plan.status === 'draft' };
+      const { plan, open } = load(String(req.params.id));
+      const out: ArtifactDecisionState = { planId: plan.id, requestId: plan.requestId, title: plan.title, status: plan.status, decidable: open };
       res.json(out);
     } catch (err) {
       fail(res, err);
@@ -91,10 +96,14 @@ export function artifactDecisionRouter(deps: DecisionDeps) {
 
   r.post('/artifacts/:id/decision', async (req, res) => {
     try {
-      const { plan, req: rec } = load(String(req.params.id));
+      const { artifact, plan, open } = load(String(req.params.id));
       const d = readDecision(req.body);
-      if (plan.status !== 'draft' || rec.delivery?.outcome !== 'plan') throw new ArtifactError(409, `this plan is ${plan.status}; it can't be decided again`);
-      await deps.decide(`outcome:${plan.requestId}`, d.choice, decisionNote(d));
+      if (d.version !== artifact.version) throw new ArtifactError(409, `This plan is at v${artifact.version} now. Close it and open it again to read that version before you decide.`);
+      if (!open) throw new ArtifactError(409, plan.status === 'draft' ? 'this plan is not waiting for a decision' : `this plan is ${plan.status}; it can't be decided again`);
+      const note = decisionNote(d);
+      // `applyDecision` keeps this many characters: refuse rather than drop the last answers.
+      if (note && note.length > L.note) throw new ArtifactError(400, `The note and answers are ${note.length} characters together; the limit is ${L.note}. Shorten the note.`);
+      await deps.decide(`outcome:${plan.requestId}`, d.choice, note);
       const out: ArtifactDecisionResult = { ok: true, status: d.choice === 'approve' ? 'approved' : 'draft' };
       res.json(out);
     } catch (err) {

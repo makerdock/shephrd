@@ -69,11 +69,84 @@ final class ArtifactBridgeTests: XCTestCase {
         XCTAssertNotEqual(ArtifactBridge.newNonce(), ArtifactBridge.newNonce())
         await MainActor.run {
             let handler = ArtifactSchemeHandler(artifactId: id) { _ in throw URLError(.cancelled) }
-            let host = ArtifactBridgeHost(artifactId: id, platform: "mac", backend: .init(
-                state: { throw URLError(.cancelled) }, decide: { _ in throw URLError(.cancelled) }))
+            let host = ArtifactBridgeHost(artifactId: id, version: 1, platform: "mac", backend: .init(
+                state: { throw URLError(.cancelled) }, decide: { _ in throw URLError(.cancelled) }), confirm: { _ in false })
             let c = ArtifactWeb.configuration(handler: handler, bridge: host)
             XCTAssertNotNil(c.urlSchemeHandler(forURLScheme: ArtifactWeb.scheme))
             XCTAssertFalse(c.preferences.javaScriptCanOpenWindowsAutomatically)
         }
+    }
+
+    // MARK: The native confirmation
+
+    /// Records what reached the server.
+    @MainActor private final class Sent { var requests: [ArtifactDecisionRequest] = [] }
+
+    @MainActor private func host(_ sent: Sent, decidable: Bool = true,
+                                 confirm: @escaping @MainActor (ArtifactDecisionPrompt) async -> Bool) -> ArtifactBridgeHost {
+        ArtifactBridgeHost(artifactId: id, version: 3, platform: "mac", backend: .init(
+            state: { ArtifactDecisionState(planId: "plan_1", requestId: "req_1", title: "Server title", status: "draft", decidable: decidable) },
+            decide: { r in
+                await MainActor.run { sent.requests.append(r) }
+                return ArtifactDecisionResult(ok: true, status: "approved")
+            }), confirm: confirm)
+    }
+
+    @MainActor func testAnUnconfirmedDecisionNeverReachesTheBackend() async throws {
+        let sent = Sent()
+        var asked: [ArtifactDecisionPrompt] = []
+        let h = host(sent) { asked.append($0); return false }
+        await h.receive(.ready)
+        let nonce = try XCTUnwrap(h.nonce)
+        await h.receive(.decision(nonce: "stale", choice: "approve", note: nil, answers: []))
+        XCTAssertTrue(asked.isEmpty, "a stale nonce isn't even asked about")
+        for _ in 0..<(ArtifactBridgeHost.maxDeclined + 2) {
+            await h.receive(.decision(nonce: nonce, choice: "approve", note: "ship it", answers: []))
+        }
+        XCTAssertTrue(sent.requests.isEmpty)
+        XCTAssertEqual(asked.count, ArtifactBridgeHost.maxDeclined, "a page can't keep asking")
+    }
+
+    @MainActor func testTheConfirmationShowsTheServersTitleAndAllThatIsSent() async throws {
+        let sent = Sent()
+        var asked: [ArtifactDecisionPrompt] = []
+        let h = host(sent) { asked.append($0); return true }
+        await h.receive(.ready)
+        let nonce = try XCTUnwrap(h.nonce)
+        await h.receive(.decision(nonce: nonce, choice: "request-changes", note: "split\u{202E} T3",
+                                  answers: [.init(id: "Q1", question: "Scope?", answer: "Mac only"), .init(id: "Q2", question: "Key?", answer: "")]))
+        let p = try XCTUnwrap(asked.first)
+        XCTAssertEqual(p.title, "Server title")
+        XCTAssertEqual(p.confirmLabel, "Request changes")
+        XCTAssertEqual(p.note, "split T3\n\nAnswers from the artifact:\nQ1. Scope? → Mac only\nQ2. Key? → open")
+        let r = try XCTUnwrap(sent.requests.first)
+        XCTAssertEqual(ArtifactBridge.fullNote(note: r.note, answers: r.answers), p.note, "shown is sent")
+        XCTAssertEqual(r.version, 3, "the version this viewer opened")
+    }
+
+    @MainActor func testAPlanThatIsNotOpenIsNotAskedAbout() async throws {
+        let sent = Sent()
+        var asked = 0
+        let h = host(sent, decidable: false) { _ in asked += 1; return true }
+        await h.receive(.ready)
+        let nonce = try XCTUnwrap(h.nonce)
+        await h.receive(.decision(nonce: nonce, choice: "approve", note: nil, answers: []))
+        XCTAssertEqual(asked, 0)
+        XCTAssertTrue(sent.requests.isEmpty)
+    }
+
+    @MainActor func testTheConfirmerAnswersOnlyThePromptOnScreen() async {
+        let c = ArtifactDecisionConfirmer()
+        let prompt = ArtifactDecisionPrompt(title: "t", choice: "approve", note: "")
+        let first = Task { await c.ask(prompt) }
+        while c.asking == nil { await Task.yield() }
+        let stacked = await c.ask(ArtifactDecisionPrompt(title: "u", choice: "approve", note: ""))
+        XCTAssertFalse(stacked, "one prompt at a time")
+        c.answer(UUID(), true)
+        XCTAssertNotNil(c.asking, "another prompt's answer does nothing")
+        c.cancel()
+        let answered = await first.value
+        XCTAssertFalse(answered)
+        XCTAssertNil(c.asking)
     }
 }

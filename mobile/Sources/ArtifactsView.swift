@@ -114,6 +114,8 @@ final class PhoneArtifactBrowser: NSObject, WKNavigationDelegate, WKUIDelegate {
     let webView: WKWebView
     private let handler: ArtifactSchemeHandler
     private let fetch: ArtifactSchemeHandler.Fetch
+    /// The native yes a plan page's decision waits for (`PhoneArtifactDecisionSheet`).
+    let confirmer: ArtifactDecisionConfirmer
     var canGoBack = false
     var canGoForward = false
     var loading = false
@@ -127,7 +129,12 @@ final class PhoneArtifactBrowser: NSObject, WKNavigationDelegate, WKUIDelegate {
         self.fetch = fetch
         handler = ArtifactSchemeHandler(artifactId: artifact.id, fetch: fetch)
         // A plan page's Approve / Request changes through the paired Mac (docs/API.md "Artifact bridge").
-        let bridge = decisions.map { ArtifactBridgeHost(artifactId: artifact.id, platform: "ios", backend: $0) }
+        let confirmer = ArtifactDecisionConfirmer()
+        self.confirmer = confirmer
+        let bridge = decisions.map { backend in
+            ArtifactBridgeHost(artifactId: artifact.id, version: artifact.version, platform: "ios", backend: backend,
+                               confirm: { await confirmer.ask($0) })
+        }
         webView = WKWebView(frame: .zero, configuration: ArtifactWeb.configuration(handler: handler, bridge: bridge))
         bridge?.webView = webView
         super.init()
@@ -240,6 +247,12 @@ struct PhoneArtifactViewer: View {
             KeyBinding(.reload) { browser.reload() },
             KeyBinding(.find) { browser.find() },
         ])
+        .sheet(item: Binding(get: { browser.confirmer.asking }, set: { if $0 == nil { browser.confirmer.cancel() } })) { prompt in
+            PhoneArtifactDecisionSheet(prompt: prompt) { browser.confirmer.answer(prompt.id, $0) }
+                .presentationBackground(Theme.sheet)
+                .presentationDetents([.medium, .large])
+        }
+        .onDisappear { browser.confirmer.cancel() }
     }
 
     private var moreMenu: some View {
@@ -264,6 +277,42 @@ struct PhoneArtifactViewer: View {
                 .contentShape(Rectangle())
         }
         .accessibilityLabel("More")
+    }
+}
+
+/// Confirms a plan page's Approve / Request changes (the Mac's `ArtifactDecisionSheet`). The page's script can post a
+/// decision by itself, so this sheet is what makes it the user's: the server's plan title, the choice and everything that
+/// will be sent. Swiping it away cancels.
+struct PhoneArtifactDecisionSheet: View {
+    var prompt: ArtifactDecisionPrompt
+    var answer: (Bool) -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: Theme.Space.l) {
+            Text(prompt.question).font(.title3.weight(.semibold)).foregroundStyle(Theme.text)
+            ScrollView {
+                VStack(alignment: .leading, spacing: Theme.Space.m) {
+                    Text(verbatim: prompt.title).font(.body.weight(.medium)).foregroundStyle(Theme.text)
+                    if prompt.note.isEmpty {
+                        Text("No note goes with it.").font(.subheadline).foregroundStyle(Theme.text2)
+                    } else {
+                        Text("Sent as your words (\(prompt.note.count) characters)").font(.footnote.weight(.semibold)).foregroundStyle(Theme.text2)
+                        Text(verbatim: prompt.note).font(.subheadline).foregroundStyle(Theme.text).textSelection(.enabled)
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            VStack(spacing: Theme.Space.s) {
+                Button(prompt.confirmLabel) { answer(true) }.buttonStyle(PrimaryButtonStyle())
+                Button { answer(false) } label: {
+                    Text("Cancel").font(.headline).foregroundStyle(Theme.text)
+                        .frame(maxWidth: .infinity, minHeight: 44).contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+            }
+        }
+        .padding(Theme.Space.xl)
+        .onDisappear { answer(false) }
     }
 }
 

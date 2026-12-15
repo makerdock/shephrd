@@ -625,7 +625,7 @@ compiled into the iPhone app too). Embedded = that handler exists (not `window.p
 Page → host (`postMessage(object)`; anything else is dropped): `{type:'shephrd:ready', v:1}` and
 `{type:'shephrd:decision', v:1, nonce, choice:'approve'|'request-changes', note?, answers?:[{id, question, answer}]}`. The
 same limits as `POST /artifacts/:id/decision` (`ARTIFACT_DECISION_LIMITS`: note 4000, 40 answers, strings 2000); an unknown
-type or key rejects the whole message. The page sends no plan id: the host uses the artifact id it loaded.
+type or key rejects the whole message, with no reply. The page sends no plan id: the host uses the artifact id it loaded.
 
 Host → page, by `evaluateJavaScript` of `window.shephrdHost(<JSON>)` where the argument is `JSONEncoder` output only:
 `{type:'shephrd:context', v:1, embedded:true, platform:'mac'|'ios', nonce, planId, requestId, title, status, decidable}` (after
@@ -633,7 +633,11 @@ Host → page, by `evaluateJavaScript` of `window.shephrdHost(<JSON>)` where the
 `{type:'shephrd:result', ok, status?, error?}`.
 
 The host drops a message unless it comes from the main frame, whose URL is `shephrd-artifact://<this artifact's id>/`, and
-carries this load's nonce. Then it calls `POST /artifacts/:id/decision`. Types: `ArtifactDecisionRequest`,
+carries this load's nonce. The page's own script can meet all of that, so **a message is never a decision by itself**: the
+host reads the plan again and shows a native sheet with the server's plan title, the choice and the full text that will be
+sent (the note and the folded answers, with control and invisible format characters removed). Only the user's confirmation
+there calls `POST /artifacts/:id/decision`, with the `version` the viewer opened. Cancelling answers the page with
+`shephrd:result` `ok:false`; one sheet at a time, and after 3 cancels the viewer stops asking until it is reopened. Types: `ArtifactDecisionRequest`,
 `ArtifactDecisionState`, `ArtifactDecisionResult` (Swift mirrors in `mac/Sources/Shephrd/Models/Wire.swift`). Code:
 `server/src/artifacts/decision.ts`.
 
@@ -657,7 +661,7 @@ into tickets"); the browser controls sit in a ⋯ menu. Types: `ArtifactAction` 
 | GET | `/artifact-actions/:id` | `ArtifactActions` `{artifactId, version, source: publisher \| generated \| none, actions}` for the current version. May take a model run (~2–10 s) the first time. 404 for an unknown artifact or Workspace. Also on the LAN. |
 | POST | `/artifact-actions/:id` `{index, version}` | Sends action `index`'s prompt, with a line citing the artifact (`(Quick action "<label>" on artifact art-…, "<title>" vN.)`), to its owner: typed into the publishing Session's lead pane while that tab is live, else a message to the Workspace agent. `RunArtifactActionResult` `{ok, sentTo: session \| workspace-agent, orchestratorId, name}`. 400 without integer `index`/`version`, 409 when `version` is not current (republished since), 404 for an unknown action. The body never carries text, so the LAN route can only replay an action the artifact offers. Also on the LAN. |
 | GET | `/artifacts/:id/decision` | Plan artifacts: `ArtifactDecisionState` `{planId, requestId, title, status, decidable}`, the plan found from the artifact id (`PlanRecord.artifactId`, never from the page). 404 for an artifact no plan points at. The Mac and iPhone viewers call it to tell the page its context (`shephrd:context`, see "Artifact bridge"). Also on the LAN. |
-| POST | `/artifacts/:id/decision` `{choice, note?, answers?}` | A plan page decides itself from inside the app. `choice` is `approve` or `request-changes` only (the page cannot reach any other decision); `note` ≤ 4000 characters (required, or an answer, for `request-changes`); `answers` ≤ 40 `{id, question, answer}` (strings ≤ 2000), folded into the note as `Answers from the artifact:` lines. Unknown fields are refused. The plan is looked up from `:id`; the decision is `Attention.decide('outcome:<requestId>', …)`: the same ledger update and message to the Session as `POST /attention/outcome`. → `ArtifactDecisionResult` `{ok, status}`; 400 bad body, 404 not a plan, 409 once the plan is not a `draft`. Secrets are redacted from the note. Also on the LAN. |
+| POST | `/artifacts/:id/decision` `{choice, version, note?, answers?}` | A plan page's decision from inside the app, after the native confirmation. `version` is the artifact version the viewer opened. `choice` is `approve` or `request-changes` only (the page cannot reach any other decision); `note` ≤ 4000 characters (required, or an answer, for `request-changes`); `answers` ≤ 40 `{id, question, answer}` (strings ≤ 2000), folded into the note as `Answers from the artifact:` lines. Unknown fields are refused. The plan is looked up from `:id`; the decision is `Attention.decide('outcome:<requestId>', …)`: the same ledger update and message to the Session as `POST /attention/outcome`. → `ArtifactDecisionResult` `{ok, status}`; 400 bad body, 404 not a plan, 400 also when the folded note is over 4000 characters (it is never cut short), 409 when `version` is not current (republished since) or the plan isn't waiting for a decision (`decidable` false: not a `draft`, or changes were requested and it isn't delivered again yet). Secrets are redacted from the note. Also on the LAN. |
 
 Storage: files are copied into `<dataDir>/artifacts/<workspaceId>/<id>/` (so they outlive the worktree), metadata in the
 `artifacts` table of `shephrd.db`. Markdown is rendered server-side (`artifacts/markdown.ts`: escaped, no raw HTML, safe

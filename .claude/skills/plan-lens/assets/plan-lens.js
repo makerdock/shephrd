@@ -514,7 +514,7 @@
         const span = $('span', foot);
         if (!c.decidable) {
           lock(true);
-          state.textContent = c.status === 'draft' ? 'Not open for a decision.' : `Plan ${c.status}.`;
+          state.textContent = c.status === 'draft' ? 'Not open for a decision until the plan is delivered again.' : `Plan ${c.status}.`;
         } else if (span) span.textContent = 'Answer the cards, then approve or ask for changes. Your answers go with it.';
       };
       window.shephrdHost = (m) => {
@@ -529,10 +529,12 @@
       };
       const send = (choice) => {
         if (!ctx) return;
+        // The host drops a message over its limits without a reply (build.py refuses such a page too).
+        if (asks.length > 40) { state.textContent = 'Too many questions to send (40 at most). Answer in chat.'; return; }
         const body = { type: 'shephrd:decision', v: 1, nonce: ctx.nonce, choice, answers: answers() };
         const n = note.value.trim();
         if (n) body.note = n.slice(0, 4000);
-        state.textContent = 'Sending…';
+        state.textContent = 'Confirm in Shephrd…';
         lock(true);
         say(body);
       };

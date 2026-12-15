@@ -86,6 +86,8 @@ final class ArtifactBrowser: NSObject, WKNavigationDelegate, WKUIDelegate {
     let artifact: Artifact
     let webView: WKWebView
     private let handler: ArtifactSchemeHandler
+    /// The native yes a plan page's decision waits for (`ArtifactDecisionSheet`).
+    let confirmer: ArtifactDecisionConfirmer
     var canGoBack = false
     var canGoForward = false
     var loading = false
@@ -101,9 +103,12 @@ final class ArtifactBrowser: NSObject, WKNavigationDelegate, WKUIDelegate {
         let id = artifact.id
         // A plan page's Approve / Request changes (docs/API.md "Artifact bridge"). The closures hold the client and the id,
         // never the browser, so the web view → configuration → host chain has no cycle.
-        let bridge = ArtifactBridgeHost(artifactId: id, platform: "mac", backend: .init(
+        let confirmer = ArtifactDecisionConfirmer()
+        self.confirmer = confirmer
+        let bridge = ArtifactBridgeHost(artifactId: id, version: artifact.version, platform: "mac", backend: .init(
             state: { try await api.send(ArtifactDecisionState.self, "GET", "artifacts/\(id)/decision") },
-            decide: { try await api.send(ArtifactDecisionResult.self, "POST", "artifacts/\(id)/decision", body: $0) }))
+            decide: { try await api.send(ArtifactDecisionResult.self, "POST", "artifacts/\(id)/decision", body: $0) }),
+            confirm: { await confirmer.ask($0) })
         webView = WKWebView(frame: .zero, configuration: ArtifactWeb.configuration(handler: handler, bridge: bridge))
         bridge.webView = webView
         super.init()
@@ -217,6 +222,10 @@ struct ArtifactViewer: View {
         // The sheet's inner state changes: the find bar, the load failure.
         .motion(Motion.standard, value: showFind)
         .motion(Motion.standard, value: browser.failure)
+        .sheet(item: Binding(get: { browser.confirmer.asking }, set: { if $0 == nil { browser.confirmer.cancel() } })) { prompt in
+            ArtifactDecisionSheet(prompt: prompt) { browser.confirmer.answer(prompt.id, $0) }.appAppearance()
+        }
+        .onDisappear { browser.confirmer.cancel() }
     }
 
     private var toolbar: some View {
@@ -376,6 +385,48 @@ struct ArtifactViewer: View {
     static func fileName(_ title: String) -> String {
         let cleaned = title.components(separatedBy: CharacterSet(charactersIn: "/:\\?%*|\"<>")).joined(separator: "-").trimmingCharacters(in: .whitespaces)
         return cleaned.isEmpty ? "artifact" : String(cleaned.prefix(80))
+    }
+}
+
+/// Confirms a plan page's Approve / Request changes. The page's script can post a decision by itself, so this sheet is what
+/// makes it the user's: the server's plan title, the choice and everything that will be sent. Return confirms nothing (a
+/// key typed into the page must not approve), Esc cancels.
+struct ArtifactDecisionSheet: View {
+    var prompt: ArtifactDecisionPrompt
+    var answer: (Bool) -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            VStack(alignment: .leading, spacing: 6) {
+                Text(prompt.question).font(Theme.font(16, .semibold)).foregroundStyle(Theme.textStrong)
+                Text(verbatim: prompt.title).font(Theme.font(13, .medium)).foregroundStyle(Theme.text)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            if prompt.note.isEmpty {
+                Text("No note goes with it.").font(Theme.font(12.5)).foregroundStyle(Theme.text)
+            } else {
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("Sent as your words (\(prompt.note.count) characters)").font(Theme.font(11.5, .semibold)).foregroundStyle(Theme.textFaint)
+                    ScrollView {
+                        Text(verbatim: prompt.note).font(Theme.font(12.5)).foregroundStyle(Theme.textStrong)
+                            .textSelection(.enabled)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(12)
+                    }
+                    .frame(height: 220)
+                    .overlay(RoundedRectangle(cornerRadius: Theme.radiusCard, style: .continuous).strokeBorder(Theme.line))
+                }
+            }
+            HStack(spacing: 8) {
+                Spacer()
+                Button("Cancel") { answer(false) }.buttonStyle(OutlineCapsuleButtonStyle()).keyboardShortcut(.cancelAction)
+                Button(prompt.confirmLabel) { answer(true) }.buttonStyle(InkCapsuleButtonStyle())
+            }
+        }
+        .padding(22)
+        .frame(width: 480)
+        .background(Theme.sheet)
+        .onDisappear { answer(false) }
     }
 }
 
