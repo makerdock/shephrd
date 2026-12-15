@@ -29,7 +29,7 @@ struct WorkspaceHeaderMeta: View {
                     .contentTransition(.numericText())
             }
             .buttonStyle(.plain)
-            .help("Show Needs you")
+            .help("Show Inbox")
             .frame(minHeight: 24)
             AgentStatusLabel(state: store.agentState(workspace.id), subject: "Workspace agent")
                 .font(Theme.font(15)).frame(minHeight: 24)

@@ -248,7 +248,7 @@ struct OverviewNeedsYouSidebar: View {
                 IdeaNeedsYouGroup()
                 // The current card: the focused Workspace's paged card (↑/↓, every button), unchanged.
                 if let current {
-                    NeedsYouView(workspace: current.workspace)
+                    NeedsYouView(workspace: current.workspace, showsCleared: false)
                         .id(current.id)
                         .motionTransition(Motion.pageSwap)
                 }
@@ -262,6 +262,9 @@ struct OverviewNeedsYouSidebar: View {
                     .motionTransition(Motion.item)
                 }
             }
+            // Cards that cleared themselves, across every Workspace (ClearedViews.swift). Under All clear too: the last
+            // card clearing itself is when you look for it. On the aqua field only while something waits.
+            ClearedRow(workspaceId: nil).environment(\.onNeedsField, !clear)
         }
         .padding(.horizontal, 16)
         .padding(.bottom, 24)
@@ -286,13 +289,13 @@ struct OverviewNeedsYouSidebar: View {
 }
 
 /// The aqua column's title: the total, huge, with "need you" beside it, and the collapse button (⌥⌘N). With nothing
-/// waiting it is a plain "Needs you" on paper.
+/// waiting it is a plain "Inbox" on paper.
 struct OverviewNeedsYouTotal: View {
     @Environment(LayoutPrefs.self) private var layout: LayoutPrefs?
     var count: Int
 
     /// The column's insets around the title. The digit sits in a box pulled in at the bottom only, so it gets a
-    /// shorter top inset and a longer bottom one than the plain "Needs you".
+    /// shorter top inset and a longer bottom one than the plain "Inbox".
     static func topInset(_ count: Int) -> CGFloat { count > 0 ? 8 : 18 }
     static func bottomInset(_ count: Int) -> CGFloat { count > 0 ? 36 : 20 }
 
@@ -317,7 +320,7 @@ struct OverviewNeedsYouTotal: View {
                     .fixedSize()
                     .padding(.bottom, 6)
             } else {
-                Text("Needs you").font(Theme.font(20, .bold)).tracking(-0.6).foregroundStyle(Theme.textStrong)
+                Text("Inbox").font(Theme.font(20, .bold)).tracking(-0.6).foregroundStyle(Theme.textStrong)
             }
             Spacer(minLength: 0)
             Button { layout?.toggleNeedsYou() } label: {
@@ -327,8 +330,8 @@ struct OverviewNeedsYouTotal: View {
             }
             .buttonStyle(.plain)
             .focusEffectDisabled()
-            .help("Collapse Needs you (⌥⌘N)")
-            .accessibilityLabel("Collapse Needs you")
+            .help("Collapse Inbox (⌥⌘N)")
+            .accessibilityLabel("Collapse Inbox")
             .frame(maxHeight: .infinity, alignment: .top)
         }
         .fixedSize(horizontal: false, vertical: true)

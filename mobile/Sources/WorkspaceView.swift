@@ -14,7 +14,7 @@ struct WorkspaceView: View {
     var body: some View {
         if let ws = store.workspace(workspaceId) {
             let groups = Self.groups(ws)
-            let needs = groups.first { $0.title == "Needs you" }
+            let needs = groups.first { $0.title == "Inbox" }
             // The project's Needs-you cards (the attention feed): the aqua field at the top of the page.
             let cards = store.needsYou(workspaceId)
             // The Mac's "Closed & archived" (ClosedArchived.entries): every closed Session plus the live ones that
@@ -52,7 +52,7 @@ struct WorkspaceView: View {
                     if let needs { NeedsYouCard(items: needs.items, highlight: highlight).motionTransition(Motion.item) }
                     // What the Sessions raised, open or merged (PullRequestsSection.swift): right under what needs you.
                     PullRequestsSection(workspaceId: workspaceId)
-                    ForEach(groups.filter { $0.title != "Needs you" }, id: \.title) { g in
+                    ForEach(groups.filter { $0.title != "Inbox" }, id: \.title) { g in
                         VStack(alignment: .leading, spacing: 8) {
                             SectionHeader(title: g.title, count: g.items.count)
                             VStack(spacing: 0) {
@@ -163,7 +163,7 @@ struct WorkspaceView: View {
         let rest = sessions.filter { $0.completedAt == nil && !needs.contains($0) && !working.contains($0) && !review.contains($0) }
         let done = sessions.filter { $0.completedAt != nil }
         return [
-            Group(title: "Needs you", items: needs),
+            Group(title: "Inbox", items: needs),
             Group(title: "Working", items: working),
             Group(title: "Ready for review", items: review),
             Group(title: "Idle", items: rest),
@@ -330,7 +330,7 @@ struct NeedsYouCard: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 8) {
-                Text("Needs you").font(.headline.weight(.bold)).tracking(-0.3).foregroundStyle(Theme.text)
+                Text("Inbox").font(.headline.weight(.bold)).tracking(-0.3).foregroundStyle(Theme.text)
                 Text("\(items.count)")
                     .font(.footnote.weight(.bold).monospacedDigit())
                     .padding(.horizontal, 7)

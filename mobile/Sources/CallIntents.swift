@@ -164,7 +164,7 @@ struct ShephrdShortcuts: AppShortcutsProvider {
                 "What needs me in \(.applicationName)",
                 "Show what needs me in \(.applicationName)",
             ],
-            shortTitle: "Needs you",
+            shortTitle: "Inbox",
             systemImageName: "tray")
     }
 }

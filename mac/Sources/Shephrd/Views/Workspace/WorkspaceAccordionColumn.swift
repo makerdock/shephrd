@@ -13,7 +13,7 @@ enum WorkspaceAccordionSection: String, CaseIterable {
 
     var title: String {
         switch self {
-        case .needsYou: return "Needs you"
+        case .needsYou: return "Inbox"
         case .sessions: return "Sessions"
         case .prs: return "PRs"
         case .artifacts: return "Artifacts"
@@ -161,8 +161,8 @@ struct WorkspaceAccordionColumn: View {
                             .foregroundStyle(ink.muted).contentShape(Rectangle())
                     }
                     .buttonStyle(.plain).focusEffectDisabled()
-                    .help("Collapse Needs you (⌥⌘N)")
-                    .accessibilityLabel("Collapse Needs you")
+                    .help("Collapse Inbox (⌥⌘N)")
+                    .accessibilityLabel("Collapse Inbox")
                 }
             }
             // Closed, the header is a compact strip.
