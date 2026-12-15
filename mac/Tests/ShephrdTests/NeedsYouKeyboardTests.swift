@@ -145,6 +145,8 @@ final class NeedsYouKeyboardTests: XCTestCase {
         window.makeFirstResponder(term)
         XCTAssertEqual(NeedsKeyboard.focus(window, composerFocused: true), .text)
         let table = NSTableView(frame: .init(x: 0, y: 0, width: 100, height: 20))
+        // A table without a column refuses focus.
+        table.addTableColumn(NSTableColumn(identifier: .init("name")))
         window.contentView?.addSubview(table)
         window.makeFirstResponder(table)
         XCTAssertEqual(NeedsKeyboard.focus(window, composerFocused: false), .control)
