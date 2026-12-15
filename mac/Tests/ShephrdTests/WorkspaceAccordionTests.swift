@@ -1,7 +1,7 @@
 import XCTest
 @testable import Shephrd
 
-/// The Workspace right column's exclusive accordion: the default open section and the per-Workspace stored choice.
+/// The Workspace right column's exclusive accordion: the one-always-open rule and the per-Workspace stored choice.
 final class WorkspaceAccordionTests: XCTestCase {
     private var suite = ""
     private var defaults: UserDefaults!
@@ -15,25 +15,44 @@ final class WorkspaceAccordionTests: XCTestCase {
         defaults.removePersistentDomain(forName: suite)
     }
 
-    func testDefaultIsNeedsYouOnlyWhileSomethingWaits() {
-        XCTAssertEqual(WorkspaceAccordionSection.defaultOpen(waiting: true), .needsYou)
-        XCTAssertEqual(WorkspaceAccordionSection.defaultOpen(waiting: false), .prs)
-    }
-
-    func testNothingStoredIsNil() {
-        XCTAssertNil(WorkspaceAccordionSection.stored("wA", defaults: defaults))
+    func testNothingStoredOpensNeedsYou() {
+        XCTAssertEqual(WorkspaceAccordionSection.stored("wA", defaults: defaults), .needsYou)
     }
 
     func testStoredChoiceIsPerWorkspace() {
         WorkspaceAccordionSection.store(.artifacts, for: "wA", defaults: defaults)
-        WorkspaceAccordionSection.store(.needsYou, for: "wB", defaults: defaults)
-        XCTAssertEqual(WorkspaceAccordionSection.stored("wA", defaults: defaults), .some(.artifacts))
-        XCTAssertEqual(WorkspaceAccordionSection.stored("wB", defaults: defaults), .some(.needsYou))
+        WorkspaceAccordionSection.store(.prs, for: "wB", defaults: defaults)
+        XCTAssertEqual(WorkspaceAccordionSection.stored("wA", defaults: defaults), .artifacts)
+        XCTAssertEqual(WorkspaceAccordionSection.stored("wB", defaults: defaults), .prs)
     }
 
-    func testAllClosedIsStoredAsAChoice() {
-        WorkspaceAccordionSection.store(nil, for: "wA", defaults: defaults)
-        XCTAssertEqual(WorkspaceAccordionSection.stored("wA", defaults: defaults), .some(nil))
+    func testStoredAllClosedMigratesToNeedsYou() {
+        defaults.set("", forKey: WorkspaceAccordionSection.storageKey("wA"))
+        XCTAssertEqual(WorkspaceAccordionSection.stored("wA", defaults: defaults), .needsYou)
+        XCTAssertEqual(defaults.string(forKey: WorkspaceAccordionSection.storageKey("wA")), "needsYou")
+    }
+
+    func testStoredGarbageOpensNeedsYou() {
+        defaults.set("none", forKey: WorkspaceAccordionSection.storageKey("wA"))
+        XCTAssertEqual(WorkspaceAccordionSection.stored("wA", defaults: defaults), .needsYou)
+    }
+
+    func testTogglingOffPrsOpensNeedsYou() {
+        XCTAssertEqual(WorkspaceAccordionSection.afterTapping(.prs, open: .prs), .needsYou)
+    }
+
+    func testTogglingOffArtifactsOpensNeedsYou() {
+        XCTAssertEqual(WorkspaceAccordionSection.afterTapping(.artifacts, open: .artifacts), .needsYou)
+    }
+
+    func testTappingOpenNeedsYouKeepsItOpen() {
+        XCTAssertEqual(WorkspaceAccordionSection.afterTapping(.needsYou, open: .needsYou), .needsYou)
+    }
+
+    func testTappingAClosedSectionOpensIt() {
+        XCTAssertEqual(WorkspaceAccordionSection.afterTapping(.prs, open: .needsYou), .prs)
+        XCTAssertEqual(WorkspaceAccordionSection.afterTapping(.artifacts, open: .prs), .artifacts)
+        XCTAssertEqual(WorkspaceAccordionSection.afterTapping(.needsYou, open: .artifacts), .needsYou)
     }
 
     func testNeedsFoldAnimatesItsFold() {
