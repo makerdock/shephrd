@@ -2238,6 +2238,7 @@ and reports `tls: false`.
 | POST | `/api/attention/merge` `{id, url}` | A card's Merge, after the phone's explicit confirm tap: the same route and checks as the Mac's (above). The phone always sends `url`, so only the PR its confirm named can merge, and only when it is open, not a draft, without conflicts and not failing checks. |
 | GET | `/api/attention/pr-status?id=` | A card with a PR came into view: the same route as the Mac's (above). Read-only; at most one `gh pr view` per PR every 15 s; only a PR in the Workspace's repo. |
 | GET | `/api/workspaces/:id/pull-requests` | The Pull requests list (above): read-only, from the same cache. |
+| GET | `/api/workspaces/:id/todos` | The Workspace's combined todo list (above): read-only, from the same cache. |
 | POST | `/api/attention/fix` `{id, problem}` | "Fix conflicts" / "Fix checks": the same route as the Mac's. Only the card's own Session, only a fixed message naming its PR; a closed one is reopened to receive it. Nothing merges or discards. |
 | POST | `/api/attention/pr-dismiss` `{id}` | Dismiss a "Closed" card (or a "✓ Merged" one from an older server). A `system:` card (NoMac low credit) also works. Any other card is refused: the general Dismiss stays on the Mac. |
 | POST | `/api/attention/snooze` `{id, until}` | Snooze a card, as on the Mac (the phone's Snooze menu and swipe action). Reversible: it comes back on its own. |
