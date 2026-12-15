@@ -147,3 +147,42 @@ test('a PR is listed under the Session that raised it, not one that reviews or m
     mock.timers.reset();
   }
 });
+
+test("the PR viewer's owner (prSession): the raising Session live, a closed one by its request or branch, else none", async () => {
+  const { recordClosed } = await import('./archive.ts');
+  const root = mkdtempSync(path.join(tmpdir(), 'shephrd-ws-own-'));
+  setWorkspaceReposForTest(root, ['o/r']);
+  const [LIVE_PR, CLOSED_PR, BRANCH_PR, NOBODY] = [url(21), url(22), url(23), url(24)];
+  writeFileSync(stateFile, JSON.stringify({ prs: { [LIVE_PR]: view(21), [CLOSED_PR]: view(22), [BRANCH_PR]: view(23), [NOBODY]: view(24) } }));
+
+  // The closed Session's request still names its PR and the tab it ran in.
+  const req = newRequest('wOwn', 'Billing', null);
+  req.prs = [{ url: CLOSED_PR, number: 22, title: 'Billing' }];
+  req.sessions = [{ orchestratorId: 'wOwn:t-gone', paneId: 'p-gone', label: 'Billing' }];
+  saveRequest(req);
+  const closed = { workspaceId: 'wOwn', agentKind: 'claude', agentSessionId: null, cwd: '/x', isWorktree: true, worktreeKept: false, kept: [], kind: 'feature', prs: [], reason: 'closed', auto: false };
+  const goneId = recordClosed({ ...closed, name: 'Billing', orchestratorId: 'wOwn:t-gone', branch: 'feat/billing', requestId: req.id } as never);
+  // Closed from the app with no PR recorded anywhere: found by its branch.
+  const byBranchId = recordClosed({ ...closed, name: 'Alerts', orchestratorId: 'wOwn:t-alerts', branch: 'feat/alerts', requestId: null } as never);
+
+  const live = { id: 'wOwn:t-live', name: 'Live one', level: 'project', workspaceId: 'wOwn', leadPaneId: 'own-lead', lastActivityAt: 1, session: { branch: 'feat/live', requestId: null }, plan: null, spawned: [], agents: [] };
+  const ws = { id: 'wOwn', name: 'Own', root, orchestrators: [live] };
+  const fleet = Object.assign(new EventEmitter(), {
+    state: { workspaces: [ws] },
+    orchestrators: () => ws.orchestrators,
+    content: async (paneId: string) => (paneId === 'own-lead' ? { mode: 'transcript', messages: [opened(LIVE_PR)] } : null),
+    channel: () => null,
+    lastMessage: async () => null,
+    publishStateSoon: () => {},
+    refreshNow: () => {},
+  });
+  const agents = { state: () => ({ approval: null, lastActivityAt: 0 }), get: () => ({ report: () => {} }) };
+  const attention = new Attention(fleet as never, agents as never, {} as never, () => {});
+
+  assert.deepEqual(await attention.prSession('wOwn', LIVE_PR, 'whatever'), { orchestratorId: 'wOwn:t-live', name: 'Live one', requestId: null, live: true, closedId: null });
+  assert.deepEqual(await attention.prSession('wOwn', CLOSED_PR, null), { orchestratorId: null, name: 'Billing', requestId: req.id, live: false, closedId: goneId });
+  assert.deepEqual(await attention.prSession('wOwn', BRANCH_PR, 'feat/alerts'), { orchestratorId: null, name: 'Alerts', requestId: null, live: false, closedId: byBranchId });
+  assert.equal((await attention.prSession('wOwn', BRANCH_PR, 'feat/live'))?.orchestratorId, 'wOwn:t-live', 'the live Session on the branch');
+  assert.equal(await attention.prSession('wOwn', NOBODY, 'feat/unknown'), null);
+  assert.equal(await attention.prSession('wOwn', BRANCH_PR, null), null, "a fork's branch name says nothing");
+});

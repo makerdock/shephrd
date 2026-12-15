@@ -24,7 +24,11 @@ import { MigrationQueue } from './migration-queue.ts';
 import { migrationHarness, migrationsFor } from './migration.ts';
 import { setAgentApprover } from '../composio/routes.ts';
 import { composio } from '../composio/service.ts';
-import { Attention, MergeError, prInfo } from './attention.ts';
+import { Attention, MergeError, prInfo, prMerged } from './attention.ts';
+import { PrReview, prReviewRouter } from './pr-review.ts';
+import { PrGithub } from '../github/pr-detail.ts';
+import { messageLead } from '../http/session-chat.ts';
+import { deliverWhenReady } from '../herdr/client.ts';
 import { listPlans, registerPlan } from './plan-registry.ts';
 import { listRequests, memoriesOf, newRequest, recallAsync, remember, requestForSession, saveRequest } from './ledger.ts';
 import { learnOutcome, learnPlaybookChange } from '../memory/learn.ts';
@@ -481,6 +485,44 @@ export function workspaceAgentRouter(fleet: Fleet, prompts: PromptParser) {
       res.status(500).json({ error: (err as Error).message });
     }
   });
+
+  // The PR viewer (pr-review.ts): one PR of the Workspace's repo in full, its diff, and the review writes, each comment
+  // also sent to the Session that owns the PR (its chat path; a closed one is reopened, as the app's Reopen does) or,
+  // with none, to the Workspace agent. The reads are also on the LAN; the writes are not.
+  r.use(
+    prReviewRouter(
+      new PrReview({
+        github: new PrGithub(),
+        workspaceRoot: (id) => {
+          const w = fleet.state.workspaces.find((x) => x.id === id);
+          return w ? (w.root ?? null) : undefined;
+        },
+        repos: workspaceRepos,
+        session: (id, url, head) => attention.prSession(id, url, head),
+        toSession: async (orchestratorId, text) => {
+          const o = fleet.orchestrators().find((x) => x.id === orchestratorId && x.level !== 'workspace');
+          if (!o) throw new Error('its tab is gone');
+          await messageLead(fleet, o, text, { answersDecision: false });
+        },
+        reopen: async (closedId, text) => {
+          const out = await reopenSession(fleet, closedId);
+          deliverWhenReady(out.paneId, text);
+          markActed(out.tabId);
+          fleet.publishStateSoon();
+          return { tabId: out.tabId };
+        },
+        toWorkspaceAgent: (id, text) => {
+          agents.get(id).send(text);
+        },
+        afterMerge: (url) =>
+          void prInfo(url, 0)
+            .then((pr) => {
+              if (pr?.state === 'merged') prMerged.fn?.(pr);
+            })
+            .catch(() => {}),
+      }),
+    ),
+  );
 
   // Snoozed cards (snooze.ts): the "Snoozed (n)" row. Live through SSE `attention` `snoozed`. Also on the LAN.
   r.get('/workspaces/:id/attention/snoozed', (req, res) => {

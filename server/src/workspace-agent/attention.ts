@@ -1,6 +1,6 @@
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
-import type { Agent, AgentStatus, AttentionCleared, AttentionFailureCode, AttentionFixProblem, AttentionFixResult, AttentionItem, AttentionMedia, AttentionPr, ChatMessage, OutcomeDecisionKind, Orchestrator, RequestRecord, ServerEvent, SessionPr, WorkspacePrs } from '@shephrd/shared';
+import type { Agent, AgentStatus, AttentionCleared, AttentionFailureCode, AttentionFixProblem, AttentionFixResult, AttentionItem, AttentionMedia, AttentionPr, ChatMessage, OutcomeDecisionKind, Orchestrator, PrSessionLink, RequestRecord, ServerEvent, SessionPr, WorkspacePrs } from '@shephrd/shared';
 import { SUPERVISOR_ID } from '@shephrd/shared';
 import { screenIsStale } from '../cloud/link-card.ts';
 import type { Fleet } from '../fleet.ts';
@@ -23,7 +23,7 @@ import { nomacLowNow } from '../cloud/nomac.ts';
 import { keptCard } from '../worktrees/sweep.ts';
 import { worktreeSweep } from '../worktrees/live.ts';
 import { applyDecision, approvalMessage, autoCloseReason, awaitingUser, closeReady, decisionPrompt, decisionReport, decisionsFor, deliveryTitle, OutcomeError, outcomeOf } from './outcomes.ts';
-import { closedTab, getClosed, reopenSession, wasReopened } from './archive.ts';
+import { closedTab, getClosed, listClosed, reopenSession, wasReopened } from './archive.ts';
 import { deliverWhenReady } from '../herdr/client.ts';
 import { systemTurn } from '../transcripts/notice.ts';
 import { closedForGood, follow, resolveTarget, retarget, type TargetSources } from './card-targets.ts';
@@ -1311,6 +1311,56 @@ export class Attention {
    */
   async workspacePrs(workspaceId: string): Promise<WorkspacePrs> {
     const ws = this.fleet.state.workspaces.find((w) => w.id === workspaceId);
+    const found = await this.prSources(workspaceId);
+    const scope = await workspaceRepos(ws?.root ?? null);
+    const urls = [...found.keys()].filter((u) => prInScope(u, scope)).sort((a, b) => found.get(b)!.at - found.get(a)!.at).slice(0, MAX_SESSION_PRS);
+    const read = await pool(urls, 6, async (u) => {
+      const pr = await prInfo(u, PR_TTL_MS, SETTLED_PR_TTL_MS);
+      return pr ? toSessionPr(pr, found.get(u)!, prMergedAtOf(u)) : null;
+    });
+    return { workspaceId, prs: orderPrs(read.filter((p): p is SessionPr => !!p)) };
+  }
+
+  /**
+   * The Session that owns a PR, for the PR viewer (workspace-agent/pr-review.ts): who raised it by the Pull requests
+   * list's own sources (`prSources`: the "Opened PR" record, then a live Session over a closed one), followed through
+   * closes and reopens to its live tab or its closed record. With no source, the live Session on the PR's `head` branch,
+   * then the newest closed one on it (`head` is null for a fork's PR, whose branch name says nothing). Null when no
+   * Session raised it.
+   */
+  async prSession(workspaceId: string, url: string, head: string | null): Promise<PrSessionLink | null> {
+    const found = await this.prSources(workspaceId);
+    const lower = url.toLowerCase();
+    const src = found.get(url) ?? [...found].find(([u]) => u.toLowerCase() === lower)?.[1];
+    const targets = this.targets(workspaceId);
+    const link = (hit: { live: Orchestrator | null; closedId: string | null }, name: string, requestId: string | null): PrSessionLink | null => {
+      if (hit.live) return { orchestratorId: hit.live.id, name: hit.live.name, requestId: hit.live.session?.requestId ?? requestId, live: true, closedId: null };
+      if (hit.closedId) return { orchestratorId: null, name: getClosed(hit.closedId)?.name ?? name, requestId, live: false, closedId: hit.closedId };
+      return null;
+    };
+    if (src) {
+      if (src.orchestratorId) {
+        const hit = link(follow(src.orchestratorId, targets), src.name, src.requestId);
+        if (hit) return hit;
+      }
+      const req = src.requestId ? getRequest(src.requestId) : null;
+      for (const s of [...(req?.sessions ?? [])].reverse()) {
+        const hit = link(follow(s.orchestratorId, targets), s.label || src.name, src.requestId);
+        if (hit) return hit;
+      }
+    }
+    if (head) {
+      const live = targets.orchestrators.find((o) => o.level === 'project' && o.session?.branch === head);
+      if (live) return link({ live, closedId: null }, live.name, null);
+      const closed = listClosed(workspaceId, 125).find((c) => c.branch === head);
+      if (closed) return link(follow(closed.orchestratorId, targets), closed.name, closed.requestId ?? null);
+    }
+    return null;
+  }
+
+  /** Who raised each PR of a Workspace, by URL (unscoped): the sources `workspacePrs` lists and `prSession` routes by. */
+  private async prSources(workspaceId: string): Promise<Map<string, PrSource>> {
+    const ws = this.fleet.state.workspaces.find((w) => w.id === workspaceId);
     const found = new Map<string, PrSource>();
     const add = (url: string, src: PrSource) => found.set(url, betterSource(found.get(url), src));
     const live = new Map((ws?.orchestrators ?? []).filter((o) => o.level === 'project').map((o) => [o.id, o]));
@@ -1336,13 +1386,7 @@ export class Attention {
         }
       }),
     );
-    const scope = await workspaceRepos(ws?.root ?? null);
-    const urls = [...found.keys()].filter((u) => prInScope(u, scope)).sort((a, b) => found.get(b)!.at - found.get(a)!.at).slice(0, MAX_SESSION_PRS);
-    const read = await pool(urls, 6, async (u) => {
-      const pr = await prInfo(u, PR_TTL_MS, SETTLED_PR_TTL_MS);
-      return pr ? toSessionPr(pr, found.get(u)!, prMergedAtOf(u)) : null;
-    });
-    return { workspaceId, prs: orderPrs(read.filter((p): p is SessionPr => !!p)) };
+    return found;
   }
 
   /** Every PR URL a Project or Session mentions, from any source, before scoping. */

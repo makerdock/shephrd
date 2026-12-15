@@ -1543,6 +1543,229 @@ struct WorkspacePrs: Codable, Hashable, Sendable {
     var prs: [SessionPr]
 }
 
+// MARK: - PR viewer (`packages/shared/src/pull-requests.ts`, docs/API.md "PR viewer")
+
+/// One check on a PR's head commit (a check run or a commit status).
+struct PrCheck: Codable, Hashable, Sendable {
+    var name: String
+    var workflow: String?
+    /// `queued`, `in_progress`, `waiting`, `pending`, `requested`, `completed`.
+    var status: String
+    /// `success`, `failure`, `neutral`, `cancelled`, `skipped`, `timed_out`, `action_required`, `stale`, `error`; nil while it runs.
+    var conclusion: String?
+    var url: String?
+}
+
+/// One changed file. `patch` is nil for a binary file (`binary`) or one GitHub left out as too large (`tooLarge`).
+struct PrFile: Codable, Hashable, Identifiable, Sendable {
+    var path: String
+    var previousPath: String?
+    /// `added`, `removed`, `modified`, `renamed`, `copied`, `changed`, `unchanged`.
+    var status: String
+    var additions: Int
+    var deletions: Int
+    var patch: String?
+    var binary: Bool
+    var tooLarge: Bool
+    var id: String { path }
+}
+
+/// One comment in a review thread. `databaseId` is what a reply names.
+struct PrThreadComment: Codable, Hashable, Identifiable, Sendable {
+    var id: String
+    var databaseId: Int?
+    var author: String?
+    var avatarUrl: String?
+    var body: String
+    var createdAt: Double?
+    var url: String?
+}
+
+/// A review thread on a file line (or range), with resolved and outdated state.
+struct PrThread: Codable, Hashable, Identifiable, Sendable {
+    var id: String
+    var path: String
+    /// nil when outdated; `originalLine` still says where it was written.
+    var line: Int?
+    var startLine: Int?
+    var originalLine: Int?
+    /// `LEFT` (base) or `RIGHT` (head).
+    var side: String?
+    var isResolved: Bool
+    var isOutdated: Bool
+    var diffHunk: String?
+    var resolvedBy: String?
+    var viewerCanResolve: Bool
+    var viewerCanUnresolve: Bool
+    var viewerCanReply: Bool
+    @DefaultEmpty var comments: [PrThreadComment] = []
+    var commentsTruncated: Bool
+}
+
+/// A submitted review. `state`: `APPROVED`, `CHANGES_REQUESTED`, `COMMENTED`, `DISMISSED`, `PENDING`.
+struct PrReview: Codable, Hashable, Identifiable, Sendable {
+    var id: String
+    var databaseId: Int?
+    var author: String?
+    var avatarUrl: String?
+    var state: String
+    var body: String
+    var submittedAt: Double?
+    var url: String?
+}
+
+/// A conversation comment on the PR.
+struct PrIssueComment: Codable, Hashable, Identifiable, Sendable {
+    var id: String
+    var databaseId: Int?
+    var author: String?
+    var avatarUrl: String?
+    var body: String
+    var createdAt: Double?
+    var url: String?
+}
+
+/// The Session that raised the PR: live (`orchestratorId`) or closed (`closedId`, reopened to take a comment).
+struct PrSessionLink: Codable, Hashable, Sendable {
+    var orchestratorId: String?
+    var name: String
+    var requestId: String?
+    var live: Bool
+    var closedId: String?
+}
+
+struct PrTruncated: Codable, Hashable, Sendable {
+    var files: Bool
+    var threads: Bool
+    var reviews: Bool
+    var comments: Bool
+    var checks: Bool
+}
+
+/// `GET /workspaces/:id/pull-requests/:number?repo=`: one PR in full for the viewer.
+struct PullRequestDetail: Codable, Hashable, Identifiable, Sendable {
+    var repo: String
+    var number: Int
+    var url: String
+    var title: String
+    var body: String
+    /// `open`, `draft`, `merged`, `closed`.
+    var state: String
+    var draft: Bool
+    var author: String?
+    var authorAvatarUrl: String?
+    var baseRef: String
+    var headRef: String
+    var headSha: String
+    var crossRepository: Bool
+    var mergeable: Bool?
+    var mergeStateStatus: String?
+    var reviewDecision: String?
+    var additions: Int
+    var deletions: Int
+    var changedFiles: Int
+    var createdAt: Double?
+    var updatedAt: Double?
+    var mergedAt: Double?
+    var closedAt: Double?
+    var checksState: String?
+    @DefaultEmpty var checks: [PrCheck] = []
+    @DefaultEmpty var files: [PrFile] = []
+    @DefaultEmpty var threads: [PrThread] = []
+    @DefaultEmpty var reviews: [PrReview] = []
+    @DefaultEmpty var comments: [PrIssueComment] = []
+    var session: PrSessionLink?
+    var truncated: PrTruncated
+    var viewer: String?
+    var viewerCanMerge: Bool?
+    var readAt: Double
+    var id: String { url }
+}
+
+/// The diff route's 413 body: render each `PrFile.patch` instead.
+struct PullRequestDiffTooLarge: Codable, Hashable, Sendable {
+    var error: String
+    var message: String
+}
+
+/// Where a comment written in the viewer was also sent. `to`: `session`, `workspace-agent`, or nil (skipped or failed: `error`).
+struct PrDelivery: Codable, Hashable, Sendable {
+    var to: String?
+    var orchestratorId: String?
+    var reopened: Bool
+    var error: String?
+}
+
+/// Every PR viewer write's answer. `delivered` is nil for resolve and merge, and with `sendToSession: false`.
+struct PrWriteResult<T: Codable & Hashable & Sendable>: Codable, Hashable, Sendable {
+    var posted: T
+    var delivered: PrDelivery?
+}
+
+/// A line comment: on `line` (the end of a range from `startLine`), `side` `LEFT` or `RIGHT` (default `RIGHT`).
+struct PrLineComment: Codable, Hashable, Sendable {
+    var path: String
+    var line: Int
+    var side: String?
+    var startLine: Int?
+    var startSide: String?
+    var body: String
+}
+
+/// `POST …/comments`.
+struct PrCommentRequest: Encodable, Sendable {
+    var body: String
+    var sendToSession: Bool?
+}
+
+/// `POST …/review-comments`. `commitId` defaults to the head commit.
+struct PrInlineCommentRequest: Encodable, Sendable {
+    var path: String
+    var line: Int
+    var side: String?
+    var startLine: Int?
+    var startSide: String?
+    var body: String
+    var commitId: String?
+    var sendToSession: Bool?
+}
+
+/// `POST …/review-comments/:commentId/replies`.
+struct PrReplyRequest: Encodable, Sendable {
+    var body: String
+    var sendToSession: Bool?
+}
+
+/// `POST …/reviews`. `event`: `APPROVE`, `REQUEST_CHANGES`, `COMMENT`.
+struct PrReviewRequest: Encodable, Sendable {
+    var event: String
+    var body: String?
+    var comments: [PrLineComment]?
+    var commitId: String?
+    var sendToSession: Bool?
+}
+
+/// `POST …/threads/:threadId/resolve` and `/unresolve` → `PrWriteResult<PrThreadState>`.
+struct PrThreadState: Codable, Hashable, Sendable {
+    var id: String
+    var isResolved: Bool
+}
+
+/// `POST …/merge`. `method`: `squash`, `merge`, `rebase`.
+struct PrMergeRequest: Encodable, Sendable {
+    var method: String
+    var deleteBranch: Bool?
+    var expectedHeadSha: String?
+}
+
+struct PrMergeResult: Codable, Hashable, Sendable {
+    var merged: Bool
+    var sha: String?
+    var message: String
+    var branchDeleted: Bool
+    var branchError: String?
+}
+
 /// A closed Project or Session (`ClosedSession` in packages/shared). Closing is reversible.
 struct ClosedSession: Codable, Hashable, Identifiable, Sendable {
     struct PR: Codable, Hashable, Sendable { var url: String; var number: Int?; var state: String? }

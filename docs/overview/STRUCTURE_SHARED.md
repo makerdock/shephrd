@@ -387,3 +387,14 @@ table, ids, blobs, exclusions, `MigrationGit`, `MigrationHandoff`s), `MigrationI
 and no harness resume id. Swift mirror: `mac/Sources/Shephrd/Models/MachineMove.swift`.
 `supervisor.ts`: The Supervisor's wire shapes: `SupervisorResponse` (`GET /supervisor`: the Workspace agent's `{agent, paneId, content}` plus `state` and `settings`), `SupervisorSettings` / `SUPERVISOR_DEFAULT_SETTINGS`, `SupervisorState`, the SSE `SupervisorEvent` (`type: 'supervisor'`), `SUPERVISOR_ID` / `SUPERVISOR_PANE_ID`. Swift: `mac/…/Models/Supervisor.swift` (also in the phone). `PhoneSettings.supervisorWrites` and `ChatNotice.kind` `'supervisor'` ride along.
 `prodwatch.ts`: Prod watch's wire shapes (docs/adr/0007-prod-watch.md): `DataSourceKind`, `DataSourceStatus`, `DataSource` (+ `DataSourceConnection` `{via, ref}`: never a secret), `Anomaly` (+ `AnomalyState`, `AnomalyKind`, `AnomalySeverity`), `ProdWatchMode` (`off` / `detect-only` / `on`), `ProdWatchSettings` (+ `ProdWatchCaps`) / `PRODWATCH_DEFAULT_SETTINGS` (detect-only; 3 research Sessions a day, 3 cards per Workspace a day, 500 source calls a day), `ProdWatchBudget`, `ProdWatchState`, `ProdWatchResponse` (`GET /prodwatch`), `ConnectResult` (`POST /datasources/:id/connect`: `{source, connected, link?, secretRequests?}`, names only), and the SSE `ProdWatchEvent` (`type: 'prodwatch'`, in `ShephrdEvent`). Swift: `mac/…/Models/ProdWatch.swift` (also in the phone); the opaque `cursor` / `baseline` of a source are not mirrored.
+
+## pull-requests.ts
+
+The PR viewer's wire (docs/API.md "PR viewer"), re-exported from `index.ts` (`export type *`). `PullRequestDetail` (one PR
+in full: header, `PrCheck[]`, `PrFile[]` with `patch` / `binary` / `tooLarge`, `PrThread[]` of `PrThreadComment` with
+resolved and outdated state, `PrReview[]`, `PrIssueComment[]`, `PrSessionLink` (the Session that owns it: live, or closed
+with `closedId`), `PrTruncated`, `viewer` / `viewerCanMerge`; times in ms epoch), `PullRequestDiffTooLarge` (the diff
+route's 413). The writes: `PrCommentRequest`, `PrInlineCommentRequest` and `PrLineComment`, `PrReplyRequest`,
+`PrReviewRequest` (`PrReviewEvent`), `PrMergeRequest` (`PrMergeMethod`) → `PrWriteResult<T>` `{posted, delivered}` with
+`PrDelivery` (`session` / `workspace-agent` / null, `reopened`, `error`), `PrThreadState`, `PrMergeResult`. Swift mirrors with
+the same names in `mac/…/Models/Wire.swift` (so the iPhone compiles them too); string unions are `String` there.

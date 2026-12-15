@@ -406,6 +406,43 @@ Not on the phone's allowlist; full-scope devices (a paired Mac) can use them, wi
 
 All four `/github/*` routes are also on the phone's LAN allowlist (the iPhone's Add project → GitHub tab): the phone sends only an `owner/repo` name, the server builds the URL and folder. `POST /github/clone` also refuses (403) any repo the `gh` login doesn't list under you or one of your orgs.
 
+### PR viewer
+
+The app's native PR viewer: one PR of a Workspace's repo in full, its diff, and full review from the app. Types in
+`packages/shared/src/pull-requests.ts` (Swift mirrors in `Wire.swift`), code in `server/src/workspace-agent/pr-review.ts`
+(scope, ownership, delivery, routes) and `server/src/github/pr-detail.ts` (`gh` I/O, mapping, cache). Everything goes
+through the server's own `gh` login. `?repo=owner/name` picks the repo and defaults to the Workspace's own. A repo that
+isn't one of the Workspace's (`scope.ts` `workspaceRepos`) is refused with 403 before `gh` is asked; a Workspace with no
+GitHub remote answers 409; an unknown Workspace 404. GitHub's refusals come back with their status (404, 403, 409 for a
+merge GitHub won't do, 422 for a bad line or commit) and GitHub's own words in `{error}`.
+
+**Delivery.** Every comment, line comment, reply and review written here is also sent to the Session that owns the PR, so
+the user can assign changes from the viewer; `sendToSession: false` posts to GitHub only. The owner is found as the Pull
+requests list finds it (`Attention.prSession`: ledger, plans, "Opened PR" records, `betterSource`), else the live or
+closed Session on the PR's head branch (never for a fork's PR). A live Session gets the text in its chat, as the user
+(`messageLead`, without answering a pending decision); a closed one is reopened as the app's Reopen does
+(`reopenSession`) and gets it when its agent is ready; with no owner, the Workspace agent gets it with a line asking it
+to start a Session on the branch. The text: `[PR review from the user on #N] <url>`, then `path:line (SIDE)`, the diff
+lines up to that line quoted with `> `, the body, and "Address this on the PR branch, push, and reply on the thread when
+done." A review is one message: its verdict, its body and every line comment numbered. A failed delivery never undoes the
+GitHub write: `delivered.error` says why. Resolve, unresolve and merge deliver nothing (`delivered: null`).
+
+| Method | Path | Does |
+|---|---|---|
+| GET | `/workspaces/:id/pull-requests/:number?repo=&fresh=` | → `PullRequestDetail`: header (state, draft, refs, `headSha`, mergeable, `mergeStateStatus`, `reviewDecision`, counts, times in ms epoch), `checks` (`PrCheck[]` from the head commit's status check rollup, ≤ 100) and `checksState`, `files` (`PrFile[]` from REST `pulls/{n}/files`, 100 a page, ≤ 3000; `patch` null with `binary` for a binary file or `tooLarge` when GitHub left it out), `threads` (`PrThread[]`, last 100, each with `isResolved`, `isOutdated`, `line` (null when outdated) / `originalLine`, `side`, `diffHunk`, ≤ 50 comments with `databaseId` for replies), `reviews` and `comments` (last 100 each), `session` (`PrSessionLink`, the owner), `truncated` flags, `viewer` and `viewerCanMerge`. One GraphQL query plus the files; cached 15 s per PR (`fresh=1` skips it), files 10 min per head commit; concurrent reads share one. Also on the LAN. |
+| GET | `/workspaces/:id/pull-requests/:number/diff?repo=` | The whole unified diff as `text/x-diff` (`Accept: application/vnd.github.diff`), redacted like JSON bodies, for the web renderer. 413 `PullRequestDiffTooLarge` `{error: 'too_large', message}` when GitHub won't make one (about 300 files or 20,000 lines): render each `PrFile.patch` instead. Also on the LAN. |
+| POST | `/workspaces/:id/pull-requests/:number/comments` `PrCommentRequest` `{body, sendToSession?}` | A conversation comment (REST `issues/{n}/comments`). → `PrWriteResult<PrIssueComment>` `{posted, delivered}`. Delivered. |
+| POST | `/workspaces/:id/pull-requests/:number/review-comments` `PrInlineCommentRequest` `{path, line, side?, startLine?, startSide?, body, commitId?, sendToSession?}` | One line comment, posted at once (REST `pulls/{n}/comments`, `commit_id` = `commitId` or the head commit last read; a range sends `start_line`/`start_side`; `side` defaults to `RIGHT`). → `PrWriteResult<PrThreadComment>`. Delivered. |
+| POST | `/workspaces/:id/pull-requests/:number/review-comments/:commentId/replies` `PrReplyRequest` `{body, sendToSession?}` | A reply in a thread; `commentId` is a thread comment's `databaseId`. → `PrWriteResult<PrThreadComment>`. Delivered, quoting the thread. |
+| POST | `/workspaces/:id/pull-requests/:number/reviews` `PrReviewRequest` `{event, body?, comments?, commitId?, sendToSession?}` | Submit a review: `event` `APPROVE` / `REQUEST_CHANGES` / `COMMENT`, with its pending line comments (`PrLineComment[]`, ≤ 100) in the same call (REST `pulls/{n}/reviews`). `COMMENT` and `REQUEST_CHANGES` need a body or a comment. → `PrWriteResult<PrReview>`. Delivered as one message. |
+| POST | `/workspaces/:id/pull-requests/:number/threads/:threadId/resolve` | Resolve a thread (GraphQL `resolveReviewThread`; `threadId` is `PrThread.id`). → `PrWriteResult<PrThreadState>`, `delivered: null`. |
+| POST | `/workspaces/:id/pull-requests/:number/threads/:threadId/unresolve` | The reverse (`unresolveReviewThread`). |
+| POST | `/workspaces/:id/pull-requests/:number/merge` `PrMergeRequest` `{method, deleteBranch?, expectedHeadSha?}` | Merge (`squash` / `merge` / `rebase`, REST `pulls/{n}/merge`) only if the head is still `expectedHeadSha` or the head last read (GitHub answers 409 otherwise). `deleteBranch` then deletes the head branch, never a fork's; its failure is `branchError`, the merge stands. The PR's status is read again at once so cards and lists see it. Branch protection is GitHub's: unlike the card's Merge this is not held to `merge-gate.ts`. → `PrWriteResult<PrMergeResult>`, `delivered: null`. |
+
+Every write drops the cached detail. The writes need `X-Shephrd` (http/guard.ts) like every mutating route, and are not
+on the phone's allowlist: they post to GitHub as the server's login and type into Sessions, and the viewer's merge is not
+held to the merge gate the phone's card Merge is. Full-scope devices (a paired Mac) can use them.
+
 ## PA (one global chat, reachable from any Workspace)
 
 | Method | Path | Does |
@@ -2219,6 +2256,7 @@ and reports `tls: false`.
 | POST | `/api/attention/merge` `{id, url}` | A card's Merge, after the phone's explicit confirm tap: the same route and checks as the Mac's (above). The phone always sends `url`, so only the PR its confirm named can merge, and only when it is open, not a draft, without conflicts and not failing checks. |
 | GET | `/api/attention/pr-status?id=` | A card with a PR came into view: the same route as the Mac's (above). Read-only; at most one `gh pr view` per PR every 15 s; only a PR in the Workspace's repo. |
 | GET | `/api/workspaces/:id/pull-requests` | The Pull requests list (above): read-only, from the same cache. |
+| GET | `/api/workspaces/:id/pull-requests/:number`, `/api/workspaces/:id/pull-requests/:number/diff` | The PR viewer's reads ("PR viewer" above), read-only; only a PR of the Workspace's repo; the number is digits only. The viewer's writes (comments, reviews, resolve, merge) are not on the allowlist. |
 | POST | `/api/attention/fix` `{id, problem}` | "Fix conflicts" / "Fix checks": the same route as the Mac's. Only the card's own Session, only a fixed message naming its PR; a closed one is reopened to receive it. Nothing merges or discards. |
 | POST | `/api/attention/pr-dismiss` `{id}` | Dismiss a "Closed" card (or a "✓ Merged" one from an older server). A `system:` card (NoMac low credit) also works. Any other card is refused: the general Dismiss stays on the Mac. |
 | POST | `/api/attention/snooze` `{id, until}` | Snooze a card, as on the Mac (the phone's Snooze menu and swipe action). Reversible: it comes back on its own. |
