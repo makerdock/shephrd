@@ -1,5 +1,7 @@
-import type { AgentSessionPr, AgentSessionRow, AgentSessionState, ClosedSession, Orchestrator, RequestRecord } from '@shephrd/shared';
+import type { AgentSessionPr, AgentSessionRow, AgentSessionState, ClosedSession, Orchestrator, QueuedSpawn, RequestRecord, SessionOutcome } from '@shephrd/shared';
 import { db } from '../store/db.ts';
+import { wasMerged } from '../store/merged-prs.ts';
+import { getRecord } from '../store/session-records.ts';
 import { listClosedAll, reopenedTabIds } from './archive.ts';
 import { listRequests } from './ledger.ts';
 import { noteSeen, sessionStart, type SessionStart } from './session-starts.ts';
@@ -7,18 +9,21 @@ import { noteSeen, sessionStart, type SessionStart } from './session-starts.ts';
 /**
  * The Workspace's Session history: one row per Session, from records that already exist plus `session_starts`.
  *
+ * - a **queued** `spawn_session` (the local-agent limit, or the load guard) has no tab and no request yet: it comes from
+ *   the queue records, under the queue's own id;
  * - a **live** Project tab gives running / blocked / needs-you / done. One the Workspace agent started carries its
  *   request; one opened by hand has none and is a row too;
- * - a **closed** Session (`closed_sessions`, archived ones too) gives done or closed;
- * - a Session only the **request ledger** knows (no tab: a queued cloud spawn, or one that never started) is queued,
- *   or closed once it is `NO_TAB_MS` old, or done when its request is.
+ * - a **closed** Session (`closed_sessions`, archived ones too) gives done or closed (`endedAs`);
+ * - a Session only the **request ledger** knows had a tab that is gone with no closed record (closed by hand in herdr):
+ *   done or closed the same way. One whose tab came up moments ago is still queued, until herdr's snapshot has it.
  *
  * Each row's PR chips carry the state the server last read (`lookupPr`: the Pull requests list, `prInfo`'s cache, the
- * repo reads): building rows never calls `gh`. Nothing hides: closed and archived rows stay.
+ * repo reads; `merged`: store/merged-prs.ts): building rows never calls `gh`. Nothing hides: closed and archived rows
+ * stay. Done and closed rows are drawn struck out by the apps.
  */
 
-/** A ledger-only Session older than this with no tab is not coming (a failed start): closed. */
-export const NO_TAB_MS = 10 * 60_000;
+/** How long after its tab came up a Session may be missing from the snapshot (it is starting, not gone). */
+export const STARTING_MS = 30_000;
 /** What the Workspace state carries (`Workspace.agentSessions`); the route has every row. */
 export const STATE_ROWS = 100;
 /** How many ledger requests the tracker reads. Requests with Sessions only, so this is far past any list in practice. */
@@ -34,6 +39,12 @@ export interface TrackInput {
   closed: { closed: ClosedSession; archived: boolean }[];
   /** Tab ids of closed Sessions that were reopened: the new tab carries them on. */
   reopened?: ReadonlySet<string>;
+  /** Launches waiting for a slot or for load to drop; only `session` ones count. */
+  queue?: QueuedSpawn[];
+  /** Whether a PR was read as merged (store/merged-prs.ts). */
+  merged?: (url: string) => boolean;
+  /** When a tab's Session came up (store/session-records.ts); null when there is no record. */
+  openedAt?: (tabId: string) => number | null;
   /** A tab's recorded start (`session_starts`). */
   startOf?: (orchestratorId: string) => SessionStart | undefined;
   lookupPr?: PrLookup;
@@ -45,15 +56,16 @@ export interface TrackInput {
 const prNumber = (url: string): number | null => Number(url.match(/\/pull\/(\d+)/)?.[1]) || null;
 
 /** The row's PR chips: each URL once, in the order the sources give them, with the last read state. */
-function chips(urls: readonly { url: string; number?: number | null; state?: AgentSessionPr['state'] }[], lookup: PrLookup | undefined): AgentSessionPr[] {
+function chips(urls: readonly { url: string; number?: number | null; state?: AgentSessionPr['state'] }[], input: TrackInput): AgentSessionPr[] {
   const seen = new Set<string>();
   const out: AgentSessionPr[] = [];
   for (const p of urls) {
     const key = p.url.toLowerCase();
     if (!p.url || seen.has(key)) continue;
     seen.add(key);
-    const read = lookup?.(p.url);
-    out.push({ url: p.url, number: p.number ?? prNumber(p.url), state: read?.state ?? p.state ?? null, checks: read?.checks ?? null, title: read?.title ?? null });
+    const read = input.lookupPr?.(p.url);
+    const state = read?.state ?? p.state ?? (input.merged?.(p.url) ? 'merged' : null);
+    out.push({ url: p.url, number: p.number ?? prNumber(p.url), state, checks: read?.checks ?? null, title: read?.title ?? null });
   }
   return out;
 }
@@ -65,6 +77,30 @@ function startedAt(start: SessionStart | undefined, req: RequestRecord | null, f
   return start?.at ?? fallback;
 }
 
+/** Decisions that put a delivered request back to work: its delivery is not the end of it. */
+const SENT_BACK: ReadonlySet<string> = new Set(['request-changes', 'retry', 'approve-step']);
+
+/**
+ * What a Session with no tab ended as. Not from the request's status: closing a Session always sets that to `done`.
+ * - `plan` / `ops` / `answer`: done when it delivered and wasn't sent back; a supporting PR merging is not the outcome.
+ * - `pr`: done when a PR of its own merged. Its request's PRs count only when no other Session worked on that request.
+ * - no request (a Project opened by hand): done when a PR of its own merged.
+ */
+function endedAs(id: string, prs: { url: string; state?: string | null }[], req: RequestRecord | null, input: TrackInput): { state: 'done' | 'closed'; outcome: SessionOutcome | null } {
+  const gone = (s: string) => !!input.reopened?.has(s);
+  const d = req?.delivery ?? null;
+  const asked = req?.outcome ?? null;
+  // Its own delivery says what its outcome was: a later Session on the same request may have changed `req.outcome`.
+  const own = !!d && (d.orchestratorId ? d.orchestratorId === id || (gone(d.orchestratorId) && d.outcome === asked) : d.outcome === asked);
+  const outcome = own ? d!.outcome : asked;
+  if (own) return { state: SENT_BACK.has(req!.decision?.kind ?? '') ? 'closed' : 'done', outcome };
+  if (outcome && outcome !== 'pr') return { state: 'closed', outcome };
+  const shared = (req?.sessions ?? []).some((s) => s.orchestratorId !== id && s.orchestratorId !== d?.orchestratorId && !gone(s.orchestratorId));
+  const mine = prs.length || shared ? prs : (req?.prs ?? []);
+  const merged = mine.some((p) => ('state' in p && p.state === 'merged') || !!input.merged?.(p.url));
+  return { state: merged ? 'done' : 'closed', outcome };
+}
+
 export function trackSessions(input: TrackInput): AgentSessionRow[] {
   const now = input.now ?? Date.now();
   const byReq = new Map(input.requests.map((r) => [r.id, r]));
@@ -73,6 +109,25 @@ export function trackSessions(input: TrackInput): AgentSessionRow[] {
   for (const r of input.requests) for (const s of r.sessions) if (!reqOfTab.has(s.orchestratorId)) reqOfTab.set(s.orchestratorId, r);
   const rows = new Map<string, AgentSessionRow>();
   const extra = (id: string) => (input.prsOf?.(id) ?? []).map((url) => ({ url }));
+
+  for (const q of input.queue ?? []) {
+    if (q.kind !== 'session') continue;
+    rows.set(q.id, {
+      id: q.id,
+      requestId: null,
+      title: q.label,
+      branch: null,
+      state: 'queued',
+      outcome: null,
+      prs: [],
+      harness: null,
+      startedAt: q.queuedAt,
+      endedAt: null,
+      closedId: null,
+      archived: false,
+      cloud: false,
+    });
+  }
 
   for (const o of input.orchestrators) {
     if (o.level !== 'project') continue;
@@ -95,7 +150,7 @@ export function trackSessions(input: TrackInput): AgentSessionRow[] {
       branch: o.session?.branch ?? null,
       state,
       outcome: o.session?.outcome ?? req?.outcome ?? null,
-      prs: chips(prs, input.lookupPr),
+      prs: chips(prs, input),
       harness: lead ? (lead.harness && lead.harness !== 'unknown' ? lead.harness : lead.kind !== 'unknown' ? lead.kind : null) : null,
       startedAt: startedAt(input.startOf?.(o.id), req, o.lastActivityAt || now),
       endedAt: done ? (o.completedAt ?? req?.updatedAt ?? now) : null,
@@ -108,16 +163,17 @@ export function trackSessions(input: TrackInput): AgentSessionRow[] {
   for (const { closed: c, archived } of input.closed) {
     if (rows.has(c.orchestratorId)) continue;
     const req = (c.requestId ? byReq.get(c.requestId) : undefined) ?? reqOfTab.get(c.orchestratorId) ?? null;
-    const prs = chips([...c.prs, ...(req?.prs ?? []), ...extra(c.orchestratorId)], input.lookupPr);
-    const delivered = req?.status === 'done' || prs.some((p) => p.state === 'merged');
+    // Its own PRs (the closed record's, the Pull requests list's) decide how it ended; the chips add its request's.
+    const own = chips([...c.prs, ...extra(c.orchestratorId)], input);
+    const ended = endedAs(c.orchestratorId, own, req, input);
     rows.set(c.orchestratorId, {
       id: c.orchestratorId,
       requestId: c.requestId ?? req?.id ?? null,
       title: c.name,
       branch: c.branch,
-      state: delivered ? 'done' : 'closed',
-      outcome: req?.outcome ?? null,
-      prs,
+      state: ended.state,
+      outcome: ended.outcome,
+      prs: chips([...own, ...(req?.prs ?? [])], input),
       harness: c.agentKind || null,
       startedAt: Math.min(startedAt(input.startOf?.(c.orchestratorId), req, c.closedAt), c.closedAt),
       endedAt: c.closedAt,
@@ -130,18 +186,22 @@ export function trackSessions(input: TrackInput): AgentSessionRow[] {
   for (const req of input.requests) {
     for (const s of req.sessions) {
       if (rows.has(s.orchestratorId) || input.reopened?.has(s.orchestratorId)) continue;
-      const state: AgentSessionState = req.status === 'done' ? 'done' : req.status === 'cancelled' || now - req.createdAt > NO_TAB_MS ? 'closed' : 'queued';
+      const openedAt = input.openedAt?.(s.orchestratorId) ?? null;
+      const starting = req.status !== 'cancelled' && openedAt !== null && now - openedAt < STARTING_MS;
+      const own = chips(extra(s.orchestratorId), input);
+      const ended = endedAs(s.orchestratorId, own, req, input);
+      const state: AgentSessionState = starting ? 'queued' : ended.state;
       rows.set(s.orchestratorId, {
         id: s.orchestratorId,
         requestId: req.id,
         title: s.label || req.text,
         branch: null,
         state,
-        outcome: req.outcome ?? null,
-        prs: chips([...req.prs, ...extra(s.orchestratorId)], input.lookupPr),
+        outcome: ended.outcome,
+        prs: chips([...req.prs, ...own], input),
         harness: null,
         startedAt: startedAt(input.startOf?.(s.orchestratorId), req, req.createdAt),
-        endedAt: state === 'queued' ? null : req.updatedAt,
+        endedAt: starting ? null : req.updatedAt,
         closedId: null,
         archived: false,
         cloud: false,
@@ -195,18 +255,27 @@ export function resetTrackerCacheForTest(): void {
 
 /**
  * A Workspace's Session history rows from the stores (cached by fingerprint; a state build reads only a few counts).
- * `orchestrators` are the live tabs; a Project tab with no start stored gets one here: its last activity when first seen
- * (an upper bound; a request's `createdAt` beats it).
+ * `orchestrators` are the live tabs, `queue` its launches still waiting; a Project tab with no start stored gets one
+ * here: its last activity when first seen (an upper bound; a request's `createdAt` beats it).
  */
 export function agentSessionRows(
   workspaceId: string,
   orchestrators: Orchestrator[],
+  queue: QueuedSpawn[],
   limit?: number,
   join: { lookupPr?: PrLookup; prsOf?: (orchestratorId: string) => readonly string[] } = {},
 ): AgentSessionRow[] {
   const read = storeRead(workspaceId);
   for (const o of orchestrators) if (o.level === 'project') noteSeen(o.id, workspaceId, o.lastActivityAt || Date.now());
-  const all = trackSessions({ ...read, orchestrators, startOf: (id) => sessionStart(id, workspaceId), ...join });
+  const all = trackSessions({
+    ...read,
+    orchestrators,
+    queue: queue.filter((q) => q.workspaceId === workspaceId),
+    merged: wasMerged,
+    openedAt: (id) => getRecord(id)?.openedAt ?? null,
+    startOf: (id) => sessionStart(id, workspaceId),
+    ...join,
+  });
   return limit === undefined ? all : all.slice(0, limit);
 }
 

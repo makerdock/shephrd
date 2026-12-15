@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import type { ClosedSession, Orchestrator, RequestRecord } from '@shephrd/shared';
-import { NO_TAB_MS, trackSessions } from './session-tracker.ts';
+import { STARTING_MS, trackSessions } from './session-tracker.ts';
 
 const NOW = 10_000_000;
 
@@ -71,43 +71,87 @@ test('PR chips join the cached reads: request, plan and list PRs once each, with
   assert.equal(state(rows, 'c'), 'done', 'a closed Session whose PR merged since is done');
 });
 
-test('closed Sessions stay: done when delivered, closed otherwise, archived ones too, with their PRs', () => {
+const pr = (n: number, state: 'merged' | 'open') => ({ url: `https://github.com/o/r/pull/${n}`, number: n, state });
+const ledgerPr = (n: number) => ({ url: `https://github.com/o/r/pull/${n}`, number: n, title: null });
+const led = (id: string) => ({ orchestratorId: id, paneId: 'p', label: `Label ${id}` });
+const delivery = (outcome: 'plan' | 'ops' | 'answer', orchestratorId: string | null) => ({ outcome, summary: 's', orchestratorId, deliveredAt: NOW }) as unknown as NonNullable<RequestRecord['delivery']>;
+
+test('a closed pr Session is done only when its PR merged: closing sets every request to done', () => {
   const rows = trackSessions({
     now: NOW,
-    requests: [req('r1', { status: 'done' }), req('r2')],
+    requests: [req('r1', { status: 'done' }), req('r2', { prs: [ledgerPr(7)] }), req('r3', { status: 'done', prs: [ledgerPr(8)] })],
     orchestrators: [],
     closed: [
-      closedRow('a', 'r1'),
-      closedRow('b', 'r2'),
-      { ...closedRow('c', 'r2', { prs: [{ url: 'https://github.com/o/r/pull/9', number: 9, state: 'merged' }] }), archived: true },
-      closedRow('d', null),
+      closedRow('dropped', 'r1'),
+      { ...closedRow('auto', 'r1', { prs: [pr(9, 'merged')] }), archived: true },
+      // Closed by hand: no PR states on the record, so the request's PR and what was read as merged decide.
+      closedRow('byhand', 'r2'),
+      closedRow('unmerged', 'r3'),
+      closedRow('project', null),
     ],
+    merged: (url) => url.endsWith('/7'),
   });
-  assert.equal(state(rows, 'a'), 'done');
-  assert.equal(state(rows, 'b'), 'closed');
-  assert.equal(state(rows, 'c'), 'done');
-  assert.equal(rows.find((r) => r.id === 'c')?.archived, true);
-  assert.equal(rows.find((r) => r.id === 'c')?.prs[0]?.number, 9);
-  assert.equal(rows.find((r) => r.id === 'a')?.closedId, 'cs_a');
-  assert.equal(state(rows, 'd'), 'closed', 'a Project closed with no request stays in the history');
+  assert.equal(state(rows, 'dropped'), 'closed');
+  assert.equal(state(rows, 'auto'), 'done');
+  assert.equal(rows.find((r) => r.id === 'auto')?.archived, true);
+  assert.equal(rows.find((r) => r.id === 'auto')?.prs[0]?.number, 9);
+  assert.equal(state(rows, 'byhand'), 'done');
+  assert.equal(rows.find((r) => r.id === 'byhand')?.prs[0]?.state, 'merged');
+  assert.equal(state(rows, 'unmerged'), 'closed');
+  assert.equal(rows.find((r) => r.id === 'dropped')?.closedId, 'cs_dropped');
+  assert.equal(state(rows, 'project'), 'closed', 'a Project closed with no request stays in the history');
 });
 
-test('a ledger-only Session is queued, closed after ten minutes, closed when cancelled, done when its request is', () => {
-  const s = (id: string) => [{ orchestratorId: id, paneId: 'p', label: `Label ${id}` }];
+test('a closed plan, ops or answer Session is done when it delivered, not when a supporting PR merged', () => {
   const rows = trackSessions({
     now: NOW,
     requests: [
-      req('r1', { sessions: s('q') }),
-      req('r2', { sessions: s('old'), createdAt: NOW - NO_TAB_MS - 1 }),
-      req('r3', { sessions: s('can'), status: 'cancelled' }),
-      req('r4', { sessions: s('dn'), status: 'done' }),
+      req('r1', { status: 'done', outcome: 'ops' }),
+      req('r2', { status: 'done', outcome: 'answer', delivery: delivery('answer', 'answered') }),
+      req('r3', { outcome: 'plan', delivery: delivery('plan', 'sentback'), decision: { kind: 'request-changes', note: 'x', at: NOW, by: 'user' } }),
+    ],
+    orchestrators: [],
+    closed: [closedRow('ops', 'r1', { prs: [pr(1, 'merged')] }), closedRow('answered', 'r2'), closedRow('sentback', 'r3')],
+  });
+  assert.deepEqual(['ops', 'answered', 'sentback'].map((id) => state(rows, id)), ['closed', 'done', 'closed']);
+});
+
+test('two Sessions on one request: each ends on its own work', () => {
+  const merged = (url: string) => url.endsWith('/5');
+  // A planner, then the Session that built its plan (`req.outcome` is now `pr`).
+  const planned = req('r1', { status: 'done', outcome: 'pr', delivery: delivery('plan', 'planner'), sessions: [led('planner'), led('builder')], prs: [ledgerPr(5)] });
+  let rows = trackSessions({ now: NOW, requests: [planned], orchestrators: [], closed: [closedRow('planner', 'r1'), closedRow('builder', 'r1')], merged });
+  assert.deepEqual(['planner', 'builder'].map((id) => [state(rows, id), rows.find((r) => r.id === id)?.outcome]), [['done', 'plan'], ['done', 'pr']]);
+  // Two tries at one request: its merged PR says nothing about which of them made it.
+  const twice = req('r2', { status: 'done', outcome: 'pr', sessions: [led('try1'), led('try2')], prs: [ledgerPr(5)] });
+  rows = trackSessions({ now: NOW, requests: [twice], orchestrators: [], closed: [closedRow('try1', 'r2'), closedRow('try2', 'r2', { prs: [pr(5, 'merged')] })], merged });
+  assert.deepEqual(['try1', 'try2'].map((id) => state(rows, id)), ['closed', 'done']);
+});
+
+test('Sessions waiting in the local-agent queue are queued rows; queued Projects and Workers are not', () => {
+  const q = (id: string, kind: 'session' | 'project' | 'worker') => ({ id, kind, label: `Wait ${id}`, workspaceId: 'w1', queuedAt: NOW - 100 });
+  const rows = trackSessions({ now: NOW, requests: [], orchestrators: [], closed: [], queue: [q('sq_1', 'session'), q('q_2', 'session'), q('sq_3', 'project'), q('q_4', 'worker')] });
+  assert.deepEqual(rows.map((r) => [r.id, r.state, r.title, r.endedAt]), [['q_2', 'queued', 'Wait q_2', null], ['sq_1', 'queued', 'Wait sq_1', null]]);
+});
+
+test('a ledger Session with no tab and no closed record is gone, not queued, unless it came up moments ago', () => {
+  const opened: Record<string, number> = { fresh: NOW - 1000, hand: NOW - STARTING_MS - 1, can: NOW - 1000 };
+  const rows = trackSessions({
+    now: NOW,
+    requests: [
+      req('r1', { sessions: [led('fresh')] }),
+      req('r2', { sessions: [led('hand')] }),
+      req('r3', { sessions: [led('can')], status: 'cancelled' }),
+      req('r4', { sessions: [led('dn')], outcome: 'answer', status: 'done', delivery: delivery('answer', 'dn') }),
+      req('r5', { sessions: [led('norecord')], status: 'done' }),
     ],
     orchestrators: [],
     closed: [],
+    openedAt: (id) => opened[id] ?? null,
   });
-  assert.deepEqual(['q', 'old', 'can', 'dn'].map((id) => state(rows, id)), ['queued', 'closed', 'closed', 'done']);
-  assert.equal(rows.find((r) => r.id === 'q')?.title, 'Label q');
-  assert.equal(rows.find((r) => r.id === 'q')?.endedAt, null);
+  assert.deepEqual(['fresh', 'hand', 'can', 'dn', 'norecord'].map((id) => state(rows, id)), ['queued', 'closed', 'closed', 'done', 'closed']);
+  assert.equal(rows.find((r) => r.id === 'fresh')?.title, 'Label fresh');
+  assert.equal(rows.find((r) => r.id === 'fresh')?.endedAt, null);
 });
 
 test('a Session in the ledger, the closed list and live is one row (the live one wins); a reopened original is not a ghost', () => {
@@ -149,16 +193,17 @@ test('agentSessionRows reads the stores once until one changes; a spawn start is
     return prepare(sql);
   }) as typeof db.prepare;
   try {
-    const first = agentSessionRows(ws, [tab(`${ws}:a`, r.id), tab(`${ws}:hand`, null)]);
-    agentSessionRows(ws, [tab(`${ws}:a`, r.id), tab(`${ws}:hand`, null)]);
+    const first = agentSessionRows(ws, [tab(`${ws}:a`, r.id), tab(`${ws}:hand`, null)], []);
+    agentSessionRows(ws, [tab(`${ws}:a`, r.id), tab(`${ws}:hand`, null)], []);
     assert.equal(ledgerReads, 1, 'the second build reads no requests');
     assert.equal(first.find((x) => x.id === `${ws}:a`)?.startedAt, 12345);
     assert.equal(first.find((x) => x.id === `${ws}:hand`)?.startedAt, 777);
     assert.deepEqual(sessionStart(`${ws}:hand`, ws), { at: 777, source: 'seen' });
+    // A later millisecond, so the save moves `MAX(updated_at)` even on a fast machine.
+    await new Promise((res) => setTimeout(res, 2));
     r.status = 'done';
     saveRequest(r);
-    await new Promise((res) => setTimeout(res, 2));
-    agentSessionRows(ws, []);
+    agentSessionRows(ws, [], []);
     assert.equal(ledgerReads, 2, 'a ledger save is read again');
   } finally {
     (db as { prepare: typeof db.prepare }).prepare = prepare;

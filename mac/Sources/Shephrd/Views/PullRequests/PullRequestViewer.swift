@@ -141,7 +141,7 @@ struct PullRequestViewer: View {
 
     private var toolbar: some View {
         HStack(spacing: 8) {
-            PRStateBadge(state: model.detail?.state ?? "open", draft: model.detail?.draft ?? false)
+            PRViewerStateBadge(state: model.detail?.state ?? "open", draft: model.detail?.draft ?? false)
             VStack(alignment: .leading, spacing: 2) {
                 Text(model.detail?.title ?? "Pull request #\(model.ref.number)")
                     .font(Theme.font(15, .bold)).tracking(-0.3).foregroundStyle(Theme.textStrong).lineLimit(1).truncationMode(.tail)
@@ -285,7 +285,7 @@ struct PullRequestViewer: View {
 // MARK: - Pieces
 
 /// Open / Draft / Merged / Closed, GitHub's colours in the app's palette.
-struct PRStateBadge: View {
+struct PRViewerStateBadge: View {
     var state: String
     var draft: Bool
 

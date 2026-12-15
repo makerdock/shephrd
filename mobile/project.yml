@@ -119,6 +119,9 @@ targets:
       # The Overview's Slack card (`SlackSummary` and its demo data for `-slackFixture`; Foundation only).
       - path: ../mac/Sources/Shephrd/Models/SlackSummary.swift
         group: Shared
+      # The Action items card's wire types: the phone has no card, but Wire.swift's `ServerEvent.actionItems` needs them (Foundation only).
+      - path: ../mac/Sources/Shephrd/Models/ActionItems.swift
+        group: Shared
       # Idea cards (#90): the idea checklist's approval cards and their answer (Foundation only).
       - path: ../mac/Sources/Shephrd/Models/IdeaCards.swift
         group: Shared

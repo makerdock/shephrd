@@ -1329,7 +1329,7 @@ export class Attention {
     // capped list, so none shows up twice; a repo PR whose head branch is a Session's joins the Session PRs, tagged.
     const own = [...found.keys()].map((u) => ({ url: u, number: Number(u.match(/\/pull\/(\d+)/)?.[1]) || null, repo: prRepo(u) }));
     const cached = await cachedWorkspaceRepoPrs(ws?.root ?? null);
-    const branches = sessionsByBranch(agentSessionRows(workspaceId, ws?.orchestrators ?? []));
+    const branches = sessionsByBranch(agentSessionRows(workspaceId, ws?.orchestrators ?? [], []));
     const groups = repoGroups([...sessionPrs, ...own], cached.open, cached.recent, branches);
     const prs = orderPrs([...sessionPrs, ...groups.owned], MAX_SESSION_PRS + groups.owned.length);
     this.lastPrs.set(workspaceId, prs);

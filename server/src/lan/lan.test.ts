@@ -108,6 +108,8 @@ const FORBIDDEN: [string, string][] = [
   ['POST', '/api/terminals/t1/interrupt'],
   ['POST', '/api/sessions/t1/close'],
   ['POST', '/api/closed-sessions/c1/reopen'],
+  ['GET', '/api/closed-sessions/c1'],
+  ['GET', '/api/workspaces/w1/agent-sessions'],
   // A Session's chat is reachable only through /sessions/:id/{chat,messages}: never its close, a raw pane or a Worker.
   ['GET', '/api/sessions/t1/close-preview'],
   ['GET', '/api/sessions/t1/chat/x'],

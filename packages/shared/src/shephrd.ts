@@ -7,6 +7,7 @@ import type { ProdWatchEvent } from './prodwatch.ts';
 import type { AgentStatus, ChatMessage } from './index.ts';
 import type { Artifact } from './artifacts.ts';
 import type { OrchestratorHarness } from './orchestrator-harness.ts';
+import type { ActionItemsSummary } from './actionItems.ts';
 import type { SlackSummary } from './slack.ts';
 import type { OrphanProcess, SystemLoad } from './system.ts';
 
@@ -267,6 +268,7 @@ export type ShephrdEvent =
   | { type: 'standups'; workspaceId: string; standups: Standup[] }
   /** The Overview's Slack summary changed (a refresh finished, or started: `summary.refreshing`). Replaces it whole. */
   | { type: 'slack-summary'; summary: SlackSummary }
+  | { type: 'action-items'; summary: ActionItemsSummary }
   /** A Needs-you card appeared for the first time (server `notify/notifier.ts`): the Mac posts a notification for it. */
   | { type: 'notify'; notification: AttentionNotification }
   /** The load guard's reading changed (level, pauses, queue, or the numbers moved): replaces `GET /api/system/load` whole. */
@@ -550,6 +552,28 @@ export interface SessionInfo {
   /** Why it runs where it does (`shephrd_runner_reason` stamp) and who decided (`shephrd_runner_by`); absent on Sessions from before M7. */
   runnerReason?: string | null;
   runnerBy?: RunnerChosenBy | null;
+  /** Its name in 2–4 words ("Image viewer"), as the Workspace agent gave it or Shephrd shortened the title (`shephrd_short_name` stamp); absent on Sessions from before short names. */
+  shortName?: string | null;
+}
+
+/**
+ * What Shephrd remembers of a Session by tab id after the tab closes (`GET /api/session-records`, server/src/store/
+ * session-records.ts): the chat's Session rows name it from this once it has left live state.
+ */
+export interface SessionRecord {
+  /** The tab id it had (`w1:t64`). */
+  id: string;
+  workspaceId: string;
+  title: string;
+  /** 2–4 words. */
+  shortName: string;
+  branch: string | null;
+  requestId: string | null;
+  /** Set once closed: its `ClosedSession` id (`cs_…`), when, and the PRs it ended with. */
+  closedId: string | null;
+  closedAt: number | null;
+  prs: { url: string; number: number | null; title: string | null }[];
+  openedAt: number;
 }
 
 /** Where a Session runs: `local` (a git worktree on this Mac, the default) or `cloud` (its own sandbox box). */
@@ -1106,11 +1130,6 @@ export interface WorkspacePrs {
 // ---- Closed Sessions: closing is reversible ----------------------------------------------
 
 /**
- * A Project or Session that was closed (by you, the Workspace agent, or automatically once its PR merged to main).
- * Closing never loses work: a worktree with uncommitted or unpushed changes stays on disk, and reopening starts the
- * same agent conversation again (`claude --resume`) in a new tab at the same folder.
- */
-/**
  * Where a tracked Session stands (`AgentSessionRow.state`). `needs-you`: it waits on you (a question, a menu, a card);
  * `blocked`: its agent reports blocked otherwise. `done` and `closed` both stay in the list, struck out.
  */
@@ -1134,7 +1153,7 @@ export interface AgentSessionPr {
  * ended (`done`/`closed`).
  */
 export interface AgentSessionRow {
-  /** The Session's orchestrator (tab) id: the row key. */
+  /** The Session's orchestrator (tab) id: the row key. A `queued` one has no tab yet: its queue record's id. */
   id: string;
   requestId: string | null;
   title: string;
@@ -1147,7 +1166,7 @@ export interface AgentSessionRow {
   harness?: string | null;
   /**
    * ms: when its tab started (recorded at spawn), else its request's `createdAt`, else when Shephrd first saw the tab,
-   * else when it was closed.
+   * else when it was queued or closed.
    */
   startedAt: number;
   /** ms: when it finished or was closed; null while active. */
@@ -1159,6 +1178,11 @@ export interface AgentSessionRow {
   cloud: boolean;
 }
 
+/**
+ * A Project or Session that was closed (by you, the Workspace agent, or automatically once its PR merged to main).
+ * Closing never loses work: a worktree with uncommitted or unpushed changes stays on disk, and reopening starts the
+ * same agent conversation again (`claude --resume`) in a new tab at the same folder.
+ */
 export interface ClosedSession {
   id: string;
   workspaceId: string;

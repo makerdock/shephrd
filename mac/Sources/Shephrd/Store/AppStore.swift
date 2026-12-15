@@ -183,6 +183,12 @@ final class AppStore {
     var systemLoad: SystemLoad?
     /// The sidebar load popover (what is heavy, what is queued): a queued Session row in the chat opens it.
     var showLoadDetails = false
+    /// Closed Sessions read one by one (`GET /closed-sessions/:id`): ones past the cap of `Workspace.closedSessions`.
+    var fetchedClosed: [String: ClosedSession] = [:]
+    /// Session records by id (`GET /session-records`), asked for by the chat's Session rows; see `SessionNames.swift`.
+    var sessionRecords: [String: SessionRecord] = [:]
+    /// Ids already asked for, so a row that scrolls in and out asks once.
+    var sessionRecordsAsked: Set<String> = []
     /// Pause all / Resume all is in flight.
     var loadActionBusy = false
     @ObservationIgnored var thermalObserver: NSObjectProtocol?
@@ -244,6 +250,12 @@ final class AppStore {
     var prodWatchState: ProdWatchState?
     /// A `GET /slack-summary` or a Refresh is in flight.
     var loadingSlackSummary = false
+    /// The Overview's Action items card (`GET /action-items`, then `action-items` events; `ActionItemsStore.swift`).
+    var actionItems: ActionItemsSummary?
+    var loadingActionItems = false
+    /// The Wispr reader's loop and its last problem, if any (`WisprReader.swift`).
+    var wisprReaderTask: Task<Void, Never>?
+    var wisprReaderState: String?
     /// The main area shows the Overview page (the sidebar's first entry) instead of the selected Workspace.
     /// Every assignment is a navigation (the Overview, or back to a Workspace), so it also leaves an open idea page.
     var showOverview = false {
@@ -641,6 +653,8 @@ final class AppStore {
             standups[wsId] = list.first
         case .slackSummary(let s):
             slackSummary = s
+        case .actionItems(let s):
+            actionItems = s
         case .notify(let n):
             MacNotifications.shared.post(n, serverId: serverId)
         case .ideas(let list):
@@ -1481,6 +1495,10 @@ extension AppStore {
         standupFor = nil
         slackSummary = nil
         loadingSlackSummary = false
+        actionItems = nil
+        loadingActionItems = false
+        wisprReaderTask?.cancel()
+        wisprReaderTask = nil
         showOverview = false
         ideas = []
         selectedIdeaId = nil

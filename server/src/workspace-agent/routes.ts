@@ -25,7 +25,7 @@ import { MigrationQueue } from './migration-queue.ts';
 import { migrationHarness, migrationsFor } from './migration.ts';
 import { setAgentApprover } from '../composio/routes.ts';
 import { composio } from '../composio/service.ts';
-import { Attention, MergeError, prInfo, prMerged } from './attention.ts';
+import { Attention, MergeError, onPrMerged, prInfo, prMerged } from './attention.ts';
 import { PrReview, prReviewRouter } from './pr-review.ts';
 import { PrGithub } from '../github/pr-detail.ts';
 import { messageLead } from '../http/session-chat.ts';
@@ -57,6 +57,8 @@ import { UploadError, attachmentPaths, withAttachments } from '../uploads/upload
 import { withReply } from '../transcripts/reply.ts';
 import { listClosed, reopenSession } from './archive.ts';
 import { STATE_ROWS, agentSessionRows } from './session-tracker.ts';
+import { recordMergedPr } from '../store/merged-prs.ts';
+import { loadGuard } from '../system/live.ts';
 import { archiveItem, unarchiveItem } from '../store/list-items.ts';
 import { getTodos, unfinishedMessage } from '../store/session-todos.ts';
 import { closeFromApp, closePreview, readAgentText, sendToSession } from './sessions.ts';
@@ -195,9 +197,15 @@ export function workspaceAgentRouter(fleet: Fleet, prompts: PromptParser) {
   watchDecisions(fleet);
   fleet.sessionPhase = (o) => attention.phase(o);
   fleet.closedSessions = (id) => listClosed(id);
+  // Session launches still waiting: for the load to drop, then for a local-agent slot (system/launchers.ts).
+  const queuedSpawns = () => {
+    const l = loadGuard.snapshot();
+    return [...l.queue, ...l.slots.queue];
+  };
+  onPrMerged((pr, merged) => recordMergedPr(pr.url, merged.at));
   // The Session history's PR chips join the Pull requests list and the PR caches: a state build never calls `gh`.
   const historyJoin = (id: string) => ({ lookupPr: (u: string) => attention.lookupPr(id, u), prsOf: (o: string) => attention.sessionPrUrls(id, o) });
-  fleet.agentSessions = (id, orchestrators) => agentSessionRows(id, orchestrators, STATE_ROWS, historyJoin(id));
+  fleet.agentSessions = (id, orchestrators) => agentSessionRows(id, orchestrators, queuedSpawns(), STATE_ROWS, historyJoin(id));
   fleet.scheduled = (id) => scheduledItems(id);
   // Long-term memory: a playbook rule added is a standing preference, one removed is forgotten; upkeep every 6 h.
   onPlaybookChange((_ws, change) => learnPlaybookChange(change));
@@ -767,7 +775,7 @@ export function workspaceAgentRouter(fleet: Fleet, prompts: PromptParser) {
   r.get('/workspaces/:id/agent-sessions', (req, res) => {
     const w = ws(req, res);
     if (!w) return;
-    const rows = agentSessionRows(w.id, w.orchestrators, undefined, historyJoin(w.id));
+    const rows = agentSessionRows(w.id, w.orchestrators, queuedSpawns(), undefined, historyJoin(w.id));
     const limit = Number(req.query.limit);
     res.json({ total: rows.length, sessions: Number.isFinite(limit) && limit > 0 ? rows.slice(0, limit) : rows });
   });
