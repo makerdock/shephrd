@@ -517,6 +517,29 @@ const TOOLS = [
     call: () => api('GET', '/cards'),
   },
   {
+    name: 'pr_list',
+    description:
+      'Every PR in this Workspace\'s repo, not only your own: number, title, author, draft, checks (passing/failing/pending/none), mergeable (false = conflicts), reviewDecision, ready (merge would go through) with its blocker, head branch, createdAt/updatedAt (ms), newest update first. Use it instead of shelling out to `gh` to answer "what is open in this repo right now". Read from the server\'s cached `gh pr list` (≤ 60 s old). Returns `{repos, total, prs}`.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        state: { type: 'string', enum: ['open', 'closed', 'merged', 'all'], description: 'Default open.' },
+        author: { type: 'string', description: 'GitHub login.' },
+        checks: { type: 'string', enum: ['passing', 'failing', 'pending', 'none'] },
+        mergeable: { type: 'boolean', description: 'false: only PRs with conflicts.' },
+        ready: { type: 'boolean', description: 'true: only PRs a merge would go through for.' },
+        draft: { type: 'boolean' },
+        query: { type: 'string', description: 'Matches title, branch or number.' },
+        limit: { type: 'number', description: 'Default 50, max 100.' },
+      },
+    },
+    call: (a) => {
+      const q = new URLSearchParams();
+      for (const [k, v] of Object.entries(a ?? {})) if (v !== undefined && v !== null && v !== '') q.set(k, String(v));
+      return api('GET', `/prs${q.size ? `?${q}` : ''}`);
+    },
+  },
+  {
     name: 'resolve_card',
     description:
       'Workspace agent only: take an open "Needs you" card in your Workspace off the list (any kind: feedback, blocked, delivered plan/ops/answer, PR, decision, done) when it no longer needs the user: the fix landed, it was answered elsewhere, the work is gone. `reason` is one line the user reads in the Cleared history. The card stays gone until something new happens on it. Nothing else changes: update a settled decision\'s request yourself. Get the id from list_open_cards.',

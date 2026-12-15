@@ -371,3 +371,24 @@ async function finishReopen(
   fleet.refreshNow?.();
   return { ...tab, resumed, where: r.where, cwd: r.cwd, ...(r.box ? { box: r.box } : {}), branch: cs.branch, warning: r.warning };
 }
+
+/**
+ * Every closed Session of a Workspace, archived or not, newest first, as stored (no list-item times): the Session
+ * tracker's read. Unlike `listClosed` it has no cap, so nothing drops out of the list; `archived` comes from the list item.
+ */
+export function listClosedAll(workspaceId: string): { closed: ClosedSession; archived: boolean }[] {
+  const rows = db
+    .prepare(
+      `SELECT c.json, l.archived_at FROM closed_sessions c
+       LEFT JOIN list_items l ON l.orchestrator_id = json_extract(c.json, '$.orchestratorId')
+       WHERE c.workspace_id = ? AND c.reopened_at IS NULL ORDER BY c.closed_at DESC`,
+    )
+    .all(workspaceId) as { json: string; archived_at: number | null }[];
+  return rows.map((r) => ({ closed: parseJson<ClosedSession>(r.json), archived: r.archived_at !== null }));
+}
+
+/** The tab ids of this Workspace's closed Sessions that were reopened (they live on as another tab). */
+export function reopenedTabIds(workspaceId: string): Set<string> {
+  const rows = db.prepare(`SELECT json_extract(json, '$.orchestratorId') AS id FROM closed_sessions WHERE workspace_id = ? AND reopened_at IS NOT NULL`).all(workspaceId) as { id: string | null }[];
+  return new Set(rows.flatMap((r) => (r.id ? [r.id] : [])));
+}

@@ -323,6 +323,7 @@ const FIXTURES: Record<string, Fixture> = {
   snooze_reminder: { caller: 'workspace', args: async (c) => ({ id: await reminder(c), for: '1h' }), expect: 'ok', note: 'Workspace-level caller; a fresh reminder each way.' },
   prodwatch_query: { caller: 'project', args: () => ({ anomalyId: 'an-parity', query: 'error', sinceMinutes: 30, limit: 20 }), expect: { error: /No anomaly an-parity/ }, note: 'No such anomaly, so a 404 on both sides (the scope refusals are in prodwatch/query.test.ts).' },
   recall: { caller: 'project', args: () => ({ query: 'parity', limit: 3 }), expect: 'ok', note: '' },
+  pr_list: { caller: 'project', args: () => ({ state: 'open', checks: 'failing', limit: 5 }), expect: 'ok', note: 'Reads the Workspace repo through gh; a repo with no GitHub remote answers an empty list.' },
   ask_alignment_question: { caller: 'project', args: async () => ({ alignmentId: await alignment(), text: 'Which tool first?', options: ['hierarchy', 'recall'] }), expect: 'ok', note: 'A fresh interview each way, started as the app starts one.' },
   finish_alignment: { caller: 'project', args: async () => ({ alignmentId: await alignment(), outcome: 'saved' }), expect: 'ok', note: 'A fresh interview each way.' },
   book_meeting: { caller: 'project', args: () => ({ kind: 'review', title: 'Parity review', startsAt: '2030-01-07T10:00:00Z' }), expect: 'ok', note: '' },

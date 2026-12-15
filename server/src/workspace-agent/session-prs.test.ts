@@ -78,3 +78,20 @@ test('pool never runs more than n at once and keeps the order', async () => {
   assert.deepEqual(out, [2, 4, 6, 8, 10, 12, 14]);
   assert.ok(peak <= 3);
 });
+
+test('closedPrsOf: plan, request and opened PRs once each; cached state beats the plan, the plan beats `open`', async () => {
+  const { closedPrsOf } = await import('./session-prs.ts');
+  const u = (n: number) => `https://github.com/o/r/pull/${n}`;
+  const out = closedPrsOf(
+    [{ url: u(1), number: 1 }, { url: u(2), number: 2 }],
+    [{ url: u(2), number: 2, state: 'approved' }, { url: u(3), number: 3, state: 'merged' }, { url: null, number: 9, state: 'draft' }],
+    [u(1), u(4)],
+    (url) => (url === u(3) ? { state: 'closed' } : undefined),
+  );
+  assert.deepEqual(out, [
+    { url: u(2), number: 2, state: 'open' },
+    { url: u(3), number: 3, state: 'closed' },
+    { url: u(1), number: 1, state: 'open' },
+    { url: u(4), number: 4, state: 'open' },
+  ]);
+});

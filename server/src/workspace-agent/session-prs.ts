@@ -1,4 +1,4 @@
-import type { AttentionPr, ChatMessage, SessionPr } from '@shephrd/shared';
+import type { AttentionPr, ChatMessage, ClosedSession, PullRequest, SessionPr } from '@shephrd/shared';
 import { readyBlocker } from './merge-gate.ts';
 
 /** Most PRs one Workspace's list carries: the newest by activity. */
@@ -74,4 +74,29 @@ export async function pool<T, R>(items: readonly T[], n: number, fn: (item: T) =
     }),
   );
   return out;
+}
+
+/** A plan's PR state in GitHub's words (a plan says `review` / `approved` for an open PR). */
+const planState = (s: PullRequest['state']): AttentionPr['state'] => (s === 'merged' || s === 'closed' || s === 'draft' ? s : 'open');
+
+/**
+ * The PRs a closing Session keeps on its record (`ClosedSession.prs`): its request's, its last plan's, and the ones its
+ * harness opened, each once. State is what `cached` last read from GitHub, else the plan's word, else `open`.
+ */
+export function closedPrsOf(
+  requestPrs: readonly { url: string; number: number | null }[],
+  planPrs: readonly Pick<PullRequest, 'url' | 'number' | 'state'>[],
+  opened: readonly string[],
+  cached: (url: string) => Pick<AttentionPr, 'state'> | null | undefined,
+): ClosedSession['prs'] {
+  const out = new Map<string, ClosedSession['prs'][number]>();
+  const add = (url: string, number: number | null, fallback: AttentionPr['state']) => {
+    if (!url || out.has(url)) return;
+    out.set(url, { url, number: number ?? (Number(url.match(/\/pull\/(\d+)/)?.[1]) || null), state: cached(url)?.state ?? fallback });
+  };
+  // The plan first: its word on state beats the bare `open` of a request or transcript link.
+  for (const p of planPrs) if (p.url) add(p.url, p.number, planState(p.state));
+  for (const p of requestPrs) add(p.url, p.number, 'open');
+  for (const u of opened) add(u, null, 'open');
+  return [...out.values()];
 }

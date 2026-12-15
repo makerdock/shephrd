@@ -411,6 +411,8 @@ struct Workspace: Codable, Hashable, Identifiable, Sendable {
     var workspaceAgent: WorkspaceAgentState?
     /// Recently closed Projects and Sessions, newest first. Reopenable: same folder, same agent conversation.
     @DefaultEmpty var closedSessions: [ClosedSession] = []
+    /// The Session tracker: every Session the Workspace agent started, active first, newest first (the first 100; `GET workspaces/:id/agent-sessions` has all).
+    @DefaultEmpty var agentSessions: [AgentSessionRow] = []
     /// Reminders and routines for the "Scheduled" section (absent on older servers).
     var scheduled: ScheduledItems?
     var profile: WorkspaceProfile?
@@ -504,11 +506,12 @@ struct WorkspacePatch: Decodable, Hashable, Sendable {
     var workspaceAgentId: String??
     var workspaceAgent: WorkspaceAgentState??
     var closedSessions: [ClosedSession]?
+    var agentSessions: [AgentSessionRow]?
     var scheduled: ScheduledItems??
     var profile: WorkspaceProfile??
     var logo: WorkspaceLogo??
 
-    private enum Keys: String, CodingKey { case id, name, root, orchestrators, workspaceAgentId, workspaceAgent, closedSessions, scheduled, profile, logo }
+    private enum Keys: String, CodingKey { case id, name, root, orchestrators, workspaceAgentId, workspaceAgent, closedSessions, agentSessions, scheduled, profile, logo }
 
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: Keys.self)
@@ -524,6 +527,7 @@ struct WorkspacePatch: Decodable, Hashable, Sendable {
         workspaceAgentId = try field(.workspaceAgentId)
         workspaceAgent = try field(.workspaceAgent)
         closedSessions = c.contains(.closedSessions) ? DecodeIssues.list(c, .closedSessions) : nil
+        agentSessions = c.contains(.agentSessions) ? DecodeIssues.list(c, .agentSessions) : nil
         scheduled = try field(.scheduled)
         profile = try field(.profile)
         logo = try field(.logo)
@@ -536,6 +540,7 @@ struct WorkspacePatch: Decodable, Hashable, Sendable {
         if let workspaceAgentId { ws.workspaceAgentId = workspaceAgentId }
         if let workspaceAgent { ws.workspaceAgent = workspaceAgent }
         if let closedSessions { ws.closedSessions = closedSessions }
+        if let agentSessions { ws.agentSessions = agentSessions }
         if let scheduled { ws.scheduled = scheduled }
         if let profile { ws.profile = profile }
         if let logo { ws.logo = logo }
@@ -1538,12 +1543,115 @@ struct SessionPr: Codable, Hashable, Identifiable, Sendable {
     }
 }
 
+/// A PR of the Workspace's repo that no Session here raised (`RepoPr` in packages/shared): an open one, or one merged or
+/// closed in the last 14 days. The Pull requests section's repo rows, and a row of the orchestrators' `pr_list`.
+struct RepoPr: Codable, Hashable, Identifiable, Sendable {
+    var url: String
+    var number: Int
+    var repo: String?
+    var title: String
+    var author: String?
+    /// `open` / `draft`, or `merged` / `closed` for the recent rows.
+    var state: String
+    /// `passing`, `failing`, `pending`, or nil when there are no checks.
+    var checks: String?
+    /// False when it conflicts with its base; nil when GitHub hasn't worked it out.
+    var mergeable: Bool?
+    /// `APPROVED`, `CHANGES_REQUESTED`, `REVIEW_REQUIRED`, or nil.
+    var reviewDecision: String?
+    var ready: Bool
+    var blocker: String?
+    var additions: Int?
+    var deletions: Int?
+    var head: String?
+    var createdAt: Double?
+    var updatedAt: Double?
+    /// When it merged / was closed, ms epoch (absent on older servers).
+    var mergedAt: Double?
+    var closedAt: Double?
+    var id: String { url }
+
+    /// Merged or closed: a recent row, not an open one.
+    var isSettled: Bool { state == "merged" || state == "closed" }
+
+    /// The same row colour and status word as a Session's own PR (`SessionPr.tone` / `statusText`).
+    var asSessionPr: SessionPr {
+        SessionPr(url: url, number: number, repo: repo, title: title, state: state, checks: checks, ready: ready, blocker: blocker,
+                  additions: additions, deletions: deletions, session: .init(orchestratorId: nil, name: "", requestId: nil), worker: nil,
+                  mergedAt: mergedAt, updatedAt: updatedAt)
+    }
+    /// "Checks passing", "Checks failing", "Checks running"; nil when there are none.
+    var checksText: String? {
+        switch checks {
+        case "passing": return "Checks passing"
+        case "failing": return "Checks failing"
+        case "pending": return "Checks running"
+        default: return nil
+        }
+    }
+    /// "Approved", "Changes requested", "Review required"; nil when no review is required.
+    var reviewText: String? {
+        switch reviewDecision {
+        case "APPROVED": return "Approved"
+        case "CHANGES_REQUESTED": return "Changes requested"
+        case "REVIEW_REQUIRED": return "Review required"
+        default: return nil
+        }
+    }
+}
+
 struct WorkspacePrs: Codable, Hashable, Sendable {
     var workspaceId: String
     var prs: [SessionPr]
+    /// The rest of the repo, never one in `prs`: other open PRs, then ones merged or closed in the last 14 days. Optional:
+    /// absent from older servers, and the list still decodes.
+    var repoPrs: [RepoPr]?
+    /// True while the server's first repo read is still out: ask again in a few seconds.
+    var repoPrsPending: Bool?
 }
 
 /// A closed Project or Session (`ClosedSession` in packages/shared). Closing is reversible.
+/// Where a tracked Session stands (`AgentSessionState` in packages/shared). `done` and `closed` both stay in the list, struck out.
+enum AgentSessionState: String, LenientEnum {
+    case queued, running, blocked, done, closed, unknown
+    case needsYou = "needs-you"
+    static let unknownCase = AgentSessionState.unknown
+    var isActive: Bool { self == .queued || self == .running || self == .blocked || self == .needsYou }
+}
+
+/// One row of the Workspace's Session history (`AgentSessionRow` in packages/shared).
+struct AgentSessionRow: Codable, Hashable, Identifiable, Sendable {
+    /// A PR chip with the state the server last read (`AgentSessionPr`): `state` / `checks` nil until a read has seen it.
+    struct PR: Codable, Hashable, Sendable {
+        var url: String
+        var number: Int?
+        var state: String?
+        var checks: String? = nil
+        var title: String? = nil
+    }
+    var id: String
+    var requestId: String?
+    var title: String
+    var branch: String?
+    var state: AgentSessionState
+    var outcome: String?
+    @DefaultEmpty var prs: [PR] = []
+    /// The lead agent's harness (`claude`, `codex`, …); nil when unknown or from an older server.
+    var harness: String? = nil
+    var startedAt: Double
+    var endedAt: Double?
+    /// The `ClosedSession.id` that opens its transcript, when it was closed.
+    var closedId: String?
+    var archived: Bool
+    var cloud: Bool
+}
+
+/// `GET /workspaces/:id/agent-sessions`.
+struct AgentSessionsResponse: Codable, Sendable {
+    var total: Int
+    var sessions: [AgentSessionRow]
+}
+
 struct ClosedSession: Codable, Hashable, Identifiable, Sendable {
     struct PR: Codable, Hashable, Sendable { var url: String; var number: Int?; var state: String? }
     var id: String

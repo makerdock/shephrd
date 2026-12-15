@@ -26,6 +26,7 @@ const [cmd, sub, url] = process.argv.slice(2);
 const state = JSON.parse(fs.readFileSync(${JSON.stringify(stateFile)}, 'utf8'));
 fs.appendFileSync(${JSON.stringify(callsFile)}, cmd + ' ' + sub + ' ' + (url || '') + '\\n');
 if (cmd === 'pr' && sub === 'view' && state.prs[url]) process.stdout.write(JSON.stringify(state.prs[url]));
+else if (cmd === 'pr' && sub === 'list') process.stdout.write(JSON.stringify(state.list || []));
 else {
   process.stderr.write('not found');
   process.exit(1);
@@ -82,6 +83,14 @@ test('a PR is listed under the Session that raised it, not one that reviews or m
       [AUTHORED]: view(1), [CLOSED_AUTHOR]: view(2, { state: 'MERGED' }), [REVIEWERS_OWN]: view(3), [ONLY_MENTIONED]: view(4),
       [PLANNED]: view(5), [WORKERS]: view(6), [ELSEWHERE]: view(7),
     },
+    // The repo's PRs (`gh pr list`, the same answer for the open and the recent read): the Sessions' own two among them,
+    // two live ones nobody here raised, one merged yesterday, one merged long ago, and one on a Session's branch.
+    list: [
+      ...[1, 5, 20, 21].map((n) => ({ ...view(n), url: url(n), isDraft: n === 21 })),
+      { ...view(22, { state: 'MERGED' }), url: url(22), mergedAt: new Date(Date.now() - 86_400_000).toISOString(), closedAt: new Date(Date.now() - 86_400_000).toISOString() },
+      { ...view(24, { state: 'CLOSED' }), url: url(24), closedAt: new Date(Date.now() - 30 * 86_400_000).toISOString() },
+      { ...view(23), url: url(23), headRefName: 'feat/price-alerts' },
+    ],
   }));
 
   // A Session that closed: its request keeps the PR it raised.
@@ -90,6 +99,7 @@ test('a PR is listed under the Session that raised it, not one that reviews or m
   saveRequest(gone);
 
   const author = session('t-author', 'Price alerts', 100, {
+    session: { herdrWorkspaceId: 'wPrs', branch: 'feat/price-alerts', path: root, requestId: null },
     plan: { updatedAt: 100, pullRequests: [{ url: PLANNED, number: 5, title: 'planned' }] },
     spawned: [{ paneId: 'author-worker', topic: 'api', kind: 'claude' }],
   });
@@ -117,9 +127,19 @@ test('a PR is listed under the Session that raised it, not one that reviews or m
   const agents = { state: () => ({ approval: null, lastActivityAt: 0 }), get: () => ({ report: () => {} }) };
   const attention = new Attention(fleet as never, agents as never, {} as never, () => {});
 
+  // The first answer never waits on a cold `gh pr list`: the Session PRs now, the repo rows once the read lands.
+  const cold = await attention.workspacePrs('wPrs');
+  assert.deepEqual([cold.repoPrs, cold.repoPrsPending], [[], true]);
+  for (let i = 0; i < 100 && calls('pr list --repo') < 2; i++) await new Promise((r) => setTimeout(r, 50));
+  await new Promise((r) => setTimeout(r, 200));
   const list = await attention.workspacePrs('wPrs');
+  assert.equal(list.repoPrsPending, false);
   const by = new Map(list.prs.map((p) => [p.url, p]));
-  assert.deepEqual([...by.keys()].sort(), [AUTHORED, CLOSED_AUTHOR, REVIEWERS_OWN, PLANNED, WORKERS].sort(), 'only PRs somebody here raised, in this repo');
+  assert.deepEqual([...by.keys()].sort(), [AUTHORED, CLOSED_AUTHOR, REVIEWERS_OWN, PLANNED, WORKERS, url(23)].sort(), 'only PRs somebody here raised, in this repo');
+  assert.deepEqual([by.get(url(23))?.session.orchestratorId, by.get(url(23))?.session.name], ['t-author', 'Price alerts'], "a repo PR on a Session's branch is that Session's");
+  // The rest of the repo: never one a Session raised (#1, #5, #23); open ones (drafts too) first, then recently merged.
+  assert.deepEqual(list.repoPrs!.map((p) => [p.number, p.state]), [[21, 'draft'], [20, 'open'], [22, 'merged']]);
+  assert.ok(list.repoPrs![2]!.mergedAt, 'a recent row says when it merged');
   assert.equal(by.get(AUTHORED)?.session.orchestratorId, 't-author', 'the quieter author keeps its PR');
   assert.equal(by.get(AUTHORED)?.session.name, 'Price alerts');
   assert.deepEqual([by.get(CLOSED_AUTHOR)?.session.orchestratorId, by.get(CLOSED_AUTHOR)?.session.name, by.get(CLOSED_AUTHOR)?.session.requestId], [null, 'Billing migration', gone.id], 'a closed Session keeps its PR');

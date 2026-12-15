@@ -136,6 +136,8 @@ export class Fleet extends EventEmitter implements CheckSource {
   workspaceAgentState: ((workspaceId: string) => Workspace['workspaceAgent']) | null = null;
   /** Set by the Workspace agent routes: recently closed Projects and Sessions of a Workspace (reopenable). */
   closedSessions: ((workspaceId: string) => Workspace['closedSessions']) | null = null;
+  /** Set by the Workspace agent routes: the Session tracker's rows of a Workspace (workspace-agent/session-tracker.ts). */
+  agentSessions: ((workspaceId: string, orchestrators: Orchestrator[]) => Workspace['agentSessions']) | null = null;
   /** Set by the reminders routes: a Workspace's active reminders and routines (the app's Scheduled section). */
   scheduled: ((workspaceId: string) => Workspace['scheduled']) | null = null;
   /** Set by the Workspace agent routes: attaches the decisions asked in a pane's chat to their messages (chat-decisions.ts). */
@@ -395,6 +397,7 @@ export class Fleet extends EventEmitter implements CheckSource {
     this.applyProfiles(workspaces);
     if (this.workspaceAgentState) for (const ws of workspaces) ws.workspaceAgent = this.workspaceAgentState(ws.id);
     if (this.closedSessions) for (const ws of workspaces) ws.closedSessions = this.closedSessions(ws.id);
+    if (this.agentSessions) for (const ws of workspaces) ws.agentSessions = this.agentSessions(ws.id, ws.orchestrators);
     if (this.scheduled) for (const ws of workspaces) ws.scheduled = this.scheduled(ws.id);
     for (const ws of workspaces) ws.runnerDefault = readRunnerPin(ws.root);
     // A hook-captured prompt is waiting on its Lead or a Worker: it needs you, even while herdr still says working.

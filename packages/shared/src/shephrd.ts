@@ -1017,10 +1017,59 @@ export interface SessionPr {
   updatedAt: number | null;
 }
 
+/**
+ * One PR of the Workspace's repo that no Session here raised: an open (or draft) one, or one merged or closed in the last
+ * 14 days. The Pull requests section's repo rows, and a row of the orchestrators' `pr_list` tool. Read with cached
+ * `gh pr list` calls per repo (server `workspace-agent/repo-prs.ts`).
+ */
+export interface RepoPr {
+  url: string;
+  number: number;
+  /** `owner/repo`. */
+  repo: string | null;
+  title: string;
+  author: string | null;
+  /** `open` / `draft`, or `merged` / `closed` for the recent rows (and `pr_list`'s `state` filter). */
+  state: AttentionPr['state'];
+  checks: AttentionPr['checks'];
+  /** `false` when it conflicts with its base, null when GitHub hasn't worked it out. */
+  mergeable: boolean | null;
+  /** GitHub's review decision: `APPROVED`, `CHANGES_REQUESTED`, `REVIEW_REQUIRED`, or null (no review required). */
+  reviewDecision: string | null;
+  /** Merge would go through (the same rule as `SessionPr.ready`). */
+  ready: boolean;
+  /** Why an open PR isn't ready, in a few words; null when `ready` or settled. */
+  blocker: string | null;
+  additions: number | null;
+  deletions: number | null;
+  /** The branch it merges from, so an orchestrator can match it to a Session's branch. */
+  head: string | null;
+  /** When it was opened, ms epoch. */
+  createdAt: number | null;
+  /** Last update on GitHub, ms epoch. */
+  updatedAt: number | null;
+  /** When it merged, ms epoch; null unless merged (and absent from servers before the recent rows). */
+  mergedAt?: number | null;
+  /** When it was closed or merged, ms epoch; null while open. */
+  closedAt?: number | null;
+}
+
 export interface WorkspacePrs {
   workspaceId: string;
-  /** Open ones first (newest update first), then merged and closed. At most 40. */
+  /**
+   * The Session PRs: open ones first (newest update first), then merged and closed. At most 40 from the ledger, plans
+   * and transcripts, plus any repo PR whose head branch is a tracked Session's (tagged with that Session).
+   */
   prs: SessionPr[];
+  /**
+   * The rest of the repo, never a PR that is also in `prs`: every other open PR (newest update first, at most 60), then
+   * every other PR merged or closed in the last 14 days (newest first, at most 100). Served from the server's cache so a
+   * cold `gh pr list` never holds up `prs`: empty while the first read is out (`repoPrsPending`) or when the repo is unknown.
+   * Absent from servers before it existed.
+   */
+  repoPrs?: RepoPr[];
+  /** True while a repo read has not landed yet: ask again in a few seconds for `repoPrs`. */
+  repoPrsPending?: boolean;
 }
 
 // ---- Closed Sessions: closing is reversible ----------------------------------------------
@@ -1030,6 +1079,55 @@ export interface WorkspacePrs {
  * Closing never loses work: a worktree with uncommitted or unpushed changes stays on disk, and reopening starts the
  * same agent conversation again (`claude --resume`) in a new tab at the same folder.
  */
+/**
+ * Where a tracked Session stands (`AgentSessionRow.state`). `needs-you`: it waits on you (a question, a menu, a card);
+ * `blocked`: its agent reports blocked otherwise. `done` and `closed` both stay in the list, struck out.
+ */
+export type AgentSessionState = 'queued' | 'running' | 'blocked' | 'needs-you' | 'done' | 'closed';
+
+/** A PR chip on a tracker row, with the state last read from GitHub (null when no read has seen it yet). */
+export interface AgentSessionPr {
+  url: string;
+  number: number | null;
+  state: AttentionPr['state'] | null;
+  /** `passing` | `failing` | `pending`; null when it has none or no read has seen it. */
+  checks?: AttentionPr['checks'];
+  /** Its title when a read has seen it. */
+  title?: string | null;
+}
+
+/**
+ * One row of the Workspace's Session history (server `workspace-agent/session-tracker.ts`): a Session the Workspace
+ * agent started, or a Project opened by hand, live, closed or only in the request ledger. Nothing hides: archived and
+ * closed Sessions are rows too. Newest first inside two groups: active (`queued`/`running`/`blocked`/`needs-you`), then
+ * ended (`done`/`closed`).
+ */
+export interface AgentSessionRow {
+  /** The Session's orchestrator (tab) id: the row key. */
+  id: string;
+  requestId: string | null;
+  title: string;
+  branch: string | null;
+  state: AgentSessionState;
+  outcome: SessionOutcome | null;
+  /** Its PRs (request, last plan, opened ones; a closed Session's stored list), joined to the server's cached PR reads. */
+  prs: AgentSessionPr[];
+  /** The lead agent's harness (`claude`, `codex`, `opencode`, …); null when unknown (a queued spawn). */
+  harness?: string | null;
+  /**
+   * ms: when its tab started (recorded at spawn), else its request's `createdAt`, else when Shephrd first saw the tab,
+   * else when it was closed.
+   */
+  startedAt: number;
+  /** ms: when it finished or was closed; null while active. */
+  endedAt: number | null;
+  /** The `ClosedSession.id` to open its transcript with, when it was closed. */
+  closedId: string | null;
+  archived: boolean;
+  /** Runs in its own cloud box. */
+  cloud: boolean;
+}
+
 export interface ClosedSession {
   id: string;
   workspaceId: string;

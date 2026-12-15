@@ -335,6 +335,20 @@ export const CLOUD_CALLS: Record<string, CallSpec> = {
     body: () => undefined,
   },
   list_open_cards: get(`${MCP}/cards`),
+  pr_list: {
+    method: 'GET',
+    route: (a) => {
+      const q = new URLSearchParams();
+      for (const k of ['state', 'author', 'checks', 'mergeable', 'ready', 'draft', 'query', 'limit']) {
+        const v = a[k];
+        if (v === undefined || v === null || v === '') continue;
+        if (typeof v !== 'string' && typeof v !== 'number' && typeof v !== 'boolean') throw new CallArgError(`${k}: not a valid value`);
+        q.set(k, String(v).slice(0, 200));
+      }
+      return withQuery(`${MCP}/prs`, q);
+    },
+    body: () => undefined,
+  },
   resolve_card: post(`${MCP}/cards/resolve`),
   recall: {
     method: 'GET',
