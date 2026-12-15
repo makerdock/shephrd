@@ -100,9 +100,8 @@ final class NeedsYouKeyboardTests: XCTestCase {
     }
 
     @MainActor func testTextViewsAndTheTerminalCountAsTextFocus() {
-        let window = NSWindow(contentRect: .init(x: 0, y: 0, width: 200, height: 200), styleMask: [.titled], backing: .buffered, defer: true)
-        window.isReleasedWhenClosed = false
-        defer { window.close() }
+        let window = TestWindow.make(host: NSView(), size: NSSize(width: 200, height: 200))
+        defer { TestWindow.closeAll() }
         XCTAssertFalse(NeedsKeyboard.isTextFocused(window))
         let text = NSTextView(frame: .init(x: 0, y: 0, width: 100, height: 20))
         window.contentView?.addSubview(text)

@@ -238,10 +238,8 @@ struct TodoList: View {
                 }
                 .padding(.bottom, 12)
                 if !collapsed {
-                    Rectangle().fill(Theme.line).frame(height: 1)
                     ForEach(open + done) { e in
                         ListItemRow(entry: e, expanded: expandAll || expanded.contains(e.id), toggle: { expanded.toggle(e.id) }, act: act)
-                        Rectangle().fill(Theme.line).frame(height: 1)
                     }
                     if open.isEmpty && done.isEmpty {
                         Text(archived.isEmpty ? "No sessions yet. Ask the Workspace agent for something and it starts one." : "Nothing open. Archived items are below.")
@@ -269,10 +267,8 @@ struct TodoList: View {
                     .buttonStyle(.plain)
                     .padding(.bottom, 12)
                     if expandAll || archivedExpanded {
-                        Rectangle().fill(Theme.line).frame(height: 1)
                         ForEach(archived) { e in
                             ListItemRow(entry: e, expanded: expandAll ? false : expanded.contains(e.id), toggle: { expanded.toggle(e.id) }, act: act)
-                            Rectangle().fill(Theme.line).frame(height: 1)
                         }
                     }
                 }

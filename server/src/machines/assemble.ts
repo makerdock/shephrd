@@ -5,6 +5,7 @@ import { APP_META, type BoxOwnership, ownershipOf } from '../cloud/lifecycle.ts'
 import { boxHourlyUsd, boxSpentTodayUsd, shephrdBoxesTodayUsd, spendWatch } from '../cloud/spend.ts';
 import { redact } from '../redact.ts';
 import { nomacMachine, type NomacRunner, type NomacSpendDeps } from '../cloud/nomac.ts';
+import { capsOf, type CapsContext } from './caps.ts';
 import { LEASE_SHOWN_MS, macMachine, type FetchMacs, type Lease, type Starter } from './nomac-macs.ts';
 
 /**
@@ -46,6 +47,8 @@ export interface MachineDeps {
   leaseCredential?: () => boolean;
   /** NoMac's daily cap and credit used today; absent: the row shows credit only. */
   nomacSpend?: NomacSpendDeps;
+  /** Facts for `capsOf` (host os, slots, CLI logins, what a LAN Mac reports); absent: no caps on the rows. */
+  capsFacts?: () => Omit<CapsContext, 'boxUsdPerHour' | 'dailyBudgetLeftUsd' | 'now'>;
   now: () => number;
   /** Per-source budget; a slower source counts as failed. Default 10 s. */
   timeoutMs?: number;
@@ -263,6 +266,13 @@ export async function assembleMachines(deps: MachineDeps): Promise<MachineList> 
       } else notes.push(`NoMac Macs: ${why(macsR.error)}`);
     }
   } else notes.push(`NoMac: ${why(nomacR.error)}`);
+
+  if (deps.capsFacts) {
+    const facts = deps.capsFacts();
+    const left = spend?.capUsd != null && spend.instaboxAccountTodayUsd != null ? Math.max(0, Math.round((spend.capUsd - spend.instaboxAccountTodayUsd) * 100) / 100) : null;
+    const ctx: CapsContext = { ...facts, boxUsdPerHour: boxHourlyUsd(), dailyBudgetLeftUsd: left, now };
+    for (const m of machines) Object.assign(m, capsOf(m, ctx) ?? {});
+  }
 
   const { id, name } = deps.server();
   return { serverId: id, serverName: name, generatedAt: now, machines, ...(spend ? { spend } : {}), notes };

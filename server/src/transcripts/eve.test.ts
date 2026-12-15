@@ -215,6 +215,65 @@ describe('eve chat fold: a retried reply', () => {
     assert.deepEqual(f.messages.map((m) => m.id), ['eve:r1']);
   });
 
+  // The payload that leaked started like this: a dotted version prefix, then one unbroken token.
+  const versioned = 'rt1.0.3OQbhmtXDG9UB5GhxWhqymUMTIPGoVxlP5qBDYQDwlK3az726ePHGr4Wp/2Qln3siVNmCef3hRKZhTaJT1OjbyEmQhoNX5ZMpx6Br7+/lc8EJM9d/ul02YHivEYYkkUw3T/';
+  const chunks = (s: string, n: number) => s.match(new RegExp(`[\\s\\S]{1,${n}}`, 'g')) ?? [];
+  /** One reasoning part through a tracker, one delta per poll: every version the apps were sent, and what is left. */
+  const streamPart = async (deltas: string[], value?: string) => {
+    const lines: EveEvent[] = [];
+    const t = new EveTracker('s-part', 'w1', async function* (_s, _w, start) {
+      yield* lines.filter((e) => e.meta!.position!.line >= start);
+    });
+    const sent: (string | undefined)[] = [];
+    const poll = async (e: EveEvent) => {
+      lines.push(e);
+      for (const m of await t.refresh()) sent.push(m.reasoning);
+    };
+    for (const [i, delta] of deltas.entries()) await poll(ev(i, 'content.delta', { partId: 'r1', kind: 'reasoning', delta }));
+    await poll(ev(deltas.length, 'content.completed', { partId: 'r1', kind: 'reasoning', value }));
+    return { sent, left: t.messages.map((m) => [m.reasoning, m.streaming]) };
+  };
+
+  it('a versioned-prefix payload makes no message, completed or split across deltas and polls', async () => {
+    for (const deltas of [[], [versioned], chunks(versioned, 20), chunks(versioned, 3)]) {
+      assert.deepEqual(await streamPart(deltas, versioned), { sent: [], left: [] }, `${deltas.length} deltas`);
+    }
+    assert.deepEqual(await streamPart(chunks(versioned, 20)), { sent: [], left: [] }, 'completed without a value');
+  });
+
+  it('words followed by a payload: the words are shown and stay, the payload never is', async () => {
+    const words = 'Let me check the log.\n\n';
+    for (const [name, deltas, value] of [
+      ['chunks', ['Let me ', 'check the log.\n\n', ...chunks(versioned, 20)], words + versioned],
+      ['no completed value', ['Let me ', 'check the log.\n\n', ...chunks(versioned, 20)], undefined],
+      ['a completed value that is only the payload', [words, ...chunks(versioned, 20)], versioned],
+      ['words and payload in one delta', [words + versioned.slice(0, 40), versioned.slice(40)], words + versioned],
+      ['never streamed', [], words + versioned],
+    ] as const) {
+      const { sent, left } = await streamPart([...deltas], value);
+      assert.deepEqual(left, [[words, undefined]], name);
+      assert.ok(sent.every((r) => words.startsWith(r!)), `${name}: ${JSON.stringify(sent)}`);
+    }
+  });
+
+  it('a payload in chunks too short to judge drops out once recognised', async () => {
+    const { sent, left } = await streamPart(['Let me check ', ...chunks(versioned, 4)], `Let me check ${versioned}`);
+    assert.deepEqual(left, [['Let me check ', undefined]]);
+    assert.ok(sent.every((r) => r!.length < 'Let me check '.length + 12), JSON.stringify(sent));
+  });
+
+  it('prose on a shown part is never held back: each delta is sent as it comes', async () => {
+    const text = 'Reading server/src/transcripts/eve.ts and `isOpaqueReasoning` in docs/overview/STRUCTURE_SERVER.md, then **run** npm test on fix_hide_opaque_reasoning_blobs_in_the_chat.';
+    const deltas = ['Reading the ', ...chunks(text, 5)];
+    const { sent } = await streamPart(deltas, `Reading the ${text}`);
+    assert.deepEqual(sent.slice(0, -1), deltas.map((_, i) => deltas.slice(0, i + 1).join('')));
+  });
+
+  it('a short encoded-looking word held at the end of the stream is given back when the part completes', async () => {
+    const { sent, left } = await streamPart(['The id is ', 'aB3dE5fG7hJ9']);
+    assert.deepEqual([sent, left], [['The id is ', 'The id is aB3dE5fG7hJ9'], [['The id is aB3dE5fG7hJ9', undefined]]]);
+  });
+
   it('an opaque part split across polls never reaches the apps, and leaves nothing streaming', async () => {
     const blob = 'gAAAAABo' + 'Zk3qX9vT1mP0aLw7Yc2R5sNb8UeHj4Dg6FiOtKzVxQ+/'.repeat(8) + '==';
     const lines: EveEvent[] = [];

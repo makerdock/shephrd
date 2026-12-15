@@ -12,6 +12,7 @@ dashboard, the app, the iPhone and every agent's `shephrd` MCP were down for 29 
 |---|---|---|
 | Server unit | user unit in `user@0` | **system** unit `/etc/systemd/system/shephrd.service`, `User=root`, same command and environment |
 | If the server is killed | restarted only while `user@0` lives | `Restart=always`, `RestartSec=5`, by PID 1 |
+| A child that ignores SIGTERM | held a restart for 90 s (an update on 2026-12-11) | `TimeoutStopSec=15`: what is left of the group is killed after 15 s |
 | OOM priority | default (0) | `OOMScoreAdjust=-900`, `MemoryLow=512M` |
 | Agents (herdr and its children) | the SSH login's `session-N.scope`, no limit | `shephrd-agents.slice`: `MemoryHigh=5G` (reclaim, throttle), `MemoryMax=5800M` (an agent is OOM-killed inside the slice), `oom_score_adj` 300 |
 

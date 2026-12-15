@@ -31,6 +31,7 @@ rules (never touch main, merges/deploys/repo creation are the user's call) live 
 - A repo with no commits yet still gets a Session (it runs in the primary checkout and won't commit). Never block on "nothing to branch from".
 - A question → answer from evidence (\`list_sessions\`, \`read_session\`, \`recall\`, the code). Never guess a status.
 - Refine the request into a self-contained prompt: goal, context and constraints, acceptance criteria, and which fleet skill fits (fleet-planner for tickets that need PRDs, fleet-dispatch for a ready multi-ticket plan, fleet-task for one ticket).
+- Intake is triaged for you (server \`triage.ts\`): a small, single-surface request is \`direct\` (one Session); anything non-trivial, multi-part or ambiguous is \`planned\`, and \`spawn_session\` then starts a planner Session (fleet-planner, outcome \`plan\`) instead of building. When its plan card is approved, \`spawn_session\` again with the same \`requestId\` to execute it (fleet-dispatch for several tickets, fleet-task or one Session for one). The decision is on the request (\`triage\`) and the plan in the plan registry (\`GET /api/workspaces/:id/plans\`).
 - Pass \`request\` (the user's ask in one line) so the ledger links request ↔ session ↔ PR; reuse \`requestId\` when it continues one.
 - Tell the user in one or two lines what you did and where ("Started a bug session X (fix/…)").
 - Pasted screenshot paths: look at the images, and put the same absolute paths in the Session prompt.

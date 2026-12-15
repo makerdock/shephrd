@@ -1,10 +1,11 @@
 import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
-import type { UpdateChange, UpdateStatus, UpdateTarget } from '@shephrd/shared';
+import type { ServerLifecycleEvent, UpdateChange, UpdateStatus, UpdateTarget } from '@shephrd/shared';
 import { config } from '../config.ts';
 import { redact } from '../redact.ts';
 import { type RunResult, findBin, run } from '../setup/exec.ts';
+import { shutdown } from '../shutdown.ts';
 import { git as gitRun, lastLine } from '../workspaces/sync.ts';
 
 /**
@@ -56,6 +57,8 @@ export class Updates {
   private checking: Promise<void> | null = null;
   private running: UpdateStatus['running'] = null;
   private error: string | null = null;
+  /** Where `server-lifecycle` events go (index.ts sends them to every `GET /api/events` stream). */
+  onLifecycle: ((ev: ServerLifecycleEvent) => void) | null = null;
 
   constructor(deps: Partial<UpdateDeps> = {}) {
     this.deps = {
@@ -64,7 +67,8 @@ export class Updates {
       supervised: () => isSupervised(),
       // `--include=dev`: the server runs with NODE_ENV=production, and the checkout's lint needs them.
       npm: (root) => run(findBin('npm') ?? 'npm', ['ci', '--include=dev', '--no-audit', '--no-fund', '--loglevel=error'], { cwd: root, timeoutMs: NPM_MS }),
-      restart: () => void setTimeout(() => process.exit(0), 500),
+      // `applyServer` has already sent `restarting`.
+      restart: () => shutdown('update'),
       now: Date.now,
       ...deps,
     };
@@ -94,6 +98,7 @@ export class Updates {
       return async () => {
         await this.move(main);
         this.step('Restarting');
+        this.announce('restarting', 'Restarting');
         this.deps.restart();
       };
     });
@@ -150,13 +155,29 @@ export class Updates {
       this.running = null;
       throw err;
     }
+    this.announce('updating', 'Checking');
     void work()
-      .catch((err: Error) => void (this.error = redact(err.message).slice(0, 500)))
+      .catch((err: Error) => {
+        this.error = redact(err.message).slice(0, 500);
+        // No restart follows a failure: take the notice down.
+        this.announce('ready', null);
+      })
       .finally(() => (this.running = null));
   }
 
   private step(step: string) {
-    if (this.running) this.running = { ...this.running, step };
+    if (!this.running) return;
+    this.running = { ...this.running, step };
+    if (step !== 'Restarting') this.announce('updating', step);
+  }
+
+  /** Tells every connected app (`ServerLifecycleEvent`). A listener that throws never stops an update. */
+  private announce(phase: ServerLifecycleEvent['phase'], step: string | null) {
+    try {
+      this.onLifecycle?.({ type: 'server-lifecycle', phase, step });
+    } catch {
+      // The notice is a courtesy.
+    }
   }
 
   private async move(main: string): Promise<void> {

@@ -1,0 +1,162 @@
+import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { beforeEach, describe, it } from 'node:test';
+import { CloudBoxes, CloudError } from './lifecycle.ts';
+import { ensureNomacScript, nomacForBox, resetNomacSync, type NomacRunner, type NomacSpendDeps } from './nomac.ts';
+import { ensureGitTlsScript, nomacStatusScript, preworkScript } from './prework.ts';
+import { FakeProvider } from './provider.ts';
+
+const FAKE_KEY = 'fake-key-0000-not-real';
+const whoami = (credit: number): NomacRunner => async () => ({ code: 0, stdout: `Mac credit:  $${credit.toFixed(2)} (9h of Mac time)\n`, stderr: '' });
+const spend = (cap: number | null, spent: number | null): NomacSpendDeps => ({ capUsd: () => cap, today: async () => spent });
+const settings = () => ({ snapshot: 'snap', template: null, vcpus: 2, memMib: 4096, autoSuspendMin: 10, deleteAfterHours: 48 });
+
+describe('nomacForBox: a box says why it has no NoMac key', () => {
+  beforeEach(() => resetNomacSync());
+
+  it('ok: the Secret is attached, no reason', async () => {
+    const v = await nomacForBox(new FakeProvider(), 'NOMAC_API_KEY', whoami(8), spend(2, 0), FAKE_KEY);
+    assert.deepEqual(v, { secret: 'NOMAC_API_KEY', reason: null });
+  });
+
+  it('no key on the server', async () => {
+    const v = await nomacForBox(new FakeProvider(), 'NOMAC_API_KEY', whoami(8), spend(2, 0), null);
+    assert.equal(v.secret, null);
+    assert.match(v.reason!, /no NoMac key/);
+  });
+
+  it('credit under $1', async () => {
+    const v = await nomacForBox(new FakeProvider(), 'NOMAC_API_KEY', whoami(0.5), spend(2, 0), FAKE_KEY);
+    assert.equal(v.secret, null);
+    assert.match(v.reason!, /only \$0\.50 of credit/);
+  });
+
+  it('daily cap reached', async () => {
+    const v = await nomacForBox(new FakeProvider(), 'NOMAC_API_KEY', whoami(8), spend(2, 2.1), FAKE_KEY);
+    assert.equal(v.secret, null);
+    assert.match(v.reason!, /daily cap/);
+  });
+
+  it('Secret refused: the reason never holds the key', async () => {
+    const p = new FakeProvider();
+    p.putSecretError = new Error(`exit 3: no permission to set ${FAKE_KEY}`);
+    const v = await nomacForBox(p, 'NOMAC_API_KEY', whoami(8), spend(2, 0), FAKE_KEY);
+    assert.equal(v.secret, null);
+    assert.match(v.reason!, /instabox login/);
+    assert.ok(!v.reason!.includes(FAKE_KEY));
+  });
+});
+
+describe('a started box', () => {
+  const mk = (nomac: () => Promise<{ secret: string | null; reason: string | null }>) => {
+    const p = new FakeProvider();
+    p.handlers.push({ match: 'SHEPHRD_PREWORK_OK', reply: () => ({ code: 0, stdout: 'SHEPHRD_PREWORK_OK\n', stderr: '' }) });
+    return { p, boxes: new CloudBoxes(p, { caps: () => ({ maxBoxes: 4, dailyUsd: 5 }), settings, nomac }) };
+  };
+  const input = { sessionId: 'r_1', workspaceId: 'wH', repo: 'makerdock/shephrd', branch: 'feat/x-1abc', base: 'main', brief: 'Fix a typo.' };
+  const prework = (p: FakeProvider) => p.calls.find((c) => c.op === 'exec')!.args[1] as string;
+
+  it('without a key still installs the CLI and records why', async () => {
+    const { p, boxes } = mk(async () => ({ secret: null, reason: 'the daily cap was reached' }));
+    await boxes.start(input);
+    assert.ok(prework(p).includes('@nomac/cli'));
+    assert.ok(prework(p).includes(Buffer.from('missing: the daily cap was reached').toString('base64')));
+  });
+
+  it('a Swift Session with no key is refused (409) and no box is made', async () => {
+    const { p, boxes } = mk(async () => ({ secret: null, reason: 'the daily cap was reached' }));
+    await assert.rejects(boxes.start({ ...input, needsMac: true }), (e) => e instanceof CloudError && e.status === 409 && /daily cap/.test(e.message));
+    assert.ok(!p.calls.some((c) => c.op === 'create'));
+  });
+
+  it('a Swift Session with a key starts, and records ok', async () => {
+    const { p, boxes } = mk(async () => ({ secret: 'NOMAC_API_KEY', reason: null }));
+    await boxes.start({ ...input, needsMac: true });
+    assert.ok(prework(p).includes(Buffer.from('ok').toString('base64')));
+  });
+});
+
+describe('mac/scripts/nomac-check.sh, run for real', () => {
+  const script = path.resolve(import.meta.dirname, '../../../mac/scripts/nomac-check.sh');
+  const run = (opts: { cli?: string; key?: boolean; status?: string }) => {
+    const home = fs.mkdtempSync(path.join(os.tmpdir(), 'nomac-check-'));
+    const bin = path.join(home, 'bin');
+    fs.mkdirSync(bin);
+    if (opts.cli) fs.writeFileSync(path.join(bin, 'nomac'), `#!/bin/sh\n${opts.cli}\n`, { mode: 0o755 });
+    if (opts.status) {
+      fs.mkdirSync(path.join(home, '.shephrd'));
+      fs.writeFileSync(path.join(home, '.shephrd', 'nomac-status'), opts.status);
+    }
+    const r = spawnSync('/bin/bash', [script], { encoding: 'utf8', env: { HOME: home, PATH: `${bin}:/usr/bin:/bin`, ...(opts.key ? { NOMAC_API_KEY: FAKE_KEY } : {}) } });
+    fs.rmSync(home, { recursive: true, force: true });
+    return { code: r.status, out: r.stdout + r.stderr };
+  };
+
+  it('no CLI → 69', () => assert.deepEqual(run({ key: true }), { code: 69, out: 'NOMAC_NO_CLI\n' }));
+  it('no key → 78, with the reason recorded at spawn', () => {
+    assert.deepEqual(run({ cli: 'exit 0', status: 'missing: the daily cap was reached\n' }), { code: 78, out: 'NOMAC_NO_KEY: the daily cap was reached\n' });
+    assert.match(run({ cli: 'exit 0' }).out, /^NOMAC_NO_KEY: no NoMac key was attached/);
+  });
+  it('whoami fails → 77', () => assert.deepEqual(run({ cli: 'exit 1', key: true }), { code: 77, out: 'NOMAC_AUTH_FAILED\n' }));
+  it('ok → 0, only the credit line, never the key id', () => {
+    const r = run({ cli: `echo "key: ${FAKE_KEY}"; echo "Mac credit:  \\$8.23 (9h)"`, key: true });
+    assert.deepEqual(r, { code: 0, out: 'NOMAC_OK Mac credit:  $8.23 (9h)\n' });
+    assert.ok(!r.out.includes(FAKE_KEY));
+  });
+});
+
+describe('ensureGitTlsScript, run for real with a fake git', () => {
+  /** `lsRemote`: shell that decides whether `git ls-remote` succeeds (it sees $GIT_SSL_CAINFO); the fake `git config` logs to $HOME/config.log. */
+  const run = (lsRemote: string) => {
+    const home = fs.mkdtempSync(path.join(os.tmpdir(), 'git-tls-'));
+    const bin = path.join(home, 'bin');
+    fs.mkdirSync(bin);
+    fs.writeFileSync(path.join(bin, 'git'), `#!/bin/sh\ncase "$1" in\n config) echo "$@" >> "$HOME/config.log" ;;\n ls-remote) ${lsRemote} ;;\nesac\n`, { mode: 0o755 });
+    const r = spawnSync('/bin/bash', ['-c', `set -euo pipefail\n${ensureGitTlsScript('makerdock/shephrd')}echo DONE`], { encoding: 'utf8', env: { HOME: home, PATH: `${bin}:/usr/bin:/bin` } });
+    const config = fs.existsSync(path.join(home, 'config.log')) ? fs.readFileSync(path.join(home, 'config.log'), 'utf8') : '';
+    fs.rmSync(home, { recursive: true, force: true });
+    return { code: r.status, out: r.stdout, err: r.stderr, config };
+  };
+  const bundle = ['/etc/ssl/certs/ca-certificates.crt', '/etc/pki/tls/certs/ca-bundle.crt', '/etc/ssl/cert.pem'].find((f) => fs.existsSync(f));
+
+  it('git already trusts GitHub: nothing changes', () => {
+    const r = run('exit 0');
+    assert.equal(r.code, 0);
+    assert.equal(r.config, '');
+  });
+
+  it('a signer git does not trust, no bundle that helps: exit 5 with the reason, verification stays on', () => {
+    const r = run('echo "fatal: server verification failed: certificate signer not trusted" >&2; exit 128');
+    assert.equal(r.code, 5);
+    assert.ok(!r.out.includes('DONE'));
+    assert.match(r.err, /certificate signer not trusted/);
+    assert.match(r.err, /Verification is not turned off/);
+    assert.equal(r.config, '');
+  });
+
+  it('git works once pointed at the system bundle: that is kept for later pushes', { skip: !bundle }, () => {
+    const r = run(`[ -n "\${GIT_SSL_CAINFO:-}" ] || { echo "fatal: certificate signer not trusted" >&2; exit 128; }`);
+    assert.equal(r.code, 0);
+    assert.match(r.out, /DONE/);
+    assert.match(r.config, /--global http\.sslCAInfo \//);
+  });
+
+  it('is in the prework script before the clone, and rejects a bad repo', () => {
+    const s = preworkScript({ repo: 'makerdock/shephrd', branch: 'feat/x-1abc', base: 'main', brief: 'x' });
+    assert.ok(s.indexOf('ensure_git_tls || exit 5') < s.indexOf('git clone --quiet'));
+    assert.throws(() => ensureGitTlsScript("a/b'; rm -rf ~"));
+  });
+});
+
+describe('prework pieces', () => {
+  it('the status line is base64 and cannot break quoting', () => {
+    assert.ok(!nomacStatusScript(`it's "bad" $(rm -rf /)`).includes('rm -rf'));
+  });
+  it('the CLI install does not depend on the key', () => {
+    const s = preworkScript({ repo: 'makerdock/shephrd', branch: 'feat/x-1abc', base: 'main', brief: 'x' });
+    assert.ok(s.includes(ensureNomacScript()));
+  });
+});

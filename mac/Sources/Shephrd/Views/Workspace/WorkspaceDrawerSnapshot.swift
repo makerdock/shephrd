@@ -3,7 +3,7 @@ import SwiftUI
 
 /// `--render-workspace-drawer <dir>`: the Workspace page's right column, chip and side drawer off screen on the demo
 /// fixtures (dark), then exits. Nothing is drawn on screen.
-/// - `1-column-before.png` / `2-column-after.png`: the right column as it was (Needs you titled twice, then Scheduled,
+/// - `1-column-before.png` / `2-column-after.png`: the right column as it was (Needs you titled twice, then Automations,
 ///   Prod watch, Artifacts) and as it is (one header, the card's "1 of N", Artifacts).
 /// - `3-chip-*.png`: the header with the chip closed and open, the narrow icon-only one, and the chip with Prod watch on.
 /// - `4-page-drawer-open.png`: the whole page with the drawer open over it.
