@@ -11,7 +11,7 @@ extension AppStore {
         do {
             let read = try await api.send(WorkspacePrs.self, "GET", "workspaces/\(workspaceId)/pull-requests")
             workspacePrs[workspaceId] = read.prs
-            workspaceRepoPrs[workspaceId] = read.repoPrs
+            workspaceRepoPrs[workspaceId] = read.repoPrs ?? []
         } catch {
             workspacePrsLoadedAt[workspaceId] = nil
         }

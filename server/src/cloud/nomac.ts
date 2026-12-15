@@ -106,6 +106,32 @@ export async function syncNomacSecret(provider: Pick<BoxProvider, 'putSecret' | 
   }
 }
 
+export interface NomacVerdict {
+  /** The Instabox Secret to attach to the box, or null. */
+  secret: string | null;
+  /** Why the box has no NoMac key (secret-free, redacted); null when it does. */
+  reason: string | null;
+}
+
+/**
+ * Whether one more box gets NoMac, and if not, why: no key here, the provider can't hold Secrets, credit or the daily cap,
+ * or the Secret couldn't be saved. `syncNomacSecret` and `nomacWithinCap` decide; this only names the reason, so a box (and
+ * a Swift Session's spawn) can say it instead of silently going without. Never throws, never contains the key.
+ */
+export async function nomacForBox(provider: Pick<BoxProvider, 'putSecret' | 'hasSecret'>, name: string, runner: NomacRunner = realNomac, spend: NomacSpendDeps = liveNomacSpend, key: string | null = readNomacKey()): Promise<NomacVerdict> {
+  const no = (reason: string): NomacVerdict => ({ secret: null, reason: redact(key ? reason.replaceAll(key, '[redacted]') : reason) });
+  try {
+    if (!key) return no('this Shephrd server has no NoMac key: run `nomac login` on it (or set NOMAC_API_KEY)');
+    if (!provider.putSecret) return no('the box provider cannot hold Secrets');
+    const cap = await nomacWithinCap(runner, spend);
+    if (!cap.ok) return no(cap.reason);
+    const secret = await syncNomacSecret(provider, name, key);
+    return secret ? { secret, reason: null } : no(nomacBoxes().reason ?? "NoMac's key could not be attached to the box as an Instabox Secret");
+  } catch (err) {
+    return no(`NoMac's key could not be prepared for the box (${(err as Error).message})`);
+  }
+}
+
 /** Whether boxes get NoMac, from the last sync: `ok` null until one was tried since this server started. */
 export const nomacBoxes = () => ({ ok: synced.ok, reason: synced.reason });
 
@@ -137,11 +163,12 @@ fi
 exit $rc
 `;
 
-/** Bash for prework: the NoMac CLI in the box (the snapshot may have it). Best effort; Swift work can't start without it. */
+/** Bash for prework: the NoMac CLI in the box (the snapshot may have it), for every box whether or not it got the key. Best effort; `mac/scripts/nomac-check.sh` reports a miss. */
 export function ensureNomacScript(): string {
-  return `if ! command -v nomac >/dev/null 2>&1 && command -v npm >/dev/null 2>&1; then
+  return `export PATH="$HOME/.local/bin:$PATH"
+if ! command -v nomac >/dev/null 2>&1 && command -v npm >/dev/null 2>&1; then
   echo 'prework: installing the NoMac CLI' >&2
-  npm install -g --silent @nomac/cli >/dev/null 2>&1 || echo 'warning: the NoMac CLI did not install' >&2
+  npm install -g --silent @nomac/cli >/dev/null 2>&1 || npm install -g --silent --prefix "$HOME/.local" @nomac/cli >/dev/null 2>&1 || echo 'warning: the NoMac CLI did not install' >&2
 fi
 if command -v nomac >/dev/null 2>&1 && ! grep -q nomac_started "$(command -v nomac)" 2>/dev/null; then
   cat > "$HOME/.nomac-shim" <<'SHEPHRD_NOMAC_SHIM'
@@ -166,7 +193,7 @@ export const nomacFooter = (where: 'box' | 'local') =>
     where === 'box'
       ? 'This task needs macOS tooling (Swift, Xcode, the simulator). This Linux box cannot run it: use NoMac, a cloud Mac ($0.90/h, so spend it sparingly). The `nomac` CLI is installed and its key is attached as a Secret (`NOMAC_API_KEY` holds a placeholder, so `nomac` works with no login; never print or write it).'
       : 'This task needs macOS tooling (Swift, Xcode, the simulator). If this machine is not a Mac, use NoMac, a cloud Mac ($0.90/h, so spend it sparingly): the `nomac` CLI is signed in here.',
-    'Read `docs/nomac.md`. The rule is: call `mac/scripts/nomac-run.sh "<command>"` and nothing else. Never run `nomac start`, `attach`, `stop`, `extend` or `sync` yourself.',
+    'Read `docs/nomac.md`. First run `mac/scripts/nomac-check.sh`: `NOMAC_OK` means go ahead; anything else says why NoMac cannot be reached (report it; do not hunt for a key). The rule is: call `mac/scripts/nomac-run.sh "<command>"` and nothing else. Never run `nomac start`, `attach`, `stop`, `extend` or `sync` yourself.',
     '- Batch: write all the Swift first and use ONE run per Session, near the end, not one per commit or PR. Run only the relevant tests: `mac/scripts/nomac-run.sh "cd mac && swift test --filter <Suite>"` (skip the separate `swift build`; `swift test` builds anyway).',
     '- The helper shares one Mac between all Sessions: it attaches to the running Mac, waits for one that is starting, and starts one only when none exists. It takes your Session\'s lease on it, uploads the worktree to your own folder on the Mac (a clean tree, no other branch\'s files), runs the command, and pulls the results back.',
     '- Put everything you want back (snapshot PNGs, logs, xcresult) in the out dir `nomac-out/` (`$NOMAC_OUT` on the Mac). The helper pulls it to `./nomac-out` after the command, even when the command failed. NEVER `nomac stop` and start another Mac just to fetch files: they are deleted when the Mac stops.',

@@ -25,11 +25,22 @@ final class SessionPrTests: XCTestCase {
         XCTAssertTrue(r.prs[1].isSettled)
         XCTAssertEqual(r.prs[1].worker, "api")
         // The repo's other PRs ride in the same read.
-        XCTAssertEqual(r.repoPrs.map(\.number), [8, 9])
-        XCTAssertEqual(r.repoPrs[0].asSessionPr.statusText, "Draft")
-        XCTAssertEqual([r.repoPrs[0].checksText, r.repoPrs[0].reviewText], ["Checks failing", "Changes requested"])
-        XCTAssertEqual(r.repoPrs[1].asSessionPr.statusText, "Ready to merge")
-        XCTAssertNil(r.repoPrs[1].checksText)
+        let others = try XCTUnwrap(r.repoPrs)
+        XCTAssertEqual(others.map(\.number), [8, 9])
+        XCTAssertEqual(others[0].asSessionPr.statusText, "Draft")
+        XCTAssertEqual([others[0].checksText, others[0].reviewText], ["Checks failing", "Changes requested"])
+        XCTAssertEqual(others[1].asSessionPr.statusText, "Ready to merge")
+        XCTAssertNil(others[1].checksText)
+    }
+
+    /// A server older than `repoPrs` still gives the Sessions' own list.
+    func testDecodesAnOlderServersListWithoutRepoPrs() throws {
+        let r = try decode("""
+        {"workspaceId":"w","prs":[{"url":"u","number":1,"repo":null,"title":"t","state":"open","checks":null,"ready":true,"blocker":null,
+        "additions":null,"deletions":null,"session":{"name":"S"},"worker":null,"mergedAt":null,"updatedAt":null}]}
+        """)
+        XCTAssertEqual(r.prs.map(\.number), [1])
+        XCTAssertNil(r.repoPrs)
     }
 
     func testStatusWordNamesTheBlocker() throws {

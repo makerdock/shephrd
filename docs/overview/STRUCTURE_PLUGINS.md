@@ -22,7 +22,7 @@ plugins/
                           starts `[ "$SHEPHRD_CLOUD" = 1 ] || exit 0`, so a local pane never starts node for them):
                           PreToolUse (every tool), PreCompact, SessionStart → activity.mjs; UserPromptSubmit, Stop →
                           hooks/late-notes.mjs
-    skills/shephrd-workspace/SKILL.md   the Workspace agent's role
+    skills/shephrd-workspace/SKILL.md   the Workspace agent's role (intake triage, planner-first, approval policy)
     skills/shephrd-project/SKILL.md     the Project agent's reporting and message protocol, and delivering its outcome
   opencode/
     shephrd.js            OpenCode plugin: reports the pane's session id to herdr
@@ -222,3 +222,7 @@ their questions and permission prompts stay in the terminal (the screen-parsed b
   (`packages/shared/src/rich-ui.ts`), when to use it and one example. When the catalog changes, change both copies and the
   short version in `role()` (`server/src/workspace-agent/agent.ts`) in the same commit. OpenCode, Codex and Devin get the same skills
   through their `install.sh`, so they have no copy of their own.
+
+## Repo skills (`.claude/skills/`)
+
+The fleet skills are vendored in the repo, not assumed from a machine's home dir: `fleet-planner` (request → PRD, tickets, verified and attacked plan, published to the tracker), `fleet-dispatch`, `fleet-task`, `fleet-review`. Each carries the "Approval policy" section (`docs/approval-policy.md`): non-destructive steps run unattended, only the hard rules go to the user. `skills-lock.json` locks only GitHub-sourced skills (`source`/`commit`/`computedHash`), so these first-party ones have no entry.

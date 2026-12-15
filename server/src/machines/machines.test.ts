@@ -89,6 +89,16 @@ describe('machines: assembly', () => {
     assert.deepEqual((await assembleMachines({ ...deps, leaseCredential: () => true })).notes, []);
   });
 
+  it('returns caps, capacity and health for the server, boxes and NoMac', async () => {
+    const { deps } = setup({ capsFacts: () => ({ server: { os: 'linux', arch: 'x64', slots: { limit: 3, used: 1 } } }) });
+    const ms = (await assembleMachines(deps)).machines;
+    const by = (id: string) => ms.find((m) => m.id === id)!;
+    assert.deepEqual([by('srv-1').caps?.os, by('srv-1').capacity?.slots, by('srv-1').capacity?.load], ['linux', 3, 'busy']);
+    assert.deepEqual([by('box:b1').caps?.trust, by('box:b1').capacity?.dailyBudgetLeftUsd], ['ephemeral', 3.75]);
+    assert.equal(by('nomac').caps?.agentHost, false);
+    assert.ok(ms.every((m) => m.caps && m.capacity && m.health));
+  });
+
   it('lists the server first, then devices, boxes and NoMac, with Sessions where they run', async () => {
     const { deps } = setup();
     const list = await assembleMachines(deps);

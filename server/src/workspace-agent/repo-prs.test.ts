@@ -4,7 +4,7 @@ import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import type { RepoPr, SessionPr } from '@shephrd/shared';
-import { filterPrs, listPrs, otherPrs, parsePrFilter, readRepoPrs, setRepoPrRunnerForTest, toRepoPr, workspaceRepoPrs } from './repo-prs.ts';
+import { filterPrs, listPrs, otherPrs, parsePrFilter, readRepoPrs, repoPrsSoon, setRepoPrRunnerForTest, toRepoPr, workspaceRepoPrs } from './repo-prs.ts';
 import { orchestratorTools, type OrchestratorToolContext } from './orchestrator-tools.ts';
 import { setWorkspaceReposForTest } from './scope.ts';
 
@@ -89,12 +89,39 @@ test('grouping: a Session\'s own PRs never show in the repo list; drafts do, set
   assert.ok(others.some((p) => p.state === 'draft'));
   const everyOwn = otherPrs(rows.map((r) => ({ url: r.url, number: r.number, repo: 'o/r' })), all);
   assert.deepEqual(everyOwn, []);
-  assert.equal(otherPrs([], all, 2).length, 2, 'capped');
+  assert.equal(otherPrs([], all, undefined, 2).length, 2, 'capped');
+});
+
+test('a renamed repo, read under both names, lists each PR once and knows the Sessions\' own by their old links', async () => {
+  const root = mkdtempSync(path.join(tmpdir(), 'shephrd-repo-prs-renamed-'));
+  setWorkspaceReposForTest(root, ['o/old', 'o/r']);
+  fake(); // GitHub answers the old name too, with the new name's URLs.
+  const all = await workspaceRepoPrs(root);
+  assert.deepEqual(ids(all), [1, 2, 3, 4, 5, 6]);
+  assert.ok(all.every((p) => p.repo === 'o/r'));
+  assert.equal((await listPrs(root, {})).total, 6);
+  const own = [{ url: 'https://github.com/o/old/pull/1', number: 1, repo: 'o/old' }];
+  assert.deepEqual(ids(otherPrs(own, all, new Set(['o/old', 'o/r']))), [2, 3, 4, 5, 6]);
+  // The same number in an unrelated repo is another PR.
+  assert.equal(otherPrs([{ url: 'https://github.com/x/y/pull/1', number: 1, repo: 'x/y' }], all, new Set(['o/old', 'o/r'])).length, 6);
+});
+
+test('the sidebar does not wait for a slow gh: the last list, and the slow read is kept', async () => {
+  const root = mkdtempSync(path.join(tmpdir(), 'shephrd-repo-prs-slow-'));
+  setWorkspaceReposForTest(root, ['o/r']);
+  let answer = (_: string) => {};
+  setRepoPrRunnerForTest(() => new Promise((resolve) => { answer = resolve; }));
+  assert.deepEqual(await repoPrsSoon(root, 5), []);
+  answer(JSON.stringify(rows));
+  assert.equal((await repoPrsSoon(root, 1_000)).length, 6);
+  setRepoPrRunnerForTest(async () => 'not json');
+  assert.deepEqual(await repoPrsSoon(root, 1_000), [], 'an unreadable answer is a failure, not a throw');
 });
 
 test('filterPrs: author, checks, mergeable, ready, draft, query, limit', async () => {
-  fake();
+  fake([...rows, row(7, { mergeable: 'UNKNOWN', mergeStateStatus: 'UNKNOWN', author: { login: 'eve' } })]);
   const all = await readRepoPrs('o/r');
+  assert.ok(![...filterPrs(all, { mergeable: true }), ...filterPrs(all, { mergeable: false })].some((p) => p.number === 7), 'unknown is neither');
   assert.deepEqual(ids(filterPrs(all, { author: '@Bob' })), [3]);
   assert.deepEqual(ids(filterPrs(all, { checks: 'failing' })), [4]);
   assert.deepEqual(ids(filterPrs(all, { checks: 'none' })), [6]);

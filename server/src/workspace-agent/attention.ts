@@ -11,12 +11,13 @@ import { stuckPrompts } from '../prompts/stuck.ts';
 import { secretCard, secretRequests } from '../secrets/requests.ts';
 import type { WorkspaceAgents } from './agent.ts';
 import { query } from '@anthropic-ai/claude-agent-sdk';
+import { setPlanStatus } from './plan-registry.ts';
 import { getRequest, listChatRequests, listRequests, requestForSession, saveRequest } from './ledger.ts';
 import { feedbackProgress, fixRequestFor, listFeedback } from './feedback.ts';
 import { anchorMessage, answerItem, decisionItem, pendingChat, resolveDecision } from './chat-cards.ts';
-import { otherPrs, workspaceRepoPrs } from './repo-prs.ts';
+import { otherPrs, repoPrsSoon } from './repo-prs.ts';
 import { betterSource, MAX_SESSION_PRS, openedPrUrls, orderPrs, pool, toSessionPr, type PrSource } from './session-prs.ts';
-import { friendlyMergeError, gateMerge, mergeBlocker, mergeChoice, mergeDetail, mergeFailureCode, OTHER_REPO, pickCardPr, prRefUrls, settled } from './merge-gate.ts';
+import { friendlyMergeError, gateMerge, mergeBlocker, mergeChoice, mergeDetail, mergeApproval, mergeFailureCode, OTHER_REPO, pickCardPr, prRefUrls, settled } from './merge-gate.ts';
 import { asksUser, markActed, markDone, onActed, phaseOf, showsCards, stillRunning } from './phase.ts';
 import { closeSession, closeTarget, sendToSession, unsaved } from './sessions.ts';
 import { nomacLowNow } from '../cloud/nomac.ts';
@@ -312,7 +313,7 @@ export const nomacLow: { fn: typeof nomacLowNow } = { fn: nomacLowNow };
  */
 export const cardGithubCache: { fn: (list: readonly AttentionMedia[]) => unknown } = { fn: (l) => void cacheGithubImages(l) };
 
-export async function mergePr(ref: string, cwd?: string): Promise<{ merged: boolean; url?: string; reason?: string; output?: string }> {
+export async function mergePr(ref: string, cwd?: string): Promise<{ merged: boolean; url?: string; reason?: string; output?: string; approval?: 'auto' | 'user' }> {
   let url = ref.trim();
   if (!cwd) return { merged: false, reason: 'No Workspace repo to check this PR against; refusing to merge.' };
   const scope = await workspaceRepos(cwd);
@@ -343,7 +344,7 @@ export async function mergePr(ref: string, cwd?: string): Promise<{ merged: bool
     const { stdout, stderr } = await run('gh', ['pr', 'merge', url, `--${method}`], { timeout: 60_000, env: { ...process.env, PATH, GH_PROMPT_DISABLED: '1' } });
     prCache.delete(url);
     prMerged.fn?.({ ...pr, state: 'merged' });
-    return { merged: true, url, output: (stdout || stderr).trim() };
+    return { merged: true, url, output: (stdout || stderr).trim(), approval: mergeApproval(pr.base) };
   } catch (err) {
     return { merged: false, url, reason: (err as Error).message.slice(0, 400) };
   }
@@ -1256,6 +1257,7 @@ export class Attention {
     const card = this.find(id);
     const decision = applyDecision(r, kind, note);
     saveRequest(r);
+    if (d.outcome === 'plan') setPlanStatus(r.id, kind === 'approve' ? 'approved' : 'draft');
     // An approval (or a "not now") of a step is logged: who, when and the exact command, in the ledger (the request's
     // decision) and in the card's Cleared history.
     if ((kind === 'approve-step' || kind === 'not-now') && card) {
@@ -1336,6 +1338,8 @@ export class Attention {
       }),
     );
     const scope = await workspaceRepos(ws?.root ?? null);
+    // Started beside the Sessions' own reads, and bounded, so a slow `gh pr list` doesn't hold those back.
+    const repoRead = repoPrsSoon(ws?.root ?? null);
     const urls = [...found.keys()].filter((u) => prInScope(u, scope)).sort((a, b) => found.get(b)!.at - found.get(a)!.at).slice(0, MAX_SESSION_PRS);
     const read = await pool(urls, 6, async (u) => {
       const pr = await prInfo(u, PR_TTL_MS, SETTLED_PR_TTL_MS);
@@ -1345,7 +1349,7 @@ export class Attention {
     // The same refresh also carries every other live PR in the repo (repo-prs.ts), a separate list from the Sessions' own.
     // Matched against every PR a Session raised here, not only the capped list, so none shows up in both groups.
     const own = [...found.keys()].map((u) => ({ url: u, number: Number(u.match(/\/pull\/(\d+)/)?.[1]) || null, repo: prRepo(u) }));
-    const repoPrs = otherPrs([...prs, ...own], await workspaceRepoPrs(ws?.root ?? null));
+    const repoPrs = otherPrs([...prs, ...own], await repoRead, scope);
     return { workspaceId, prs, repoPrs };
   }
 

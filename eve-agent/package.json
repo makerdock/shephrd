@@ -2,7 +2,7 @@
   "name": "@shephrd/eve-agent",
   "private": true,
   "version": "0.1.0",
-  "description": "The Workspace agent (orchestrator) on Vercel eve: an OpenAI-compatible model (SubQ by default), shephrd's tools, file memory on disk. Run and supervised by the shephrd server (server/src/eve/runtime.ts).",
+  "description": "The Workspace agent (orchestrator) on Vercel eve: an OpenAI-compatible model (SubQ by default), shephrd's tools. Run and supervised by the shephrd server (server/src/eve/runtime.ts).",
   "type": "module",
   "scripts": {
     "build": "eve build",

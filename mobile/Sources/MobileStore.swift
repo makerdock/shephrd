@@ -35,6 +35,10 @@ final class MobileStore {
     private(set) var state: FleetState?
     /// The event stream is up.
     private(set) var live = false
+    /// What the server last said about itself on the stream (`server-lifecycle`), and since when it is away.
+    private(set) var absence = ServerAbsence()
+    /// Takes the notice down when the server doesn't come back within `ServerAbsence.grace`.
+    @ObservationIgnored private var absenceExpiry: Task<Void, Never>?
     var error: String?
     /// Workspace agent chats by Workspace id, oldest first.
     private(set) var chats: [String: [ChatMessage]] = [:]
@@ -149,6 +153,12 @@ final class MobileStore {
             fixture.seed(self)
             return
         }
+        // `-serverNoticeFixture [updating|restarting|overdue]`: the home while its server updates or restarts, no
+        // Keychain, no server (ServerNoticeBanner.swift).
+        if let fixture = ServerNoticeFixture.launchArgument() {
+            fixture.seed(self)
+            return
+        }
         #endif
         // An install from before several servers has its one pairing moved into the list here (no re-pair).
         servers = ConnectionStore.load()
@@ -165,6 +175,16 @@ final class MobileStore {
             repairingId = list.active?.id
             addingServer = true
         }
+    }
+
+    /// `ServerNoticeFixture`: the server's word and the stream as they would be then, over `seedProblemFixture`.
+    func seedNoticeFixture(_ absence: ServerAbsence, live: Bool) {
+        self.live = live
+        if live {
+            problem = nil
+            error = nil
+        }
+        updateAbsence { $0 = absence }
     }
     #endif
 
@@ -196,6 +216,9 @@ final class MobileStore {
         supervisorState = fixture.supervisorState
         supervisorSettings = fixture.settings
     }
+    /// `-agentActivityFixture` (AgentActivity.swift): a Workspace agent's state, as from the event stream.
+    func fixtureAgent(_ agent: WorkspaceAgentState) { agents[agent.workspaceId] = agent }
+
     /// `-chatStreamFixture` (ChatStreamFixture.swift): `messages` arriving for a chat, as from the event stream.
     func fixtureReceive(_ key: String, _ messages: [ChatMessage]) { upsert(key, messages) }
 
@@ -457,6 +480,30 @@ final class MobileStore {
         live = false
         error = nil
         problem = nil
+        updateAbsence { $0 = ServerAbsence() }
+    }
+
+    // MARK: Server updating or restarting
+
+    /// The banner while the server updates or restarts, nil otherwise (`ServerAbsence.notice`). `ConnectionErrorView`
+    /// shows it in place of the unreachable error.
+    var serverNotice: ServerNotice? { absence.notice(live: live, problem: problem) }
+
+    /// Changes `absence` and sets its expiry; an unchanged one is not written, so nothing redraws.
+    private func updateAbsence(_ change: (inout ServerAbsence) -> Void) {
+        var next = absence
+        change(&next)
+        guard next != absence else { return }
+        absence = next
+        absenceExpiry?.cancel()
+        absenceExpiry = nil
+        guard let expiresAt = next.expiresAt else { return }
+        absenceExpiry = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(max(0, expiresAt.timeIntervalSinceNow)))
+            guard !Task.isCancelled, let self, self.absence == next else { return }
+            // Never came back: unreachable, with its repair actions.
+            self.absence = ServerAbsence()
+        }
     }
 
     // MARK: Live state
@@ -493,6 +540,8 @@ final class MobileStore {
                     Task { await self?.reloadOpenChats() }
                     for try await ev in client.events() {
                         guard self?.isCurrent(client) == true else { return }
+                        // The first event of a new stream: the server is back from whatever it announced.
+                        if self?.live == false { self?.updateAbsence { $0.streamOpened() } }
                         self?.live = true
                         delay = 1
                         self?.apply(ev)
@@ -511,6 +560,8 @@ final class MobileStore {
                     self?.report(.classify(error, unauthorized: false, expiresAt: connection.expiresAt), on: connection)
                 }
                 self?.live = false
+                // Announced (`server-lifecycle`), it is restarting for now; silent, it is unreachable.
+                self?.updateAbsence { $0.streamDropped() }
                 try? await Task.sleep(nanoseconds: delay * 1_000_000_000)
                 delay = min(delay * 2, 15)
             }
@@ -602,6 +653,8 @@ final class MobileStore {
             if list != ideas { ideas = list }
         case .load(let l):
             if l != systemLoad { systemLoad = l }
+        case .serverLifecycle(let l):
+            updateAbsence { $0.heard(l) }
         case .prodwatch(let state):
             if prodWatchState != state { prodWatchState = state }
         case .capabilities(let agent):
@@ -1375,7 +1428,7 @@ final class MobileStore {
         guard let client else { return }
         if let read = try? await client.workspacePrs(workspaceId), isCurrent(client) {
             workspacePrs[workspaceId] = read.prs
-            workspaceRepoPrs[workspaceId] = read.repoPrs
+            workspaceRepoPrs[workspaceId] = read.repoPrs ?? []
         }
     }
 
@@ -1462,6 +1515,30 @@ final class MobileStore {
         // A reply (or a card's `Re:` quick reply) comes back as its words plus `replyTo`: wait for those words.
         // The Supervisor's chat (a pick on its card comes here too) has its own allowlisted route.
         return await post(PendingSend(text: text, attachments: attachments, existing: chats[workspaceId] ?? []), to: workspaceId == Supervisor.id ? .supervisor : .workspaceAgent(workspaceId), client: client)
+    }
+
+    /// Stop on the Workspace agent's activity row: its current turn ends; the `workspace-agent` event takes the row away.
+    /// A failure shows like any other failed request, until the next Stop.
+    func interruptAgent(_ workspaceId: String) async {
+        guard let client else { return }
+        if error?.hasPrefix(Self.stopFailed) == true { error = nil }
+        do {
+            try await client.interruptWorkspaceAgent(workspaceId)
+        } catch {
+            guard isCurrent(client), !Self.isCancellation(error) else { return }
+            self.error = Self.stopFailure(error)
+        }
+    }
+
+    private static let stopFailed = "Couldn't stop the Workspace agent"
+
+    /// Why a Stop failed. A server from before phones could stop the agent answers 404 ("not available over Wi-Fi"),
+    /// which says nothing about what to do; the route's own 404 is a Workspace that is gone.
+    static func stopFailure(_ error: Error) -> String {
+        if case LanClient.Failure.http(404, let why) = error, why != "Workspace not found" {
+            return "\(stopFailed): this server is too old for Stop on the phone. Update Shephrd there, or stop it from the Mac."
+        }
+        return "\(stopFailed): \(error.localizedDescription)"
     }
 
     // MARK: Pending messages (PendingSend.swift)

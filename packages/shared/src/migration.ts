@@ -133,7 +133,7 @@ export interface MigrationImportResult {
   /** Already imported earlier: nothing was written this time. */
   replayed: boolean;
   inserted: Partial<Record<MigrationTable, number>>;
-  /** The destination already had an identical memory, so it was kept instead. */
+  /** The destination already had an identical memory, so it was kept instead; or the user had deleted it there, so it stays deleted. */
   memoriesKept: number;
   /** An existing Workspace override was left as it was. */
   playbookKept: boolean;
