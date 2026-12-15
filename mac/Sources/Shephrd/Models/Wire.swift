@@ -378,10 +378,12 @@ struct Orchestrator: Codable, Hashable, Identifiable, Sendable {
     /// What its harness mark shows: `harness`, else the Lead's.
     var harnessId: String { Harness.id(harness, kind: lead?.harnessId) }
 
-    /// The tab label without a leading fleet tag: "[blocked] compute plan on Stripe" → "compute plan on Stripe".
+    /// The tab label without a leading fleet tag or the server's cloud prefix: "[blocked] compute plan on Stripe" →
+    /// "compute plan on Stripe", "☁︎ Todos" → "Todos". The runner mark (`ExecutionMark`, the tab's ☁︎ and its link
+    /// state) is the one cloud marker on screen; the stored `name` keeps its "☁︎ " so the herdr tab stays recognisable.
     var displayName: String {
-        guard let tag = labelTag else { return name }
-        let rest = name.dropFirst(tag.count + 2).trimmingCharacters(in: .whitespaces)
+        guard let tag = labelTag else { return name.withoutCloudMark }
+        let rest = name.dropFirst(tag.count + 2).trimmingCharacters(in: .whitespaces).withoutCloudMark
         return rest.isEmpty ? name : rest
     }
 
@@ -411,7 +413,7 @@ struct Workspace: Codable, Hashable, Identifiable, Sendable {
     var workspaceAgent: WorkspaceAgentState?
     /// Recently closed Projects and Sessions, newest first. Reopenable: same folder, same agent conversation.
     @DefaultEmpty var closedSessions: [ClosedSession] = []
-    /// Reminders and routines for the "Scheduled" section (absent on older servers).
+    /// Reminders and routines for the "Automations" section (absent on older servers).
     var scheduled: ScheduledItems?
     var profile: WorkspaceProfile?
     /// The project's logo, found once by the server's logo run (absent on older servers and for Workspaces with no repo).
@@ -1624,7 +1626,7 @@ struct CloseSessionResult: Codable, Hashable, Sendable {
     var preview: ClosePreview?
 }
 
-// MARK: - Scheduled: reminders and routines (shephrd.ts)
+// MARK: - Automations: reminders and routines (shephrd.ts)
 
 /// When a reminder fires (`ReminderSchedule`), discriminated by `kind`. Unknown kinds decode as `.unknown`.
 enum ReminderSchedule: Codable, Hashable, Sendable {
@@ -1824,7 +1826,7 @@ struct SchedulerRunPage: Codable, Hashable, Sendable {
     var nextBefore: Int?
 }
 
-/// `GET /workspaces/:id/scheduled`, and `Workspace.scheduled`: what the "Scheduled" section shows.
+/// `GET /workspaces/:id/scheduled`, and `Workspace.scheduled`: what the "Automations" section shows.
 struct ScheduledItems: Codable, Hashable, Sendable {
     /// Active reminders (the paused built-in included), soonest first; paused last.
     @DefaultEmpty var reminders: [Reminder] = []
@@ -2988,5 +2990,14 @@ enum ServerEvent: Decodable, Sendable {
             self = .serverLifecycle(ServerLifecycle(phase: try c.decode(String.self, forKey: .phase), step: try c.decodeIfPresent(String.self, forKey: .step)))
         default: self = .unknown(type)
         }
+    }
+}
+
+extension String {
+    /// A Session name without the "☁︎ " the server puts on a cloud Session's tab (`cloud/session.ts`); the runner mark draws it.
+    var withoutCloudMark: String {
+        guard hasPrefix("☁︎") else { return self }
+        let rest = dropFirst("☁︎".count).trimmingCharacters(in: .whitespaces)
+        return rest.isEmpty ? self : rest
     }
 }
