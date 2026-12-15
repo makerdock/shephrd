@@ -310,7 +310,10 @@ export class MirrorReattach {
 
   /** A mirror pane's link when it is anything but attached; null when attached (or not a mirror pane). */
   link(paneId: string): CloudLink | null {
-    return this.watches.get(paneId)?.link ?? null;
+    const w = this.watches.get(paneId);
+    if (!w?.link) return null;
+    // Progress is read live, not stored in the link: it changes with every attempt, and the apps show it as it is.
+    return { ...w.link, attempt: w.attempts, ...(w.nextAt > this.now() ? { nextAt: w.nextAt } : {}) };
   }
 
   /** How many attach lines were typed into a pane since it last recovered. For tests and logs. */

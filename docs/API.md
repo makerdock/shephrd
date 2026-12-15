@@ -1610,9 +1610,26 @@ One route of its own (`POST /agents/:paneId/reconnect`, below). A cloud Session 
 Session whose `session.cloud` is set:
 
 ```ts
-SessionInfo.cloud?: { box: string; provider: 'instabox'; link?: CloudLink }   // from the pane stamps shephrd_runner=cloud, shephrd_box
-CloudLink { state: 'reconnecting' | 'paused' | 'deleted' | 'detached'; detail: string; canReconnect: boolean; since: number }
+SessionInfo.cloud?: { box: string; provider: 'instabox'; link?: CloudLink; chat?: CloudChatState }   // from the pane stamps shephrd_runner=cloud, shephrd_box
+CloudLink { state: 'reconnecting' | 'paused' | 'deleted' | 'detached'; detail: string; canReconnect: boolean; since: number;
+            attempt?: number /* reattach attempts made so far */; nextAt?: number /* next attempt, epoch ms */ }
+CloudChatState { source: 'transcript' | 'screen' | 'none'; reason?: 'mirror-down' | 'reading-failed' | 'no-transcript'
+                 | 'box-paused' | 'box-deleted' | 'idle-empty'; readAt?: number; screenAt?: number; failures?: number; nextReadAt?: number }
 ```
+
+- **The chat does not need the mirror.** A cloud Session's chat (`GET /agents/:paneId/content`, `/sessions/:id/chat`,
+  SSE `messages`) is the box's own Claude transcript, read over exec (`server/src/cloud/transcript.ts`) and parsed by the
+  same `TranscriptTracker` as a local one, so it keeps working when the `instabox ssh` mirror is down and recovers by itself
+  after a box restart or a network drop. Reads are capped per box (2 s while the agent works or the Session is open,
+  15 s idle; none for a paused or deleted box), redacted, and a failed or slow read keeps the messages already read
+  (`chat.reason: 'reading-failed'`, `failures`, `nextReadAt`). Only when the box has no transcript yet is the chat the
+  mirror's last screen (`terminal` content, `chat.screenAt` says how old); that fallback is counted in
+  `/stats/transcripts` as `cloud-exec` (a miss), beside the by-design `cloud-pane`. `chat.reason` tells the empty states
+  apart: `mirror-down` (the link has `attempt` / `nextAt`), `no-transcript`, `box-paused`, `box-deleted`, `idle-empty`.
+- **Reproduce with the mirror down.** Start a cloud Session, then end its `instabox ssh` on the Mac (`pkill -f 'instabox ssh'`,
+  or sleep the Mac / drop the network). The chat keeps updating from the box; `session.cloud.link` shows
+  `reconnecting` with the attempt count and `chat` has `reason: 'mirror-down'`. Block the exec as well (stop the box's
+  network) and the chat keeps its last messages with `reason: 'reading-failed'`, then catches up when it returns.
 
 - **Reconnecting.** The tab's pane runs `instabox ssh <box> -- -t -o ForwardAgent=no -o ClearAllForwardings=yes -o
   ServerAliveInterval=15 -o ServerAliveCountMax=8 tmux new-session -A -s agent`. The keepalives carry it through up to

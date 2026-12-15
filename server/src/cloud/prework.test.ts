@@ -137,6 +137,7 @@ test('no box script ever rm -rf an empty variable, $HOME, ~ or /', async () => {
   const samples: Record<string, unknown[]> = {
     preworkScript: [ok],
     outboxReadScript: [10],
+    transcriptReadScript: [null, 0, 524288, 262144],
     inboxWriteScript: [[{ id: 'a-1', json: '{}' }]],
     unpushedScript: ['makerdock/shephrd'],
     pluginRefreshScript: ['main'],

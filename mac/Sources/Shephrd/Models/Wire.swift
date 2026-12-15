@@ -1298,6 +1298,20 @@ struct CloudSessionInfo: Codable, Hashable, Sendable {
     var provider: String?
     /// Set while the tab is not attached to its box (its `instabox ssh` dropped); nil when attached.
     var link: CloudLink?
+    /// Where the chat comes from and why it may be empty (`server/src/cloud/transcript.ts`); nil from an older server.
+    var chat: CloudChatState?
+}
+
+/// Mirrors `CloudChatState` in `packages/shared/src/shephrd.ts`. The chat is the box's own transcript read over exec
+/// (`transcript`); only when that has nothing is it the mirror's last screen (`screen`) or empty (`none`). `reason`, when
+/// set: `mirror-down`, `reading-failed`, `no-transcript`, `box-paused`, `box-deleted` or `idle-empty`. Times are epoch ms.
+struct CloudChatState: Codable, Hashable, Sendable {
+    var source: String
+    var reason: String?
+    var readAt: Double?
+    var screenAt: Double?
+    var failures: Int?
+    var nextReadAt: Double?
 }
 
 /// Why a cloud Session's tab is not attached to its box (`CloudSessionInfo.link`): `reconnecting` (Shephrd is putting
@@ -1309,6 +1323,9 @@ struct CloudLink: Codable, Hashable, Sendable {
     var detail: String
     var canReconnect: Bool?
     var since: Double?
+    /// Reattach attempts made so far (0: none yet) and when the next is due (epoch ms).
+    var attempt: Int?
+    var nextAt: Double?
 
     /// The tab strip's short word for the state, after the ☁︎.
     var word: String {

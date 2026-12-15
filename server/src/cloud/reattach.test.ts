@@ -162,8 +162,11 @@ test('a dropped mirror is reattached by itself: the fixed attach line, once, aft
   assert.deepEqual(h.typed, []);
   assert.equal(h.w.link(PANE)?.state, 'reconnecting');
   assert.equal(h.w.link(PANE)?.canReconnect, false);
+  assert.equal(h.w.link(PANE)?.attempt, 0, 'no attempt made yet');
   await h.pass();
   assert.deepEqual(h.typed, [h.line]);
+  // The link carries the progress the app shows: attempts made, and when the next one is due.
+  assert.equal(h.w.link(PANE)?.attempt, 1);
   assert.deepEqual(h.keys, [['ctrl+c'], ['ctrl+c'], ['enter']]);
   assert.deepEqual(h.p.attachArgv(BOX, ATTACH_COMMAND).slice(0, 2), ['fake-ssh', BOX]);
   // Attached again: the link clears and herdr's agent state is reported afresh.

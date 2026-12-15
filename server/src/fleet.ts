@@ -8,6 +8,7 @@ import type {
   ChannelContent,
   ChatMessage,
   CloseCheck,
+  CloudChatState,
   CloudLink,
   FeedPost,
   FleetState,
@@ -34,6 +35,7 @@ import { updateFor, type LastCheck, type Update } from './feed/updates.ts';
 import { StalledGate, UPDATE_TEXT_TIMEOUT_MS, stalledPrompt, updatePrompt, updateText, wakeLabel } from './pa/wake.ts';
 import { getTracker, isHeadlessTranscript, locateTranscript, pruneTrackers, type TranscriptTracker } from './transcripts/claude.ts';
 import { stats } from './transcripts/stats.ts';
+import type { BoxChat } from './cloud/transcript.ts';
 import { ScreenCache } from './herdr/screen-cache.ts';
 import { StatePublisher } from './state-patch.ts';
 import { dropOpencodeTracker, getOpencodeTracker, opencodePanes, type OpencodeTracker } from './transcripts/opencode.ts';
@@ -146,6 +148,16 @@ export class Fleet extends EventEmitter implements CheckSource {
   cloudLink: ((paneId: string) => CloudLink | null) | null = null;
   /** Set by `cloud/session.ts`: a mirror pane's last attached screen (`cloud/last-screen.ts`), by pane id. */
   cloudLastScreen: ((paneId: string) => { text: string; at: number } | null) | null = null;
+  /**
+   * Set by `cloud/session.ts`: a cloud Session's chat, read from its box's own transcript over exec (`cloud/transcript.ts`).
+   * Resolves with what has been read (rate-capped, never blank on a failed read), or null when the pane isn't a cloud
+   * mirror. `working`: the agent is mid-turn, so it is read on the fast cap.
+   */
+  cloudTranscript: ((paneId: string, working: boolean) => Promise<BoxChat | null>) | null = null;
+  /** Set by `cloud/session.ts`: where a cloud Session's chat comes from and why it may be empty (`SessionInfo.cloud.chat`). */
+  cloudChat: ((paneId: string) => CloudChatState | null) | null = null;
+  /** The last messages pushed per cloud pane, so `pollCloudChats` sends only what changed. */
+  private cloudShown = new Map<string, { version: number; sent: Map<string, string> }>();
 
   /** The agents of the hidden `Ideas` herdr workspace (idea planning agents), from the last snapshot. Not in `state`. */
   ideaAgents: Agent[] = [];
@@ -412,6 +424,8 @@ export class Fleet extends EventEmitter implements CheckSource {
         for (const o of ws.orchestrators) {
           const link = o.session?.cloud ? this.cloudLink(o.leadPaneId) : null;
           if (link) o.session!.cloud!.link = link;
+          const chat = o.session?.cloud ? this.cloudChat?.(o.leadPaneId) : null;
+          if (chat) o.session!.cloud!.chat = chat;
         }
       }
     }
@@ -772,6 +786,31 @@ export class Fleet extends EventEmitter implements CheckSource {
     }
   }
 
+  /** Read each cloud Session's chat over exec (capped per box) and push what changed, as a local tracker's messages are. */
+  private async pollCloudChats() {
+    if (!this.cloudTranscript) return;
+    for (const o of this.orchestrators()) {
+      if (!o.session?.cloud) continue;
+      const paneId = o.leadPaneId;
+      const chat = await this.cloudTranscript(paneId, o.status === 'working').catch(() => null);
+      if (!chat) continue;
+      const prev = this.cloudShown.get(paneId);
+      if (prev?.version === chat.version) continue;
+      const sent = new Map<string, string>();
+      const changed: ChatMessage[] = [];
+      for (const m of chat.messages) {
+        const j = JSON.stringify(m);
+        sent.set(m.id, j);
+        if (prev && prev.sent.get(m.id) !== j) changed.push(m);
+      }
+      this.cloudShown.set(paneId, { version: chat.version, sent });
+      if (!changed.length) continue;
+      this.activity.set(paneId, Date.now());
+      const shown = this.decorateMessages ? this.decorateMessages(paneId, changed) : changed;
+      this.emitEvent({ type: 'messages', paneIds: [paneId], sessionId: chat.sessionId, messages: shown });
+    }
+  }
+
   /** Poll transcripts of live claude, opencode, codex and devin agents and push new messages to viewers. */
   private pollTranscripts() {
     const tick = async () => {
@@ -805,6 +844,7 @@ export class Fleet extends EventEmitter implements CheckSource {
           }
         }
       }
+      await this.pollCloudChats();
       // Drop trackers for sessions that no longer have a pane and that nobody else has read lately, to bound memory.
       // Not every tracker without a pane: Workspace agents and Workers hold theirs too (see `pruneTrackers`).
       pruneTrackers(new Set(bySession.keys()));
@@ -829,6 +869,14 @@ export class Fleet extends EventEmitter implements CheckSource {
    * agents and for Workers (stamped panes), which aren't channels but which supervisors and the app read.
    */
   async content(paneId: string): Promise<ChannelContent | null> {
+    // A cloud Session: its chat is its box's own transcript, read over exec, so the mirror's state doesn't matter. A slow
+    // or failed read keeps the messages already read (never blank); with nothing read, the screen is the fallback below.
+    const cloud = this.cloudTranscript ? await this.cloudTranscript(paneId, this.herdrAgent(paneId)?.agent_status === 'working') : null;
+    if (cloud?.messages.length) {
+      const messages = this.decorateMessages ? this.decorateMessages(paneId, cloud.messages) : cloud.messages;
+      return { mode: 'transcript', sessionId: cloud.sessionId, messages };
+    }
+    if (cloud && cloud.status !== 'empty') stats.fallback(paneId, 'cloud-exec', null, null);
     // A cloud Session whose tab lost its box: the pane now shows this machine's shell, so serve the last screen it had
     // while attached (read-only; the Session's `cloud.link` says it is stale). Empty text when none was kept.
     if (this.cloudLink?.(paneId)) return { mode: 'terminal', text: this.cloudLastScreen?.(paneId)?.text ?? '' };
