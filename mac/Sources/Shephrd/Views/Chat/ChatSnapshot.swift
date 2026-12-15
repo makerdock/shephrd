@@ -21,6 +21,7 @@ enum ChatSnapshot {
         switch loaded.content {
         case .transcript(_, let messages)?: store.merge(messages, into: paneId)
         case .terminal(let text)?: store.terminals[paneId] = text
+        case .offline?: store.offlinePanes.insert(paneId)
         case nil: break
         }
         if let s = loaded.state { store.selectedWorkspaceId = s.workspaces.first { ws in ws.orchestrators.contains { $0.agents.contains { $0.paneId == paneId } } }?.id }
@@ -132,7 +133,8 @@ private struct ChatSnapshotView: View {
                 Text("\(paneId) · \(agent?.kind ?? "?") · \(agent?.status.rawValue ?? "?")").font(Theme.font(12)).foregroundStyle(Theme.textFaint)
             }
             Rectangle().fill(Theme.line).frame(height: 1)
-            if messages.isEmpty { NoTranscriptView(paneId: paneId, agent: agent, cloudLink: orchestrator?.session?.cloud?.link) }
+            if messages.isEmpty { NoTranscriptView(paneId: paneId, agent: agent, cloudLink: orchestrator?.session?.cloud?.link, cloudChat: orchestrator?.session?.cloud?.chat) }
+            else { CloudChatStrip(chat: orchestrator?.session?.cloud?.chat, link: orchestrator?.session?.cloud?.link) }
             TranscriptView(messages: messages, orchestrator: orchestrator, working: agent?.status == .working)
             if let pending = orchestrator?.pendingPrompt, pending.paneId == paneId {
                 PendingPromptBlock(prompt: pending, agentName: orchestrator.map { $0.isWorkspaceAgent ? "The Workspace agent" : $0.displayName } ?? "The agent")

@@ -21,7 +21,7 @@
 import { isAppleWork } from './worker-runner.ts';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
-import type { AgentStatus, CloudLink, Orchestrator, RunnerChosenBy, SessionOutcome, WorkKind, Workspace } from '@shephrd/shared';
+import type { AgentStatus, CloudChatState, CloudLink, Orchestrator, RunnerChosenBy, SessionOutcome, WorkKind, Workspace } from '@shephrd/shared';
 import { config } from '../config.ts';
 import { closeTab, createTab, getSnapshot, paneProcessInfo, readPane, reportAgent, sendKeys, sendText, stampPane } from '../herdr/client.ts';
 import { BOX_TOKEN, BRANCH_TOKEN, KIND_TOKEN, OUTCOME_TOKEN, PARENT_TOKEN, REQUEST_TOKEN, RUNNER_BY_TOKEN, RUNNER_REASON_TOKEN, RUNNER_TOKEN } from '../herdr/model.ts';
@@ -35,6 +35,7 @@ import { processCpuSeconds } from './cpu.ts';
 import { ATTACH_COMMAND } from './prework.ts';
 import type { BoxProvider } from './provider.ts';
 import { LastScreens } from './last-screen.ts';
+import { type BoxChat, BoxTranscripts, chatState } from './transcript.ts';
 import { type MirrorEscalation, type MirrorPane, MirrorReattach, ReattachError } from './reattach.ts';
 import { originRepo } from './repo.ts';
 import { redact } from './secrets.ts';
@@ -97,6 +98,7 @@ export function cloud(provider: BoxProvider = new InstaboxProvider()) {
   const bridge = new CloudBridge(provider, {
     loopback,
     reportState: (pane, state) => reportAgent(pane, 'claude', state),
+    transcriptPath: (box, file) => transcripts(provider).notePath(box, file),
     offsets: {
       load: (b) => offsets[b] ?? 0,
       save: (b, o) => {
@@ -353,6 +355,11 @@ export const attachLine = (provider: Pick<BoxProvider, 'attachArgv'>, boxId: str
 let watch: MirrorReattach | null = null;
 /** The last attached screen of every mirror pane, by box (`last-screen.ts`). */
 export const lastScreens = new LastScreens();
+/** How long a chat read waits for a slow box before serving the messages it already has. */
+const SLOW_READ_MS = 1500;
+/** What each box's own Claude transcript says, read over exec (`transcript.ts`): the chat of every cloud Session. */
+let boxTranscripts: BoxTranscripts | null = null;
+const transcripts = (provider: BoxProvider = instance?.boxes.provider ?? new InstaboxProvider()) => (boxTranscripts ??= new BoxTranscripts(provider));
 
 /** What the watcher needs from the fleet: the last herdr snapshot, and a way to republish when a link changes. */
 export interface MirrorFleet {
@@ -360,6 +367,8 @@ export interface MirrorFleet {
   refreshNow?(): void;
   cloudLink?: ((paneId: string) => CloudLink | null) | null;
   cloudLastScreen?: ((paneId: string) => { text: string; at: number } | null) | null;
+  cloudTranscript?: ((paneId: string, working: boolean) => Promise<BoxChat | null>) | null;
+  cloudChat?: ((paneId: string) => CloudChatState | null) | null;
   /** Fleet is an EventEmitter: `cloud-link-escalated` carries a `MirrorEscalation` to the Workspace agent's reports. */
   emit?(event: 'cloud-link-escalated', e: MirrorEscalation): unknown;
 }
@@ -428,7 +437,10 @@ export async function closeCloud(o: Orchestrator, opts: { discard: boolean }): P
   const out = await boxes.close(box, repo || 'unknown/unknown', opts);
   if (out.closed) {
     bridge.untrack(box);
-    if (out.deleted) lastScreens.forget(box);
+    if (out.deleted) {
+      lastScreens.forget(box);
+      boxTranscripts?.forget(box);
+    }
   }
   return out;
 }
@@ -459,6 +471,21 @@ export function startCloud(fleet: { orchestrators(): Orchestrator[]; on?(event: 
   fleet.cloudLastScreen = (paneId) => {
     const box = mirrorPanes(fleet.snapshot ?? null).find((p) => p.paneId === paneId)?.boxId;
     return box ? lastScreens.get(box) : null;
+  };
+  const boxOf = (paneId: string) => mirrorPanes(fleet.snapshot ?? null).find((p) => p.paneId === paneId)?.boxId ?? null;
+  fleet.cloudTranscript = async (paneId, working) => {
+    const box = boxOf(paneId);
+    if (!box) return null;
+    const state = fleet.cloudLink?.(paneId)?.state;
+    const t = transcripts();
+    // A paused or deleted box is not asked, and `read` checks any other is running before its exec; a slow box is waited for a moment, then the messages already read are served.
+    await Promise.race([t.read(box, { working, running: state !== 'paused' && state !== 'deleted' }), new Promise((r) => setTimeout(r, SLOW_READ_MS).unref?.())]);
+    return t.get(box);
+  };
+  fleet.cloudChat = (paneId) => {
+    const box = boxOf(paneId);
+    if (!box) return null;
+    return chatState({ chat: transcripts().get(box), linkState: fleet.cloudLink?.(paneId)?.state ?? null, screenAt: lastScreens.get(box)?.at ?? null });
   };
   mirrors.start();
   const run = async () => {

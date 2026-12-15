@@ -18,7 +18,7 @@ A phone reaches a small allowlist of these routes through a separate, opt-in lis
 
 | Method | Path | Does |
 |---|---|---|
-| GET | `/agents/:paneId/content` | `ChannelContent` for a Lead/Co-located agent, or for a Worker pane: `{mode:'transcript', sessionId, messages}` (Claude Code JSONL, Codex rollout JSONL, OpenCode DB, Devin DB) or `{mode:'terminal', text}`. Paged with `?limit=<n>&before=<message id>` (max 500): the newest `n` messages before `before` (the newest overall without it), oldest first, plus `page: TranscriptPage` `{cursor, hasMore}`; `cursor` (the page's oldest message id) is `before` for the page before it. Without `limit`, the whole transcript as before. The apps open a chat at its newest page and load older ones as you scroll up (`server/src/transcripts/page.ts`). |
+| GET | `/agents/:paneId/content` | `ChannelContent` for a Lead/Co-located agent, or for a Worker pane: `{mode:'transcript', sessionId, messages}` (Claude Code JSONL, Codex rollout JSONL, OpenCode DB, Devin DB) or `{mode:'terminal', text}`. A pane that left the fleet (a finished Session) is still served: `{mode:'transcript', offline:true, messages}` from the harness file, else (and for a cloud Session, whose chat is its box's transcript while the box runs) from the bounded copy Shephrd persisted in its data dir (`transcripts/`, newest 400 messages, 30 days); the app shows an offline note above it. With nothing recoverable, or a cloud Session whose mirror is down with nothing read from its box and no screen kept (`cloud.chat.reason` says why, and the apps show that), it is `{mode:'terminal', text:'', offline:true}`; never a 404 for a pane Shephrd read before. Paged with `?limit=<n>&before=<message id>` (max 500): the newest `n` messages before `before` (the newest overall without it), oldest first, plus `page: TranscriptPage` `{cursor, hasMore}`; `cursor` (the page's oldest message id) is `before` for the page before it. Without `limit`, the whole transcript as before. The apps open a chat at its newest page and load older ones as you scroll up (`server/src/transcripts/page.ts`). |
 | GET | `/stats/transcripts` | `TranscriptStats`, read-only: since the server started, transcript polls (`unchanged` = a `stat` only), bytes parsed and trackers made; screen reads (`pane.read`) sent, served from the cache and joined; and every fallback to a screen read, by `FallbackReason` and per pane (`fallbacks.expected` = the by-design ones, a cloud mirror pane) (reason, the session herdr bound, cwd, count). The same summary is logged every 5 minutes. Code: `server/src/transcripts/stats.ts`. |
 | GET | `/agents/:paneId/screen?lines=` | Raw terminal text. |
 | GET | `/agents/:paneId/prompt` | `PanePrompt` for a blocked agent (poll while `parsing`). |
@@ -1190,7 +1190,7 @@ Each run that deletes logs one line: `[scratch] removed 2 temp folders of closed
 | Method | Path | Body | Returns |
 |---|---|---|---|
 | GET | `/api/workspaces/:id/closed-sessions?limit=` | | `ClosedSession[]` |
-| GET | `/api/closed-sessions/:id/content?limit=&before=` | | `ChannelContent`, read-only: its agent's own transcript (it outlives the tab and the worktree), paged as above. 404 for an unknown id, no agent session id, or a harness with no transcript (OpenCode, Codex and Devin are read by their session id only; for Codex and Devin it is the one their tracker found when herdr reported none). Also on the LAN. The apps open it when you tap a closed todo. |
+| GET | `/api/closed-sessions/:id/content?limit=&before=` | | `ChannelContent`, read-only: its agent's own transcript (it outlives the tab and the worktree), else, once that file is gone, the copy Shephrd kept, with `offline: true` (`transcripts/retained.ts`), paged as above. 404 for an unknown id, no agent session id, or a harness with no transcript (OpenCode, Codex and Devin are read by their session id only; for Codex and Devin it is the one their tracker found when herdr reported none). Also on the LAN. The apps open it when you tap a closed todo. |
 | POST | `/api/closed-sessions/:id/reopen` | | `{ ok, ...ReopenResult }` = `{ ok, tabId, paneId, resumed, where, cwd, box?, branch, warning }`. `where`: `cloud` (a Session that ran in a box gets a new box on its branch, under the Instabox caps; `resumed` is false: the old box and its conversation went when it closed), `worktree` (a cloud Session when no box can be made — caps, Instabox off, no GitHub origin — or any Session recorded on a branch in the primary checkout: a git worktree on its branch, `warning` says why) or `folder` (a Project, or a repo with no commits). It never opens an agent for a branch in the Workspace root (`worktrees/primary-guard.ts`); with no way onto the branch it fails (400). Otherwise opens a new tab in the same folder, re-adding the worktree from its branch if needed, and runs `claude --resume <id>` / `opencode --session <id>` / `codex resume <id>` / `devin --resume <id>`. |
 
 The Workspace agent's tools are `close_session` (no approval) and `reopen_session`. Its context lists "Recently closed".
@@ -1663,9 +1663,27 @@ One route of its own (`POST /agents/:paneId/reconnect`, below). A cloud Session 
 Session whose `session.cloud` is set:
 
 ```ts
-SessionInfo.cloud?: { box: string; provider: 'instabox'; link?: CloudLink }   // from the pane stamps shephrd_runner=cloud, shephrd_box
-CloudLink { state: 'reconnecting' | 'paused' | 'deleted' | 'detached'; detail: string; canReconnect: boolean; since: number }
+SessionInfo.cloud?: { box: string; provider: 'instabox'; link?: CloudLink; chat?: CloudChatState }   // from the pane stamps shephrd_runner=cloud, shephrd_box
+CloudLink { state: 'reconnecting' | 'paused' | 'deleted' | 'detached'; detail: string; canReconnect: boolean; since: number;
+            attempt?: number /* reattach attempts made so far */; nextAt?: number /* next attempt, epoch ms */ }
+CloudChatState { source: 'transcript' | 'screen' | 'none'; reason?: 'mirror-down' | 'reading-failed' | 'no-transcript'
+                 | 'box-paused' | 'box-deleted' | 'idle-empty'; readAt?: number; screenAt?: number; failures?: number; nextReadAt?: number }
 ```
+
+- **The chat does not need the mirror.** A cloud Session's chat (`GET /agents/:paneId/content`, `/sessions/:id/chat`,
+  SSE `messages`) is the box's own Claude transcript, read over exec (`server/src/cloud/transcript.ts`) and parsed by the
+  same `TranscriptTracker` as a local one, so it keeps working when the `instabox ssh` mirror is down and recovers by itself
+  after a box restart or a network drop. Reads are capped per box (2 s while the agent works or the Session is open,
+  15 s idle), and only from a box the provider lists as running (an exec would wake a paused one), redacted, and a failed or slow read keeps the messages already read
+  (`chat.reason: 'reading-failed'`, `failures`, `nextReadAt`). Only when the box has no transcript yet is the chat the
+  mirror's last screen (`terminal` content, `chat.screenAt` says how old); that fallback is counted in
+  `/stats/transcripts` as `cloud-exec` (a miss), beside the by-design `cloud-pane`. `chat.reason` tells the empty states
+  apart (`readAt` comes only with `reading-failed`). `sessionId` is `box:<box>:<transcript file>`, so a cleared or restarted
+  Claude is a new session to the apps. The reasons: `mirror-down` (the link has `attempt` / `nextAt`), `no-transcript`, `box-paused`, `box-deleted`, `idle-empty`.
+- **Reproduce with the mirror down.** Start a cloud Session, then end its `instabox ssh` on the Mac (`pkill -f 'instabox ssh'`,
+  or sleep the Mac / drop the network). The chat keeps updating from the box; `session.cloud.link` shows
+  `reconnecting` with the attempt count and `chat` has `reason: 'mirror-down'`. Block the exec as well (stop the box's
+  network) and the chat keeps its last messages with `reason: 'reading-failed'`, then catches up when it returns.
 
 - **Reconnecting.** The tab's pane runs `instabox ssh <box> -- -t -o ForwardAgent=no -o ClearAllForwardings=yes -o
   ServerAliveInterval=15 -o ServerAliveCountMax=8 tmux new-session -A -s agent`. The keepalives carry it through up to

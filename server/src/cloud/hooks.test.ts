@@ -83,6 +83,30 @@ describe('hooks in a box: every event goes upstream', () => {
     assert.deepEqual(EVENTS.map((ev) => stateForHook(ev)), [null, 'working', 'working', 'working', 'blocked', 'working', 'idle', null]);
   });
 
+  test('the hook keeps transcript_path and a 2000-character tail of the last reply', async () => {
+    const home = newHome();
+    const long = `${'x'.repeat(3000)}END`;
+    const input = { hook_event_name: 'Stop', transcript_path: '/home/box/.claude/projects/-w-r/abc.jsonl', last_assistant_message: long, message: long };
+    assert.deepEqual((await runHook('activity.mjs', input, box(home)).done).code, 0);
+    const body = outbox(home)[0]!.body;
+    assert.equal(body.transcript_path, input.transcript_path);
+    assert.equal(body.last_message.length, 2000);
+    assert.ok(body.last_message.endsWith('END'));
+    assert.equal(body.message.length, 400, 'the short snippet is unchanged');
+  });
+
+  test('the bridge hands a hook\'s box-side transcript_path to the transcript reader', async () => {
+    const home = newHome();
+    const p = fakeProvider(home);
+    const id = (await p.create(boxOpts)).id;
+    const seen: [string, string][] = [];
+    const bridge = new CloudBridge(p, { loopback: async () => ({ status: 200, body: {} }), reportState: async () => {}, transcriptPath: (b, f) => void seen.push([b, f]) });
+    bridge.track(id, 'w1:p7');
+    await runHook('activity.mjs', { hook_event_name: 'Stop', transcript_path: '/home/box/.claude/projects/-w/x.jsonl' }, box(home)).done;
+    await bridge.tick();
+    assert.deepEqual(seen, [[id, '/home/box/.claude/projects/-w/x.jsonl']]);
+  });
+
   test('a local pane posts the events it always did, and none of the box-only ones', async () => {
     const seen: string[] = [];
     const server = http.createServer((req, res) => {
