@@ -187,7 +187,7 @@ export function updateReminder(id: string, patch: { enabled?: boolean; when?: st
   return r;
 }
 
-/** What the app's "Scheduled" section shows: active reminders soonest first (paused last), active routines soonest first, then the 10 most recently finished of each. */
+/** What the app's "Automations" section shows: active reminders soonest first (paused last), active routines soonest first, then the 10 most recently finished of each. */
 export function scheduledItems(workspaceId: string): ScheduledItems {
   const reminders = listReminders(workspaceId, true)
     .sort((a, b) => (a.nextAt ?? Infinity) - (b.nextAt ?? Infinity) || a.createdAt - b.createdAt)
