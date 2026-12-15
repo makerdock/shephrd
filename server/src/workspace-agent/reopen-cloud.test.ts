@@ -48,13 +48,21 @@ let n = 0;
 const uniq = () => `${BRANCH}-${++n}`;
 const settings = () => ({ snapshot: 'shephrd-base-1', template: null, vcpus: 2, memMib: 4096, autoSuspendMin: 10, deleteAfterHours: 48 });
 
+/**
+ * Whether a new box gets NoMac's key. `test-setup.ts` deletes `NOMAC_API_KEY`, and a Mac-flavoured brief (these titles and the reopen
+ * brief read as Swift work) makes the box need it, so without this the fixture's real `nomacForBox` refuses every box and the
+ * reopen falls back to a worktree. The tests choose: a key (a box starts) or none (the fallback, said out loud).
+ */
+const nomacVerdict = (noKey = false) => async () =>
+  noKey ? { secret: null, reason: 'this Shephrd server has no NoMac key: run `nomac login` on it (or set NOMAC_API_KEY)' } : { secret: 'nomac-test', reason: null };
+
 /** herdr (a recorder: tabs made, agents started locally) and the box side (FakeProvider under the real lifecycle). */
-function setup(root: string, opts: { cloud?: boolean; maxBoxes?: number; repo?: string | null } = {}) {
+function setup(root: string, opts: { cloud?: boolean; maxBoxes?: number; repo?: string | null; noNomacKey?: boolean } = {}) {
   const created: { cwd: string | null; label: string; tokens: Record<string, string>; typed: string[] }[] = [];
   const started: { kind: string; args: string[] }[] = [];
   const p = new FakeProvider();
   p.handlers.push({ match: 'SHEPHRD_PREWORK_OK', reply: () => ({ code: 0, stdout: 'SHEPHRD_PREWORK_OK\n', stderr: '' }) });
-  const rt = { boxes: new CloudBoxes(p, { caps: () => ({ maxBoxes: opts.maxBoxes ?? 4, dailyUsd: 5 }), settings }), bridge: new CloudBridge(p, { loopback: async () => ({ status: 200, body: {} }), reportState: async () => {} }) };
+  const rt = { boxes: new CloudBoxes(p, { caps: () => ({ maxBoxes: opts.maxBoxes ?? 4, dailyUsd: 5 }), settings, nomac: nomacVerdict(opts.noNomacKey) }), bridge: new CloudBridge(p, { loopback: async () => ({ status: 200, body: {} }), reportState: async () => {} }) };
   const mirror = {
     createTab: async (_w: string, cwd: string | null, label: string) => (created.push({ cwd, label, tokens: {}, typed: [] }), { tabId: `wR:t${created.length}`, paneId: `wR:p${created.length}` }),
     stampPane: async (paneId: string, tokens: Record<string, string>) => void Object.assign(created[Number(paneId.slice(4)) - 1]!.tokens, tokens),
@@ -126,6 +134,18 @@ describe('reopening a closed cloud Session', () => {
     assert.match(out.warning ?? '', /could not get a new one/);
     assert.match(out.warning ?? '', /box/i);
     assert.deepEqual(s.started.map((x) => x.args), [[]], 'a fresh agent (no --resume) in the worktree');
+  });
+
+  it('a Mac task with no NoMac key does not get a box: it reopens in a worktree and the warning names NoMac', async () => {
+    const root = makeRepo();
+    const BRANCH = uniq();
+    git(root, 'branch', BRANCH);
+    const s = setup(root, { noNomacKey: true });
+    const out = await reopenSession(fleet(root), closedCloud(root, BRANCH), s.deps);
+    assert.equal(out.where, 'worktree');
+    assert.match(out.warning ?? '', /NoMac/);
+    assert.equal(s.p.calls.filter((c) => c.op === 'create').length, 0, 'no box made');
+    assert.notEqual(realpathSync(s.created[0]!.cwd!), realpathSync(root));
   });
 
   it('with cloud off, or no GitHub origin, it falls back the same way', async () => {

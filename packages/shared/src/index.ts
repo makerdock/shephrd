@@ -40,10 +40,12 @@ export { SUPERVISOR_ID, SUPERVISOR_PANE_ID, SUPERVISOR_DEFAULT_SETTINGS } from '
 export type * from './prodwatch.ts';
 export { PRODWATCH_DEFAULT_SETTINGS } from './prodwatch.ts';
 export type * from './machines.ts';
+export { NEEDS } from './machines.ts';
 import type { RichSegment } from './rich-ui.ts';
 import type { Idea } from './ideas.ts';
 import type { CapabilitiesEvent } from './capabilities.ts';
 import type { SkillsEvent } from './skills.ts';
+import type { ServerLifecycleEvent } from './update.ts';
 import type { AgentLevel, ClosedSession, ExecutionInfo, ListItemFields, MessageDecision, PendingPrompt, ProjectPlan, ScheduledItems, SessionInfo, RunnerChosenBy, RunnerPin, SessionPhase, SessionRunner, SessionTodo, ShephrdEvent, WorkspaceAgentState } from './shephrd.ts';
 
 export type AgentStatus = 'idle' | 'working' | 'blocked' | 'done' | 'unknown';
@@ -827,6 +829,8 @@ export type ServerEvent =
   | CapabilitiesEvent
   /** The skills registry changed (see docs/API.md "Skills"). */
   | SkillsEvent
+  /** The server is updating itself or about to go away and come back (see docs/API.md "Updates"). */
+  | ServerLifecycleEvent
   | ShephrdEvent;
 
 // ---- PA -----------------------------------------------------------------------

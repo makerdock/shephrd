@@ -74,6 +74,9 @@ struct SchedulerLogsPanel: View {
                 .help("Back to Scheduled (Esc)")
                 .accessibilityLabel("Back to Scheduled")
                 Spacer(minLength: 4)
+                if let model, !model.runs.isEmpty {
+                    CopyAllButton(count: model.runs.count) { SchedulerRunText.lines(model.runs, expanded: expanded) }
+                }
                 Button(action: close) { Image(systemName: "xmark").font(.system(size: 11, weight: .semibold)).frame(width: 26, height: 26) }
                     .buttonStyle(CardIconButtonStyle())
                     .help("Close")
@@ -134,6 +137,8 @@ struct SchedulerLogsPanel: View {
                         if expanded.contains(run.id) { expanded.remove(run.id) } else { expanded.insert(run.id) }
                     }
                 }
+                .modifier(CopyLineMenu(line: { SchedulerRunText.line(run, open: expanded.contains(run.id)) },
+                                       all: { SchedulerRunText.lines(model.runs, expanded: expanded) }))
                 Rectangle().fill(Theme.line).frame(height: 1)
             }
             footer(model)
@@ -235,7 +240,7 @@ private struct SchedulerRunRow: View {
         VStack(alignment: .leading, spacing: 8) {
             resultBlock
             HStack(spacing: 6) {
-                Text([SchedulerRunText.trigger(run.trigger), run.truncated ? SchedulerRunText.truncatedNote : nil].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · "))
+                Text(SchedulerRunText.note(run))
                     .font(Theme.font(11.5)).foregroundStyle(Theme.textFaint).lineLimit(1)
                 Spacer(minLength: 4)
                 if let text = self.text {

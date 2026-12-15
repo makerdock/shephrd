@@ -12,7 +12,7 @@ export interface ServerInfo {
   hostname: string;
   /** `process.platform`: `darwin` on a Mac, `linux` on a VPS. */
   os: string;
-  /** The root `package.json` version of this checkout. */
+  /** The root `package.json` version plus git build metadata, `0.1.0+1312.abc1234` (commit count, short SHA); the plain version without usable git. */
   version: string;
   /** `herdr --version` (e.g. `0.9.5`), null when herdr is missing or didn't answer in time. */
   herdrVersion: string | null;

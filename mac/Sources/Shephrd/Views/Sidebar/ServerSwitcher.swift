@@ -6,8 +6,14 @@ import SwiftUI
 /// stay where they are, `WindowServerActions`), opens a server in a new window, pairs a new one (`PairServerSheet`) and
 /// revokes and forgets paired ones ("Revoke and forget…": the server revokes this Mac's token first; unreachable → "Forget anyway"). "Re-pair <name>…" opens the pair sheet bound to the active server (`PairServerSheet(replacing:)`).
 /// Removing the last server in client mode says the window goes back to onboarding. Off a window (the harnesses) it swaps the store instead (`AppStore.switchServer(to:)`).
+///
+/// In the sidebar (`opensMachines`) the header is also the Machines entry (⌘⇧M): the server's name opens the Machines
+/// page and is the selected sidebar row while that page shows, and the menu hangs off the chevron at its trailing edge.
+/// Elsewhere (the setup screen) the whole label is the menu.
 struct ServerSwitcher: View {
     @Environment(AppStore.self) private var store
+    /// The sidebar's header: clicking the server opens the Machines page, and the chevron holds the menu.
+    var opensMachines = false
     @Environment(\.windowServer) private var windowServer
     @State private var showPair = false
     /// The server "Re-pair…" is for; nil pairs a new one.
@@ -18,38 +24,42 @@ struct ServerSwitcher: View {
 
     var body: some View {
         let active = store.server
-        Menu {
-            ForEach(store.connections.connections) { c in
-                Button { switchTo(c.id) } label: {
-                    Label(Self.title(c, active: c.id == active.id), systemImage: Self.glyph(c))
+        Group {
+            if opensMachines {
+                let selected = ShellRoute.sidebarSelection(store) == "machines"
+                Button { store.openMachines() } label: {
+                    ServerSwitcherLabel(active: active, selected: selected)
                 }
-            }
-            if let windowServer, store.connections.connections.count > 1 {
-                Menu("Open in New Window") {
-                    ForEach(store.connections.connections) { c in
-                        Button(Self.title(c, active: false)) { windowServer.openInNewWindow(c.id) }
+                .buttonStyle(SidebarRowStyle(selected: selected))
+                .help("Machines: servers, paired devices, Instabox boxes and NoMac (⇧⌘M)")
+                .accessibilityLabel("Machines, server: \(active.name)")
+                .accessibilityAddTraits(selected ? .isSelected : [])
+                .overlay(alignment: .trailing) {
+                    // The label draws the chevron (a borderless `Menu` tints its own label, which left it white on the
+                    // selected row's ink), so the menu's button sits over it, all but invisible.
+                    Menu { menuItems(active) } label: {
+                        Image(systemName: "chevron.up.chevron.down").font(.system(size: 9, weight: .semibold))
                     }
+                    .menuStyle(.borderlessButton)
+                    .menuIndicator(.hidden)
+                    .frame(width: 26, height: 26)
+                    .contentShape(Rectangle())
+                    .opacity(0.02)
+                    .help("Switch server, or pair this Mac with a remote one")
+                    .disabled(store.demo)
+                    .accessibilityLabel("Switch server: \(active.name)")
                 }
-            }
-            Divider()
-            if Self.offersRepair(active) {
-                Button("Re-pair \(active.name)…") { repairing = active; showPair = true }
-            }
-            Button("Pair a Server…") { repairing = nil; showPair = true }
-            let remotes = store.connections.remotes
-            if !remotes.isEmpty {
-                Menu("Revoke and forget") {
-                    ForEach(remotes) { c in Button(c.name) { confirmRemove = c } }
+            } else {
+                Menu { menuItems(active) } label: {
+                    ServerSwitcherLabel(active: active)
                 }
+                .menuStyle(.borderlessButton)
+                .menuIndicator(.hidden)
+                .help("Switch server, or pair this Mac with a remote one")
+                .disabled(store.demo)
+                .accessibilityLabel("Server: \(active.name)")
             }
-        } label: {
-            ServerSwitcherLabel(active: active)
         }
-        .menuStyle(.borderlessButton)
-        .menuIndicator(.hidden)
-        .help("Switch server, or pair this Mac with a remote one")
-        .disabled(store.demo)
-        .accessibilityLabel("Server: \(active.name)")
         .sheet(isPresented: $showPair) { PairServerSheet(replacing: repairing) }
         .confirmationDialog(
             "Revoke and forget \(confirmRemove?.name ?? "this server")?",
@@ -68,6 +78,34 @@ struct ServerSwitcher: View {
             Button("Forget anyway", role: .destructive) { store.removeServer(u.server.id) }
         } message: { u in
             Text(Self.unreachableMessage(u.server, reason: u.reason))
+        }
+    }
+
+    /// The switcher's menu: the servers, "Open in New Window", re-pair, pair and "Revoke and forget".
+    @ViewBuilder
+    private func menuItems(_ active: ServerConnection) -> some View {
+        ForEach(store.connections.connections) { c in
+            Button { switchTo(c.id) } label: {
+                Label(Self.title(c, active: c.id == active.id), systemImage: Self.glyph(c))
+            }
+        }
+        if let windowServer, store.connections.connections.count > 1 {
+            Menu("Open in New Window") {
+                ForEach(store.connections.connections) { c in
+                    Button(Self.title(c, active: false)) { windowServer.openInNewWindow(c.id) }
+                }
+            }
+        }
+        Divider()
+        if Self.offersRepair(active) {
+            Button("Re-pair \(active.name)…") { repairing = active; showPair = true }
+        }
+        Button("Pair a Server…") { repairing = nil; showPair = true }
+        let remotes = store.connections.remotes
+        if !remotes.isEmpty {
+            Menu("Revoke and forget") {
+                ForEach(remotes) { c in Button(c.name) { confirmRemove = c } }
+            }
         }
     }
 
@@ -117,6 +155,8 @@ struct ServerSwitcher: View {
 struct ServerSwitcherLabel: View {
     var active: ServerConnection
     var now = Date()
+    /// The sidebar's selected (ink) row, while the Machines page shows: paper text.
+    var selected = false
 
     var body: some View {
         let expiry = active.expiry(now: now)
@@ -124,17 +164,18 @@ struct ServerSwitcherLabel: View {
         HStack(spacing: 8) {
             Image(systemName: ServerSwitcher.glyph(active))
                 .font(.system(size: 12, weight: .medium))
-                .foregroundStyle(warn ? (expiry == .expired ? Theme.destructive : Theme.warning) : Theme.icon)
+                .foregroundStyle(warn ? (expiry == .expired ? Theme.destructive : Theme.warning) : selected ? Theme.onInk : Theme.icon)
                 .frame(width: 14)
             VStack(alignment: .leading, spacing: 1) {
-                Text(active.name).font(Theme.font(12.5, .medium)).foregroundStyle(Theme.textStrong).lineLimit(1)
+                Text(active.name).font(Theme.font(12.5, .medium)).foregroundStyle(SidebarRowInk.title(selected)).lineLimit(1)
                 Text(active.needsRepair ? "Needs pairing again" : expiry?.text ?? active.hostLabel)
                     .font(Theme.font(11))
-                    .foregroundStyle(warn ? (expiry == .expired ? Theme.destructive : Theme.warning) : Theme.textFaint)
+                    .foregroundStyle(warn ? (expiry == .expired ? Theme.destructive : Theme.warning) : selected ? SidebarRowInk.detail(true) : Theme.textFaint)
                     .lineLimit(1)
             }
             Spacer(minLength: 0)
-            Image(systemName: "chevron.up.chevron.down").font(.system(size: 9, weight: .semibold)).foregroundStyle(Theme.iconFaint)
+            Image(systemName: "chevron.up.chevron.down").font(.system(size: 9, weight: .semibold))
+                .foregroundStyle(selected ? Theme.onInk.opacity(0.72) : Theme.iconFaint)
         }
         .padding(.horizontal, 8).padding(.vertical, 6)
         .contentShape(Rectangle())

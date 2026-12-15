@@ -103,8 +103,9 @@ Server setup (docs/API.md "Server setup"), re-exported from `index.ts`: `SetupSt
 
 ## update.ts
 
-Updates (docs/API.md "Updates"), re-exported from `index.ts`: `UpdateStatus`, `UpdateTarget`, `UpdateState`, `UpdateChange`.
-Swift mirror: `mac/…/Models/Updates.swift` (Mac only).
+Updates (docs/API.md "Updates"), re-exported from `index.ts`: `UpdateStatus`, `UpdateTarget`, `UpdateState`, `UpdateChange`,
+and `ServerLifecycleEvent` (the `server-lifecycle` member of `ServerEvent`: the server updating or about to restart).
+Swift mirror: `mac/…/Models/Updates.swift` (also compiled into the iPhone app: `Wire.swift` needs `ServerLifecycle`).
 
 ## instabox.ts
 
@@ -250,8 +251,9 @@ Reminders + Session health check: `ReminderSchedule` (`once` `{at}` | `every` `{
 
 Long-term memory (server `memory/`): `MemoryKind` (raw events `request` | `report` | `pr` | `plan` | `reply` | `note`, and
 the distilled durable kinds `preference` | `decision` | `fact` | `outcome`) and `MemoryHit` (`GET /recall`, `/mcp/recall`,
-the `recall` tools; `score` is relevance × recency × importance, optional `importance` 0–1). No Swift mirror: the apps
-don't read it.
+the `recall` tools; `score` is relevance × recency × importance, optional `importance` 0–1). No Swift mirror of `MemoryHit`:
+the apps don't read it. Settings → Memory reads `MemoryEntry` / `MemoryPage` (`GET /memory`) and `MemoryDeleteResult`
+(`DELETE /memory/:id`), mirrored in `Models/Memory.swift` with `MemoryKind`.
 `Workspace.scheduled: ScheduledItems` (index.ts) is always present (`{reminders: [], routines: []}` from `herdr/model.ts`)
 and filled by `Fleet`'s `scheduled` hook, like `closedSessions`. All four, `Routine` included, now have Swift mirrors in
 `Wire.swift`.
@@ -373,7 +375,7 @@ cards, scope `"system"`; an orphan card adds the action `stop`). Swift mirror: `
 
 The Machines page (docs/API.md "Machines", server `src/machines/`), re-exported from `index.ts`: `MachineKind` (`server` |
 `device` | `box` | `nomac` | `ssh`, the last reserved), `MachineStatus`, `MachineAction` (only actions with a route:
-`revoke`, `stop`, `resume`, `delete`), `MachineActionRequest` / `MachineActionRefusal` (box stop / delete), `MachineCost` (always `estimated: true`), the per-kind blocks `MachineServerInfo`, `MachineDeviceInfo`,
+`revoke`, `stop`, `resume`, `delete`), `MachineActionRequest` / `MachineActionRefusal` (box stop / delete), `MachineCost` (always `estimated: true`), `MachineCaps` / `MachineCapacity` / `MachineHealth` (optional `caps`, `capacity`, `health` on `Machine`), `NEEDS` / `Need` (`spawn_session` `needs`), the per-kind blocks `MachineServerInfo`, `MachineDeviceInfo`,
 `MachineBoxInfo` (`orphan`, `ownerSessionId`, `worker`), `MachineNomacInfo`, `Machine` and `MachineList` (`GET
 /api/machines`: `machines`, `spend` for the whole Instabox account, `notes` for sources that couldn't be read). Swift mirror:
 `mac/…/Models/Machines.swift` (lenient decoding). Tests: `mac/Tests/ShephrdTests/MachinesDecodingTests.swift`.

@@ -3,6 +3,7 @@ import os from 'node:os';
 import type { HarnessSettings, SetupLogin, SetupStatus, SetupTool, TabAgentKind } from '@shephrd/shared';
 import { redact } from '../redact.ts';
 import { readHarnessSettings, writeHarnessSettings } from '../settings.ts';
+import { ownChild } from '../shutdown.ts';
 import { findBin, setupEnv } from './exec.ts';
 import { type Runner, SETUP_TOOLS, type SetupToolSpec, type SignIn, setupRun } from './tools.ts';
 
@@ -60,7 +61,7 @@ export class Setup {
       tools: SETUP_TOOLS,
       find: findBin,
       run: setupRun,
-      spawn: (bin, args, strip) => spawn(bin, args, { stdio: 'pipe', env: setupEnv(strip), cwd: os.homedir() }),
+      spawn: (bin, args, strip) => ownChild(spawn(bin, args, { stdio: 'pipe', env: setupEnv(strip), cwd: os.homedir() })),
       now: Date.now,
       settings: { read: readHarnessSettings, write: (v) => writeHarnessSettings(v) },
       ...deps,
