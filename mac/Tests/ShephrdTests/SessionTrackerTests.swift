@@ -46,11 +46,23 @@ final class SessionTrackerTests: XCTestCase {
 
     func testWhatAClickOpens() {
         let live = S.row(1, "L", .running, minutes: 1)
-        XCTAssertEqual(SessionTracker.action(live, liveTab: true, closedKnown: false), .tab("wA:t1"))
+        XCTAssertEqual(SessionTracker.action(live, liveTab: true, closedReadable: false), .tab("wA:t1"))
         let closed = S.row(2, "C", .closed, minutes: 1)
-        XCTAssertEqual(SessionTracker.action(closed, liveTab: false, closedKnown: true), .closed("cs_2"))
-        XCTAssertEqual(SessionTracker.action(closed, liveTab: false, closedKnown: false), .none)
-        XCTAssertEqual(SessionTracker.action(S.row(3, "Q", .queued, minutes: 0), liveTab: false, closedKnown: false), .none)
+        XCTAssertEqual(SessionTracker.action(closed, liveTab: false, closedReadable: true), .closed("cs_2"))
+        XCTAssertEqual(SessionTracker.action(closed, liveTab: false, closedReadable: false), .none)
+        XCTAssertEqual(SessionTracker.action(S.row(3, "Q", .queued, minutes: 0), liveTab: false, closedReadable: false), .none)
+    }
+
+    func testAClosedSessionPastTheCapOpensOnceRead() throws {
+        let store = AppStore(demo: true, prefs: UserDefaults(suiteName: "dev.shephrd.tests.session-tracker")!)
+        DemoData.load(into: store)
+        var old = try XCTUnwrap(store.closedSession("cs_wallet"))
+        old.id = "cs_past_the_cap"
+        XCTAssertNil(store.closedSession(old.id))
+        store.openClosedCard(old.id, workspaceId: old.workspaceId)
+        XCTAssertEqual(store.tabByWorkspace[old.workspaceId], .closed(old.id))
+        store.fetchedClosed[old.id] = old // what `loadClosed` stores
+        XCTAssertEqual(store.closedSession(old.id)?.id, old.id)
     }
 
     func testTheWhenLineSaysStartedOrHowItEnded() {

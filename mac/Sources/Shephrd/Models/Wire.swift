@@ -378,10 +378,12 @@ struct Orchestrator: Codable, Hashable, Identifiable, Sendable {
     /// What its harness mark shows: `harness`, else the Lead's.
     var harnessId: String { Harness.id(harness, kind: lead?.harnessId) }
 
-    /// The tab label without a leading fleet tag: "[blocked] compute plan on Stripe" → "compute plan on Stripe".
+    /// The tab label without a leading fleet tag or the server's cloud prefix: "[blocked] compute plan on Stripe" →
+    /// "compute plan on Stripe", "☁︎ Todos" → "Todos". The runner mark (`ExecutionMark`, the tab's ☁︎ and its link
+    /// state) is the one cloud marker on screen; the stored `name` keeps its "☁︎ " so the herdr tab stays recognisable.
     var displayName: String {
-        guard let tag = labelTag else { return name }
-        let rest = name.dropFirst(tag.count + 2).trimmingCharacters(in: .whitespaces)
+        guard let tag = labelTag else { return name.withoutCloudMark }
+        let rest = name.dropFirst(tag.count + 2).trimmingCharacters(in: .whitespaces).withoutCloudMark
         return rest.isEmpty ? name : rest
     }
 
@@ -413,7 +415,7 @@ struct Workspace: Codable, Hashable, Identifiable, Sendable {
     @DefaultEmpty var closedSessions: [ClosedSession] = []
     /// The Session tracker: every Session the Workspace agent started, active first, newest first (the first 100; `GET workspaces/:id/agent-sessions` has all).
     @DefaultEmpty var agentSessions: [AgentSessionRow] = []
-    /// Reminders and routines for the "Scheduled" section (absent on older servers).
+    /// Reminders and routines for the "Automations" section (absent on older servers).
     var scheduled: ScheduledItems?
     var profile: WorkspaceProfile?
     /// The project's logo, found once by the server's logo run (absent on older servers and for Workspaces with no repo).
@@ -1116,6 +1118,8 @@ struct QueuedInput: Codable, Hashable, Sendable, Identifiable {
     var kind: QueuedInputKind
     var text: String
     var at: Double
+    /// True when your message was steered into the turn that is running (eve only); absent otherwise and on older servers.
+    var joined: Bool?
 }
 
 struct WorkspaceAgentState: Codable, Hashable, Sendable {
@@ -1293,6 +1297,27 @@ struct SessionInfo: Codable, Hashable, Sendable {
     /// Why it runs where it does and who chose it (`shephrd_runner_reason` / `shephrd_runner_by`); nil on older Sessions.
     var runnerReason: String?
     var runnerBy: String?
+    /// Its name in 2–4 words ("Image viewer", `shephrd_short_name`); nil on Sessions from before short names.
+    var shortName: String?
+}
+
+/// What the server remembers of a Session by tab id after the tab closes (`GET /session-records`): the chat's Session
+/// rows name a closed Session from it, and show its PRs.
+struct SessionRecord: Codable, Hashable, Sendable {
+    struct PR: Codable, Hashable, Sendable { var url: String; var number: Int?; var title: String? }
+    var id: String
+    var workspaceId: String
+    var title: String
+    var shortName: String
+    var branch: String?
+    var requestId: String?
+    /// Set once closed: its `ClosedSession` id and when.
+    var closedId: String?
+    var closedAt: Double?
+    @DefaultEmpty var prs: [PR] = []
+    var openedAt: Double
+
+    struct Reply: Codable, Sendable { var records: [String: SessionRecord] }
 }
 
 /// A cloud Session's box (`SessionInfo.cloud`): the tab's pane runs `instabox ssh <box> -- tmux attach`.
@@ -1546,7 +1571,6 @@ struct WorkspacePrs: Codable, Hashable, Sendable {
     var prs: [SessionPr]
 }
 
-/// A closed Project or Session (`ClosedSession` in packages/shared). Closing is reversible.
 /// Where a tracked Session stands (`AgentSessionState` in packages/shared). `done` and `closed` both stay in the list, struck out.
 enum AgentSessionState: String, LenientEnum {
     case queued, running, blocked, done, closed, unknown
@@ -1578,6 +1602,7 @@ struct AgentSessionsResponse: Codable, Sendable {
     var sessions: [AgentSessionRow]
 }
 
+/// A closed Project or Session (`ClosedSession` in packages/shared). Closing is reversible.
 struct ClosedSession: Codable, Hashable, Identifiable, Sendable {
     struct PR: Codable, Hashable, Sendable { var url: String; var number: Int?; var state: String? }
     var id: String
@@ -1658,7 +1683,7 @@ struct CloseSessionResult: Codable, Hashable, Sendable {
     var preview: ClosePreview?
 }
 
-// MARK: - Scheduled: reminders and routines (shephrd.ts)
+// MARK: - Automations: reminders and routines (shephrd.ts)
 
 /// When a reminder fires (`ReminderSchedule`), discriminated by `kind`. Unknown kinds decode as `.unknown`.
 enum ReminderSchedule: Codable, Hashable, Sendable {
@@ -1858,7 +1883,7 @@ struct SchedulerRunPage: Codable, Hashable, Sendable {
     var nextBefore: Int?
 }
 
-/// `GET /workspaces/:id/scheduled`, and `Workspace.scheduled`: what the "Scheduled" section shows.
+/// `GET /workspaces/:id/scheduled`, and `Workspace.scheduled`: what the "Automations" section shows.
 struct ScheduledItems: Codable, Hashable, Sendable {
     /// Active reminders (the paused built-in included), soonest first; paused last.
     @DefaultEmpty var reminders: [Reminder] = []
@@ -2994,5 +3019,14 @@ enum ServerEvent: Decodable, Sendable {
             self = .serverLifecycle(ServerLifecycle(phase: try c.decode(String.self, forKey: .phase), step: try c.decodeIfPresent(String.self, forKey: .step)))
         default: self = .unknown(type)
         }
+    }
+}
+
+extension String {
+    /// A Session name without the "☁︎ " the server puts on a cloud Session's tab (`cloud/session.ts`); the runner mark draws it.
+    var withoutCloudMark: String {
+        guard hasPrefix("☁︎") else { return self }
+        let rest = dropFirst("☁︎".count).trimmingCharacters(in: .whitespaces)
+        return rest.isEmpty ? self : rest
     }
 }

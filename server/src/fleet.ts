@@ -138,7 +138,7 @@ export class Fleet extends EventEmitter implements CheckSource {
   closedSessions: ((workspaceId: string) => Workspace['closedSessions']) | null = null;
   /** Set by the Workspace agent routes: the Session tracker's rows of a Workspace (workspace-agent/session-tracker.ts). */
   agentSessions: ((workspaceId: string, orchestrators: Orchestrator[]) => Workspace['agentSessions']) | null = null;
-  /** Set by the reminders routes: a Workspace's active reminders and routines (the app's Scheduled section). */
+  /** Set by the reminders routes: a Workspace's active reminders and routines (the app's Automations section). */
   scheduled: ((workspaceId: string) => Workspace['scheduled']) | null = null;
   /** Set by the Workspace agent routes: attaches the decisions asked in a pane's chat to their messages (chat-decisions.ts). */
   decorateMessages: ((paneId: string, messages: ChatMessage[]) => ChatMessage[]) | null = null;

@@ -115,7 +115,11 @@ struct APIClient: Sendable {
     func request(_ method: String, _ path: String, query: [URLQueryItem] = [], body: Encodable? = nil,
                  timeout: TimeInterval = APIClient.timeout) -> URLRequest {
         var components = URLComponents(url: baseURL.appendingPathComponent(path), resolvingAgainstBaseURL: false)!
-        if !query.isEmpty { components.queryItems = query }
+        if !query.isEmpty {
+            components.queryItems = query
+            // `queryItems` leaves "+" as it is, which the server reads as a space (a search for "C++").
+            components.percentEncodedQuery = components.percentEncodedQuery?.replacingOccurrences(of: "+", with: "%2B")
+        }
         var req = URLRequest(url: components.url!)
         req.httpMethod = method
         req.timeoutInterval = timeout
@@ -233,6 +237,11 @@ struct APIClient: Sendable {
         } catch let error as DecodingError {
             throw APIError.decoding(DecodeDiagnostics.describe(error, type: "GET /\(path)"))
         }
+    }
+
+    /// Names for the chat's Session rows: records by tab id or closed-session id (`GET /session-records`); unknown ids are absent.
+    func sessionRecords(ids: [String]) async throws -> [String: SessionRecord] {
+        try await send(SessionRecord.Reply.self, "GET", "session-records", query: [URLQueryItem(name: "ids", value: ids.joined(separator: ","))]).records
     }
 
     static func pageQuery(limit: Int, before: String?) -> [URLQueryItem] {

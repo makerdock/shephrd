@@ -10,8 +10,9 @@
 # - A lease per Session (key: the branch, or $NOMAC_SESSION), kept on the Mac (nomac-lease.sh). The Mac is stopped only by the
 #   `--done` that releases the last live lease. A Session that never says --done (or crashes) times out after 15 minutes, and the
 #   Mac stops itself 10 minutes after its last command (--idle-timeout). Nobody stops a Mac another Session still holds.
-# - A folder per Session: the worktree's files are staged under $NOMAC_WS_ROOT (default $TMPDIR/nomac-ws) as <repo>-<key> and
-#   synced from there, so on the Mac the folder is ~/drive/src/<repo>-<key> and no Session's build sees another's files.
+# - A folder per Session: the worktree's files are staged under $NOMAC_WS_ROOT (default on Linux ~/.shephrd/nomac-ws, on macOS
+#   $TMPDIR/nomac-ws) as <repo>-<key> and synced from there, so on the Mac the folder is ~/drive/src/<repo>-<key> and no Session's
+#   build sees another's files. They are hard links, so they cost nothing. Folders whose worktree or branch is gone are deleted.
 # - Files the command makes (snapshot PNGs, logs, xcresult) go in the out dir `nomac-out/` in the project folder (also in
 #   $NOMAC_OUT on the Mac; `--out DIR` picks another one, relative to the project folder). They are pulled back to the same path
 #   here AFTER the command, passed or failed, and before any release. Never stop a Mac to fetch files: they die with it.
@@ -30,6 +31,9 @@ done
 case "$out" in /*|*..*|'') echo "nomac-run: --out must be a relative path inside the project folder" >&2; exit 64 ;; esac
 repo=$(git rev-parse --show-toplevel) || exit 1
 cd "$repo" || exit 1
+# The out dir is deleted and made again here and on the Mac, so it can never be a folder with the repo's own files (`.`, `mac`).
+case "$out/" in .git/*|./.git/*) tracked=.git ;; *) tracked=$(git --literal-pathspecs ls-files -- "$out" | head -n 1) ;; esac
+[ -z "$tracked" ] || { echo "nomac-run: --out '$out' holds the repo's own files ($tracked) and would be deleted; pick a folder of its own" >&2; exit 64; }
 lease_sh="$repo/mac/scripts/nomac-lease.sh"
 poll=${NOMAC_POLL_SECS:-10} heartbeat=${NOMAC_HEARTBEAT_SECS:-60} wait_secs=${NOMAC_WAIT_SECS:-1200}
 # Caller overrides for the drive check (nomac-disk.sh, which runs on the Mac and never sees this shell's env): forwarded below.
@@ -43,25 +47,97 @@ key=${NOMAC_SESSION:-$(git branch --show-current)}
 [ -n "$key" ] || key="detached-$(git rev-parse --short HEAD)"
 key=$(printf %s "$key" | tr -c 'A-Za-z0-9._-' '-' | cut -c1-60)
 prefix="$(basename "$repo")-"
-ws="${NOMAC_WS_ROOT:-${TMPDIR:-/tmp}/nomac-ws}/$prefix$key"
 
 say() { echo "nomac-run: $*" >&2; }
+
+# Where the staging folders live. It must be the worktree's own disk, or every file is a full copy (200 MB a branch, in RAM where
+# /tmp is a tmpfs). On Linux that is ~/.shephrd, except on a box whose home is on another disk than the worktree while $TMPDIR is
+# on the same one (a cloud box: /data/work and /data/tmp).
+ws_default() {
+  local tmp="${TMPDIR:-/tmp}" home="${HOME:-}" disk
+  if [ "$(uname -s)" != Linux ] || [ -z "$home" ]; then echo "$tmp/nomac-ws"; return; fi
+  disk=$(stat -L -c %d "$repo")
+  if [ "$(stat -L -c %d "$home/.shephrd" 2>/dev/null || stat -L -c %d "$home" 2>/dev/null)" != "$disk" ] && [ "$(stat -L -c %d "$tmp" 2>/dev/null)" = "$disk" ]; then
+    echo "$tmp/nomac-ws"
+  else
+    echo "$home/.shephrd/nomac-ws"
+  fi
+}
+ws_root="${NOMAC_WS_ROOT:-$(ws_default)}"
+# Private: this may be what makes ~/.shephrd, which the server makes 0700 too.
+(umask 077; mkdir -p "$ws_root") && ws_root=$(cd -P "$ws_root" && pwd -P) || exit 1
+case "$ws_root" in ''|/) echo "nomac-run: refusing to stage in '$ws_root'" >&2; exit 1 ;; esac
+ws="$ws_root/$prefix$key"
+
 emit() { # emit ACTION MAC: tell Shephrd (Machines page) who holds the Mac. Best effort, like the nomac shim's nomac_started.
   [ -d "$HOME/.shephrd" ] || return 0
   node -e 'const[a,m,k]=process.argv.slice(1);require("fs").appendFileSync(process.env.HOME+"/.shephrd/outbox.jsonl",JSON.stringify({id:Date.now()+"-"+Math.random().toString(36).slice(2,10),v:1,ts:Date.now(),kind:"call",tool:"nomac_lease",args:{mac:m,action:a,key:k}})+"\n")' "$1" "$2" "$key" >/dev/null 2>&1 || true
 }
 lease() { nomac exec --wait 60 -- bash -s -- "$@" < "$lease_sh"; }
 
+# ws_gone FROM BRANCH: was a staging folder made from a worktree that no longer exists, or for a branch that was deleted? Anything
+# unclear (git fails, no branch recorded) is "no".
+ws_gone() {
+  [ -e "$1/.git" ] || return 0
+  [ -n "$2" ] && [ "$(git -C "$1" branch --show-current 2>/dev/null)" != "$2" ] || return 1
+  git -C "$1" show-ref --verify --quiet "refs/heads/$2"
+  [ $? -eq 1 ]
+}
+# Delete the staging folders nobody can come back to. Only a folder this script recorded (`.<folder>.from`, beside it: worktree,
+# branch) is considered, never one a live run holds (flock on the record), and only 2 hours after its last run: by then its lease
+# (15 minutes) is dead and a Mac started from it has reached --max-duration (1 hour), so nothing is tied to the folder any more.
+ws_prune() {
+  local rec name from branch
+  for rec in "$ws_root"/.*.from; do
+    [ -f "$rec" ] && [ ! -L "$rec" ] || continue
+    name=${rec##*/.}; name=${name%.from}
+    [[ "$name" =~ ^[A-Za-z0-9_][A-Za-z0-9._-]*$ ]] && [ "$name" != "$prefix$key" ] || continue
+    [ -n "$(find "$rec" -maxdepth 0 -mmin +120 2>/dev/null)" ] || continue
+    from="" branch=""
+    { IFS= read -r from; IFS= read -r branch; } < "$rec"
+    case "$from" in /*) ;; *) continue ;; esac
+    ws_gone "$from" "$branch" || continue
+    (
+      flock -xn 9 || exit 1
+      d="$ws_root/${name:?}"
+      if [ -e "$d" ] || [ -L "$d" ]; then
+        [ -d "$d" ] && [ ! -L "$d" ] && [ "$(cd -P "$d" && pwd -P)" = "$d" ] || exit 1
+        rm -rf -- "$d" || exit 1
+      fi
+      rm -f -- "$rec"
+    ) 9< "$rec" && say "deleted the old staging folder $name (its worktree or branch is gone)"
+  done
+}
+# Record this run and hold its record until the script ends (fd 9, shared: two runs of one Session may overlap). The root's lock
+# (fd 8) keeps another run's clean-up out meanwhile. macOS has no flock: there nothing is recorded, so nothing is deleted.
+if command -v flock >/dev/null 2>&1; then
+  rec="$ws_root/.$prefix$key.from"
+  exec 8> "$ws_root/.lock" && flock 8 && exec 9>> "$rec" && flock -s 9 || { say "could not lock $ws_root"; exit 1; }
+  printf '%s\n' "$repo" "$(git branch --show-current)" > "$rec"
+  trap 'touch -c "$rec"' EXIT
+  ws_prune
+  exec 8>&-
+fi
+
 # The worktree's files, as hard links in this Session's own folder (copies if the disk differs); files it no longer has are removed.
+# The copy replaces the old entry, never writes into it: it may be a hard link to another file of the worktree by now.
+# The folder is cleared of anything else, so it must be a real one: through a link that would empty some other folder.
+[ ! -L "$ws" ] || { say "$ws is a symbolic link, refusing to stage there"; exit 1; }
 mkdir -p "$ws" || exit 1
 git ls-files --cached --others --exclude-standard | grep -v '^\.nomac-manifest$' | while IFS= read -r f; do [ -f "$f" ] && printf '%s\n' "$f"; done > "$ws/.nomac-manifest"
 ( cd "$ws" && find . -type f ! -path './.nomac*' ! -path "./$out/*" | sed 's|^\./||' | grep -vxFf .nomac-manifest | tr '\n' '\0' | xargs -0 -r rm -f -- )
 tr '\n' '\0' < "$ws/.nomac-manifest" | xargs -0 -r cp --parents -lf -t "$ws" 2>/dev/null \
-  || tr '\n' '\0' < "$ws/.nomac-manifest" | xargs -0 -r cp --parents -pf -t "$ws" || { say "could not stage the worktree in $ws"; exit 1; }
+  || tr '\n' '\0' < "$ws/.nomac-manifest" | xargs -0 -r cp --parents -p --remove-destination -t "$ws" || { say "could not stage the worktree in $ws"; exit 1; }
 cd "$ws" || exit 1
 
-# No CLI on this box: waiting 20 minutes would only end in "no Mac available". Say so now.
-command -v nomac >/dev/null 2>&1 || { say "the nomac CLI is not on PATH ($PATH): it is not installed on this box, so no Mac can be reached"; exit 69; }
+# No CLI or no key on this box: waiting 20 minutes would only end in "no Mac available". Say why now (nomac-check.sh).
+check="$repo/mac/scripts/nomac-check.sh"
+if [ -x "$check" ]; then
+  verdict=$("$check"); rc=$?
+  [ $rc -eq 0 ] || { say "$verdict (mac/scripts/nomac-check.sh)"; exit $rc; }
+else
+  command -v nomac >/dev/null 2>&1 || { say "the nomac CLI is not on PATH ($PATH): it is not installed on this box, so no Mac can be reached"; exit 69; }
+fi
 
 # `nomac status --json` as one line: `ready ID`, `starting ID`, `elsewhere ID` (running, started from another folder), `none`, `unknown`.
 mac_state() {

@@ -214,6 +214,9 @@ final class MobileStore {
         supervisorState = fixture.supervisorState
         supervisorSettings = fixture.settings
     }
+    /// `-agentActivityFixture` (AgentActivity.swift): a Workspace agent's state, as from the event stream.
+    func fixtureAgent(_ agent: WorkspaceAgentState) { agents[agent.workspaceId] = agent }
+
     /// `-chatStreamFixture` (ChatStreamFixture.swift): `messages` arriving for a chat, as from the event stream.
     func fixtureReceive(_ key: String, _ messages: [ChatMessage]) { upsert(key, messages) }
 
@@ -1506,6 +1509,30 @@ final class MobileStore {
         // A reply (or a card's `Re:` quick reply) comes back as its words plus `replyTo`: wait for those words.
         // The Supervisor's chat (a pick on its card comes here too) has its own allowlisted route.
         return await post(PendingSend(text: text, attachments: attachments, existing: chats[workspaceId] ?? []), to: workspaceId == Supervisor.id ? .supervisor : .workspaceAgent(workspaceId), client: client)
+    }
+
+    /// Stop on the Workspace agent's activity row: its current turn ends; the `workspace-agent` event takes the row away.
+    /// A failure shows like any other failed request, until the next Stop.
+    func interruptAgent(_ workspaceId: String) async {
+        guard let client else { return }
+        if error?.hasPrefix(Self.stopFailed) == true { error = nil }
+        do {
+            try await client.interruptWorkspaceAgent(workspaceId)
+        } catch {
+            guard isCurrent(client), !Self.isCancellation(error) else { return }
+            self.error = Self.stopFailure(error)
+        }
+    }
+
+    private static let stopFailed = "Couldn't stop the Workspace agent"
+
+    /// Why a Stop failed. A server from before phones could stop the agent answers 404 ("not available over Wi-Fi"),
+    /// which says nothing about what to do; the route's own 404 is a Workspace that is gone.
+    static func stopFailure(_ error: Error) -> String {
+        if case LanClient.Failure.http(404, let why) = error, why != "Workspace not found" {
+            return "\(stopFailed): this server is too old for Stop on the phone. Update Shephrd there, or stop it from the Mac."
+        }
+        return "\(stopFailed): \(error.localizedDescription)"
     }
 
     // MARK: Pending messages (PendingSend.swift)

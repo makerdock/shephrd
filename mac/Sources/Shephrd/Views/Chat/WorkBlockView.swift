@@ -25,16 +25,17 @@ struct WorkBlockView: View {
     /// The agent is still in this block: spinner and "Working…".
     var live: Bool
     var defaultOpen: Bool
-    @State private var toggled = false
+    /// Your own open or closed, over `defaultOpen` (FoldChoice.swift).
+    var fold = FoldChoice()
     @State private var hover = false
 
-    private var open: Bool { expandAll || (defaultOpen != toggled) }
+    private var open: Bool { expandAll || fold.isOpen(block.id, default: defaultOpen) }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             // Aqua redesign: the mocks' quiet meta row ("worked for 4s ›"): one line of muted 12 pt text, ink on hover,
             // the chevron turning as it opens. The hammer glyph is gone; the spinner stays while it works.
-            Button { chatAnimate { toggled.toggle() } } label: {
+            Button { chatAnimate { fold.set(block.id, open: !open) } } label: {
                 HStack(spacing: 6) {
                     if live || block.pending {
                         Spinner(size: 10, color: Theme.text)
@@ -55,8 +56,8 @@ struct WorkBlockView: View {
 
             if open {
                 VStack(alignment: .leading, spacing: 10) {
-                    ForEach(Array(block.steps.enumerated()), id: \.offset) { _, step in
-                        ToolStepView(step: step)
+                    ForEach(Array(block.steps.enumerated()), id: \.offset) { i, step in
+                        ToolStepView(step: step, foldId: "\(block.id)/\(i)")
                     }
                 }
                 .padding(.leading, 12)
@@ -80,8 +81,13 @@ struct WorkBlockView: View {
 /// One tool call, drawn by `detail.kind` (ovis's work-block rows).
 struct ToolStepView: View {
     var step: ToolCall
+    /// Names its folds in the chat's `ChatFolds`: the block and the step's place in it.
+    var foldId: String? = nil
     @Environment(\.colorScheme) private var scheme
-    @State private var showMore = false
+    var more = FoldChoice()
+
+    private var moreId: String? { foldId.map { $0 + "/more" } }
+    private var showMore: Bool { more.isOpen(moreId) }
 
     var body: some View {
         HStack(alignment: .top, spacing: 8) {
@@ -112,7 +118,7 @@ struct ToolStepView: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
                 if let output, !output.isEmpty {
                     Rectangle().fill(Theme.lineFaint).frame(height: 1)
-                    Fold(title: "Output · \(Fmt.plural(output.split(separator: "\n", omittingEmptySubsequences: false).count, "line"))") {
+                    Fold(title: "Output · \(Fmt.plural(output.split(separator: "\n", omittingEmptySubsequences: false).count, "line"))", id: foldId) {
                         Text(output).font(Theme.mono(11)).foregroundStyle(step.state == .error ? Theme.destructive.opacity(0.9) : Theme.text)
                             .textSelection(.enabled)
                             .frame(maxWidth: .infinity, alignment: .leading)
@@ -123,10 +129,10 @@ struct ToolStepView: View {
             // Aqua redesign: a code well is the sidebar's ground (`Theme.canvas`, light and dark) with a hairline, radius 12.
             .background(RoundedRectangle(cornerRadius: 12).fill(Theme.canvas))
             .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(Theme.line))
-            .onTapGesture(count: 2) { chatAnimate(Motion.quick) { showMore.toggle() } }
+            .onTapGesture(count: 2) { chatAnimate(Motion.quick) { more.set(moreId, open: !showMore) } }
         case .edit(let file, let before, let after):
             HStack(spacing: 6) { label("Edited"); FileLink(path: file) }
-            DiffView(before: before, after: after)
+            DiffView(before: before, after: after, id: foldId)
         case .write(let file, let lines):
             HStack(spacing: 6) { label(lines.map { "Wrote \(Fmt.plural($0, "line")) to" } ?? "Wrote"); FileLink(path: file) }
         case .read(let file, let line):
@@ -156,7 +162,7 @@ struct ToolStepView: View {
                 Text(description).font(Theme.font(12.5)).foregroundStyle(Theme.text).lineLimit(1)
             }
             if let prompt, !prompt.isEmpty {
-                Fold(title: "Prompt") {
+                Fold(title: "Prompt", id: foldId) {
                     Text(prompt).font(Theme.font(12)).foregroundStyle(Theme.text).textSelection(.enabled)
                         .frame(maxWidth: .infinity, alignment: .leading)
                 }
@@ -182,7 +188,7 @@ struct ToolStepView: View {
                 Text("\(server) · \(tool)").font(Theme.mono(12)).foregroundStyle(Theme.textStrong).lineLimit(1)
             }
             if let input, !input.isEmpty {
-                Fold(title: "Input") {
+                Fold(title: "Input", id: foldId) {
                     Text(input).font(Theme.mono(11)).foregroundStyle(Theme.text).textSelection(.enabled)
                         .frame(maxWidth: .infinity, alignment: .leading)
                 }
@@ -223,13 +229,15 @@ struct ToolStepView: View {
 /// A small disclosure: "▸ Output · 12 lines".
 struct Fold<Content: View>: View {
     var title: String
+    /// Its name in the chat's `ChatFolds`; nil keeps its state in the view.
+    var id: String? = nil
+    var fold = FoldChoice()
     @ViewBuilder var content: Content
     @Environment(\.expandAllWork) private var expandAll
-    @State private var open = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
-            Button { chatAnimate { open.toggle() } } label: {
+            Button { chatAnimate { fold.set(id, open: !fold.isOpen(id)) } } label: {
                 HStack(spacing: 5) {
                     FoldChevron(open: isOpen, size: 7.5)
                     Text(title).font(Theme.font(11.5))
@@ -243,7 +251,7 @@ struct Fold<Content: View>: View {
     }
 
     /// The expanded render opens folds too, except long outputs stay shut so the image stays readable.
-    private var isOpen: Bool { open || (expandAll && !title.hasPrefix("Output")) }
+    private var isOpen: Bool { fold.isOpen(id) || (expandAll && !title.hasPrefix("Output")) }
 }
 
 // MARK: - Diff
@@ -252,9 +260,11 @@ struct Fold<Content: View>: View {
 struct DiffView: View {
     var before: String
     var after: String
-    @State private var showAll = false
+    var id: String? = nil
+    var fold = FoldChoice()
 
     var body: some View {
+        let showAll = fold.isOpen(id)
         let lines = LineDiff.diff(before, after)
         let shown = showAll ? lines : Array(lines.prefix(40))
         VStack(alignment: .leading, spacing: 0) {
@@ -270,7 +280,7 @@ struct DiffView: View {
                 .background(l.op == .add ? Theme.ok.opacity(0.10) : (l.op == .remove ? Theme.destructive.opacity(0.10) : .clear))
             }
             if lines.count > shown.count {
-                Button("Show all \(lines.count) lines") { chatAnimate { showAll = true } }
+                Button("Show all \(lines.count) lines") { chatAnimate { fold.set(id, open: true) } }
                     .buttonStyle(.plain).font(Theme.font(11.5, .medium)).foregroundStyle(Theme.accent)
                     .padding(8)
             }

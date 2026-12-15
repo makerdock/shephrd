@@ -38,9 +38,10 @@ enum SessionTracker {
 
     /// Where a click goes: its live tab, its closed transcript, or nowhere (queued, no tab yet).
     enum Action: Equatable { case tab(String), closed(String), none }
-    static func action(_ r: AgentSessionRow, liveTab: Bool, closedKnown: Bool) -> Action {
+    /// `closedReadable`: the app has the closed Session, or a server to read it from (`AppStore.loadClosed`).
+    static func action(_ r: AgentSessionRow, liveTab: Bool, closedReadable: Bool) -> Action {
         if liveTab { return .tab(r.id) }
-        if let c = r.closedId, closedKnown { return .closed(c) }
+        if let c = r.closedId, closedReadable { return .closed(c) }
         return .none
     }
 
@@ -100,7 +101,7 @@ struct WorkspaceSessionsSection: View {
                 Text("\(list.count)").font(Theme.font(11)).foregroundStyle(Theme.textFaint).monospacedDigit()
             }
             .padding(.top, 10).padding(.bottom, 4)
-            ForEach(list) { SessionTrackerRow(row: $0) }
+            ForEach(list) { SessionTrackerRow(row: $0, workspaceId: workspace.id) }
         }
     }
 
@@ -115,11 +116,12 @@ struct WorkspaceSessionsSection: View {
 struct SessionTrackerRow: View {
     @Environment(AppStore.self) private var store
     var row: AgentSessionRow
+    var workspaceId: String
     var now = Date()
     @State private var hovering = false
 
     private var action: SessionTracker.Action {
-        SessionTracker.action(row, liveTab: store.orchestrator(row.id) != nil, closedKnown: row.closedId.flatMap(store.closedSession) != nil)
+        SessionTracker.action(row, liveTab: store.orchestrator(row.id) != nil, closedReadable: !store.demo || row.closedId.flatMap(store.closedSession) != nil)
     }
 
     var body: some View {
@@ -163,7 +165,7 @@ struct SessionTrackerRow: View {
     private func open() {
         switch action {
         case .tab(let id): store.jump(to: id)
-        case .closed(let id): if let c = store.closedSession(id) { store.openClosed(c) }
+        case .closed(let id): store.openClosedCard(id, workspaceId: workspaceId)
         case .none: break
         }
     }

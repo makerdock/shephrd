@@ -43,3 +43,29 @@ final class HarnessDecodingTests: XCTestCase {
         XCTAssertEqual(try JSONDecoder().decode(SpawnedAgent.self, from: Data(json.utf8)).harnessId, "opencode")
     }
 }
+
+/// `HarnessMarkData` (generated from `assets/harness/marks.json`): every harness has a mark that fits the 16-unit tile.
+final class HarnessMarkDataTests: XCTestCase {
+    func testEveryHarnessAndTheNeutralMarkHaveAGlyphInsideTheTile() {
+        let all: [Harness?] = Harness.allCases.map { Optional($0) } + [nil]
+        let tile = CGRect(x: 0, y: 0, width: 16, height: 16)
+        for h in all {
+            let name = h?.rawValue ?? "unknown"
+            let data = HarnessGlyph.data(h)
+            XCTAssertFalse(data.layers.isEmpty, "\(name): no layers")
+            for i in data.layers.indices {
+                let box = HarnessGlyph(harness: h, layer: i).path(in: tile).boundingRect
+                XCTAssertFalse(box.isEmpty, "\(name) layer \(i): empty glyph")
+                XCTAssertTrue(tile.contains(box), "\(name) layer \(i): glyph leaves the tile: \(box)")
+            }
+            XCTAssertGreaterThan(HarnessGlyph(harness: h).path(in: tile).boundingRect.width, 6, "\(name): glyph too small")
+        }
+    }
+
+    func testOfficialMarksAreFilledAndKeptCurrentOnesStroked() {
+        for h in [Harness.claude, .codex, .devin, .opencode, .eve] { XCTAssertTrue(HarnessGlyph.data(h).fill, "\(h.rawValue) is an official, filled mark") }
+        XCTAssertFalse(HarnessGlyph.data(nil).fill, "the unknown harness keeps the neutral prompt")
+        XCTAssertNil(HarnessGlyph.data(.codex).tint, "Codex follows the text colour")
+        XCTAssertEqual(HarnessGlyph.data(.opencode).layers.count, 2, "OpenCode's mark is a ring and an inner block")
+    }
+}

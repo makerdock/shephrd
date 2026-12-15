@@ -146,7 +146,8 @@ export function ownChild<T extends ChildProcess>(child: T, opts: { leaves?: bool
   return child;
 }
 
-function snapshot(): ProcTable | null {
+/** Every live process now, or null when `ps` fails. */
+export function processTable(): ProcTable | null {
   try {
     return parsePs(execFileSync('ps', PS, { ...PS_OPTS, timeout: PS_TIMEOUT_MS, stdio: ['ignore', 'pipe', 'ignore'] }));
   } catch {
@@ -177,7 +178,7 @@ export function stopChildren(graceMs = GRACE_MS): Proc[] {
   const mine = new Map<number, Proc>();
   const sleeper = new Int32Array(new SharedArrayBuffer(4));
   for (let first = true; ; first = false) {
-    const table = snapshot();
+    const table = processTable();
     const late = Date.now() >= deadline;
     if (table) {
       const noted = [...leftBehind].filter(([pid, started]) => same(table, pid, started)).map(([pid]) => pid);

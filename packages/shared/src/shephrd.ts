@@ -293,6 +293,11 @@ export interface QueuedInput {
   /** Redacted, cut to `QUEUED_TEXT_MAX`. */
   text: string;
   at: number;
+  /**
+   * Your message was steered into the turn that is running: the agent reads it at the next step of that turn and both end
+   * together. Only on eve, the one harness that says so; absent everywhere else, which says nothing about the others.
+   */
+  joined?: true;
 }
 
 /** The Workspace agent of one Workspace: a headless Claude Code session the Shephrd server runs. */
@@ -313,8 +318,9 @@ export interface WorkspaceAgentState {
    * What `queued` counts: a label and a short preview each (text capped at `QUEUED_TEXT_MAX`, the list at the first
    * `QUEUE_LIST_MAX`, so `queued` may be larger and the ones left out are the newest). Read-only: the agent's inbox has
    * no way to take one back out. In the order the server expects them to run: arrival order, except that on the Claude
-   * (SDK) harness your message goes ahead of the reports still waiting. A best guess: the harness can fold a message
-   * into the running turn or batch inputs, so the first entry is not guaranteed to be the one in flight.
+   * (SDK) and eve harnesses your message goes ahead of the reports still waiting. A best guess: the harness can fold a
+   * message into the running turn or batch inputs, so the first entry is not guaranteed to be the one in flight. eve
+   * says which messages joined the running turn (`QueuedInput.joined`); they count in `queued` until it ends.
    */
   queue: QueuedInput[];
   error: string | null;
@@ -544,6 +550,28 @@ export interface SessionInfo {
   /** Why it runs where it does (`shephrd_runner_reason` stamp) and who decided (`shephrd_runner_by`); absent on Sessions from before M7. */
   runnerReason?: string | null;
   runnerBy?: RunnerChosenBy | null;
+  /** Its name in 2–4 words ("Image viewer"), as the Workspace agent gave it or Shephrd shortened the title (`shephrd_short_name` stamp); absent on Sessions from before short names. */
+  shortName?: string | null;
+}
+
+/**
+ * What Shephrd remembers of a Session by tab id after the tab closes (`GET /api/session-records`, server/src/store/
+ * session-records.ts): the chat's Session rows name it from this once it has left live state.
+ */
+export interface SessionRecord {
+  /** The tab id it had (`w1:t64`). */
+  id: string;
+  workspaceId: string;
+  title: string;
+  /** 2–4 words. */
+  shortName: string;
+  branch: string | null;
+  requestId: string | null;
+  /** Set once closed: its `ClosedSession` id (`cs_…`), when, and the PRs it ended with. */
+  closedId: string | null;
+  closedAt: number | null;
+  prs: { url: string; number: number | null; title: string | null }[];
+  openedAt: number;
 }
 
 /** Where a Session runs: `local` (a git worktree on this Mac, the default) or `cloud` (its own sandbox box). */
@@ -606,7 +634,8 @@ export interface CloudSessionInfo {
  * - `paused`: the box is paused or stopped, so nothing is retyped; a message to the Session wakes it.
  * - `deleted`: the box is gone (closed, or its 24-hour limit passed).
  * - `detached`: the connection dropped and Shephrd won't type into the tab (you typed or ran something there, or
- *   reconnecting failed too many times). `POST /agents/:paneId/reconnect` reattaches it.
+ *   something in it is burning CPU). Reconnecting never gives up by itself while the box runs (backoff, no cap).
+ *   `POST /agents/:paneId/reconnect` reattaches it.
  */
 export type CloudLinkState = 'reconnecting' | 'paused' | 'deleted' | 'detached';
 
@@ -918,6 +947,36 @@ export interface MemoryHit {
   importance?: number;
 }
 
+/** One stored memory, as Settings → Memory lists it (`GET /memory`). */
+export interface MemoryEntry {
+  id: number;
+  kind: MemoryKind;
+  /** '' = a global memory, seen from every Workspace. */
+  workspaceId: string;
+  /** What it came from: a request, Session or playbook change id, or a PR URL. */
+  ref: string;
+  /** Redacted. */
+  text: string;
+  ts: number;
+  /** Old and never used: still searchable at a discount, never put into an agent's context by itself. */
+  stale: boolean;
+  /** Older memories merged into this one. They go with it. */
+  folded: number;
+}
+
+/** `GET /memory?workspaceId=&kind=&q=&limit=&before=&stale=`: newest first. Pass `nextBefore` as `before` for the next page. */
+export interface MemoryPage {
+  entries: MemoryEntry[];
+  nextBefore: string | null;
+  /** Every memory that matches the filters, not just this page. */
+  total: number;
+}
+
+/** `DELETE /memory/:id`: the ids that are gone, the memories merged into it and any with the same wording included. */
+export interface MemoryDeleteResult {
+  removed: number[];
+}
+
 // ---- Needs you (attention feed, the right column of the Workspace agent tab) -----------
 
 export interface AttentionPr {
@@ -989,11 +1048,6 @@ export interface WorkspacePrs {
 
 // ---- Closed Sessions: closing is reversible ----------------------------------------------
 
-/**
- * A Project or Session that was closed (by you, the Workspace agent, or automatically once its PR merged to main).
- * Closing never loses work: a worktree with uncommitted or unpushed changes stays on disk, and reopening starts the
- * same agent conversation again (`claude --resume`) in a new tab at the same folder.
- */
 /** Where a tracked Session stands (`AgentSessionRow.state`). `done` and `closed` both stay in the list, struck out. */
 export type AgentSessionState = 'queued' | 'running' | 'blocked' | 'done' | 'closed';
 
@@ -1003,7 +1057,7 @@ export type AgentSessionState = 'queued' | 'running' | 'blocked' | 'done' | 'clo
  * rows too. Newest first inside two groups: active (`queued`/`running`/`blocked`), then ended (`done`/`closed`).
  */
 export interface AgentSessionRow {
-  /** The Session's orchestrator (tab) id: the row key. */
+  /** The Session's orchestrator (tab) id: the row key. A `queued` one has no tab yet: its queue record's id. */
   id: string;
   requestId: string | null;
   title: string;
@@ -1011,7 +1065,7 @@ export interface AgentSessionRow {
   state: AgentSessionState;
   outcome: SessionOutcome | null;
   prs: { url: string; number: number | null; state: AttentionPr['state'] | null }[];
-  /** ms: when its request was made (else when it was closed). */
+  /** ms: when its request was made (else when it was queued or closed). */
   startedAt: number;
   /** ms: when it finished or was closed; null while active. */
   endedAt: number | null;
@@ -1022,6 +1076,11 @@ export interface AgentSessionRow {
   cloud: boolean;
 }
 
+/**
+ * A Project or Session that was closed (by you, the Workspace agent, or automatically once its PR merged to main).
+ * Closing never loses work: a worktree with uncommitted or unpushed changes stays on disk, and reopening starts the
+ * same agent conversation again (`claude --resume`) in a new tab at the same folder.
+ */
 export interface ClosedSession {
   id: string;
   workspaceId: string;
@@ -1184,6 +1243,37 @@ export interface AttentionItem {
    * Workspace that owns the PR's repo, the only one that may merge it. `orchestratorId` is then a tab of this Workspace.
    */
   originWorkspaceId?: string | null;
+}
+
+/** What the user does on a Needs-you card, for the widget's one-word label (`GET /api/attention/summary`). */
+export type AttentionVerb = 'answer' | 'review' | 'merge' | 'read';
+
+/** One waiting card, cut down to what a widget shows: no summary, media, secret or prompt text. */
+export interface AttentionSummaryItem {
+  id: string;
+  workspaceId: string;
+  workspaceName: string;
+  kind: AttentionItem['kind'];
+  verb: AttentionVerb;
+  /** Redacted, one line, at most 80 characters. */
+  title: string;
+  at: number;
+  /** Set when one tap can settle it without opening the app (an answer card's "Got it"). */
+  quick?: { decision: 'acknowledge' };
+}
+
+/**
+ * Everything waiting on the user across Workspaces, in one answer (`GET /api/attention/summary`, server
+ * workspace-agent/summary.ts): every Workspace's Needs-you list plus the idea and Supervisor cards, so `total` is the
+ * app's badge. `items` is newest first, at most 12; `workspaces` has one row per scope with
+ * something waiting, newest first, and its counts add up to `total`.
+ */
+export interface AttentionSummary {
+  /** Epoch ms the answer was built. Not part of the ETag. */
+  generatedAt: number;
+  total: number;
+  workspaces: { id: string; name: string; count: number; newestAt: number }[];
+  items: AttentionSummaryItem[];
 }
 
 /** Why a card's action failed (server merge-gate.ts `mergeFailureCode`, plus `foreign-repo`). */
@@ -1387,7 +1477,7 @@ export interface SchedulerRunPage {
   nextBefore: number | null;
 }
 
-/** `GET /workspaces/:id/scheduled`: what the app's "Scheduled" section shows. */
+/** `GET /workspaces/:id/scheduled`: what the app's "Automations" section shows. */
 export interface ScheduledItems {
   /** Active reminders (the paused built-in included), soonest first; paused/null nextAt last. */
   reminders: Reminder[];

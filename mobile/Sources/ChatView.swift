@@ -55,6 +55,8 @@ struct ChatView: View {
     /// The newest row the transcript has already shown (Aqua motion): a row that becomes the newest after it fades in
     /// once (`FreshRow`). Nil until the chat has loaded, so opening a chat animates nothing.
     @State private var settledLast: String?
+    /// What the Workspace agent has queued, in its sheet (AgentActivity.swift).
+    @State private var showQueue = false
 
     private var chat: ChatTarget { target ?? .workspaceAgent(workspaceId) }
     private var key: String { chat.key }
@@ -78,13 +80,21 @@ struct ChatView: View {
     /// The agent is mid-turn: the Workspace agent's status, or the Session's Lead.
     private var working: Bool {
         switch chat {
-        case .workspaceAgent(let ws): return store.agents[ws]?.status == .working
+        case .workspaceAgent(let ws):
+            let status = store.agents[ws]?.status
+            return status == .working || status == .starting
         case .session(let tabId): return store.workspace(workspaceId)?.orchestrators.first { $0.id == tabId }?.status == .working
         case .closed: return false
         // An idea's planning agent has no status on the wire (`Idea` carries only its pane).
         case .idea: return false
         case .supervisor: return store.agents[Supervisor.id]?.status == .working
         }
+    }
+
+    /// The Workspace agent, in its own chat: its activity row has Stop and the queue (AgentActivity.swift).
+    private var workspaceAgent: WorkspaceAgentState? {
+        guard case .workspaceAgent(let ws) = chat else { return nil }
+        return store.agents[ws]
     }
 
     /// The prompt this Session's Lead is waiting on (`Orchestrator.pendingPrompt`), unless just answered here.
@@ -189,7 +199,10 @@ struct ChatView: View {
                             .motionTransition(Motion.item)
                             .id(prompt.id)
                     }
-                    if working {
+                    if working, let agent = workspaceAgent {
+                        AgentActivityRow(workspaceId: workspaceId, state: agent) { showQueue = true }
+                            .motionTransition(Motion.item)
+                    } else if working {
                         HStack(spacing: 8) {
                             AppMarkTile(size: 20)
                             ProgressView().controlSize(.small)
@@ -300,6 +313,7 @@ struct ChatView: View {
         .safeAreaInset(edge: .bottom) {
             if let footer { footer } else { composer }
         }
+        .queuedInputsSheet(workspaceId: workspaceId, isPresented: $showQueue)
         // Agent tools (AgentTools.swift): this agent's MCP servers and skills, as a chip at the head of the chat.
         .safeAreaInset(edge: .top, spacing: 0) {
             if let pane = toolsPane {
