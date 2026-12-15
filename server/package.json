@@ -11,6 +11,7 @@
     "parity:report": "PARITY_REPORT=1 node --disable-warning=ExperimentalWarning scripts/with-data-dir.ts node --test --disable-warning=ExperimentalWarning --import ./src/test-setup.ts src/cloud/parity.test.ts",
     "e2e:reminders": "node --disable-warning=ExperimentalWarning scripts/e2e-reminders.ts",
     "purge:secrets": "node --disable-warning=ExperimentalWarning scripts/purge-secrets.ts",
+    "telemetry": "node --disable-warning=ExperimentalWarning scripts/telemetry.ts",
     "cloud:snapshot": "node --disable-warning=ExperimentalWarning scripts/cloud-snapshot.ts",
     "cloud:e2e": "node --disable-warning=ExperimentalWarning scripts/cloud-e2e.ts",
     "qa:prompts": "node --disable-warning=ExperimentalWarning scripts/qa-prompts.ts",

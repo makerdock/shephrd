@@ -64,6 +64,7 @@ import { archiveItem, unarchiveItem } from '../store/list-items.ts';
 import { getTodos, unfinishedMessage } from '../store/session-todos.ts';
 import { closeFromApp, closePreview, readAgentText, sendToSession } from './sessions.ts';
 import { Activity, isTestCommand } from './activity.ts';
+import { recordHook } from '../telemetry/record.ts';
 import { Routines, addRoutine, cancelRoutine, getRoutine, listRoutines } from './routines.ts';
 import { schedulerRunsRouter } from './scheduler-runs-routes.ts';
 import { addReminderFromTool, cancelForTool, compactReminder, listForTool, snoozeForTool } from './reminder-tools.ts';
@@ -966,6 +967,8 @@ export function workspaceAgentRouter(fleet: Fleet, prompts: PromptParser) {
     if (b.event === 'UserPromptSubmit' || b.event === 'Stop') pendingPrompts.clearPane(pane);
     // That tool ran, so its permission was answered in the terminal.
     if (b.event === 'PostToolUse') pendingPrompts.ranTool(pane, str(b.tool, 80), str(b.input, 400));
+    // The telemetry store (server/src/telemetry/) keeps every hook as a record of what the Session did; it never throws.
+    recordHook(fleet, pane, b);
     const known = activity.record({ event: b.event, paneId: pane, tool: str(b.tool, 80), input: str(b.input, 400), output: str(b.output, 2000), prompt: str(b.prompt, 400), message: str(b.message, 400) });
     res.json({ ok: true, known });
   });

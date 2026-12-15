@@ -24,6 +24,8 @@ import { systemTurn } from '../transcripts/notice.ts';
 import { QueryError, prodwatchQuery } from '../prodwatch/query.ts';
 import { requestForSession } from '../workspace-agent/ledger.ts';
 import { handoffRouter } from '../handoff/routes.ts';
+import { runTelemetryOp, telemetryScope } from '../telemetry/api.ts';
+import { TelemetryQueryError } from '../telemetry/query.ts';
 
 /**
  * The supervisor tools, called by the `shephrd` MCP server (plugins/claude-code/mcp/server.ts, also loaded by OpenCode)
@@ -39,6 +41,7 @@ function caller(fleet: Fleet, req: Request): Caller {
 function fail(res: Response, err: unknown) {
   if (err instanceof ScopeError) return void res.status(err.status).json({ error: err.message });
   if (err instanceof PlaybookError) return void res.status(err.status).json({ error: err.message });
+  if (err instanceof TelemetryQueryError) return void res.status(err.status).json({ error: err.message });
   if (err instanceof TodoError) return void res.status(err.status).json({ error: err.message });
   if (err instanceof PlanError || err instanceof MeetingError || err instanceof AlignmentError) return void res.status(400).json({ error: err.message });
   res.status(500).json({ error: (err as Error).message });
@@ -170,6 +173,19 @@ export function mcpRouter(fleet: Fleet, interviews: Interviews, scheduler: Sched
       res.json(await prodwatchQuery.run(req.body ?? {}, { workspaceId: c.workspace.id, requestText: request?.text ?? null }));
     } catch (err) {
       if (err instanceof QueryError) return void res.status(err.status).json({ error: err.message });
+      fail(res, err);
+    }
+  });
+
+  /**
+   * `telemetry_*`: query the recorded history of what the caller may read (telemetry/, `telemetryScope`): the Workspace agent
+   * its Workspace, a Project or Session agent its own, a Worker its own pane. Read-only; a caller never names its scope.
+   */
+  r.post('/telemetry/:op', (req, res) => {
+    try {
+      const c = caller(fleet, req);
+      res.json(runTelemetryOp(req.params.op, req.body ?? {}, telemetryScope(c)));
+    } catch (err) {
       fail(res, err);
     }
   });

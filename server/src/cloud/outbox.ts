@@ -202,6 +202,7 @@ export function stateForHook(event: unknown): 'working' | 'blocked' | 'idle' | n
     case 'UserPromptSubmit':
     case 'PreToolUse':
     case 'PostToolUse':
+    case 'PostToolUseFailure':
     case 'PreCompact':
       return 'working';
     case 'Notification':

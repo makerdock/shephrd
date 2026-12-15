@@ -10,6 +10,7 @@
  * close: unless discarding, read uncommitted / unpushed work over exec and refuse if there is any (or if the box can't
  *        be read). Then delete the box.
  */
+import { readTelemetrySettings } from '../telemetry/settings.ts';
 import { inFlightFor, inFlightNote } from '../handoff/store.ts';
 import { randomUUID } from 'node:crypto';
 import { type CapDecision, CapGate, type CloudCaps, checkCaps, readCaps } from './caps.ts';
@@ -168,6 +169,8 @@ export class CloudBoxes {
         SHEPHRD_WORKSPACE: input.workspaceId,
         SHEPHRD_BRANCH: input.branch,
         SHEPHRD_REPO: input.repo,
+        // Telemetry off here means the box's hooks never write prompts or tool output to its outbox.
+        ...(readTelemetrySettings().enabled ? {} : { SHEPHRD_TELEMETRY: '0' }),
         ...(input.parentPaneId ? { SHEPHRD_ROLE: 'worker', SHEPHRD_PARENT_PANE: input.parentPaneId } : {}),
       });
       const created = await this.provider.create({

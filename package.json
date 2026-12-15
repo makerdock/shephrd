@@ -17,6 +17,7 @@
   "scripts": {
     "dev": "npm run dev -w @shephrd/server",
     "start": "npm run start -w @shephrd/server",
+    "telemetry": "npm run telemetry -w @shephrd/server --",
     "pair": "node --disable-warning=ExperimentalWarning scripts/pair.ts",
     "lint": "npm run typecheck --workspaces --if-present && tsc -p scripts && node assets/harness/render.mjs --check",
     "test": "npm run test --workspaces --if-present",

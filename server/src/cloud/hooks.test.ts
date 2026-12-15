@@ -50,7 +50,7 @@ const outbox = (home: string) =>
     .filter(Boolean)
     .map((l) => JSON.parse(l));
 
-const EVENTS = ['SessionStart', 'UserPromptSubmit', 'PreToolUse', 'PostToolUse', 'Notification', 'PreCompact', 'Stop', 'SubagentStop'];
+const EVENTS = ['SessionStart', 'UserPromptSubmit', 'PreToolUse', 'PostToolUse', 'PostToolUseFailure', 'Notification', 'PreCompact', 'Stop', 'SubagentStop'];
 
 describe('hooks in a box: every event goes upstream', () => {
   test('hooks.json routes every listed event to activity.mjs', () => {
@@ -80,7 +80,7 @@ describe('hooks in a box: every event goes upstream', () => {
       assert.ok(e && e.kind === 'hook', l.body.event);
     }
     assert.equal(lines.find((l) => l.body.event === 'PreToolUse').body.input, 'echo PreToolUse');
-    assert.deepEqual(EVENTS.map((ev) => stateForHook(ev)), [null, 'working', 'working', 'working', 'blocked', 'working', 'idle', null]);
+    assert.deepEqual(EVENTS.map((ev) => stateForHook(ev)), [null, 'working', 'working', 'working', 'working', 'blocked', 'working', 'idle', null]);
   });
 
   test('the hook keeps transcript_path and a 2000-character tail of the last reply', async () => {
@@ -107,7 +107,7 @@ describe('hooks in a box: every event goes upstream', () => {
     assert.deepEqual(seen, [[id, '/home/box/.claude/projects/-w/x.jsonl']]);
   });
 
-  test('a local pane posts the events it always did, and none of the box-only ones', async () => {
+  test('a local pane posts every event but the box-only compaction', async () => {
     const seen: string[] = [];
     const server = http.createServer((req, res) => {
       let b = '';
@@ -124,7 +124,7 @@ describe('hooks in a box: every event goes upstream', () => {
     } finally {
       server.close();
     }
-    assert.deepEqual(seen, ['UserPromptSubmit', 'PostToolUse', 'Notification', 'Stop', 'SubagentStop']);
+    assert.deepEqual(seen, ['SessionStart', 'UserPromptSubmit', 'PreToolUse', 'PostToolUse', 'PostToolUseFailure', 'Notification', 'Stop', 'SubagentStop']);
   });
 });
 
