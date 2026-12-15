@@ -532,6 +532,11 @@ final class LanClient: @unchecked Sendable {
         try await send(WorkspaceSkills.self, "GET", "api/workspaces/\(workspaceId)/skills")
     }
 
+    /// `GET /api/workspaces/:id/composer-skills`: the composer's `/` list (on the phone's allowlist).
+    func composerSkills(_ workspaceId: String) async throws -> ComposerSkills {
+        try await send(ComposerSkills.self, "GET", "api/workspaces/\(workspaceId)/composer-skills")
+    }
+
     func knownWorkspaces() async throws -> KnownWorkspaces { try await send(KnownWorkspaces.self, "GET", "api/workspaces/known") }
 
     /// `POST /api/workspaces`: opens a Workspace on an existing git repo inside the Mac user's home. The Mac checks the
@@ -585,8 +590,13 @@ final class LanClient: @unchecked Sendable {
     }
 
     /// `GET /api/workspaces/:id/pull-requests`: the PRs the Workspace's Sessions raised, open or merged, with state and merge-readiness.
-    func workspacePrs(_ workspaceId: String) async throws -> [SessionPr] {
-        try await send(WorkspacePrs.self, "GET", "api/workspaces/\(workspaceId)/pull-requests", timeout: 30).prs
+    func workspacePrs(_ workspaceId: String) async throws -> WorkspacePrs {
+        try await send(WorkspacePrs.self, "GET", "api/workspaces/\(workspaceId)/pull-requests", timeout: 30)
+    }
+
+    /// `GET /api/workspaces/:id/todos`: every live Session's open todos, PR chips and the Needs-you rows.
+    func workspaceTodos(_ workspaceId: String) async throws -> WorkspaceTodos {
+        try await send(WorkspaceTodos.self, "GET", "api/workspaces/\(workspaceId)/todos", timeout: 30)
     }
 
     /// `GET /api/artifacts?workspace=`: a Workspace's HTML artifacts, newest first.
@@ -610,6 +620,16 @@ final class LanClient: @unchecked Sendable {
     /// `POST /api/artifact-actions/:id`: run one by index; the Mac sends its prompt to the artifact's owner.
     func runArtifactAction(_ id: String, index: Int, version: Int) async throws -> RunArtifactActionResult {
         try await send(RunArtifactActionResult.self, "POST", "api/artifact-actions/\(id)", body: RunArtifactActionRequest(index: index, version: version))
+    }
+
+    /// `GET /api/artifacts/:id/decision`: the plan this artifact is, for its page's Needs-you band.
+    func artifactDecisionState(_ id: String) async throws -> ArtifactDecisionState {
+        try await send(ArtifactDecisionState.self, "GET", "api/artifacts/\(id)/decision")
+    }
+
+    /// `POST /api/artifacts/:id/decision`: the page's Approve / Request changes; the Mac decides it like the chat card.
+    func decideArtifact(_ id: String, _ request: ArtifactDecisionRequest) async throws -> ArtifactDecisionResult {
+        try await send(ArtifactDecisionResult.self, "POST", "api/artifacts/\(id)/decision", body: request)
     }
 
     /// The in-app viewer's fetch (`ArtifactSchemeHandler`): one file of an artifact, `api/<path>`, over the pinned

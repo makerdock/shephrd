@@ -37,7 +37,7 @@ describe('orchestrator tools, harness-neutral surface', () => {
       // It must serialize: the stdio bridge sends it as JSON-RPC.
       JSON.stringify(json);
     }
-    for (const expected of ['spawn_session', 'list_sessions', 'send_to_session', 'close_session', 'read_playbook']) {
+    for (const expected of ['spawn_session', 'list_sessions', 'send_to_session', 'close_session', 'read_playbook', 'pr_list']) {
       assert.ok(names.has(expected), `${expected} is in the set`);
     }
   });

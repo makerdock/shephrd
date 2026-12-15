@@ -15,6 +15,7 @@ import { setPlanStatus } from './plan-registry.ts';
 import { getRequest, listChatRequests, listRequests, requestForSession, saveRequest } from './ledger.ts';
 import { feedbackProgress, fixRequestFor, listFeedback } from './feedback.ts';
 import { anchorMessage, answerItem, decisionItem, pendingChat, resolveDecision } from './chat-cards.ts';
+import { otherPrs, repoPrsSoon } from './repo-prs.ts';
 import { betterSource, MAX_SESSION_PRS, openedPrUrls, orderPrs, pool, toSessionPr, type PrSource } from './session-prs.ts';
 import { friendlyMergeError, gateMerge, mergeBlocker, mergeChoice, mergeDetail, mergeApproval, mergeFailureCode, OTHER_REPO, pickCardPr, prRefUrls, settled } from './merge-gate.ts';
 import { asksUser, markActed, markDone, onActed, phaseOf, showsCards, stillRunning } from './phase.ts';
@@ -1337,12 +1338,19 @@ export class Attention {
       }),
     );
     const scope = await workspaceRepos(ws?.root ?? null);
+    // Started beside the Sessions' own reads, and bounded, so a slow `gh pr list` doesn't hold those back.
+    const repoRead = repoPrsSoon(ws?.root ?? null);
     const urls = [...found.keys()].filter((u) => prInScope(u, scope)).sort((a, b) => found.get(b)!.at - found.get(a)!.at).slice(0, MAX_SESSION_PRS);
     const read = await pool(urls, 6, async (u) => {
       const pr = await prInfo(u, PR_TTL_MS, SETTLED_PR_TTL_MS);
       return pr ? toSessionPr(pr, found.get(u)!, prMergedAtOf(u)) : null;
     });
-    return { workspaceId, prs: orderPrs(read.filter((p): p is SessionPr => !!p)) };
+    const prs = orderPrs(read.filter((p): p is SessionPr => !!p));
+    // The same refresh also carries every other live PR in the repo (repo-prs.ts), a separate list from the Sessions' own.
+    // Matched against every PR a Session raised here, not only the capped list, so none shows up in both groups.
+    const own = [...found.keys()].map((u) => ({ url: u, number: Number(u.match(/\/pull\/(\d+)/)?.[1]) || null, repo: prRepo(u) }));
+    const repoPrs = otherPrs([...prs, ...own], await repoRead, scope);
+    return { workspaceId, prs, repoPrs };
   }
 
   /** Every PR URL a Project or Session mentions, from any source, before scoping. */

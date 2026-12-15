@@ -15,6 +15,7 @@ import { capabilityInventory, clearInventoryCache, type InventoryOptions } from 
 import { withCodexMirrorNotes } from './codex-mirror.ts';
 import { PolicyError, getPolicy, resolve, setPolicy, type PolicyTarget } from './policy.ts';
 import { configuredCapabilities, getAgentCapabilities, onCapabilities } from './status.ts';
+import { composerSkills } from './skill-catalog.ts';
 import { link, planLink, unlink } from './skills-link.ts';
 
 /**
@@ -26,6 +27,7 @@ import { link, planLink, unlink } from './skills-link.ts';
  *   (which validates every name) and records who: `user` from the Mac, `device:<id>` from a full-scope LAN device.
  * - `GET /agents/:paneId/capabilities`: the status registry's entry, else one resolved now from the config and the
  *   policy (`source: 'config'`). `paneId` may be `workspace-agent:<workspaceId>`.
+ * - `GET /workspaces/:id/composer-skills`: the composer's skill autocomplete list (skill-catalog.ts).
  * - `GET|POST|DELETE /capabilities/skills-link`: the plan, link, unlink (skills-link.ts).
  *
  * Writes go through `http/guard.ts` (X-Shephrd: 1) on localhost. On the LAN only the GETs are on the phone allowlist
@@ -76,6 +78,13 @@ export function capabilitiesRouter(fleet: CapabilitiesFleet, opts: CapabilitiesR
   r.get('/capabilities', (req, res) => {
     if (req.query.refresh === '1') clearInventoryCache();
     res.json(inventoryFor(fleet.state.workspaces.map((w) => w.root)));
+  });
+
+  // The composer's `/` autocomplete: name, one line and source for every skill the Workspace agent can use (skill-catalog.ts).
+  r.get('/workspaces/:id/composer-skills', (req, res) => {
+    const ws = workspace(req.params.id);
+    if (!ws) return void res.status(404).json({ error: 'no such Workspace' });
+    res.json(composerSkills({ id: ws.id, root: ws.root }, opts.inventory));
   });
 
   r.get('/workspaces/:id/capabilities', (req, res) => {

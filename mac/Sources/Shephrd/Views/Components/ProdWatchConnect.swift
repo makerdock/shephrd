@@ -90,7 +90,7 @@ struct ProdWatchConnectSheet: View {
             if ProdWatchModel.hasComposio(source.kind) {
                 option("Composio", "Sign in once in your browser. Recommended.", primary: true) { await start(.composio) }
             }
-            option("API key", "Shephrd asks for the key in a secure field on Needs you. It is never shown here.", primary: !ProdWatchModel.hasComposio(source.kind)) { await start(.secret) }
+            option("API key", "Shephrd asks for the key in a secure field in the Inbox. It is never shown here.", primary: !ProdWatchModel.hasComposio(source.kind)) { await start(.secret) }
         }
     }
 
@@ -123,7 +123,7 @@ struct ProdWatchConnectSheet: View {
     private func key(_ names: [String]) -> some View {
         VStack(alignment: .leading, spacing: 8) {
             Text("Paste the key on the Needs-you card").font(Theme.font(13, .medium)).foregroundStyle(Theme.textStrong)
-            Text(names.isEmpty ? "The key is already requested. Find it under Needs you or Settings → Keys & secrets."
+            Text(names.isEmpty ? "The key is already requested. Find it in the Inbox or Settings → Keys & secrets."
                  : "Asked for \(names.joined(separator: ", ")). The card has a secure paste field; the key is saved to your Keys & secrets and never shown here. \(title) connects when it is saved.")
                 .font(Theme.font(12)).foregroundStyle(Theme.text).fixedSize(horizontal: false, vertical: true)
             HStack(spacing: 8) { ProgressView().controlSize(.small); Text("Waiting for the key…").font(Theme.font(12)).foregroundStyle(Theme.textFaint) }
