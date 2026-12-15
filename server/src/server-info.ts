@@ -1,4 +1,4 @@
-import { execFile } from 'node:child_process';
+import { execFile, execFileSync } from 'node:child_process';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -12,7 +12,9 @@ import { hostFingerprint, hostWarning, otherServers } from './host-servers.ts';
  * Server identity (`GET /api/server`, `LanPairResponse.server`): which Shephrd server this is, so a client holding
  * several connections can tell them apart. `id` is a random UUID made once and kept in `<dataDir>/server-id` (0600), so
  * a connection survives the box's IP changing. `name` is `SHEPHRD_SERVER_NAME`, else the hostname. `version` is the root
- * `package.json` version (not a git SHA: the box may run from a tarball). `herdrVersion` comes from `herdr --version`,
+ * `package.json` version plus semver build metadata from git, `0.1.0+1312.abc1234` (`computeVersion`): the commit count
+ * rises with every commit on main, so every update raises it, and a restart of one commit reports the same string. Without
+ * usable git (a tarball, a shallow clone whose count would be wrong) it is the plain package version. `herdrVersion` comes from `herdr --version`,
  * asked once in the background with a short timeout and cached; null when herdr is missing. Nothing here blocks startup.
  */
 
@@ -57,13 +59,53 @@ function askHerdrVersion(): Promise<string | null> {
   });
 }
 
-function rootVersion(): string {
+/** What git says about the checkout: the commit count of HEAD and its short SHA. */
+export interface GitBuild {
+  count: number;
+  sha: string;
+}
+
+/**
+ * `0.1.0` + `{count: 1312, sha: 'abc1234'}` → `0.1.0+1312.abc1234`. Semver build metadata: the leading
+ * `major.minor.patch` still parses, and the count orders builds (compare it as a number, not as text). No git info → `pkgVersion`.
+ */
+export function computeVersion(pkgVersion: string, git: GitBuild | null): string {
+  if (!git || !Number.isInteger(git.count) || git.count < 1 || !/^[0-9a-f]{4,40}$/.test(git.sha)) return pkgVersion;
+  return `${pkgVersion.split('+')[0]}+${git.count}.${git.sha}`;
+}
+
+/** The build number of a `computeVersion` string, null for a plain version. */
+export function buildNumber(version: string): number | null {
+  const m = /\+(\d+)\.[0-9a-f]+$/.exec(version);
+  return m ? Number(m[1]) : null;
+}
+
+/** Commit count and short SHA of HEAD in `root`; null without git, outside a repository, or in a shallow clone (its count is not monotonic). Never throws. */
+export function readGitBuild(root: string): GitBuild | null {
+  const git = (...args: string[]) =>
+    execFileSync('git', args, { cwd: root, timeout: HERDR_TIMEOUT_MS, stdio: ['ignore', 'pipe', 'ignore'] }).toString().trim();
   try {
-    const pkg = JSON.parse(fs.readFileSync(path.resolve(import.meta.dirname, '../../package.json'), 'utf8'));
+    if (git('rev-parse', '--is-shallow-repository') !== 'false') return null;
+    const count = Number(git('rev-list', '--count', 'HEAD'));
+    const sha = git('rev-parse', '--short=7', 'HEAD');
+    return { count, sha };
+  } catch {
+    return null;
+  }
+}
+
+function packageVersion(root: string): string {
+  try {
+    const pkg = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8'));
     return typeof pkg.version === 'string' ? pkg.version : 'unknown';
   } catch {
     return 'unknown';
   }
+}
+
+/** The version this checkout reports: package version + git build. Read once, when the server starts (an update restarts it). */
+export function checkoutVersion(root = path.resolve(import.meta.dirname, '../..')): string {
+  return computeVersion(packageVersion(root), readGitBuild(root));
 }
 
 export class ServerIdentity {
@@ -92,7 +134,7 @@ export class ServerIdentity {
       name: serverName(opts.env ?? process.env, hostname),
       hostname,
       os: process.platform,
-      version: opts.version ?? rootVersion(),
+      version: opts.version ?? checkoutVersion(),
       hostId: hostFingerprint(hostname, opts.machineId),
     };
     this.warn = opts.hostWarning ?? ((id) => hostWarning(otherServers(id)));
