@@ -1,4 +1,4 @@
-import type { AttentionItem, Orchestrator, SessionPr, TodoPr, WorkspaceTodoGroup, WorkspaceTodoItem, WorkspaceTodoNeeds, WorkspaceTodos } from '@shephrd/shared';
+import type { AttentionItem, Orchestrator, SessionPr, SessionTodo, TodoPr, WorkspaceTodoGroup, WorkspaceTodoItem, WorkspaceTodoNeeds, WorkspaceTodos } from '@shephrd/shared';
 
 /**
  * The Workspace's combined todo list (`GET /api/workspaces/:id/todos`): every live Session's open todos grouped by
@@ -15,9 +15,23 @@ const chip = (p: { url: string; number: number | null; state: TodoPr['state']; c
 /** The PR a title names (`#123` or a PR link), looked up in the Session's own PRs first, then the Workspace's. */
 export function prInTitle(title: string, own: TodoPr[], all: TodoPr[]): TodoPr | null {
   const m = PR_REF.exec(title);
-  const n = m ? Number(m[1] ?? m[2]) : NaN;
+  // A link names its repo too: another repo's #12 is not this one's.
+  if (m?.[1]) return all.find((p) => p.url.toLowerCase() === m[0].toLowerCase()) ?? null;
+  const n = m ? Number(m[2]) : NaN;
   if (!Number.isFinite(n)) return null;
   return own.find((p) => p.number === n) ?? all.find((p) => p.number === n) ?? null;
+}
+
+/**
+ * Each item with its subtasks right after it, the top-level ones in the given order. The stored list appends a subtask at
+ * the end, so drawn as it is, it would sit under whatever item came last. A subtask whose parent is not in `list` (a done
+ * one under an open parent) stands alone, with no `parentId`.
+ */
+function nested(list: SessionTodo[]): SessionTodo[] {
+  const ids = new Set(list.map((t) => t.id));
+  return list
+    .filter((t) => !t.parentId || !ids.has(t.parentId))
+    .flatMap((top) => [{ ...top, parentId: null }, ...list.filter((t) => t.parentId === top.id)]);
 }
 
 export function buildWorkspaceTodos(workspaceId: string, orchestrators: Orchestrator[], prs: SessionPr[], cards: AttentionItem[]): WorkspaceTodos {
@@ -28,7 +42,7 @@ export function buildWorkspaceTodos(workspaceId: string, orchestrators: Orchestr
   for (const o of orchestrators) {
     if (o.level !== 'project' || o.archivedAt || !o.todos?.length) continue;
     const mine = prs.filter((p) => p.session.orchestratorId === o.id).flatMap((p) => chip(p) ?? []);
-    const item = (t: NonNullable<Orchestrator['todos']>[number]): WorkspaceTodoItem => ({
+    const item = (t: SessionTodo): WorkspaceTodoItem => ({
       id: t.id,
       title: t.title,
       status: t.status as WorkspaceTodoItem['status'],
@@ -45,8 +59,8 @@ export function buildWorkspaceTodos(workspaceId: string, orchestrators: Orchestr
       g: {
         orchestratorId: o.id,
         name: o.name,
-        items: [...open].sort((a, b) => rank(a) - rank(b)).map(item),
-        done: [...done].sort((a, b) => (b.completedAt ?? 0) - (a.completedAt ?? 0)).map(item),
+        items: nested([...open].sort((a, b) => rank(a) - rank(b))).map(item),
+        done: nested([...done].sort((a, b) => (b.completedAt ?? 0) - (a.completedAt ?? 0))).map(item),
         prs: mine,
       },
     });

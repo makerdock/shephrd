@@ -1,60 +1,28 @@
 import SwiftUI
 
-/// The Workspace's combined todo list (`GET /api/workspaces/:id/todos`): the open Needs-you cards as rows on top, then
-/// every live Session's open todos grouped under its name, each group with its PR chips and a "Done (N)" fold. Tapping a
-/// todo opens its Session; tapping a Needs-you row opens the same cards as the header's sheet (`showInbox`), so
-/// answering a card anywhere clears its row here. Read-only.
+/// The Workspace's combined todo list (`GET /api/workspaces/:id/todos`): every live Session's open todos grouped under its
+/// name, each group with its PR chips and a "Done (N)" fold. Tapping a todo opens its Session. Read-only. The route's
+/// Needs-you rows are not drawn: the page's aqua field shows the same cards above, live and answerable in place.
 struct WorkspaceTodoList: View {
     let todos: WorkspaceTodos
-    var showInbox: () -> Void = {}
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
-            if !todos.needsYou.isEmpty {
-                VStack(spacing: 0) {
-                    ForEach(Array(todos.needsYou.enumerated()), id: \.element.id) { i, n in
-                        if i > 0 { Divider().overlay(Theme.line).padding(.leading, 36) }
-                        NeedsTodoRow(needs: n, action: showInbox)
-                    }
-                }
-                .card(radius: Theme.Radius.card)
-                .motionTransition(Motion.item)
-            }
-            ForEach(todos.sessions) { g in
+            ForEach(todos.sessions, id: \.listId) { g in
                 TodoGroupCard(group: g).motionTransition(Motion.item)
             }
-            if todos.needsYou.isEmpty && todos.sessions.isEmpty {
+            if todos.sessions.isEmpty {
                 Text("No open todos. Sessions write theirs as their first step.")
                     .font(.callout).foregroundStyle(Theme.text2).padding(.top, 8)
             }
         }
-        .motion(value: todos.needsYou.map(\.id))
         .motion(value: todos.sessions.map { $0.id + ":" + $0.items.map(\.id).joined(separator: ",") })
     }
 }
 
-/// "Needs you · Merge #438": the card as a todo row.
-private struct NeedsTodoRow: View {
-    let needs: WorkspaceTodoNeeds
-    let action: () -> Void
-
-    var body: some View {
-        HStack(spacing: 10) {
-            Button(action: action) {
-                HStack(alignment: .firstTextBaseline, spacing: 10) {
-                    Image(systemName: "circle.fill").font(.system(size: 9)).foregroundStyle(Theme.needs).frame(width: 18)
-                    (Text("Needs you · ").foregroundStyle(Theme.needsText).fontWeight(.semibold) + Text(needs.title).foregroundStyle(Theme.text))
-                        .font(.subheadline).lineLimit(3).multilineTextAlignment(.leading)
-                    Spacer(minLength: 4)
-                }
-                .padding(.vertical, 10).frame(minHeight: 44).contentShape(Rectangle())
-            }
-            .buttonStyle(PressFadeButtonStyle())
-            if let pr = needs.pr { TodoPrChip(pr: pr) }
-        }
-        .padding(.horizontal, 14)
-        .accessibilityHint("Shows the card")
-    }
+private extension WorkspaceTodoGroup {
+    /// Not the bare Session id: the Todo page scrolls to a Session's own row by that (`WorkspaceView`'s `.id(o.id)`).
+    var listId: String { "todos:" + orchestratorId }
 }
 
 private struct TodoGroupCard: View {
@@ -192,23 +160,36 @@ struct WorkspaceTodoFixtureScreen: View {
         func item(_ i: String, _ t: String, _ s: String = "pending", pr: TodoPr? = nil, parent: String? = nil) -> WorkspaceTodoItem {
             WorkspaceTodoItem(id: i, title: t, status: s, parentId: parent, pr: pr)
         }
-        if kind == "none" { return WorkspaceTodos(workspaceId: "fx", needsYou: [], sessions: []) }
+        func list(_ sessions: [WorkspaceTodoGroup]) -> WorkspaceTodos { WorkspaceTodos(workspaceId: "fx", needsYou: [], sessions: sessions) }
+        if kind == "none" { return list([]) }
         if kind == "worst" {
             let long = "Reconcile the extraordinarily long-named migration of internationalised 日本語のテキスト and emoji 🚀🚀 handling across every single surface before merging"
-            let sessions = (0..<9).map { n in
-                WorkspaceTodoGroup(
-                    orchestratorId: "t\(n)", name: n == 0 ? long : "Session \(n)",
-                    items: (0..<9).map { item("s\($0)", $0 == 0 ? long : "Item \($0) of session \(n)", $0 == 1 ? "in_progress" : "pending", pr: $0 == 2 ? pr(100 + n, "open", "failing") : nil) },
-                    done: (0..<3).map { item("d\($0)", "Done \($0)", "done") },
-                    prs: (0..<4).map { pr(200 + n * 4 + $0, ["open", "draft", "merged", "closed"][$0], $0 == 0 ? "pending" : nil) })
+            let states = ["open", "draft", "merged", "closed"]
+            // Plain loops with types: nested closures here were more than the type checker should be asked to solve.
+            var sessions: [WorkspaceTodoGroup] = []
+            for n in 0..<9 {
+                var items: [WorkspaceTodoItem] = []
+                for i in 0..<9 {
+                    let title: String = i == 0 ? long : "Item \(i) of session \(n)"
+                    let chip: TodoPr? = i == 2 ? pr(100 + n, "open", "failing") : nil
+                    items.append(item("s\(i)", title, i == 1 ? "in_progress" : "pending", pr: chip, parent: i == 4 ? "s3" : nil))
+                }
+                var done: [WorkspaceTodoItem] = []
+                for i in 0..<3 { done.append(item("d\(i)", "Done \(i)", "done")) }
+                var prs: [TodoPr] = []
+                for i in 0..<4 { prs.append(pr(200 + n * 4 + i, states[i], i == 0 ? "pending" : nil)) }
+                sessions.append(WorkspaceTodoGroup(orchestratorId: "t\(n)", name: n == 0 ? long : "Session \(n)", items: items, done: done, prs: prs))
             }
-            let needs = (0..<4).map { WorkspaceTodoNeeds(id: "n\($0)", kind: "pr", title: $0 == 0 ? long : "Merge #\(438 + $0)", at: Double($0), orchestratorId: nil, pr: pr(438 + $0, "open", "passing")) }
-            return WorkspaceTodos(workspaceId: "fx", needsYou: needs, sessions: sessions)
+            return list(sessions)
         }
-        return WorkspaceTodos(workspaceId: "fx", needsYou: [WorkspaceTodoNeeds(id: "n1", kind: "pr", title: "Merge #438", at: 1, orchestratorId: "t1", pr: pr(438, "open", "passing"))], sessions: [
-            WorkspaceTodoGroup(orchestratorId: "t1", name: "Workspace todo: all Sessions", items: [item("s1", "Server route", "in_progress"), item("s2", "iPhone list", pr: pr(438, "open", "failing")), item("s3", "Docs")], done: [item("s4", "Explore", "done")], prs: [pr(438, "open", "failing")]),
-            WorkspaceTodoGroup(orchestratorId: "t2", name: "Fix composer newline", items: [item("s1", "Verify on device")], done: [], prs: [pr(434, "merged"), pr(436, "draft")]),
-        ])
+        let first = WorkspaceTodoGroup(
+            orchestratorId: "t1", name: "Workspace todo: all Sessions",
+            items: [item("s1", "Server route", "in_progress"), item("s2", "iPhone list", pr: pr(438, "open", "failing")), item("s3", "Docs")],
+            done: [item("s4", "Explore", "done")], prs: [pr(438, "open", "failing")])
+        let second = WorkspaceTodoGroup(
+            orchestratorId: "t2", name: "Fix composer newline",
+            items: [item("s1", "Verify on device")], done: [], prs: [pr(434, "merged"), pr(436, "draft")])
+        return list([first, second])
     }
 
     var body: some View {

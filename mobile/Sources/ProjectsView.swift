@@ -49,7 +49,7 @@ struct ProjectsHome: View {
             if list.isEmpty {
                 NavigationStack {
                     VStack(spacing: 12) {
-                        if store.error != nil {
+                        if store.error != nil || store.serverNotice != nil {
                             // Why (expired, revoked, certificate changed, unreachable) and the fix (ServerRepair.swift).
                             ConnectionErrorView()
                         } else if store.state == nil {
@@ -61,7 +61,7 @@ struct ProjectsHome: View {
                     }
                     .padding()
                     .toolbar {
-                        ToolbarItem(placement: .topBarLeading) { LiveBadge(live: store.live) }
+                        ToolbarItem(placement: .topBarLeading) { LiveBadge(live: store.live, notice: store.serverNotice) }
                         ToolbarItem(placement: .topBarTrailing) { ConnectionMenu(showAll: nil) }
                     }
                 }
@@ -443,13 +443,14 @@ struct ProjectPage: View {
         .background(Theme.bg)
         .safeAreaInset(edge: .top, spacing: 0) {
             VStack(spacing: 8) {
-                // No "N need you" bar: the header block opens the Needs-you sheet, and Todo lists the cards as rows.
+                // No "N need you" bar: the header block opens the Needs-you sheet, and Todo opens with the aqua field.
                 ModeSwitch(mode: $mode, badge: todoBadge, artifactCount: store.artifacts[workspaceId]?.count ?? 0)
-                if store.error != nil { ConnectionErrorView(compact: true).motionTransition(Motion.item) }
+                if store.error != nil || store.serverNotice != nil { ConnectionErrorView(compact: true).motionTransition(Motion.item) }
             }
             .padding(.horizontal, Theme.Space.margin).padding(.top, 2).padding(.bottom, 10)
             .background(Theme.bg)
             .motion(value: store.error != nil)
+            .motion(value: store.serverNotice)
         }
         .task(id: workspaceId) { await store.loadArtifacts(workspaceId) }
         .navigationTitle(store.workspace(workspaceId)?.displayName ?? "")
@@ -464,8 +465,7 @@ struct ProjectPage: View {
         }
         .toolbar {
             // One centred block: the project's name over "● Live · Agent working" (amber only when it waits on you).
-            // Aqua: in Todo the page opens with the name set large (`WorkspaceView`'s `PageTitle`), so the bar's block
-            // fades out there rather than say it twice.
+            // It shows in every mode: Todo no longer sets the name large on the page, so this is where it says which project.
             // Tapping it opens the Needs-you sheet (empty or not: its own "Nothing needs you" state).
             ToolbarItem(placement: .principal) {
                 Button {
@@ -481,21 +481,16 @@ struct ProjectPage: View {
                         }
                     }
                     HStack(spacing: 4) {
-                        LiveBadge(live: store.live)
+                        LiveBadge(live: store.live, notice: store.serverNotice)
                         Text("·").foregroundStyle(Theme.text3)
                         AgentStatusText(status: (store.agents[workspaceId] ?? store.workspace(workspaceId)?.workspaceAgent)?.status ?? .off)
                     }
                     .font(.caption)
                 }
-                .opacity(mode == .todo ? 0 : 1)
-                .motion(Motion.quick, value: mode)
                 .accessibilityElement(children: .combine)
-                .accessibilityHidden(mode == .todo)
                 }
                 .buttonStyle(PressFadeButtonStyle())
-                // Todo draws the name large on the page and hides this block: it must not catch taps there.
-                .allowsHitTesting(mode != .todo)
-                .accessibilityLabel("Show Needs you")
+                .accessibilityHint("Shows the Inbox")
                 .sensoryFeedback(.impact(weight: .light), trigger: logoTaps)
             }
             // A call with this Workspace's agent (CallIntents.swift).

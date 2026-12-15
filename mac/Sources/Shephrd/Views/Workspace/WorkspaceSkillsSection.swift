@@ -104,7 +104,6 @@ struct WorkspaceSkillsSection: View {
                     let list = WorkspaceSkillsDigest.sortedProject(s.project)
                     ForEach(list) { p in
                         projectRow(p)
-                        if p.id != list.last?.id { Divider() }
                     }
                 }
                 // Aqua: a hairline card (radius 18), no fill.
@@ -174,7 +173,6 @@ struct WorkspaceSkillsSection: View {
                                 .help("Hidden from this Workspace's agents; the skill stays installed")
                         }
                         .padding(10)
-                        if u.id != list.last?.id { Divider() }
                     }
                 }
                 // Aqua: a hairline card (radius 18), no fill.

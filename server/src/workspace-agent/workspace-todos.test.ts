@@ -41,6 +41,21 @@ test('a todo naming #N or a PR link gets that PR; the group lists its own PRs', 
   assert.equal(prInTitle('no ref', [], []), null);
 });
 
+test('a subtask follows its parent, and stands alone when its parent is in the other list', () => {
+  const sub = (id: string, status: SessionTodo['status'], createdAt: number, parentId: string) => ({ ...todo(id, status, createdAt), parentId });
+  const out = buildWorkspaceTodos('w', [orch('a', [
+    todo('A', 'pending', 1), todo('B', 'pending', 2), sub('A1', 'pending', 3, 'A'), sub('A2', 'in_progress', 4, 'A'), sub('B1', 'done', 5, 'B'), todo('C', 'in_progress', 6),
+  ])], [], []);
+  const g = out.sessions[0]!;
+  assert.deepEqual(g.items.map((i) => [i.id, i.parentId]), [['C', null], ['A', null], ['A2', 'A'], ['A1', 'A'], ['B', null]]);
+  assert.deepEqual(g.done.map((i) => [i.id, i.parentId]), [['B1', null]]);
+});
+
+test("a link to another repo's PR is not this Workspace's PR of the same number", () => {
+  const out = buildWorkspaceTodos('w', [orch('a', [todo('s1', 'pending', 1, 'Port https://github.com/x/y/pull/12')])], [pr(12, 'a')], []);
+  assert.equal(out.sessions[0]!.items[0]!.pr, null);
+});
+
 test('Needs-you cards come through by id, newest first', () => {
   const out = buildWorkspaceTodos('w', [], [], [card('a', 1), card('b', 9)]);
   assert.deepEqual(out.needsYou.map((n) => n.id), ['b', 'a']);

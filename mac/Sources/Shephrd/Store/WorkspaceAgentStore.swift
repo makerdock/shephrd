@@ -263,6 +263,7 @@ extension AppStore {
         pendingTarget[id] = nil
         autoRetried.remove(id)
         pendingWire[id] = nil
+        pendingSends[id] = nil
     }
 
     /// The chats with a message still waiting for its echo, read again (an event stream reconnect).
@@ -450,7 +451,8 @@ extension AppStore {
     func refreshCardPr(_ item: AttentionItem, force: Bool = false) async {
         guard !demo, item.pr != nil else { return }
         let now = Date()
-        if !force, let at = prStatusAskedAt[item.id], now.timeIntervalSince(at) < 5 { return }
+        // A forced read still joins one asked in the last second (the card's .task and the app coming to the front fire together).
+        if let at = prStatusAskedAt[item.id], now.timeIntervalSince(at) < (force ? 1 : 5) { return }
         prStatusAskedAt[item.id] = now
         guard let fresh = try? await api.attentionPrStatus(id: item.id) else { return }
         replaceAttentionItem(fresh)
@@ -597,7 +599,7 @@ extension AppStore {
     }
 }
 
-// MARK: - Scheduled: reminders and routines (docs/API.md "Scheduled: reminders and routines")
+// MARK: - Automations: reminders and routines (docs/API.md "Automations: reminders and routines")
 
 extension APIClient {
     /// `for` is a duration ("1h", "3d") or a moment ("tomorrow 9am").
@@ -630,10 +632,10 @@ extension APIClient {
 }
 
 extension AppStore {
-    /// The Workspace's "Scheduled" section; nil (an older server) reads as empty.
+    /// The Workspace's "Automations" section; nil (an older server) reads as empty.
     func scheduled(_ workspace: Workspace) -> ScheduledItems { workspace.scheduled ?? ScheduledItems() }
 
-    /// Runs one Scheduled action; `label` is imperative ("Snooze Coinbase backfill for 1 hour"). The list refreshes from the next `state` event, so there is nothing to reload here.
+    /// Runs one Automations action; `label` is imperative ("Snooze Coinbase backfill for 1 hour"). The list refreshes from the next `state` event, so there is nothing to reload here.
     /// `onError` lets the view undo an optimistic hide. A 400 shows the server's `{error}` text.
     func scheduledAction(_ label: String, onError: (() -> Void)? = nil, _ op: @escaping @Sendable (APIClient) async throws -> Void) {
         if demo { toast = "\(label) (demo)"; return }

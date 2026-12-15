@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// "lumen-app  Workspace agent   [3 scheduled · Prod watch off]" and "N sessions · M working · K need you · <agent status>".
+/// "lumen-app  Workspace agent   [3 automations · Prod watch off]" and "N sessions · M working · K need you · <agent status>".
 ///
 /// Two lines, the same pattern as the Session/Project header (`ProjectHeader`, #155):
 /// 1. The logo and the Workspace's name in full (`ProjectHeaderTitleLine`), the actions on the right

@@ -15,6 +15,7 @@ function deps(over: Partial<WorkerControlDeps> = {}) {
     cwdOf: () => '/wt',
     closePane: async (p) => void calls.push(`closePane ${p}`),
     removeWorktree: async (w) => void calls.push(`removeWorktree ${w}`),
+    scratch: (where) => (calls.push(`scratch ${JSON.stringify(where)}`), () => void calls.push('free scratch')),
     prompt: async (p, t) => void calls.push(`prompt ${p} ${t}`),
     acted: () => {},
     ...over,
@@ -43,7 +44,7 @@ test('close_worker on a local Worker checks its worktree', async () => {
   await assert.rejects(closeWorker(caller([local]), { worker: 'wH:p36' }, dirty.d), (e: { status: number }) => e.status === 409);
   const clean = deps();
   await closeWorker(caller([local]), { worker: 'wH:p36' }, clean.d);
-  assert.deepEqual(clean.calls, ['removeWorktree wW']);
+  assert.deepEqual(clean.calls, ['scratch {"pane":"wH:p36","workspace":"wW"}', 'removeWorktree wW', 'free scratch']);
 });
 
 test('only a Project agent, only its own Workers', async () => {
