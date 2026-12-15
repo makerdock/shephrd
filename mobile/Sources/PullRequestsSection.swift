@@ -49,12 +49,85 @@ struct PullRequestsSection: View {
                     }
                     .card(radius: Theme.Radius.card)
                 }
+                // The repo's other live PRs, read-only and collapsed.
+                if let others = store.workspaceRepoPrs[workspaceId], !others.isEmpty {
+                    RepoPullRequestsGroup(prs: others)
+                }
             }
             // The first read lands, a PR opens or merges, "Show all": rows enter, leave and move through `Motion`.
             .motion(value: list.map(\.id))
             .motion(Motion.quick, value: ready)
             .motionTransition(Motion.item)
         }
+    }
+}
+
+/// "Other open PRs": what `WorkspacePrs.repoPrs` carries, the repo's live PRs no Session here raised. Collapsed until opened; a row
+/// opens the PR on GitHub. Read-only, like the list above it.
+struct RepoPullRequestsGroup: View {
+    @Environment(\.openURL) private var openURL
+    @State private var open = false
+    @State private var all = false
+    let prs: [RepoPr]
+    static let collapsedCount = 8
+
+    private func detail(_ pr: RepoPr) -> String {
+        [pr.author.map { "@\($0)" }, pr.checksText, pr.reviewText, (pr.createdAt ?? pr.updatedAt).map { Date(timeIntervalSince1970: $0 / 1000).formatted(.relative(presentation: .named, unitsStyle: .abbreviated)) }]
+            .compactMap { $0 }.joined(separator: " · ")
+    }
+
+    var body: some View {
+        let shown = all ? prs : Array(prs.prefix(Self.collapsedCount))
+        VStack(alignment: .leading, spacing: 0) {
+            Button { withAnimation(Motion.standard) { open.toggle() } } label: {
+                HStack(spacing: 8) {
+                    Image(systemName: "chevron.right").font(.caption.weight(.semibold)).foregroundStyle(Theme.text3).rotationEffect(.degrees(open ? 90 : 0))
+                    Text("Other open PRs").font(.subheadline.weight(.semibold)).foregroundStyle(Theme.text)
+                    Text("\(prs.count)").font(.caption.weight(.medium)).foregroundStyle(Theme.text2).monospacedDigit()
+                    Spacer(minLength: 0)
+                }
+                .frame(minHeight: 44).contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Other open pull requests, \(prs.count)")
+            .accessibilityHint(open ? "Collapses the list" : "Shows the list")
+            if open {
+                VStack(spacing: 0) {
+                    ForEach(Array(shown.enumerated()), id: \.element.id) { i, pr in
+                        if i > 0 { Divider().overlay(Theme.line).padding(.leading, 50) }
+                        let row = pr.asSessionPr
+                        Button { if let url = URL(string: pr.url) { openURL(url) } } label: {
+                            HStack(alignment: .top, spacing: Theme.Space.m) {
+                                Image(systemName: "arrow.triangle.pull")
+                                    .font(.system(size: 14, weight: .semibold)).foregroundStyle(row.tone == .ready ? Theme.done : (row.tone == .fix ? HomeTone.warning : (row.tone == .draft ? Theme.text3 : Theme.working)))
+                                    .frame(width: 24).padding(.top, 2)
+                                VStack(alignment: .leading, spacing: 3) {
+                                    Text(row.displayTitle).font(.callout.weight(.medium)).foregroundStyle(Theme.text).lineLimit(2).multilineTextAlignment(.leading)
+                                    Text("#\(pr.number)  ·  \(row.statusText)").font(.caption).foregroundStyle(Theme.text2)
+                                    let d = detail(pr)
+                                    if !d.isEmpty { Text(d).font(.caption).foregroundStyle(Theme.text2).lineLimit(2) }
+                                }
+                                Spacer(minLength: 0)
+                            }
+                            .padding(.horizontal, 14).padding(.vertical, 11).contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("\(row.displayTitle), number \(pr.number), \(row.statusText)")
+                        .accessibilityHint("Opens the pull request on GitHub")
+                    }
+                    if prs.count > Self.collapsedCount {
+                        Divider().overlay(Theme.line)
+                        Button { withAnimation(Motion.standard) { all.toggle() } } label: {
+                            Text(all ? "Show fewer" : "Show all \(prs.count)").font(.subheadline.weight(.medium)).foregroundStyle(Theme.accent)
+                                .frame(maxWidth: .infinity, minHeight: 44).contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+                .card(radius: Theme.Radius.card)
+            }
+        }
+        .padding(.top, 4)
     }
 }
 

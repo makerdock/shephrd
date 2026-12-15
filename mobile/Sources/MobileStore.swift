@@ -69,6 +69,8 @@ final class MobileStore {
     private(set) var artifacts: [String: [Artifact]] = [:]
     /// The PRs each Workspace's Sessions raised, open first (`GET /api/workspaces/:id/pull-requests`); absent until the first read.
     var workspacePrs: [String: [SessionPr]] = [:]
+    /// The repo's other live PRs, read with `workspacePrs` (`WorkspacePrs.repoPrs`).
+    var workspaceRepoPrs: [String: [RepoPr]] = [:]
     /// Agent tools (AgentTools.swift): each agent's MCP servers and skills by pane id (a Session's lead pane, or
     /// `workspace-agent:<ws>`), from `GET /api/agents/:paneId/capabilities` and replaced whole by SSE `capabilities`.
     var capabilities: [String: AgentCapabilities] = [:]
@@ -472,6 +474,7 @@ final class MobileStore {
         replyDrafts = [:]
         artifacts = [:]
         workspacePrs = [:]
+        workspaceRepoPrs = [:]
         viewingArtifact = nil
         push = nil
         live = false
@@ -1423,7 +1426,10 @@ final class MobileStore {
     /// A failed read keeps the list as it was.
     func loadWorkspacePrs(_ workspaceId: String) async {
         guard let client else { return }
-        if let list = try? await client.workspacePrs(workspaceId), isCurrent(client) { workspacePrs[workspaceId] = list }
+        if let read = try? await client.workspacePrs(workspaceId), isCurrent(client) {
+            workspacePrs[workspaceId] = read.prs
+            workspaceRepoPrs[workspaceId] = read.repoPrs
+        }
     }
 
     // MARK: Artifacts
