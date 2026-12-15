@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { DEFAULT_ENRICH_SETTINGS, ENRICH_HEADING, ENRICH_MAX_CHARS, cleanAddendum, enrichPrompt, enrichQueryOptions, parseEnrichSettings, withEnrichment, type EnrichInput, type EnrichRunner } from './enrich.ts';
+import { config } from '../config.ts';
+import { DEFAULT_ENRICH_SETTINGS, ENRICH_HEADING, ENRICH_MAX_CHARS, cleanAddendum, enrichPrompt, enrichQueryOptions, parseEnrichSettings, withEnrichment, type EnrichInput, type EnrichRunner, type EnrichSalvager } from './enrich.ts';
 
 const input: EnrichInput = { prompt: 'Move the pager.\n  Keep   spacing!\n', kind: 'feature', outcome: 'pr', workspaceName: 'shephrd', cwd: '/tmp' };
 const quiet = { log: () => {} };
@@ -69,9 +70,43 @@ test('the SDK pass uses the machine login: no API key, herdr identity stripped, 
   assert.equal('apiKey' in o, false);
   assert.equal(o.env.HERDR_PANE_ID, undefined);
   assert.deepEqual(o.tools, ['Read', 'Grep', 'Glob', 'Bash']);
-  assert.equal(o.maxTurns, 8);
+  assert.equal(o.maxTurns, config.enrichMaxTurns);
+  assert.equal(config.enrichMaxTurns >= 4, true);
   assert.equal(o.persistSession, false);
   assert.equal((await o.canUseTool('Bash', { command: 'git log -3' })).behavior, 'allow');
   for (const command of ['git push origin HEAD', 'git fetch', 'rm -rf x', 'echo hi > f', 'gh pr merge 1']) assert.equal((await o.canUseTool('Bash', { command })).behavior, 'deny', command);
   assert.equal((await o.canUseTool('Edit', {})).behavior, 'deny');
+});
+
+test('max turns with findings in hand is salvaged into an addendum, and success is logged with size and duration', async () => {
+  const lines: string[] = [];
+  const runner: EnrichRunner = async ({ notes }) => {
+    notes.push('[tool call] Grep enrich', '[tool result]\nserver/src/workspace-agent/enrich.ts:116');
+    throw new Error('Claude Code returned an error result: Reached maximum number of turns (12)');
+  };
+  let seenNotes = '';
+  const salvager: EnrichSalvager = async ({ notes }) => ((seenNotes = notes.join('\n')), '**Relevant code**: server/src/workspace-agent/enrich.ts:116');
+  const add = await enrichPrompt(input, { runner, salvager, log: (l) => lines.push(l) });
+  assert.match(add ?? '', /enrich\.ts:116/);
+  assert.match(seenNotes, /Grep enrich/);
+  assert.equal(lines.length, 1);
+  assert.match(lines[0]!, /^\[enrich\] ok \(salvaged after: .*maximum number of turns.*\): \d+ bytes in [\d.]+s$/);
+});
+
+test('a timeout with findings is salvaged too; without findings it is skipped; a failed salvage is skipped', async () => {
+  const slow = (push: boolean): EnrichRunner => ({ signal, notes }) => new Promise(() => { if (push) notes.push('found x'); signal.addEventListener('abort', () => {}); });
+  const settings = { ...DEFAULT_ENRICH_SETTINGS, timeoutSeconds: 0.05 };
+  const lines: string[] = [];
+  const log = (l: string) => lines.push(l);
+  assert.equal(await enrichPrompt(input, { settings, runner: slow(true), salvager: async () => 'salvaged body', log }), 'salvaged body');
+  let salvaged = false;
+  assert.equal(await enrichPrompt(input, { settings, runner: slow(false), salvager: async () => ((salvaged = true), 'x'), log }), null);
+  assert.equal(salvaged, false);
+  assert.equal(await enrichPrompt(input, { settings, runner: slow(true), salvager: async () => { throw new Error('boom'); }, log }), null);
+  assert.match(lines.at(-1)!, /salvage failed: boom/);
+});
+
+test('the system prompt caps tool calls', () => {
+  let sys = '';
+  return enrichPrompt(input, { runner: async (a) => ((sys = a.system), 'x'), log: () => {} }).then(() => assert.match(sys, /at most 5 tool calls/));
 });

@@ -37,11 +37,43 @@ export function requestLog(req: Request, res: Response, next: NextFunction) {
   });
 }
 
+/**
+ * A GET the client cancelled (the Mac app drops requests when a view scrolls away or refreshes) is normal: it is a debug
+ * line, counted, and summed up in one info line every `ABORT_SUMMARY_MS`. An aborted write (POST, PUT, DELETE…) may
+ * have been lost, so it stays a warning.
+ */
+const ABORT_SUMMARY_MS = 5 * 60_000;
+const aborts = new Map<string, number>();
+let abortTimer: NodeJS.Timeout | undefined;
+
+/** Logs the pending client-abort summary now (the 5-minute timer calls it); returns the line, or null when there was none. */
+export function flushClientAborts(): string | null {
+  clearTimeout(abortTimer);
+  abortTimer = undefined;
+  if (!aborts.size) return null;
+  const total = [...aborts.values()].reduce((a, b) => a + b, 0);
+  const top = [...aborts].sort((a, b) => b[1] - a[1]).slice(0, 3).map(([p, n]) => `${p} ${n}`).join(', ');
+  aborts.clear();
+  const line = `[http] ${total} client abort${total === 1 ? '' : 's'} (the app cancelled the request), mostly ${top}`;
+  console.info(line);
+  return line;
+}
+
+function countClientAbort(path: string) {
+  // ids in a path are tab/pane ids; group by the route's first two segments so the summary stays short.
+  const key = path.split('/').slice(0, 3).join('/');
+  aborts.set(key, (aborts.get(key) ?? 0) + 1);
+  abortTimer ??= setTimeout(flushClientAborts, ABORT_SUMMARY_MS).unref();
+}
+
 function logFailure(id: string, method: string, path: string, status: number, ms: number, why = '') {
   // SSE streams end by the client closing; that is not a failure.
   if (status === 0 && path.endsWith('/events')) return;
   const line = `[http] ${method} ${path} → ${status || 'aborted'} in ${ms} ms (request ${id})${why ? ` — ${why}` : ''}`;
-  if (status >= 500 || status === 0) console.error(line);
+  if (status === 0 && (method === 'GET' || method === 'HEAD')) {
+    console.debug(line);
+    countClientAbort(path);
+  } else if (status >= 500) console.error(line);
   // MCP clients probe the endpoint with GET; the 405 is the expected answer, not a problem.
   else if (status === 405 && method === 'GET' && path === '/api/composio/mcp') console.debug(line);
   else console.warn(line);

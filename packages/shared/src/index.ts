@@ -40,10 +40,12 @@ export { SUPERVISOR_ID, SUPERVISOR_PANE_ID, SUPERVISOR_DEFAULT_SETTINGS } from '
 export type * from './prodwatch.ts';
 export { PRODWATCH_DEFAULT_SETTINGS } from './prodwatch.ts';
 export type * from './machines.ts';
+export { NEEDS } from './machines.ts';
 import type { RichSegment } from './rich-ui.ts';
 import type { Idea } from './ideas.ts';
 import type { CapabilitiesEvent } from './capabilities.ts';
 import type { SkillsEvent } from './skills.ts';
+import type { ServerLifecycleEvent } from './update.ts';
 import type { AgentLevel, ClosedSession, ExecutionInfo, ListItemFields, MessageDecision, PendingPrompt, ProjectPlan, ScheduledItems, SessionInfo, RunnerChosenBy, RunnerPin, SessionPhase, SessionRunner, SessionTodo, ShephrdEvent, WorkspaceAgentState } from './shephrd.ts';
 
 export type AgentStatus = 'idle' | 'working' | 'blocked' | 'done' | 'unknown';
@@ -269,7 +271,7 @@ export interface Workspace {
   /** Recently closed Projects and Sessions you can reopen, newest first. */
   closedSessions: ClosedSession[];
   /**
-   * Reminders and routines of this Workspace, for the app's "Scheduled" section. Always present (empty by default);
+   * Reminders and routines of this Workspace, for the app's "Automations" section. Always present (empty by default);
    * filled by Fleet through its `scheduled` hook, so it arrives live with every `state` event.
    */
   scheduled: ScheduledItems;
@@ -531,7 +533,9 @@ export interface TranscriptPage {
  * - `codex-not-found`: a Codex pane with no rollout file (`~/.codex/sessions/**`) for its session id or cwd yet;
  * - `devin-not-found`: a Devin pane with no session in Devin's `sessions.db` for its session id or cwd yet;
  * - `no-transcript-harness`: a harness Shephrd reads no transcript for (gemini, droid, a shell…);
- * - `not-an-agent`: herdr reports no agent on the pane.
+ * - `not-an-agent`: herdr reports no agent on the pane;
+ * - `cloud-pane`: a cloud Session's mirror pane (`shephrd_runner=cloud`): the agent runs on its box, so no local
+ *   transcript exists and the chat is its screen. Expected, not a miss (`fallbacks.expected` counts it).
  */
 export type FallbackReason =
   | 'no-session'
@@ -541,7 +545,8 @@ export type FallbackReason =
   | 'codex-not-found'
   | 'devin-not-found'
   | 'no-transcript-harness'
-  | 'not-an-agent';
+  | 'not-an-agent'
+  | 'cloud-pane';
 
 /** `GET /api/stats/transcripts`: how chats were read since the server started (`server/src/transcripts/stats.ts`). */
 export interface TranscriptStats {
@@ -551,7 +556,7 @@ export interface TranscriptStats {
   /** Screen reads (`pane.read`): reads sent to herdr, served from the cache, and joined to one already in flight. */
   screens: { reads: number; cacheHits: number; coalesced: number; bytes: number };
   /** Every fallback to a screen read, by reason, and per pane (with its reason and the session herdr bound). */
-  fallbacks: { total: number; byReason: Partial<Record<FallbackReason, number>>; byPane: { paneId: string; reason: FallbackReason; count: number; sessionId: string | null; cwd: string | null; lastAt: number }[] };
+  fallbacks: { total: number; /** Of `total`, the ones that are by design (`cloud-pane`). */ expected: number; byReason: Partial<Record<FallbackReason, number>>; byPane: { paneId: string; reason: FallbackReason; count: number; sessionId: string | null; cwd: string | null; lastAt: number }[] };
 }
 
 export type ChannelContent =
@@ -824,6 +829,8 @@ export type ServerEvent =
   | CapabilitiesEvent
   /** The skills registry changed (see docs/API.md "Skills"). */
   | SkillsEvent
+  /** The server is updating itself or about to go away and come back (see docs/API.md "Updates"). */
+  | ServerLifecycleEvent
   | ShephrdEvent;
 
 // ---- PA -----------------------------------------------------------------------

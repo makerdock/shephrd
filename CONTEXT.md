@@ -167,6 +167,16 @@ _Avoid_: Ticket workspace, dispatch workspace
 
 ### Agents
 
+**Intake triage**:
+The one decision taken on a new request before any Session exists: `direct` (small, cosmetic or single-surface: one Session straight away) or `planned` (non-trivial, multi-part or ambiguous: fleet-planner first). A cheap model decides, a deterministic heuristic when it is unavailable. Recorded on the ledger request (`RequestRecord.triage`: class, reason, source, request id).
+_Avoid_: Routing, classification (that is `feature`/`bug`)
+
+**Plan registry**:
+The durable list of plans fleet-planner produced, one per request: where it lives (artifact or file), the tickets it covers and its status `draft` → `approved` → `dispatched` → `done`. Planner-first is enforced against it: a `planned` request's executing Session cannot start until its plan is approved.
+
+**Approval policy**:
+Which steps a fleet run takes without asking the user (plans, review workflows, subagent fan-outs, test and build runs, ticket-PR merges into a fleet root branch) and which are the user's hard rules (merge to main, production deploy, creating a repository, destructive prompts). See `docs/approval-policy.md`.
+
 **Orchestrator**:
 A tab in a **Workspace** on the project's primary checkout; each one is a chat channel.
 _Avoid_: Main agent, lead, channel

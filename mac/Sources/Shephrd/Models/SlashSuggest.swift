@@ -99,6 +99,18 @@ enum SlashSuggest {
         return 3
     }
 
+    /// The row Return picks, or nil when Return sends the text as typed: the highlighted row if the user moved the
+    /// highlight to it (`moved`), else only when its name starts with a non-empty query. A looser match is never taken
+    /// unasked, so a message ending in `/tmp` or `/cost` still sends. A name already typed in full sends too.
+    static func returnPick(_ result: SlashResult, query: String, highlighted: Int, moved: Bool) -> SlashItem? {
+        let rows = result.items
+        guard !rows.isEmpty else { return nil }
+        let item = rows[min(max(0, highlighted), rows.count - 1)]
+        if item.name.lowercased() == query.lowercased() { return nil }
+        if moved { return item }
+        return !query.isEmpty && rank(item.name, query: query) == 0 ? item : nil
+    }
+
     /// The popover's rows for `query`: commands and skills, best match first (ties by name), at most `limit` rows in all.
     static func results(for query: String, in list: ComposerSkills, limit: Int = SlashSuggest.limit) -> SlashResult {
         func ranked(_ items: [SlashItem]) -> [SlashItem] {

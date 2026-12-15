@@ -68,6 +68,30 @@ final class SlashSuggestTests: XCTestCase {
         XCTAssertEqual(SlashSuggest.insert("standup", into: "first line\n/"), "first line\n/standup ")
     }
 
+    // MARK: Return
+
+    func testReturnSendsPathsAndCommandsThatOnlyMatchLoosely() {
+        let installed = ComposerSkills(skills: [
+            ComposerSkill(name: "apify-ultimate-scraper", description: "", source: .user),
+            ComposerSkill(name: "asc-ad-hoc-distribution", description: "", source: .user),
+            ComposerSkill(name: "domain-model", description: "", source: .user),
+        ], commands: [], version: "v")
+        for query in ["tmp", "cost", "model", ""] {
+            let r = SlashSuggest.results(for: query, in: installed)
+            XCTAssertFalse(r.isEmpty, "/\(query) lists something")
+            XCTAssertNil(SlashSuggest.returnPick(r, query: query, highlighted: 0, moved: false), "/\(query) sends as typed")
+            XCTAssertEqual(SlashSuggest.returnPick(r, query: query, highlighted: 0, moved: true), r.items[0])
+        }
+    }
+
+    func testReturnPicksANamePrefixAndSendsAFullName() {
+        let r = SlashSuggest.results(for: "rel", in: list)
+        XCTAssertEqual(SlashSuggest.returnPick(r, query: "rel", highlighted: 0, moved: false)?.name, "release-notes")
+        let full = SlashSuggest.results(for: "release-notes", in: list)
+        XCTAssertNil(SlashSuggest.returnPick(full, query: "release-notes", highlighted: 0, moved: true))
+        XCTAssertNil(SlashSuggest.returnPick(SlashResult(commands: [], skills: [], hidden: 0), query: "zzz", highlighted: 0, moved: true))
+    }
+
     // MARK: Wire
 
     func testDecodesTheServersPayload() throws {

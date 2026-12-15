@@ -46,6 +46,8 @@ struct Composer: View {
     @State private var highlighted = 0
     /// The row the `/` list has highlighted (an index into `slashResult.items`).
     @State private var slashHighlighted = 0
+    /// The user moved that highlight with the arrow keys, so Return picks the row however loosely it matches.
+    @State private var slashMoved = false
     /// The `/query` Esc closed the list for; typing on, or a different query, opens it again.
     @State private var slashClosedFor: String?
     @FocusState private var focused: Bool
@@ -409,6 +411,7 @@ struct Composer: View {
                 .onChange(of: mentionQuery) { highlighted = 0 }
                 .onChange(of: slashQuery) {
                     slashHighlighted = 0
+                    slashMoved = false
                     if slashQuery != nil, slashSkills == nil { store.touchComposerSkills(uploadWorkspaceId) }
                 }
                 .onChange(of: text) { if SlashSuggest.query(in: text) == nil { slashClosedFor = nil } }
@@ -565,6 +568,7 @@ struct Composer: View {
         let rows = slashResult.items.count
         if rows > 0 {
             slashHighlighted = (min(slashHighlighted, rows - 1) + delta + rows) % rows
+            slashMoved = true
             return .handled
         }
         guard !matches.isEmpty else { return .ignored }
@@ -615,13 +619,10 @@ struct Composer: View {
 
     private func submit() {
         // Return picks the highlighted skill, unless the name is already typed out in full: then it sends (Return-to-send).
-        let slash = slashResult.items
-        if !slash.isEmpty {
-            let item = slash[min(slashHighlighted, slash.count - 1)]
-            if item.name.lowercased() != (slashQuery ?? "").lowercased() {
-                pickSlash(item)
-                return
-            }
+        // A loose match the user did not move to sends too (`SlashSuggest.returnPick`).
+        if let item = SlashSuggest.returnPick(slashResult, query: slashQuery ?? "", highlighted: slashHighlighted, moved: slashMoved) {
+            pickSlash(item)
+            return
         }
         if !matches.isEmpty {
             pick(matches[min(highlighted, matches.count - 1)])

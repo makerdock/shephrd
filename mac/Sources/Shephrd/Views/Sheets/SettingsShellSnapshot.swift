@@ -30,7 +30,7 @@ enum SettingsShellSnapshot {
             print(name)
         }
 
-        draw("1-general", .general, GeneralSettingsView(previewHarness: HarnessSettings(orchestrator: .claude, worker: .codex)))
+        draw("1-general", .general, GeneralSettingsView(previewHarness: HarnessSettings(orchestrator: .devin, worker: .codex), previewWorkspaceChat: OrchestratorHarnessStatus(driver: .eve, harness: .eve, model: nil)))
         draw("2-supervisor", .supervisor, SupervisorSettingsView(initial: SupervisorSettings(mode: .readOnly, caps: SupervisorCaps(perTurn: 3, perWorkspacePerHour: 4, unansweredPerWorkspace: 1, turnsPerDay: 40), phoneWrites: false)))
         draw("3-prodwatch", .prodwatch, ProdWatchSettingsView(initial: ProdWatchFixtures.withAnomalies(), workspaces: ProdWatchSettingsSnapshot.workspaces))
         // Worst case: many Workspaces, one with a name that cannot fit on a line.
@@ -38,6 +38,12 @@ enum SettingsShellSnapshot {
                                                   ("wC", "levanto-sage"), ("wX", "a"), ("wY", "工作区 — ワークスペース")]
         draw("4-prodwatch-worst", .prodwatch, ProdWatchSettingsView(initial: ProdWatchFixtures.detectOnly(), workspaces: many))
         draw("5-orchestrator-loading", .orchestrator, OrchestratorSettingsView())
+        draw("memory", .memory, MemorySettingsView(preview: MemoryListModel(page: MemoryFixtures.page(MemoryFilter()))))
+        draw("memory-worst", .memory, MemorySettingsView(preview: MemoryListModel(page: MemoryFixtures.worst)))
+        draw("memory-loading", .memory, MemorySettingsView(preview: MemoryListModel(page: nil, phase: .loading)))
+        draw("memory-empty", .memory, MemorySettingsView(preview: MemoryListModel(page: nil), filter: MemoryFilter(kind: .plan, query: "nothing like this")))
+        draw("memory-failed", .memory, MemorySettingsView(preview: MemoryListModel(page: nil, phase: .failed("The server took too long to answer. Try again."))))
+        draw("memory-old-server", .memory, MemorySettingsView(preview: MemoryListModel(page: nil, phase: .unsupported)))
         if let host = try? JSONDecoder().decode(PublicHostStatus.self, from: Data(PublicHostSnapshot.fixtures[1].1.utf8)) {
             draw("6-artifact-host", .artifactHost, PublicHostSettingsView(initial: host))
         }
@@ -45,6 +51,44 @@ enum SettingsShellSnapshot {
             draw("7-artifact-host-failed", .artifactHost, PublicHostSettingsView(initial: failed))
         }
         draw("8-updates", .updates, UpdatesSettingsView())
+        // Automations: the list, a detail, and the worst case (200 runs, a very long prompt, a failed run with an error), and none at all.
+        let demoWorkspaces = store.workspaces
+        draw("9-automations", .automations, AutomationsSettingsView())
+        draw("10-automations-detail", .automations,
+             AutomationsSettingsView(openId: "reminder:rm-health0a", previewRuns: SchedulerLogModel(runs: SchedulerLogFixtures.normal)))
+        if let base = demoWorkspaces.first {
+            let worst = AutomationsSnapshot.worstWorkspace(base)
+            draw("11-automations-worst", .automations,
+                 AutomationsSettingsView(openId: "reminder:rm-worst", previewRuns: SchedulerLogModel(runs: SchedulerLogFixtures.worst + AutomationsSnapshot.moreRuns), previewWorkspaces: [worst]))
+            draw("12-automations-empty", .automations, AutomationsSettingsView(previewWorkspaces: []))
+        }
         exit(0)
+    }
+}
+
+/// Fixtures for the Automations page's worst case.
+@MainActor
+enum AutomationsSnapshot {
+    /// 150 more runs behind `SchedulerLogFixtures.worst`'s 50: the model holds 200, the page lists 30 and the strip draws 40.
+    static let moreRuns: [SchedulerRun] = (0..<150).map {
+        SchedulerLogFixtures.run(-$0 - 1, itemId: "rm-worst", status: $0 % 7 == 0 ? .failed : .ok, minutesAgo: 600 + Double($0) * 30, durationMs: 1200, text: "ok")
+    }
+
+    /// `base` with one more reminder whose title and prompt never end, last run failed.
+    static func worstWorkspace(_ base: Workspace) -> Workspace {
+        var w = base
+        var items = w.scheduled ?? ScheduledItems()
+        var r = items.reminders[0]
+        r.id = "rm-worst"; r.builtin = nil
+        r.title = SchedulerLogFixtures.worstTitle.title
+        r.when = "Mondays 09:00"
+        r.schedule = .cron(expr: "0 9 * * 1")
+        r.task = String(repeating: "Check the reconciliation of every Coinbase account against the ledger and list the ones that disagree. ", count: 12)
+        r.lastRun = SchedulerLogFixtures.worst.first
+        items.reminders = [r]
+        items.routines = []
+        items.finishedReminders = []
+        w.scheduled = items
+        return w
     }
 }

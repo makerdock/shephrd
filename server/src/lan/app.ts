@@ -45,7 +45,8 @@ const subtree = (method: 'GET', path: string): AllowedRoute => ({
 });
 
 /**
- * The routes a paired phone can use: read Workspaces, Sessions and plans, read and write the Workspace agent chat, and
+ * The routes a paired phone can use: read Workspaces, Sessions and plans, read and write the Workspace agent chat, stop
+ * the Workspace agent's current turn (`/agent/interrupt`: that and no other agent's, the Supervisor's included), and
  * attach images to that chat (`/uploads`: an image or text file into the data dir, nothing else), open a Workspace on an existing repo under home (list the reopenable ones, open one; workspaces/open.ts checks the
  * path), browse the `gh` login's repos and clone one (`/github/*`), read one Workspace's "Needs you" feed (the Mac's card; scoped to that Workspace's id, 404 for an unknown one),
  * list and view HTML artifacts (read-only) and run one of an artifact's quick actions (by index), and read the projects' standups (the Overview page; read-only, each
@@ -67,6 +68,7 @@ const subtree = (method: 'GET', path: string): AllowedRoute => ({
  * token, endpoint URL or Instabox sign-in.
  * Start, read, use, resume (after a dropped socket) and end a voice call with a Workspace's agent (`/calls`, `/calls/:id`,
  * `/calls/:id/tool`, `/calls/:id/resume`, `/calls/:id/end`).
+ * Read the cross-Workspace Needs-you summary the widgets show (`/attention/summary`: counts and short redacted titles).
  * Squash-merge a card's PR after an explicit confirm on the phone (`/attention/merge`: that card's PR only, gated like
  * the Mac's). Re-read a card's PR when it comes into view (`/attention/pr-status`), ask its Session to fix
  * conflicts or checks (`/attention/fix`, reopening a closed one), and dismiss a merged or closed PR's card or an
@@ -82,6 +84,9 @@ export const LAN_ALLOWLIST: readonly AllowedRoute[] = [
   // A reminder's or routine's run log (read-only); snoozing and cancelling them stay on the Mac.
   route('GET', '/api/workspaces/:id/scheduler/:kind/:itemId/runs'),
   route('POST', '/api/workspaces/:id/agent/messages'),
+  // Stop: ends that Workspace agent's current turn, as the Mac's button. It reads nothing from the body, does nothing when
+  // the agent is idle, and answers 404 for an unknown Workspace. Its approvals, and every other agent's interrupt, are not here.
+  route('POST', '/api/workspaces/:id/agent/interrupt'),
   // An image for the next message: raw bytes, png/jpeg/heic/webp only, 15 MB, rate-limited, stored under the data dir
   // with its metadata removed (uploads/uploads.ts); or UTF-8 text/plain under the same limits, stored as a .txt. It writes one new file there and nothing else.
   route('POST', '/api/workspaces/:id/uploads'),
@@ -124,6 +129,8 @@ export const LAN_ALLOWLIST: readonly AllowedRoute[] = [
   route('POST', '/api/github/clone'),
   route('GET', '/api/github/clone/:id'),
   route('GET', '/api/workspaces/:id/attention'),
+  // Everything waiting across Workspaces in one answer (the widgets): redacted titles only, ETag → 304. Read-only.
+  route('GET', '/api/attention/summary'),
   // The Pull requests list of one Workspace (what its Sessions raised, open or merged), read-only.
   route('GET', '/api/workspaces/:id/pull-requests'),
   // A delivered plan/ops/answer card's decision (approve / request changes, done / retry, got it): recorded on its

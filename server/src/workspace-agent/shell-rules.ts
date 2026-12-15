@@ -13,6 +13,15 @@ const READ_ONLY_COMMAND =
   /^(cd|pwd|ls|cat|head|tail|rg|grep|find|wc|tree|file|stat|echo|sort|uniq|cut|jq|git\s+(-C\s+\S+\s+)?(status|log|diff|show|branch|rev-parse|ls-files|remote|worktree\s+list|fetch|blame|describe|tag\s+-l)|gh\s+(pr|issue|run)\s+(view|list|status|checks|diff)|gh\s+repo\s+view|herdr\s+(api\s+snapshot|pane\s+(read|get|list)|agent\s+(get|list)|workspace\s+list|tab\s+list|worktree\s+list))(\s|$)/;
 
 /**
+ * Test, typecheck and build runs: non-destructive (they write build output and nothing else), so they run without a
+ * prompt. The approval policy (docs/approval-policy.md) lists them with review workflows, subagent fan-outs and ticket-PR
+ * merges into a fleet root branch; only merge to main, production deploys, creating repositories and destructive
+ * commands (`DESTRUCTIVE_COMMAND`) go to the user.
+ */
+const SAFE_RUN_COMMAND =
+  /^((npm|pnpm|yarn)\s+(run\s+)?(test|lint|typecheck|build|check)(:\S+)?|npx\s+(tsc|vitest|eslint)|node\s+--test|swift\s+(build|test)|xcodebuild\s+(build|test|build-for-testing)|cargo\s+(build|test|check|clippy)|go\s+(build|test|vet)|pytest|tsc)(\s|$)/;
+
+/**
  * Commands the Workspace agent never runs, even in YOLO mode: they destroy work or change main outside a PR.
  * Force pushes, pushes to main/master, local merges and resets, branch/worktree deletion, `gh pr merge`, and `rm -rf`.
  */
@@ -21,13 +30,13 @@ export const DESTRUCTIVE_COMMAND =
 
 /**
  * A shell command the Workspace agent may run without asking: every part of a `&&` / `||` / `;` / `|` chain is
- * read-only, and there is no redirect, command substitution or backtick anywhere. `find -exec/-delete` and
+ * read-only or a test/typecheck/build run (`SAFE_RUN_COMMAND`), and there is no redirect, command substitution or backtick anywhere. `find -exec/-delete` and
  * `--output` style flags make it ask too.
  */
 export function isReadOnlyCommand(command: string): boolean {
   if (/[<>`]|\$\(|\bfind\b.*\s-(exec|delete|ok)\b|--output\b|\bsed\s+-i\b/.test(command.replace(/2>\/dev\/null/g, ''))) return false;
   const parts = command.split(/&&|\|\||;|\|/).map((p) => p.trim()).filter(Boolean);
-  return parts.length > 0 && parts.every((p) => READ_ONLY_COMMAND.test(p));
+  return parts.length > 0 && parts.every((p) => READ_ONLY_COMMAND.test(p) || SAFE_RUN_COMMAND.test(p));
 }
 
 /** The refusal `run_command` and the SDK guard share for a destructive command. */

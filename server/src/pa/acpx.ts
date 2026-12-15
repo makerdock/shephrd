@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import type { PaAgent } from '@shephrd/shared';
+import { ownChild } from '../shutdown.ts';
 import { headlessEnv } from '../workspace-agent/scope.ts';
 
 /**
@@ -152,7 +153,8 @@ function run(args: string[], opts: { stdin?: string; onLine?: (line: string) => 
     // logo runs in each repo, the prompt parser, the PA). A server started inside a herdr pane passed `HERDR_PANE_ID`
     // on, and herdr's Claude hook then bound each run's headless session to that pane: the primary checkout's tab
     // showed lumen-app's profile run, its transcript was refused as headless, and the pane fell back to screen reads.
-    const child = spawn('acpx', args, { stdio: ['pipe', 'pipe', 'pipe'], env: { ...acpxEnv(), ...opts.env } as NodeJS.ProcessEnv });
+    // `leaves`: a named session's queue owner stays for `--ttl` seconds after this acpx has exited.
+    const child = ownChild(spawn('acpx', args, { stdio: ['pipe', 'pipe', 'pipe'], env: { ...acpxEnv(), ...opts.env } as NodeJS.ProcessEnv }), { leaves: true });
     let stderr = '';
     let buf = '';
     const timer = setTimeout(() => child.kill('SIGTERM'), opts.killAfterMs);
