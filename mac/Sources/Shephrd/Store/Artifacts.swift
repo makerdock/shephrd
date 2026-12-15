@@ -34,18 +34,38 @@ extension AppStore {
         guard !demo else { return }
         if !force, let at = artifactsLoadedAt[workspaceId], Date().timeIntervalSince(at) < 30 { return }
         artifactsLoadedAt[workspaceId] = Date()
+        let generation = serverGeneration
         do {
-            artifacts[workspaceId] = try await api.send([Artifact].self, "GET", "artifacts", query: [URLQueryItem(name: "workspace", value: workspaceId)])
+            let list = try await api.send([Artifact].self, "GET", "artifacts", query: [URLQueryItem(name: "workspace", value: workspaceId)])
+            guard generation == serverGeneration else { return }
+            artifacts[workspaceId] = list
         } catch {
+            guard generation == serverGeneration else { return }
             artifactsLoadedAt[workspaceId] = nil
         }
     }
 
-    /// `shephrd://artifact/<id>`: opens the viewer, reading the Workspace's list first when the id isn't known yet.
+    /// The lists already read, read again (an event stream reconnect).
+    func reloadArtifacts() async {
+        for ws in Array(artifacts.keys) { await loadArtifacts(ws, force: true) }
+    }
+
+    /// Opens the viewer (a row, a chip, `shephrd://artifact/<id>`) on the artifact's current version: the viewer ties a plan's
+    /// decision to the version it opened, so its Workspace's list is read first (every list when the id isn't known yet).
+    /// The cached record is used only when that read fails.
     func openArtifact(_ id: String) {
-        if let a = artifact(id) { viewingArtifact = a; return }
+        if demo, let a = artifact(id) { viewingArtifact = a; return }
+        openingArtifact = id
+        let generation = serverGeneration
         Task {
-            for ws in workspaces { await loadArtifacts(ws.id, force: true) }
+            if let known = artifact(id) {
+                await loadArtifacts(known.workspaceId, force: true)
+            } else {
+                for ws in workspaces { await loadArtifacts(ws.id, force: true) }
+            }
+            // Another artifact was opened, or the server switched, meanwhile.
+            guard openingArtifact == id, generation == serverGeneration else { return }
+            openingArtifact = nil
             if let a = artifact(id) { viewingArtifact = a } else { toast = "No artifact \(id)" }
         }
     }

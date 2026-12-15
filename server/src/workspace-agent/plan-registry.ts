@@ -104,3 +104,9 @@ export function planReady(requestId: string): boolean {
 }
 
 export const requestOfPlan = (p: PlanRecord): RequestRecord | null => getRequest(p.requestId);
+
+/** The plan a published artifact is (its `artifactId`), newest first; null for an artifact that no plan points at. */
+export function planForArtifact(artifactId: string): PlanRecord | null {
+  const row = db.prepare(`SELECT json FROM plan_registry WHERE json_extract(json, '$.artifactId') = ? ORDER BY updated_at DESC LIMIT 1`).get(artifactId) as { json: string } | undefined;
+  return row ? parseJson<PlanRecord>(row.json) : null;
+}
