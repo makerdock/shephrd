@@ -11,7 +11,7 @@ enum ShortcutAction: String, CaseIterable, Sendable {
     case send, needsYou, settings
     // The Mac only: the window, sidebar and side chat have no phone counterpart, and closing tabs, booking time and the
     // Playbook use routes that are not on the phone's LAN allowlist.
-    case newWindow, closeTab, toggleSidebar, toggleSideChat, showWorkspaces, showIdeas, previousSidebarTab, nextSidebarTab
+    case newWindow, closeTab, toggleSidebar, toggleSideChat, toggleDetails, showWorkspaces, showIdeas, previousSidebarTab, nextSidebarTab
     case bookTime, playbook, machines, devTools, terminal
     // The phone only: the Workspaces list's search, the artifact browser and the media viewer.
     case search, back, forward, reload, find, previousItem, nextItem, dismiss, open
@@ -76,6 +76,7 @@ enum ShortcutCatalog {
         // ⌃⌘S is macOS's sidebar shortcut (⌘S stays Save's).
         Shortcut(action: .toggleSidebar, key: "s", modifiers: [.control, .command], title: "Toggle Sidebar", platform: .mac),
         Shortcut(action: .toggleSideChat, key: "\\", modifiers: .command, title: "Toggle Side Chat", platform: .mac),
+        Shortcut(action: .toggleDetails, key: "\\", modifiers: [.shift, .command], title: "Toggle Details", platform: .mac),
         Shortcut(action: .showWorkspaces, key: "1", modifiers: [.control, .command], title: "Show Workspaces", platform: .mac),
         Shortcut(action: .showIdeas, key: "2", modifiers: [.control, .command], title: "Show Ideas", platform: .mac),
         Shortcut(action: .previousSidebarTab, key: .leftArrow, modifiers: [.control, .command], title: "Previous Sidebar Tab", platform: .mac),

@@ -20,6 +20,7 @@ final class LayoutPrefs {
     static let sideChatOpenKey = "layout.shell.sideChatOpen"
     static let sideChatWidthKey = "layout.shell.sideChatWidth"
     static let needsYouCollapsedKey = "layout.shell.needsYouCollapsed"
+    static let takeoverDetailKey = "layout.shell.takeoverDetailOpen"
 
     var sidebarCollapsed: Bool {
         didSet { defaults.set(sidebarCollapsed, forKey: Self.collapsedKey) }
@@ -41,6 +42,13 @@ final class LayoutPrefs {
         didSet { defaults.set(needsYouCollapsed, forKey: Self.needsYouCollapsedKey) }
     }
 
+    /// A taken-over Session's terminal fills the page; its details column (todos, PRs, artifacts, agents) comes back
+    /// over it when this is on. Closed by default, and kept apart from `layout.project.detailHidden` so it never
+    /// changes the chat layout.
+    var takeoverDetailOpen: Bool {
+        didSet { defaults.set(takeoverDetailOpen, forKey: Self.takeoverDetailKey) }
+    }
+
     @ObservationIgnored private let defaults: UserDefaults
 
     init(defaults: UserDefaults = .standard) {
@@ -48,6 +56,7 @@ final class LayoutPrefs {
         sidebarCollapsed = defaults.bool(forKey: Self.collapsedKey)
         sideChatOpen = defaults.bool(forKey: Self.sideChatOpenKey)
         needsYouCollapsed = defaults.bool(forKey: Self.needsYouCollapsedKey)
+        takeoverDetailOpen = defaults.bool(forKey: Self.takeoverDetailKey)
         let stored = defaults.double(forKey: Self.sideChatWidthKey)
         sideChatWidth = stored > 0 ? Self.clampWidth(CGFloat(stored)) : Self.defaultSideChatWidth
     }
@@ -68,6 +77,8 @@ final class LayoutPrefs {
         guard !sideChatOpen else { return }
         withAnimation(Self.animation) { sideChatOpen = true }
     }
+
+    func toggleTakeoverDetail() { withAnimation(Self.animation) { takeoverDetailOpen.toggle() } }
 
     func toggleNeedsYou() { withAnimation(Self.animation) { needsYouCollapsed.toggle() } }
     /// Expands the Needs-you bar (a no-op when it is expanded): the header's "K need you" and a notification click.

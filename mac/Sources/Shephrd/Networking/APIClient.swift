@@ -243,7 +243,7 @@ struct APIClient: Sendable {
         [URLQueryItem(name: "limit", value: String(limit))] + (before.map { [URLQueryItem(name: "before", value: $0)] } ?? [])
     }
 
-    /// The pane's raw screen (`{text}`), for the "Show terminal" disclosure.
+    /// The pane's raw screen (`{text}`), for the "Show screen" disclosure.
     func screen(paneId: String, lines: Int = 80) async throws -> String {
         struct Screen: Decodable { var text: String? }
         return try await send(Screen.self, "GET", "agents/\(paneId)/screen", query: [URLQueryItem(name: "lines", value: String(lines))]).text ?? ""
