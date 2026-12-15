@@ -4,7 +4,8 @@ import path from 'node:path';
 import { execFile, type ExecFileOptions } from 'node:child_process';
 import { promisify } from 'node:util';
 import type { DatabaseSync } from 'node:sqlite';
-import type { KnownWorkspace, OpenWorkspaceResult } from '@shephrd/shared';
+import type { DuplicateRepoError, KnownWorkspace, OpenWorkspaceResult } from '@shephrd/shared';
+import { duplicateMessage, expandHome, findDuplicateRepo, findOpenOrigin, type DuplicateRepo, type LiveWorkspace } from './repo-identity.ts';
 
 /**
  * Opening a Workspace for a repo on this Mac (`POST /api/workspaces`) and the repos it could reopen
@@ -16,6 +17,8 @@ import type { KnownWorkspace, OpenWorkspaceResult } from '@shephrd/shared';
 export class RootError extends Error {
   status: number;
   workspaceId?: string;
+  /** Another live Workspace is on this repo (`workspaceId` is that one): packages/shared `DuplicateRepoError`. */
+  code?: DuplicateRepoError['code'];
   constructor(status: number, message: string, workspaceId?: string) {
     super(message);
     this.status = status;
@@ -175,25 +178,32 @@ export function ghForCaller(device: { scope?: string } | undefined, gh: () => st
 /** Both HTTP request forms finish in Fleet.openWorkspace, preserving discovery and the workspace.created hook. */
 export async function openWorkspaceRequest(
   body: unknown,
-  open: (root: unknown) => Promise<OpenWorkspaceResult>,
+  open: (root: unknown, opts?: { allowDuplicateRepo?: boolean }) => Promise<OpenWorkspaceResult>,
   clone: typeof cloneRepo = cloneRepo,
   /**
    * Resolves the absolute path of `gh` (null when it isn't installed). Null, the default, means this caller's clone
    * never uses the GitHub login (`ghForCaller`): it runs exactly as before, anonymous over HTTPS.
    */
   gh: (() => string | null) | null = null,
+  /** The Workspaces open now: a URL whose repo one of them has is refused before it is cloned. */
+  live: LiveWorkspace[] = [],
 ): Promise<OpenWorkspaceResult> {
   const request = body && typeof body === 'object' && !Array.isArray(body) ? body as Record<string, unknown> : null;
+  const opts = { allowDuplicateRepo: request?.allowDuplicateRepo === true };
   if (request && ('repoUrl' in request || 'parentDir' in request)) {
     if ('root' in request) throw new RootError(400, 'Send root or repoUrl and parentDir, not both.');
     // A private repo only clones with the GitHub login: give github.com HTTPS URLs `gh` as their credential helper.
-    const github = gh !== null && isGithubHttps(checkRepoUrl(request.repoUrl).url);
+    const { url } = checkRepoUrl(request.repoUrl);
+    const github = gh !== null && isGithubHttps(url);
+    // Before the clone: a refusal leaves no folder behind, so "Open anyway" can send the same URL and parent again.
+    const dup = opts.allowDuplicateRepo ? null : await findOpenOrigin(url, live);
+    if (dup) throw duplicateError(dup);
     const root = await clone(request.repoUrl, request.parentDir, undefined, undefined,
       github ? { gh: gh() ?? undefined, explain: githubCloneError } : {});
-    try { return await open(root); }
+    try { return await open(root, opts); }
     catch { throw new RootError(502, `Cloned to ${root}, but could not open the Workspace. Open that folder by path to retry.`); }
   }
-  return open(request?.root);
+  return open(request?.root, opts);
 }
 
 export interface RootCheckOptions {
@@ -208,6 +218,23 @@ function real(p: string): string | null {
   } catch {
     return null;
   }
+}
+
+function duplicateError(dup: DuplicateRepo, code: DuplicateRepoError['code'] = 'duplicate_repo'): RootError {
+  const err = new RootError(409, duplicateMessage(dup), dup.workspace.id);
+  err.code = code;
+  return err;
+}
+
+/**
+ * Refuses a second Workspace on a repo that has one (same git root, or same origin remote: another clone, or a subfolder).
+ * Run on a path before it is opened; `allowDuplicateRepo` is the user's explicit "Open anyway". Only live Workspaces count,
+ * and nothing is changed. Throws `RootError` 409 `code` with the existing Workspace's id, its name and path in the message.
+ */
+export async function checkDuplicateRepo(input: unknown, live: LiveWorkspace[], allow = false, code: DuplicateRepoError['code'] = 'duplicate_repo'): Promise<void> {
+  if (allow || typeof input !== 'string' || !input.trim() || input.includes('\0')) return;
+  const dup = await findDuplicateRepo(expandHome(input), live);
+  if (dup) throw duplicateError(dup, code);
 }
 
 /** The checked real path for `input`, or a `RootError` (400 bad input, 403 outside home, 404 missing, 409 open). */
