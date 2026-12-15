@@ -119,12 +119,13 @@ const asText = (v: unknown): string => {
 
 /**
  * `redact`, also for JSON quoted inside a text (a transcript line, a shell command): there `"password":"x"` reads
- * `\"password\":\"x\"`, which the named-value rules don't match. Unquoted only when that finds a secret.
+ * `\"password\":\"x\"`, which the named-value rules don't match, and a quoted
+ * newline (`\nDB_PASSWORD=`) hides where the name starts. Unquoted only when that finds a secret.
  */
 export function redactText(text: string): string {
   const clean = redact(text);
-  if (!clean.includes('\\"')) return clean;
-  const plain = clean.replace(/\\+"/g, '"');
+  if (!clean.includes('\\')) return clean;
+  const plain = clean.replace(/\\+(["'nrt])/g, (_m, c: string) => ({ n: '\n', r: '\r', t: '\t' })[c] ?? c);
   const redacted = redact(plain);
   return redacted === plain ? clean : redacted;
 }
