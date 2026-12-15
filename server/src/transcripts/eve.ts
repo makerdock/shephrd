@@ -50,7 +50,7 @@ export function chatTool(name: string, input: Record<string, unknown>): { name: 
  * retried: eve joins a step's deltas into one part, so what the reply reads as is the text after the last one.
  */
 const RESTART = '\uE000';
-const afterRestart = (text: string) => text.slice(text.lastIndexOf(RESTART) + 1);
+export const afterRestart = (text: string) => text.slice(text.lastIndexOf(RESTART) + 1);
 
 const CONTEXT = /<shephrd-context[\s\S]*?<\/shephrd-context>\s*/g;
 

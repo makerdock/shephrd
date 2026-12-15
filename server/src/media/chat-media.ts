@@ -365,6 +365,56 @@ async function* transcriptFiles(dir: string, since: number, depth = 0): AsyncGen
   }
 }
 
+/** The local image paths a transcript's markdown images name. Reads line by line and parses only lines with `![`. */
+async function* transcriptImages(file: string): AsyncGenerator<string> {
+  const lines = readline.createInterface({ input: fs.createReadStream(file, 'utf8'), crlfDelay: Infinity });
+  try {
+    for await (const line of lines) {
+      if (!line.includes('![')) continue;
+      let parsed: unknown;
+      try {
+        parsed = JSON.parse(line);
+      } catch {
+        continue;
+      }
+      for (const s of strings(parsed)) yield* chatImagePaths(s);
+    }
+  } finally {
+    lines.close();
+  }
+}
+
+/**
+ * Before a Session's scratch folder is deleted (scratch/): store every image on disk its transcripts name. The trackers
+ * do this as messages arrive, but not for a message written while the server was down, or in a conversation it never
+ * followed (an earlier one in the same pane, a Session closed in herdr). Throws when an image that should be kept
+ * couldn't be, so the folder stays.
+ */
+export async function keepTranscriptImages(files: string[], opts: { dataDir?: string; roots?: string[]; home?: string } = {}): Promise<void> {
+  // A path looked up seconds ago may have been written since.
+  resetChatMediaMemo();
+  const seen = new Set<string>();
+  for (const file of files) {
+    for await (const src of transcriptImages(file)) {
+      if (seen.has(src)) continue;
+      seen.add(src);
+      if (storeChatImage(src, opts)) continue;
+      const image = chatImageSource(src, opts);
+      if (image && looksLikeImage(firstBytes(image.real))) throw new Error(`${src} could not be stored`);
+    }
+  }
+}
+
+function firstBytes(file: string): Buffer {
+  const fd = fs.openSync(file, 'r');
+  try {
+    const head = Buffer.alloc(16);
+    return head.subarray(0, fs.readSync(fd, head, 0, 16, 0));
+  } finally {
+    fs.closeSync(fd);
+  }
+}
+
 export type BackfillResult = { files: number; images: number; stored: number };
 
 /**
@@ -384,30 +434,16 @@ export async function backfillChatMedia(opts: { dirs?: string[]; days?: number; 
   for (const dir of dirs) {
     for await (const file of transcriptFiles(dir, since)) {
       result.files++;
-      const lines = readline.createInterface({ input: fs.createReadStream(file, 'utf8'), crlfDelay: Infinity });
       try {
-        for await (const line of lines) {
-          if (!line.includes('![')) continue;
-          let parsed: unknown;
-          try {
-            parsed = JSON.parse(line);
-          } catch {
-            continue;
-          }
-          for (const s of strings(parsed)) {
-            for (const src of chatImagePaths(s)) {
-              const abs = expandPath(src, home);
-              if (!abs || seen.has(abs)) continue;
-              seen.add(abs);
-              result.images++;
-              if (storeChatImage(src, { dataDir, roots: opts.roots, home })) result.stored++;
-            }
-          }
+        for await (const src of transcriptImages(file)) {
+          const abs = expandPath(src, home);
+          if (!abs || seen.has(abs)) continue;
+          seen.add(abs);
+          result.images++;
+          if (storeChatImage(src, { dataDir, roots: opts.roots, home })) result.stored++;
         }
       } catch {
         // Unreadable file: skip it.
-      } finally {
-        lines.close();
       }
       // Let the server breathe between files.
       await new Promise((r) => setImmediate(r));

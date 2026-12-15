@@ -8,18 +8,17 @@ struct ReasoningFold: View {
     let streaming: Bool
     /// The most lines a streaming fold shows.
     static let streamingLines = 6
-    @State private var toggled = false
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State private var dim = false
+    /// Its message's id: the chat keeps whether you opened it (`ChatFolds`).
+    var id: String? = nil
+    var fold = FoldChoice()
 
-    private var open: Bool { streaming != toggled }
+    private var open: Bool { fold.isOpen(id, default: streaming) }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
-            Button { toggled.toggle() } label: {
+            Button { fold.set(id, open: !open) } label: {
                 HStack(spacing: 6) {
                     Text(streaming ? "Thinking…" : "Reasoning").font(.system(size: 13)).foregroundStyle(.secondary)
-                        .opacity(streaming && !reduceMotion && dim ? 0.45 : 1)
                     Image(systemName: "chevron.right").font(.system(size: 8, weight: .semibold)).foregroundStyle(.tertiary)
                         .rotationEffect(.degrees(open ? 90 : 0))
                 }
@@ -45,13 +44,12 @@ struct ReasoningFold: View {
                 }
                 .font(.system(size: 13)).foregroundStyle(.secondary)
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(.leading, 10)
-                .overlay(alignment: .leading) { Rectangle().fill(Color.secondary.opacity(0.25)).frame(width: 1) }
+                .padding(.leading, 12)
+                // Reasoning grows token by token: its height never animates, so a bottom-pinned chat doesn't chase it.
+                .transaction(value: text) { $0.animation = nil }
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .animation(reduceMotion || !streaming ? nil : .easeInOut(duration: 0.8).repeatForever(autoreverses: true), value: dim)
-        .onAppear { dim = true }
     }
 }
 

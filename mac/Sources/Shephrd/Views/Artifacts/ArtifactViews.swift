@@ -168,13 +168,15 @@ final class ArtifactBrowser: NSObject, WKNavigationDelegate, WKUIDelegate {
 /// The in-app browser sheet for one artifact.
 struct ArtifactViewer: View {
     @Environment(AppStore.self) private var store
-    @Environment(\.dismiss) private var dismiss
+    /// Closes the reader (`store.viewingArtifact = nil`): it is a pane over the page, not a sheet, so `\.dismiss` is no use.
+    var onClose: () -> Void
     @State private var browser: ArtifactBrowser
     @State private var showFind = false
     @State private var quick = ArtifactQuickActions()
     @FocusState private var findFocused: Bool
 
-    init(artifact: Artifact, api: APIClient) {
+    init(artifact: Artifact, api: APIClient, onClose: @escaping () -> Void) {
+        self.onClose = onClose
         _browser = State(initialValue: ArtifactBrowser(artifact: artifact, api: api))
     }
 
@@ -200,8 +202,11 @@ struct ArtifactViewer: View {
                 }
             }
         }
-        .frame(minWidth: 760, idealWidth: 1100, minHeight: 520, idealHeight: 800)
-        .background(Theme.sheet)
+        // A pane over the page area (`RootView`): it takes whatever room the window leaves, no sheet-sized minimum.
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(Theme.surface)
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("Reader: \(browser.artifact.title)")
         // The sheet's inner state changes: the find bar, the load failure.
         .motion(Motion.standard, value: showFind)
         .motion(Motion.standard, value: browser.failure)
@@ -222,9 +227,9 @@ struct ArtifactViewer: View {
             // the generic browser controls.
             ArtifactActionBar(artifact: a, quick: quick).layoutPriority(1)
             moreMenu.fixedSize()
-            Button("Done") { dismiss() }
+            Button("Done") { onClose() }
                 .buttonStyle(OutlineCapsuleButtonStyle())
-                .keyboardShortcut(.cancelAction)
+                .help("Back to the page (Esc)")
                 .padding(.leading, 6)
                 .fixedSize()
         }
@@ -275,6 +280,8 @@ struct ArtifactViewer: View {
             Button("") { reloadOrStop() }.keyboardShortcut("r", modifiers: .command)
             Button("") { toggleFind() }.keyboardShortcut("f", modifiers: .command)
             Button("") { save() }.keyboardShortcut("s", modifiers: .command)
+            // Esc: the find bar first, then the reader (not while the ⌘K palette has the key).
+            Button("") { escape() }.keyboardShortcut(.cancelAction).disabled(store.showPalette)
         }
         .buttonStyle(.plain)
         .frame(width: 0, height: 0)
@@ -284,6 +291,10 @@ struct ArtifactViewer: View {
 
     private func reloadOrStop() {
         if browser.loading { browser.webView.stopLoading() } else { browser.reload() }
+    }
+
+    private func escape() {
+        if showFind { showFind = false; browser.findText = "" } else { onClose() }
     }
 
     private func toggleFind() {

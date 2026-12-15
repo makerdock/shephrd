@@ -61,10 +61,10 @@ enum SchedulerLogFixtures {
 }
 
 /// `--render-scheduler-logs <dir>`: the run-log sidebar off screen on fixtures (dark), then exits. Nothing is drawn on screen.
-/// - `1-scheduled-before.png` / `2-scheduled-after.png`: the drawer's Scheduled card without and with the run-log summary line.
+/// - `1-scheduled-before.png` / `2-scheduled-after.png`: the drawer's Automations card without and with the run-log summary line.
 /// - `3-logs.png`: a log with a running run, mixed outcomes and a failed run expanded. `4-logs-expanded-ok.png`: an OK run open.
 /// - `5-logs-empty.png`, `6-logs-loading.png`, `7-logs-failed.png`: no runs yet, the first load, a failed load.
-/// - `9-logs-fired-one-off.png`: a one-off that already fired, opened from the Scheduled card's "Fired" group (shown open in `2-scheduled-after.png`).
+/// - `9-logs-fired-one-off.png`: a one-off that already fired, opened from the Automations card's "Fired" group (shown open in `2-scheduled-after.png`).
 /// - `8-logs-worst-case.png`: 50 runs, a title that never ends, a 4 KB error with no spaces, result lines far wider than the panel.
 @MainActor
 enum SchedulerLogsSnapshot {
@@ -79,7 +79,7 @@ enum SchedulerLogsSnapshot {
         let pw = ProdWatchModel(ProdWatchFixtures.withAnomalies())
         let scheduledOnly: Set<String> = [DrawerSection.scheduled.rawValue]
 
-        // Before: the Scheduled card with no run summary (older server). After: the demo data, whose items carry `lastRun`.
+        // Before: the Automations card with no run summary (older server). After: the demo data, whose items carry `lastRun`.
         var before = base
         if var items = before.scheduled {
             items.reminders = items.reminders.map { var r = $0; r.lastRun = nil; return r }
