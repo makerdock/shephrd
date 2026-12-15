@@ -32,6 +32,8 @@ struct TakeoverStage<Detail: View>: View {
                 Color.black.opacity(0.14)
                     .contentShape(Rectangle())
                     .onTapGesture(perform: onToggle)
+                    // It starts under the bar too, drawing and clicks both: over it, Release and ✕ only closed the panel.
+                    .padding(.top, Self.barHeight)
                     .transition(.opacity)
                     .accessibilityHidden(true)
                 HStack(spacing: 0) {
