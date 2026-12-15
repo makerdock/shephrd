@@ -20,6 +20,8 @@ if (!pane && !cloud) process.exit(0);
 /** The events a local pane posts; a box sends every event hooks.json routes here. */
 const LOCAL_EVENTS = new Set(['UserPromptSubmit', 'PostToolUse', 'Notification', 'Stop', 'SubagentStop']);
 
+/** How much of the agent's last reply a Stop hook keeps (the snippets are 400). */
+const LAST_MESSAGE_CHARS = 2000;
 const cut = (v, n) => (typeof v === 'string' ? (v.length > n ? v.slice(0, n) : v) : undefined);
 const tailOf = (v, n) => (typeof v === 'string' ? (v.length > n ? v.slice(-n) : v) : undefined);
 
@@ -49,6 +51,11 @@ try {
     output: h.tool_name === 'Bash' ? outputTail(h.tool_response) : undefined,
     prompt: cut(h.prompt, 400),
     message: cut(h.message, 400),
+    // The box-side path of this session's own transcript: the Mac reads it over exec when the mirror is down
+    // (server/src/cloud/transcript.ts). It is a path inside the box, never a Mac one.
+    transcript_path: cut(h.transcript_path, 512),
+    // The end of the agent's last reply, longer than the 400-character snippets above.
+    last_message: tailOf(h.last_assistant_message, LAST_MESSAGE_CHARS),
   };
   if (cloud) {
     // Read by the Mac's bridge over exec (server/src/cloud/bridge.ts); one line per event, never more than a few KB.

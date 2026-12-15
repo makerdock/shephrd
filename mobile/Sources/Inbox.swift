@@ -47,6 +47,8 @@ struct InboxView: View {
     var closable = true
     /// Called with the project to show after Open or Reply (the sheet's owner selects it and closes the sheet).
     var onGo: (String) -> Void
+    /// ⋯ → Cleared pushes `ClearedList`.
+    @State private var showCleared = false
 
     var body: some View {
         let groups = Self.groups(store, only: workspaceId)
@@ -55,6 +57,8 @@ struct InboxView: View {
         // And the Supervisor's own cards (T9), the same.
         let supervisorCards = workspaceId == nil ? store.supervisorCards : []
         let total = groups.reduce(0) { $0 + $1.items.count } + ideaCards.count + supervisorCards.count
+        // The bar's buttons: on the aqua (a fixed light colour) they take its ink, not the accent, which is white in dark mode.
+        let barInk = total > 0 ? Theme.onNeeds : Theme.accent
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 22) {
                 if groups.isEmpty && ideaCards.isEmpty && supervisorCards.isEmpty {
@@ -106,12 +110,6 @@ struct InboxView: View {
                     RecoveringSection(workspaceId: workspaceId, showsProject: workspaceId == nil)
                     // Snoozed cards, folded (SnoozeViews.swift).
                     SnoozedSection(workspaceId: workspaceId, showsProject: workspaceId == nil)
-                    ClearedSection(workspaceId: workspaceId, showsProject: workspaceId == nil)
-                    if !groups.isEmpty || !ideaCards.isEmpty || !supervisorCards.isEmpty {
-                        Text("Dismiss and answering a prompt stay on your Mac. Merge a PR, and decide plans, ops results and answers, here.")
-                            .font(.footnote).foregroundStyle(Theme.text3)
-                            .frame(maxWidth: .infinity)
-                    }
                 }
                 .padding(.horizontal, Theme.Space.margin)
             }
@@ -120,11 +118,29 @@ struct InboxView: View {
             .motion(value: groups.map(\.workspace.id))
             .motion(value: total == 0)
         }
-        .background(Theme.sheet)
-        .navigationTitle(workspaceId.flatMap { store.workspace($0)?.displayName }.map { "Needs you · \($0)" } ?? "Needs you")
+        // Aqua fills the whole page, behind the home indicator and the bounce too, so short content leaves no gap.
+        .background { (total > 0 ? Theme.needs : Theme.sheet).ignoresSafeArea() }
+        // Aqua is the same light colour in dark mode, so the bar over it is a light bar: dark title and back arrow.
+        .toolbarBackground(total > 0 ? Theme.needs : Theme.sheet, for: .navigationBar)
+        .toolbarBackground(total > 0 ? Visibility.visible : Visibility.automatic, for: .navigationBar)
+        .toolbarColorScheme(total > 0 ? ColorScheme.light : nil, for: .navigationBar)
+        .navigationTitle(workspaceId.flatMap { store.workspace($0)?.displayName }.map { "Inbox · \($0)" } ?? "Inbox")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
-            if closable { ToolbarItem(placement: .topBarTrailing) { Button("Done") { dismiss() }.tint(Theme.accent) } }
+            if closable { ToolbarItem(placement: .topBarTrailing) { Button("Done") { dismiss() }.tint(barInk) } }
+            // Cards the server cleared by itself: a menu item, not a row on the page (ClearedViews.swift).
+            if !store.clearedItems(workspaceId).isEmpty {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Menu {
+                        Button("Cleared (\(store.clearedItems(workspaceId).count))", systemImage: "checkmark.circle") { showCleared = true }
+                    } label: { Image(systemName: "ellipsis.circle") }
+                    .tint(barInk)
+                    .accessibilityLabel("More")
+                }
+            }
+        }
+        .navigationDestination(isPresented: $showCleared) {
+            ClearedList(workspaceId: workspaceId, showsProject: workspaceId == nil)
         }
         // An idea card's Open idea pushes `OverviewRoute.idea`: the Overview's stack has the destination; this sheet's
         // own stack needs it too.
@@ -154,6 +170,28 @@ struct IdeaRouteDestination: ViewModifier {
         } else {
             content
         }
+    }
+}
+
+/// The Overview's one quiet line when nothing waits. It opens the inbox: with no "See all" to tap, this is the way to
+/// the inbox's ⋯ → Cleared (what just cleared itself).
+struct NothingNeedsYouRow: View {
+    var padding: CGFloat = 14
+
+    var body: some View {
+        NavigationLink(value: OverviewRoute.needsYou) {
+            HStack(spacing: 10) {
+                Image(systemName: "checkmark.circle").foregroundStyle(Theme.done)
+                Text("Nothing needs you right now.").font(.subheadline).foregroundStyle(Theme.text2)
+                Spacer()
+                Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(Theme.text3)
+            }
+            .padding(padding)
+            .card(radius: Theme.Radius.card)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(PressFadeButtonStyle())
+        .accessibilityHint("Opens the Inbox")
     }
 }
 
@@ -294,7 +332,7 @@ struct NeedsYouStrip: View {
             .motion(Motion.quick, value: count)
         }
         .buttonStyle(.plain)
-        .accessibilityLabel("Needs you, \(count). Show them")
+        .accessibilityLabel("Inbox, \(count). Show them")
     }
 }
 

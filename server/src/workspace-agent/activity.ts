@@ -24,6 +24,10 @@ export interface HookEvent {
   output?: string;
   prompt?: string;
   message?: string;
+  /** The box-side path of the session's transcript (a cloud box's hook; `cloud/transcript.ts` reads it). */
+  transcript_path?: string;
+  /** The tail of the agent's last reply, cut by the hook script. */
+  last_message?: string;
 }
 
 export interface ActivityLine {
@@ -96,7 +100,7 @@ export class Activity {
   /** One hook call. Returns false when the pane isn't a known agent (outside Shephrd's Workspaces). */
   record(raw: HookEvent): boolean {
     // Commands and prompts can carry credentials; nothing below (the log, report facts) may see them raw.
-    const e: HookEvent = { ...raw, input: redact(raw.input), output: redact(raw.output), prompt: redact(raw.prompt), message: redact(raw.message) };
+    const e: HookEvent = { ...raw, input: redact(raw.input), output: redact(raw.output), prompt: redact(raw.prompt), message: redact(raw.message), last_message: redact(raw.last_message) };
     this.fleet.refreshNow();
     const o = this.fleet.orchestratorOf(e.paneId);
     if (!o) return false;

@@ -74,6 +74,11 @@ extension APIClient {
         return (try? JSONDecoder().decode(Out.self, from: data))?.tabId
     }
 
+    /// One closed Session, however old (`GET /closed-sessions/:id`); 404 when it was reopened since.
+    func closedSession(id: String) async throws -> ClosedSession {
+        try await send(ClosedSession.self, "GET", "closed-sessions/\(id)")
+    }
+
     func requests(_ workspaceId: String) async throws -> [RequestRecord] {
         try await send(DefaultEmpty<RequestRecord>.self, "GET", "workspaces/\(workspaceId)/requests").wrappedValue
     }
@@ -530,6 +535,8 @@ extension AppStore {
 
     /// A closed Session's transcript (read-only, with Reopen), as the todo list opens it; by id when `state` has no row.
     func openClosedCard(_ closedId: String, workspaceId: String) {
+        // Not in `state` (its list is capped): read it, and the page shows it when it lands.
+        Task { await loadClosed(closedId, workspaceId: workspaceId) }
         if let closed = closedSession(closedId) { openClosed(closed); return }
         selectedWorkspaceId = workspaceId
         showOverview = false
