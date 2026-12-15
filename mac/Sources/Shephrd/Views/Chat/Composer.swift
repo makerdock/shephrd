@@ -46,7 +46,7 @@ struct Composer: View {
     @State private var highlighted = 0
     /// The row the `/` list has highlighted (an index into `slashResult.items`).
     @State private var slashHighlighted = 0
-    /// The user moved that highlight with the arrow keys, so Return picks the row however loosely it matches.
+    /// The user moved that highlight with the arrow keys, so Return picks the row. Without it Return sends as typed.
     @State private var slashMoved = false
     /// The `/query` Esc closed the list for; typing on, or a different query, opens it again.
     @State private var slashClosedFor: String?
@@ -194,6 +194,11 @@ struct Composer: View {
         guard let key = draftKey, !renderingSnapshot else { return }
         let wasLoaded = loadedKey == key
         loadedKey = key
+        // Another chat's box: a highlight moved in the last one is not a choice here, even when both end in the same `/query`.
+        if !wasLoaded {
+            slashHighlighted = 0
+            slashMoved = false
+        }
         let saved = store.drafts.text(key)
         if let shown = Self.draftToShow(saved: saved, current: text, sameChat: loadedKey == key && wasLoaded, editing: focused) { text = shown }
         var list = store.composerAttachments[key] ?? AttachmentList()
@@ -618,8 +623,8 @@ struct Composer: View {
     }
 
     private func submit() {
-        // Return picks the highlighted skill, unless the name is already typed out in full: then it sends (Return-to-send).
-        // A loose match the user did not move to sends too (`SlashSuggest.returnPick`).
+        // Return picks the skill the user moved the highlight to, unless the name is already typed out in full: then it
+        // sends (Return-to-send). A match the user did not move to sends as typed too (`SlashSuggest.returnPick`).
         if let item = SlashSuggest.returnPick(slashResult, query: slashQuery ?? "", highlighted: slashHighlighted, moved: slashMoved) {
             pickSlash(item)
             return

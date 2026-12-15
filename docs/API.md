@@ -2438,7 +2438,10 @@ Read-only views of what a Workspace's agents are told and can use, for the Mac h
 when the skill has none); `commands` is the built-in commands group (none yet); `version` changes whenever the list does. 404 for an unknown Workspace.
 It is the Workspace agent's skill set from one place, `capabilities/skill-catalog.ts`: the inventory's Claude skills (the header "N skills" chip's
 source: project, user, plugin) minus the Workspace's denied skills, plus the live taught skills (a taught skill hides a folder skill of the same name).
-No body and no path ever leave the server. The clients cache it per Workspace, read it again when a `/` is typed after 30 s, and drop it on a
+No body and no path ever leave the server. A SKILL.md is read only as a regular file inside its skill's real folder, and a project skill's folder must be
+inside the checkout: a project skill linked out of the repo is listed with an empty `description` and never loads. A personal or plugin skill's folder may
+be a link to anywhere. On the Mac, Return inserts a skill only after the arrow keys moved the highlight (Tab or a click always does); else the text sends
+as typed. The iPhone inserts one only on a tap. The clients cache it per Workspace, read it again when a `/` is typed after 30 s, and drop it on a
 `skills` or `capabilities` SSE event.
 
 The same catalog gives the eve orchestrator its skills (docs/overview/STRUCTURE_EVE.md "Skills"): their name and one line in its per-turn context,

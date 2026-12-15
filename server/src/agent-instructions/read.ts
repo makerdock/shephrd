@@ -13,8 +13,9 @@ import type {
   Workspace,
 } from '@shephrd/shared';
 import { readPlaybookView } from '../playbook/store.ts';
-import { capabilityInventory, capabilitySkillFolders, type SkillFolder } from '../capabilities/inventory.ts';
+import { capabilityInventory, capabilitySkillFolders } from '../capabilities/inventory.ts';
 import { getPolicy, resolve as resolvePolicy } from '../capabilities/policy.ts';
+import { readInside, readSkillFile } from '../capabilities/skill-file.ts';
 import { configuredCapabilities, getAgentCapabilities } from '../capabilities/status.ts';
 import { descriptionOf } from '../skills/project-scan.ts';
 import { liveOf, readSkill } from '../taught-skills/store.ts';
@@ -41,27 +42,6 @@ function realRootOf(ws: Workspace): string | null {
   if (!ws.root) return null;
   try {
     return fs.realpathSync(ws.root);
-  } catch {
-    return null;
-  }
-}
-
-const inside = (root: string, p: string) => p === root || p.startsWith(root + path.sep);
-
-/** Reads at most `FILE_MAX` bytes of a regular file inside `root`; null for anything else (a symlink out, a directory). */
-function readInside(root: string, abs: string, max = FILE_MAX): { content: string; bytes: number; truncated: boolean } | null {
-  try {
-    if (!inside(root, fs.realpathSync(abs))) return null;
-    const st = fs.statSync(abs);
-    if (!st.isFile()) return null;
-    const fd = fs.openSync(abs, 'r');
-    try {
-      const buf = Buffer.alloc(Math.min(st.size, max));
-      const n = fs.readSync(fd, buf, 0, buf.length, 0);
-      return { content: buf.subarray(0, n).toString('utf8'), bytes: st.size, truncated: st.size > max };
-    } finally {
-      fs.closeSync(fd);
-    }
   } catch {
     return null;
   }
@@ -104,7 +84,7 @@ export function findInstructionFiles(root: string, maxVisited = MAX_VISITED): { 
   }
   const files: InstructionFile[] = [];
   for (const rel of found) {
-    const got = readInside(root, path.join(root, rel));
+    const got = readInside(root, path.join(root, rel), FILE_MAX);
     if (got) files.push({ path: rel, name: path.basename(rel), nested: rel.includes('/'), ...got });
   }
   files.sort((a, b) => Number(a.nested) - Number(b.nested) || a.path.localeCompare(b.path));
@@ -148,22 +128,6 @@ export function workspaceAgentCapabilities(ws: Workspace): AgentCapabilities {
 }
 
 const SKILL_HEAD = 8 * 1024;
-
-/**
- * Reads a skill's SKILL.md: a regular file inside the skill's own real folder. A user or plugin skill's folder may be a
- * link to anywhere (the registry links its store into `~/.claude/skills`). A project skill comes from a repo nobody
- * vetted, so its folder must stay inside that checkout. Null otherwise.
- */
-function readSkillFile(folder: SkillFolder, max: number): { content: string; bytes: number; truncated: boolean } | null {
-  try {
-    const real = fs.realpathSync(folder.dir);
-    // `base` is `<checkout>/.claude/skills`.
-    if (folder.scope === 'project' && !inside(fs.realpathSync(path.dirname(path.dirname(folder.base))), real)) return null;
-    return readInside(real, path.join(real, 'SKILL.md'), max);
-  } catch {
-    return null;
-  }
-}
 
 const sourceOf = (scope: CapabilityScope): AgentSkillSource => (scope === 'project' ? 'project' : scope === 'plugin' ? 'plugin' : 'user');
 

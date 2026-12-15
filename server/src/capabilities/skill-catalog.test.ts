@@ -15,7 +15,7 @@ import { buildAgentContext } from '../workspace-agent/turn-context.ts';
 import { clearInventoryCache } from './inventory.ts';
 import { setPolicy } from './policy.ts';
 import { capabilitiesRouter } from './routes.ts';
-import { catalogSkills, composerSkills, loadCatalogSkill, parseSlash, resolveSlash } from './skill-catalog.ts';
+import { catalogSkills, composerSkills, loadCatalogSkill, MAX_SKILL_BODY, parseSlash, resolveSlash } from './skill-catalog.ts';
 
 /**
  * The one skill list behind the composer's `/` autocomplete and the eve orchestrator: folder skills (project, user,
@@ -94,6 +94,62 @@ describe('skill catalog', () => {
     assert.equal(parseSlash('/'), null);
     assert.equal(resolveSlash(ws, '/unknown a b', opts), null);
     assert.equal(resolveSlash(ws, '/release-notes a b', opts)!.args, 'a b');
+  });
+});
+
+describe('skill files behind links', () => {
+  // Its own home and repo, so the lists above stay as they are.
+  const linkHome = path.join(tmp, 'link-home');
+  const linkRoot = path.join(tmp, 'link-repo');
+  const outside = path.join(tmp, 'outside');
+  const linkWs = { id: 'ws-links', root: linkRoot };
+  const linkOpts = { home: linkHome, dataDir: tmp };
+  const project = path.join(linkRoot, '.claude', 'skills');
+  const personal = path.join(linkHome, '.claude', 'skills');
+  const descriptionIn = (name: string) => catalogSkills(linkWs, linkOpts).find((s) => s.name === name)?.description;
+
+  before(() => {
+    write(path.join(outside, 'SKILL.md'), '---\ndescription: Outside secret\n---\nsecret body\n');
+    // A project skill whose SKILL.md links out of the repo, one whose whole folder does, one linked to a device.
+    for (const name of ['linked-file', 'device']) fs.mkdirSync(path.join(project, name), { recursive: true });
+    fs.symlinkSync(path.join(outside, 'SKILL.md'), path.join(project, 'linked-file', 'SKILL.md'));
+    fs.symlinkSync('/dev/zero', path.join(project, 'device', 'SKILL.md'));
+    fs.symlinkSync(outside, path.join(project, 'linked-folder'));
+    // A project skill linked to another folder of the same repo.
+    write(path.join(linkRoot, 'shared', 'in-repo', 'SKILL.md'), '---\ndescription: In the repo\n---\nin-repo body\n');
+    fs.symlinkSync(path.join(linkRoot, 'shared', 'in-repo'), path.join(project, 'in-repo'));
+    write(path.join(project, 'huge', 'SKILL.md'), `---\ndescription: Huge\n---\n${'x'.repeat(1024 * 1024)}`);
+    // A personal skill as the registry installs one: its folder is a link to a store elsewhere.
+    write(path.join(tmp, 'store', 'personal', 'SKILL.md'), '---\ndescription: Linked personal\n---\npersonal body\n');
+    fs.mkdirSync(personal, { recursive: true });
+    fs.symlinkSync(path.join(tmp, 'store', 'personal'), path.join(personal, 'personal'));
+  });
+
+  it('never reads a project SKILL.md that links out of the repo, or to a device', () => {
+    for (const name of ['linked-file', 'device']) {
+      assert.equal(descriptionIn(name), '', name);
+      assert.equal(loadCatalogSkill(linkWs, name, linkOpts), null, name);
+      assert.equal(resolveSlash(linkWs, `/${name}`, linkOpts), null, name);
+    }
+  });
+
+  it('never reads a project skill folder linked outside the repo; one linked inside it works', () => {
+    assert.equal(descriptionIn('linked-folder'), '');
+    assert.equal(loadCatalogSkill(linkWs, 'linked-folder', linkOpts), null);
+    assert.equal(descriptionIn('in-repo'), 'In the repo');
+    assert.equal(loadCatalogSkill(linkWs, 'in-repo', linkOpts)!.body, 'in-repo body');
+  });
+
+  it('a personal skill whose folder is a link still works', () => {
+    assert.equal(descriptionIn('personal'), 'Linked personal');
+    const l = loadCatalogSkill(linkWs, 'personal', linkOpts)!;
+    assert.deepEqual([l.source, l.body], ['user', 'personal body']);
+  });
+
+  it('cuts a huge SKILL.md and says so', () => {
+    const { body } = loadCatalogSkill(linkWs, 'huge', linkOpts)!;
+    assert.ok(body.length < MAX_SKILL_BODY + 1000);
+    assert.match(body, /\[… cut: the skill's SKILL\.md is longer/);
   });
 });
 

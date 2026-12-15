@@ -84,9 +84,22 @@ final class SlashSuggestTests: XCTestCase {
         }
     }
 
-    func testReturnPicksANamePrefixAndSendsAFullName() {
-        let r = SlashSuggest.results(for: "rel", in: list)
-        XCTAssertEqual(SlashSuggest.returnPick(r, query: "rel", highlighted: 0, moved: false)?.name, "release-notes")
+    func testReturnSendsANamePrefixAsTypedUntilTheHighlightMoves() {
+        let installed = ComposerSkills(skills: [
+            ComposerSkill(name: "apify-ultimate-scraper", description: "", source: .user),
+            ComposerSkill(name: "plan-eng-review", description: "", source: .user),
+            ComposerSkill(name: "plan-lens", description: "", source: .user),
+        ], commands: [], version: "v")
+        for (text, first) in [("the route is under /api", "apify-ultimate-scraper"), ("/plan", "plan-eng-review")] {
+            let query = SlashSuggest.query(in: text) ?? ""
+            let r = SlashSuggest.results(for: query, in: installed)
+            XCTAssertEqual(r.items.first?.name, first, "\(text) lists a prefix match")
+            XCTAssertNil(SlashSuggest.returnPick(r, query: query, highlighted: 0, moved: false), "\(text) sends as typed")
+            XCTAssertEqual(SlashSuggest.returnPick(r, query: query, highlighted: 0, moved: true)?.name, first)
+        }
+    }
+
+    func testReturnSendsAFullName() {
         let full = SlashSuggest.results(for: "release-notes", in: list)
         XCTAssertNil(SlashSuggest.returnPick(full, query: "release-notes", highlighted: 0, moved: true))
         XCTAssertNil(SlashSuggest.returnPick(SlashResult(commands: [], skills: [], hidden: 0), query: "zzz", highlighted: 0, moved: true))

@@ -554,7 +554,7 @@ export function capabilityInventory(opts: InventoryOptions = {}): CapabilityInve
   return cached(opts).inventory;
 }
 
-/** The same cached build's Claude skill folders (`skill-catalog.ts` and `agent-instructions/read.ts` read a SKILL.md from one). */
+/** The same cached build's Claude skill folders (`skill-file.ts` reads a SKILL.md from one). */
 export function capabilitySkillFolders(opts: InventoryOptions = {}): ReadonlyMap<string, SkillFolder> {
   return cached(opts).folders;
 }
