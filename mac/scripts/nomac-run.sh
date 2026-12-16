@@ -156,7 +156,12 @@ while :; do
   [ "$st" = unknown ] || unknowns=0
   case "$st" in
     ready) ;;
-    elsewhere) say "attaching to the running Mac $id"; nomac attach "$id" >/dev/null 2>&1 || { say "Mac $id is not ready yet, waiting"; sleep "$poll"; continue; } ;;
+    elsewhere) say "attaching to the running Mac $id"
+      if ! att=$(nomac attach "$id" 2>&1); then
+        # Say why (at most once a minute) instead of waiting in silence until "no Mac available".
+        if [ "$(date +%s)" -ge "${last_attach:-0}" ]; then last_attach=$(( $(date +%s) + 60 )); say "Mac $id is not ready yet, waiting; nomac attach said: $(printf %s "$att" | head -c 300 | tr '\n' ' ')"; fi
+        sleep "$poll"; continue
+      fi ;;
     starting) say "Mac $id is starting, waiting"; nomac start --wait 300 "${start_flags[@]}" >/dev/null 2>&1 || sleep "$poll"; continue ;;
     none) say "no Mac running, starting one"; nomac start --queue 600 "${start_flags[@]}" >&2 || sleep "$poll"; continue ;;
     *)

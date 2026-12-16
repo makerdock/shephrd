@@ -154,6 +154,26 @@ describe('nomac-run.sh: Sessions share one Mac by lease (fake NoMac account)', (
     assert.equal(w.count('start'), 0);
   });
 
+  it('a Mac another client started (status: session null, running_elsewhere) is attached and leased, not waited out or duplicated', () => {
+    const w = world();
+    fs.writeFileSync(path.join(w.fake, 'mac'), ''); // running, but this folder has not attached it
+    const r = w.box('fix/a').run(['--done', 'echo ran > nomac-out/a.txt']);
+    assert.equal(r.status, 0, r.stderr);
+    assert.match(r.stderr, /attaching to the running Mac ses_fake/);
+    assert.match(r.stderr, /lease taken on Mac ses_fake/);
+    assert.equal(w.count('attach'), 1);
+    assert.equal(w.count('start'), 0);
+  });
+
+  it('when attach keeps failing, the wrapper says why instead of waiting in silence', () => {
+    const w = world();
+    fs.writeFileSync(path.join(w.fake, 'mac'), '');
+    fs.writeFileSync(path.join(w.fake, 'booting'), '1000');
+    const r = w.box('fix/a').run(['echo hi'], { NOMAC_WAIT_SECS: '1' });
+    assert.equal(r.status, 75, r.stderr);
+    assert.match(r.stderr, /nomac attach said:/);
+  });
+
   it('a Mac that is still starting is waited for, not duplicated', () => {
     const w = world();
     // Another folder started the Mac; attaching fails twice while it boots.
