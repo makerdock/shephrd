@@ -432,10 +432,23 @@ struct GeneralSettingsView: View {
     @State private var workspaceAgent: OrchestratorHarnessStore
     private let previewEndpoint: OrchestratorModelStatus?
     private let previewModels: [OrchestratorModelOption]
+    /// The Supervisor's own harness and model (`GET /api/supervisor/harness`); `.unsupported` on a server without the route.
+    @State private var supervisorHarness: SupervisorHarnessStore
+    private let previewSupervisor: SupervisorPreview?
+
+    /// Fixtures for `--render-settings`: the Supervisor control with no server.
+    struct SupervisorPreview {
+        var models: [OrchestratorModelOption] = []
+        var typed: String?
+        var error: String?
+    }
 
     /// `previewHarness`: off-screen renders (`--render-settings`) draw the pickers with no server.
     init(previewHarness: HarnessSettings? = nil, previewWorkspaceChat: OrchestratorHarnessStatus? = nil,
-         previewEndpoint: OrchestratorModelStatus? = nil, previewModels: [OrchestratorModelOption] = []) {
+         previewEndpoint: OrchestratorModelStatus? = nil, previewModels: [OrchestratorModelOption] = [],
+         previewSupervisorHarness: SupervisorHarnessStore? = nil, previewSupervisor: SupervisorPreview? = nil) {
+        _supervisorHarness = State(initialValue: previewSupervisorHarness ?? SupervisorHarnessStore())
+        self.previewSupervisor = previewSupervisor
         _harness = State(initialValue: previewHarness)
         _workspaceAgent = State(initialValue: OrchestratorHarnessStore(status: previewWorkspaceChat))
         self.previewEndpoint = previewEndpoint
@@ -489,6 +502,12 @@ struct GeneralSettingsView: View {
             // outside the instant-save pickers' `.disabled`. Hidden in demo and on a server without the route.
             if !store.demo || previewEndpoint != nil, workspaceAgent.status != nil {
                 WorkspaceAgentModelSection(harness: workspaceAgent, previewEndpoint: previewEndpoint, previewModels: previewModels)
+            }
+
+            // The Supervisor's own harness and model. Hidden in demo; "not available" on a server without the route.
+            if !store.demo || previewSupervisor != nil {
+                SupervisorHarnessSection(harness: supervisorHarness, previewModels: previewSupervisor?.models,
+                                         previewTyped: previewSupervisor?.typed, previewError: previewSupervisor?.error)
             }
 
             if let harnessError { SettingsNotice(text: harnessError) }
