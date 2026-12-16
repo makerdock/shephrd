@@ -114,6 +114,16 @@ describe('Supervisor server core', () => {
   before(boot);
   after(shutdown);
 
+  it('GET/PUT /supervisor/harness: default, PATCH, 400 on eve, guard 403 without the header', async () => {
+    const got = await call(port, 'GET', '/api/supervisor/harness');
+    assert.deepEqual(got.body, { driver: 'sdk', harness: 'claude', model: 'claude-fable-5-2', defaultModel: 'claude-fable-5-2' });
+    assert.equal((await call(port, 'PUT', '/api/supervisor/harness', { body: { model: 'x' } })).status, 403);
+    assert.equal((await call(port, 'PUT', '/api/supervisor/harness', { headers: WRITE, body: { harness: 'eve' } })).status, 400);
+    const put = await call(port, 'PUT', '/api/supervisor/harness', { headers: WRITE, body: { model: 'claude-opus-5-5' } });
+    assert.equal(put.body.model, 'claude-opus-5-5');
+    await call(port, 'PUT', '/api/supervisor/harness', { headers: WRITE, body: { model: null } });
+  });
+
   it('message → reply → resume across a restart', async () => {
     // Other test files share this data dir and count turns too: compare with the count before this message.
     const turnsBefore = readSupervisorState().turnsToday;
