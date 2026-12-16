@@ -239,6 +239,7 @@ struct MediaText: View {
 /// through all of them.
 struct MediaGroupView: View {
     @Environment(AppStore.self) private var store
+    @Environment(\.viewerContext) private var viewerContext
     var items: [ChatMedia]
     var siblings: [ChatMedia]
     var alignment: HorizontalAlignment = .leading
@@ -254,7 +255,7 @@ struct MediaGroupView: View {
                 case .image:
                     ChatMediaThumb(media: m, api: store.remoteAPI, maxSize: maxSize, fill: fill) {
                         let all = siblings.isEmpty ? [m] : siblings
-                        store.mediaViewer = ChatMediaViewerState(items: all, index: all.firstIndex(of: m) ?? 0)
+                        store.mediaViewer = ChatMediaViewerState(items: all, index: all.firstIndex(of: m) ?? 0, context: viewerContext)
                     }
                 case .video:
                     InlineVideo(media: m, maxWidth: maxSize.width)
@@ -515,14 +516,44 @@ struct MutedPlayerView: NSViewRepresentable {
 
 // MARK: - Viewer
 
+/// One button in the viewer's bar that acts on the card the images came from (Open session, Open PR). Equality ignores
+/// the closure, so `ChatMediaViewerState` stays `Equatable`.
+struct ViewerBarAction: Identifiable, Equatable {
+    var id: String
+    var title: String
+    var symbol: String
+    var run: @MainActor () -> Void
+    static func == (a: Self, b: Self) -> Bool { a.id == b.id && a.title == b.title && a.symbol == b.symbol }
+}
+
+/// The card the viewer was opened from: its title, subtitle and actions go in the viewer's one bar (`ViewerHeaderBar`).
+/// Nil for the chat's viewer, which has none.
+struct ChatMediaViewerContext: Equatable {
+    var title: String
+    var subtitle: String = ""
+    var actions: [ViewerBarAction] = []
+}
+
+private struct ViewerContextKey: EnvironmentKey { static let defaultValue: ChatMediaViewerContext? = nil }
+extension EnvironmentValues {
+    /// Set by a Needs-you card around its media, read where a tile opens the viewer.
+    var viewerContext: ChatMediaViewerContext? {
+        get { self[ViewerContextKey.self] }
+        set { self[ViewerContextKey.self] = newValue }
+    }
+}
+
 struct ChatMediaViewerState: Equatable {
     var items: [ChatMedia]
     var index: Int
+    var context: ChatMediaViewerContext?
 
     var current: ChatMedia { items[min(max(index, 0), items.count - 1)] }
+    /// Wraps at both ends; a lone image stays put.
     func step(_ by: Int) -> ChatMediaViewerState {
+        guard items.count > 1 else { return self }
         var s = self
-        s.index = (index + by + items.count) % items.count
+        s.index = ((index + by) % items.count + items.count) % items.count
         return s
     }
 }
@@ -570,7 +601,7 @@ struct ChatMediaViewer: View {
                     if snapshot {
                         Image(nsImage: image).resizable().aspectRatio(contentMode: .fit).padding(.horizontal, 72).padding(.top, 64).padding(.bottom, ViewerCaptionBar.hasText(media) ? 120 : 64)
                     } else {
-                        ZoomableImage(image: image, command: zoom, onClose: close, onMove: move)
+                        ZoomableImage(image: image, command: zoom, onClose: close)
                             .padding(.horizontal, 64).padding(.top, 56).padding(.bottom, ViewerCaptionBar.hasText(media) ? 96 : 24)
                     }
                 } else if !snapshot {
@@ -589,21 +620,10 @@ struct ChatMediaViewer: View {
                 .padding(.horizontal, 16)
             }
             VStack {
-                HStack(spacing: 10) {
-                    if state.items.count > 1 {
-                        Text("\(state.index + 1) of \(state.items.count)").font(Theme.mono(12)).foregroundStyle(ViewerInk.muted)
-                            .contentTransition(.numericText())
-                    }
-                    Spacer()
-                    ViewerButton(symbol: "minus.magnifyingglass", help: "Zoom out (⌘−)") { zoom.send(.out) }
-                    ViewerButton(symbol: "plus.magnifyingglass", help: "Zoom in (⌘+)") { zoom.send(.in) }
-                    ViewerButton(symbol: "arrow.up.left.and.arrow.down.right", help: "Fit (⌘0)") { zoom.send(.fit) }
-                    if store?.isRemote != true, let p = media.localPath {
-                        ViewerButton(symbol: "arrow.up.forward.app", help: "Open in Default App") { NSWorkspace.shared.open(URL(fileURLWithPath: p)) }
-                    }
-                    ViewerButton(symbol: "xmark", help: "Close (Esc)", action: close)
-                }
-                .padding(.horizontal, 18).padding(.top, 14)
+                ViewerHeaderBar(context: state.context, index: state.index, count: state.items.count,
+                                canOpenFile: store?.isRemote != true && media.localPath != nil,
+                                zoom: { zoom.send($0) }, openFile: { if let p = media.localPath { NSWorkspace.shared.open(URL(fileURLWithPath: p)) } },
+                                close: close)
                 Spacer()
             }
             // Over the image's foot, never over a click that should close: only the bar's own text takes clicks.
@@ -613,15 +633,128 @@ struct ChatMediaViewer: View {
             }
         }
         .motion(Motion.quick, value: image == nil)
-        .onExitCommand(perform: close)
-        // Esc closes it wherever key focus is: before the image has loaded (always a moment on a remote server) and
-        // while the composer's field kept focus, Esc went to the field and the viewer stayed open.
-        .background(ViewerEscape(onEscape: close))
+        // Esc, ← and → wherever key focus is (`ViewerKeys`): over a card's web view, while the image is still loading, after a
+        // click on a button, and Esc even in the composer's field. The one path for them: the scroll view no longer takes them.
+        .background(ViewerKeys(count: state.items.count, onClose: close, onMove: move))
         .task(id: media.src) {
             let api = store?.remoteAPI
             image = ChatMediaCache.shared.cached(media, maxPixel: 4096, api: api)
             if image == nil { image = await ChatMediaCache.shared.image(media, maxPixel: 4096, api: api) }
         }
+    }
+}
+
+/// The maximised viewer's one bar along the top: the card's title over its subtitle (one line each, truncated), then "n of N"
+/// (not for a single image), zoom, Open in Default App (not on a remote server), the card's actions and ×. The buttons never
+/// shrink, so a long title gives way first; from 3 actions the rest fold into a "More" menu. Without a card (the chat's
+/// viewer) the counter takes the title's place.
+struct ViewerHeaderBar: View {
+    var context: ChatMediaViewerContext?
+    var index: Int
+    var count: Int
+    var canOpenFile: Bool
+    var zoom: (ZoomCommand.Kind) -> Void
+    var openFile: () -> Void
+    var close: () -> Void
+
+    /// Actions shown as labelled pills; any more go in the menu.
+    static let inlineActions = 2
+    /// The title never gets less than this: a bar too narrow for it and the pills folds every action into the menu.
+    static let titleFloor: CGFloat = 150
+    static func split(_ actions: [ViewerBarAction], compact: Bool = false) -> (inline: [ViewerBarAction], more: [ViewerBarAction]) {
+        if compact { return ([], actions) }
+        return actions.count <= inlineActions + 1 ? (actions, []) : (Array(actions.prefix(inlineActions)), Array(actions.dropFirst(inlineActions)))
+    }
+
+    var body: some View {
+        ViewThatFits(in: .horizontal) {
+            row(compact: false)
+            row(compact: true)
+        }
+        .padding(.horizontal, 18).padding(.top, 14).padding(.bottom, 12)
+        .frame(maxWidth: .infinity)
+        // A soft dark fade, so the title reads over a bright image that reaches the top.
+        .background(alignment: .top) {
+            LinearGradient(colors: [.black.opacity(0.55), .clear], startPoint: .top, endPoint: .bottom).allowsHitTesting(false)
+        }
+    }
+
+    private func row(compact: Bool) -> some View {
+        HStack(spacing: 8) {
+            if let context, !context.title.isEmpty {
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(context.title).font(Theme.font(13, .semibold)).foregroundStyle(ViewerInk.strong)
+                        .lineLimit(1).truncationMode(.tail)
+                    if !context.subtitle.isEmpty {
+                        Text(context.subtitle).font(Theme.font(12)).foregroundStyle(ViewerInk.muted)
+                            .lineLimit(1).truncationMode(.tail)
+                    }
+                }
+                .frame(minWidth: Self.titleFloor, idealWidth: Self.titleFloor, maxWidth: .infinity, alignment: .leading)
+                .help([context.title, context.subtitle].filter { !$0.isEmpty }.joined(separator: "\n"))
+                .accessibilityElement(children: .combine)
+                counter
+            } else {
+                counter
+                Spacer(minLength: 0)
+            }
+            HStack(spacing: 6) {
+                ViewerButton(symbol: "minus.magnifyingglass", help: "Zoom out (⌘−)") { zoom(.out) }
+                ViewerButton(symbol: "plus.magnifyingglass", help: "Zoom in (⌘+)") { zoom(.in) }
+                ViewerButton(symbol: "arrow.up.left.and.arrow.down.right", help: "Fit (⌘0)") { zoom(.fit) }
+                if canOpenFile { ViewerButton(symbol: "arrow.up.forward.app", help: "Open in Default App", action: openFile) }
+            }
+            .fixedSize()
+            if let actions = context?.actions, !actions.isEmpty {
+                let (inline, more) = Self.split(actions, compact: compact)
+                HStack(spacing: 6) {
+                    ForEach(inline) { a in ViewerPill(action: a, close: close) }
+                    if !more.isEmpty {
+                        Menu {
+                            ForEach(more) { a in Button(a.title, systemImage: a.symbol) { a.run(); close() } }
+                        } label: {
+                            Image(systemName: "ellipsis").font(.system(size: 13, weight: .medium)).foregroundStyle(ViewerInk.strong)
+                                .frame(width: 32, height: 32).background(Circle().fill(Color.white.opacity(0.12)))
+                        }
+                        .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden).fixedSize()
+                        .help("More actions").accessibilityLabel("More actions")
+                    }
+                }
+                .fixedSize()
+            }
+            ViewerButton(symbol: "xmark", help: "Close (Esc)", action: close)
+        }
+    }
+
+    @ViewBuilder private var counter: some View {
+        if count > 1 {
+            Text("\(index + 1) of \(count)").font(Theme.mono(12)).foregroundStyle(ViewerInk.muted)
+                .contentTransition(.numericText()).fixedSize()
+        }
+    }
+}
+
+/// A card action as a labelled pill in the bar. It runs, then closes the viewer (the action usually goes elsewhere).
+private struct ViewerPill: View {
+    var action: ViewerBarAction
+    var close: () -> Void
+    @State private var hover = false
+
+    var body: some View {
+        Button { action.run(); close() } label: {
+            HStack(spacing: 5) {
+                Image(systemName: action.symbol).font(.system(size: 11, weight: .medium))
+                Text(action.title).font(Theme.font(12.5, .medium)).lineLimit(1)
+            }
+            .foregroundStyle(ViewerInk.strong)
+            .padding(.horizontal, 12).frame(height: 32)
+            .background(Capsule().fill(Color.white.opacity(hover ? 0.24 : 0.12)))
+            .contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
+        .onHover { hover = $0 }
+        .motion(Motion.quick, value: hover)
+        .help(action.title)
     }
 }
 
@@ -712,20 +845,43 @@ struct ZoomCommand: Equatable {
     mutating func send(_ k: Kind) { kind = k; serial += 1 }
 }
 
-/// Esc for the viewer, by a key-down monitor while it is in a window: only that window's Esc, and swallowed, so the
-/// field or list under the viewer never sees it. The chat underneath is left as it was (scroll position included).
-struct ViewerEscape: NSViewRepresentable {
-    var onEscape: () -> Void
-    func makeNSView(context: Context) -> ViewerEscapeView { ViewerEscapeView() }
-    func updateNSView(_ v: ViewerEscapeView, context: Context) { v.onEscape = onEscape }
-    static func dismantleNSView(_ v: ViewerEscapeView, coordinator: ()) {
-        v.onEscape = nil
+/// What a key does in the viewer.
+enum ViewerKeyAction: Equatable {
+    case close
+    case move(Int)
+
+    /// The one mapping for Esc (53), ← (123) and → (124). Plain keys only (⌘←, ⇧→ are someone else's). ← and → do nothing
+    /// for a lone image, and not while `typing` (a text field has focus: the arrows move its caret); Esc closes even then.
+    static func from(keyCode: UInt16, modifiers: NSEvent.ModifierFlags, count: Int, typing: Bool) -> ViewerKeyAction? {
+        guard modifiers.intersection([.command, .option, .control, .shift]).isEmpty else { return nil }
+        switch keyCode {
+        case 53: return .close
+        case 123 where count > 1 && !typing: return .move(-1)
+        case 124 where count > 1 && !typing: return .move(1)
+        default: return nil
+        }
+    }
+}
+
+/// Esc, ← and → for the viewer, by a key-down monitor while it is in a window: only that window's keys, and swallowed, so the
+/// field, web view or list under the viewer never sees them. The chat underneath is left as it was (scroll position included).
+struct ViewerKeys: NSViewRepresentable {
+    var count: Int
+    var onClose: () -> Void
+    var onMove: (Int) -> Void
+    func makeNSView(context: Context) -> ViewerKeysView { ViewerKeysView() }
+    func updateNSView(_ v: ViewerKeysView, context: Context) { v.count = count; v.onClose = onClose; v.onMove = onMove }
+    static func dismantleNSView(_ v: ViewerKeysView, coordinator: ()) {
+        v.onClose = nil
+        v.onMove = nil
         v.stopWatching()
     }
 }
 
-final class ViewerEscapeView: NSView {
-    var onEscape: (() -> Void)?
+final class ViewerKeysView: NSView {
+    var count = 1
+    var onClose: (() -> Void)?
+    var onMove: ((Int) -> Void)?
     private var monitor: Any?
     var isWatching: Bool { monitor != nil }
 
@@ -745,21 +901,25 @@ final class ViewerEscapeView: NSView {
 
     deinit { if let monitor { NSEvent.removeMonitor(monitor) } }
 
-    /// Nil when it was this window's Esc (the viewer closes), else the event.
+    /// Nil when it was one of this window's viewer keys (acted on, swallowed), else the event.
     func handle(_ event: NSEvent) -> NSEvent? {
-        guard event.type == .keyDown, event.keyCode == 53, let onEscape, let window, event.window === window else { return event }
-        onEscape()
+        guard event.type == .keyDown, let window, event.window === window else { return event }
+        let typing = window.firstResponder is NSText
+        guard let action = ViewerKeyAction.from(keyCode: event.keyCode, modifiers: event.modifierFlags, count: count, typing: typing) else { return event }
+        switch action {
+        case .close: onClose?()
+        case .move(let by): onMove?(by)
+        }
         return nil
     }
 }
 
 /// `NSScrollView` magnification: pinch, scroll when zoomed, centred when smaller than the view. Takes key focus for
-/// ← → Esc and ⌘+ ⌘− ⌘0.
+/// ⌘+ ⌘− ⌘0 (Esc and ← → are `ViewerKeys`).
 struct ZoomableImage: NSViewRepresentable {
     var image: NSImage
     var command: ZoomCommand
     var onClose: () -> Void
-    var onMove: (Int) -> Void
 
     final class Coordinator { var serial = 0; var image: NSImage? }
     func makeCoordinator() -> Coordinator { Coordinator() }
@@ -781,7 +941,6 @@ struct ZoomableImage: NSViewRepresentable {
 
     func updateNSView(_ v: ViewerScrollView, context: Context) {
         v.onClose = onClose
-        v.onMove = onMove
         if context.coordinator.image !== image, let iv = v.documentView as? NSImageView {
             context.coordinator.image = image
             iv.image = image
@@ -804,7 +963,6 @@ struct ZoomableImage: NSViewRepresentable {
 
 final class ViewerScrollView: NSScrollView {
     var onClose: (() -> Void)?
-    var onMove: ((Int) -> Void)?
 
     override var acceptsFirstResponder: Bool { true }
 
@@ -842,9 +1000,6 @@ final class ViewerScrollView: NSScrollView {
     override func keyDown(with event: NSEvent) {
         let cmd = event.modifierFlags.contains(.command)
         switch (event.keyCode, event.charactersIgnoringModifiers) {
-        case (53, _): onClose?()                       // Esc
-        case (123, _): onMove?(-1)                     // ←
-        case (124, _): onMove?(1)                      // →
         case (_, "=" ), (_, "+"): if cmd { zoom(by: 1.25) } else { super.keyDown(with: event) }
         case (_, "-"): if cmd { zoom(by: 0.8) } else { super.keyDown(with: event) }
         case (_, "0"): if cmd { fit() } else { super.keyDown(with: event) }
