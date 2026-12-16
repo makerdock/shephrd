@@ -179,7 +179,7 @@ describe('Supervisor end to end', () => {
     assert.equal(noticeOf(wsSeen[0]!)?.kind, 'supervisor');
 
     // Its reply came back to the Supervisor as a report, never as an instruction.
-    assert.equal(reports[0], '[report] billing replied: Briefed a Session on the flaky invoice test; PR to follow. (request sup-e2e1)');
+    assert.match(reports[0]!, /^\[report\] billing replied: Briefed a Session on the flaky invoice test; PR to follow\. \(request sup-e2e1\)\nSubject: Fix the flaky invoice test and open a PR\.(\n⚠.*)?$/);
     assert.equal(noticeOf(reports[0]!)?.kind, 'report');
     // The reply answered the instruction: nothing is left unanswered for that Workspace (the 1-unanswered cap).
     assert.equal(readSupervisorState().unanswered[workspace.id] ?? 0, 0);

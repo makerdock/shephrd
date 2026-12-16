@@ -144,8 +144,13 @@ describe('forward-back correlation', () => {
     await until(() => got.length >= 2);
     await new Promise((r) => setTimeout(r, 200));
     assert.equal(got.length, 2, 'only the two instructions are forwarded');
-    assert.ok(got.includes('[report] Name wFwdA replied: A is done (request sup-A)'), got.join('\n'));
-    assert.ok(got.includes('[report] Name wFwdB replied: B is done (request sup-B)'), got.join('\n'));
+    const a = got.find((t) => t.includes('(request sup-A)'))!;
+    const b = got.find((t) => t.includes('(request sup-B)'))!;
+    assert.ok(a.startsWith('[report] Name wFwdA replied: A is done (request sup-A)\nSubject: do A'), got.join('\n'));
+    assert.ok(b.startsWith('[report] Name wFwdB replied: B is done (request sup-B)\nSubject: do B'), got.join('\n'));
+    // A took a user question into the same acpx batch, so its reply is flagged; B's was its own turn.
+    assert.match(a, /⚠ This reply may not answer request sup-A/);
+    assert.ok(!b.includes('⚠'));
     // What the Supervisor receives is an information chip, never its own instruction channel.
     assert.equal(noticeOf(got[0]!)?.kind, 'report');
     assert.ok(!got.some((t) => t.includes('[from the Supervisor]')));
@@ -153,7 +158,7 @@ describe('forward-back correlation', () => {
 
   it('a failed turn is forwarded as such', () => {
     const text = supervisorReplyReport({ state: { workspaces: [ws('w1')] } } as never, { workspaceId: 'w1', requestId: 'sup-9', text: '', error: 'boom' });
-    assert.equal(text, 'Name w1 replied: (its turn failed: boom) (request sup-9)');
+    assert.equal(text, 'Name w1 replied: (its turn failed: boom) (request sup-9)\nSubject: unknown');
   });
 });
 

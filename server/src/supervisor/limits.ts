@@ -42,11 +42,11 @@ export function checkInstruction(workspaceId: string, name: string, caps: Superv
 }
 
 /** An instruction went out: count it against the turn, the hour and the unanswered cap. */
-export function recordInstruction(workspaceId: string, requestId: string, turn: TurnBudget, now = Date.now()) {
+export function recordInstruction(workspaceId: string, requestId: string, turn: TurnBudget, now = Date.now(), subject?: string) {
   turn.used++;
   const ledger = readLedger();
   ledger.sent[workspaceId] = [...(ledger.sent[workspaceId] ?? []).filter((t) => now - t < HOUR_MS), now];
-  ledger.open[workspaceId] = [...(ledger.open[workspaceId] ?? []).filter((o) => now - o.at < UNANSWERED_TIMEOUT_MS), { requestId, at: now }];
+  ledger.open[workspaceId] = [...(ledger.open[workspaceId] ?? []).filter((o) => now - o.at < UNANSWERED_TIMEOUT_MS), { requestId, at: now, ...(subject ? { subject } : {}) }];
   writeLedger(ledger);
 }
 
