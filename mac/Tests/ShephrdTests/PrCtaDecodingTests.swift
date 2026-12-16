@@ -62,4 +62,10 @@ final class PrCtaDecodingTests: XCTestCase {
         XCTAssertEqual(b, [.health, .prReady, .unknown])
         XCTAssertEqual(ScheduleText.prReadyIntervals.first, "every 15m")
     }
+
+    @MainActor func testEveryButtonCanBeCustomizedByName() {
+        for id in PrActionBar.customizable { XCTAssertFalse(PrActionBar.name(id).isEmpty, id.rawValue) }
+        XCTAssertFalse(PrActionBar.customizable.contains(.openGithub), "Open on GitHub is always in the … menu")
+        XCTAssertEqual(Set(PrActionBar.customizable).count, PrActionBar.customizable.count)
+    }
 }
