@@ -28,7 +28,10 @@
  * A `detached` tab is not abandoned. One with a foreground process (`busy`) is never typed into: its link says so and
  * offers Reconnect. One at its shell with text on the screen waits `detachedGraceMs` (60 s) unchanged, then goes through
  * the same Attach step on the same backoff, which clears the line first; its link says when and which attempt.
- * Every pass that makes no attempt says why (`skip`), and a pane herdr can't classify is escalated too.
+ * Every pass that makes no attempt says why (`skip`: logged on a change, again every minute, and a WARNING once the pane
+ * is down a minute with 0 attempts), and a pane herdr can't classify is escalated too. The waits that could last for
+ * ever (the prompt isn't drawn, the screen never stops changing) end after `waitDeadlineMs` (90 s) in a forced attempt,
+ * through the same Attach step, so the line is proven empty first.
  *
  * **What a drop leaves on the screen** (`screenLines`): the remote tmux's terminal modes outlive a dropped ssh. Mouse
  * tracking makes every wheel scroll type a report (`65;60;20M`) at the prompt, wrapped across rows on a narrow screen;
@@ -282,6 +285,12 @@ export interface ReattachDeps {
   backoffMs?: number[];
   /** A pane attached this long has recovered: its attempt count starts over (10 min). */
   resetMs?: number;
+  /**
+   * The longest a down pane may sit in a wait with no attempt (a blank or still-drawing screen, an ever-changing
+   * tail) before Shephrd forces an attempt: the same `type` as any retry, so the prompt line is still proven empty
+   * before anything is typed (90 s).
+   */
+  waitDeadlineMs?: number;
   /** How long a pane never yet seen attached may sit at a shell with no drop on screen before it is `detached` (60 s). */
   openGraceMs?: number;
   /**
@@ -357,6 +366,11 @@ interface Watch {
   escalated: boolean;
   /** Why the last pass made no attempt, when it had a reason (`skip`): said in the escalation, logged once per change. */
   skipped: string;
+  /** When the current wait with no attempt began (blank screen, prompt not drawn, tail still changing); null when not waiting. */
+  waitSince: number | null;
+  /** When `skip` last wrote a line for this pane, and when it last warned of 0 attempts. */
+  skipLogAt: number;
+  warnAt: number;
   /** When herdr first gave nothing to go on for this pane; null while it can say. */
   unknownSince: number | null;
   /** The last CPU sample: when, the cumulative CPU seconds of each process of the pane's shell and foreground, and the mirror ssh pids in front. */
@@ -373,6 +387,12 @@ interface Watch {
 
 export const DEFAULT_BACKOFF_MS = [5_000, 15_000, 30_000, 60_000, 120_000];
 const ESCALATE_AFTER_MS = 900_000;
+/** A wait with no attempt (blank screen, prompt not drawn, tail still changing) ends in a forced attempt after this. */
+const WAIT_DEADLINE_MS = 90_000;
+/** The same skip reason is written again this often, and a pane down this long with 0 attempts warns (again every 5 min). */
+const SKIP_RELOG_MS = 60_000;
+const NO_ATTEMPT_WARN_MS = 60_000;
+const WARN_RELOG_MS = 300_000;
 /** The least time between an attach line and a Reconnect typing another. */
 const RECONNECT_GAP_MS = 10_000;
 /** After this many attempts in a row that typed nothing, the link offers Reset tab (`canReset`). */
@@ -432,7 +452,7 @@ export class MirrorReattach {
   private watch(p: MirrorPane): Watch {
     let w = this.watches.get(p.paneId);
     if (!w || w.boxId !== p.boxId) {
-      w = { boxId: p.boxId, link: null, attempts: 0, nextAt: 0, tail: null, tailAt: 0, attachedSince: null, firstSeenAt: this.now(), everAttached: false, typedAt: Number.NEGATIVE_INFINITY, blank: 0, downSince: null, escalated: false, skipped: '', unknownSince: null, screenAt: Number.NEGATIVE_INFINITY, cpu: null, hotSince: null, hot: false, termAt: null, gaveUp: false };
+      w = { boxId: p.boxId, link: null, attempts: 0, nextAt: 0, tail: null, tailAt: 0, attachedSince: null, firstSeenAt: this.now(), everAttached: false, typedAt: Number.NEGATIVE_INFINITY, blank: 0, downSince: null, escalated: false, skipped: '', waitSince: null, skipLogAt: Number.NEGATIVE_INFINITY, warnAt: Number.NEGATIVE_INFINITY, unknownSince: null, screenAt: Number.NEGATIVE_INFINITY, cpu: null, hotSince: null, hot: false, termAt: null, gaveUp: false };
       this.watches.set(p.paneId, w);
     }
     return w;
@@ -488,9 +508,35 @@ export class MirrorReattach {
 
   /** A pass that made no attempt with a reason: kept for the escalation and logged once per change, never silent. */
   private skip(p: MirrorPane, w: Watch, why: string) {
-    if (w.skipped === why) return;
-    w.skipped = why;
-    console.error(`[cloud] reattach ${p.paneId}: no attempt: ${why}`);
+    const now = this.now();
+    const mins = w.downSince === null ? 0 : Math.round((now - w.downSince) / 60_000);
+    if (w.skipped !== why) {
+      w.skipped = why;
+      w.skipLogAt = now;
+      console.error(`[cloud] reattach ${p.paneId}: no attempt: ${why}`);
+    } else if (now - w.skipLogAt >= SKIP_RELOG_MS) {
+      w.skipLogAt = now;
+      console.error(`[cloud] reattach ${p.paneId}: still no attempt: ${why} (down ${mins} min, ${w.attempts} attempts)`);
+    }
+    // Down with nothing tried: loud, whatever the reason, so a stuck pane is never only a silent link.
+    if (w.attempts === 0 && w.downSince !== null && now - w.downSince >= NO_ATTEMPT_WARN_MS && now - w.warnAt >= WARN_RELOG_MS) {
+      w.warnAt = now;
+      console.error(`[cloud] reattach ${p.paneId} (${p.boxId}): WARNING down ${mins} min with 0 attempts: ${why}`);
+    }
+  }
+
+  /**
+   * A pass that must wait (the prompt isn't drawn, the screen still changes) and makes no attempt: says why, and past
+   * `waitDeadlineMs` forces one, after the backoff. It goes through `retry` and `type`, so the line is still proven
+   * empty (Ctrl+C twice) before the attach line is typed, and nothing of the user's is ever run.
+   */
+  private async waiting(p: MirrorPane, w: Watch, why: string) {
+    const now = this.now();
+    w.waitSince ??= now;
+    const limit = this.deps.waitDeadlineMs ?? WAIT_DEADLINE_MS;
+    if (now - w.waitSince < limit || now < w.nextAt) return this.skip(p, w, why);
+    console.error(`[cloud] reattach ${p.paneId}: waited ${Math.round((now - w.waitSince) / 1000)}s (${why}); forcing an attach attempt`);
+    await this.retry(p, w);
   }
 
   /**
@@ -618,6 +664,7 @@ export class MirrorReattach {
     }
     if (fg === 'attached') {
       w.skipped = '';
+      w.waitSince = null;
       w.attachedSince ??= now;
       w.everAttached = true;
       w.blank = 0;
@@ -671,12 +718,22 @@ export class MirrorReattach {
       w.escalated = false;
       return this.set(p.paneId, w, 'paused', PAUSED);
     }
-    if (box.state !== 'running') return this.set(p.paneId, w, 'reconnecting', 'The tab lost its connection to the cloud box, which is starting up. Reconnecting when it runs.');
+    if (box.state !== 'running') {
+      this.down(p, w, 'reconnecting', 'The tab lost its connection to the cloud box, which is starting up. Reconnecting when it runs.');
+      return this.skip(p, w, `the box is ${box.state}, not running yet`);
+    }
 
-    const reading = readDrop(await this.deps.herdr.readScreen(p.paneId).catch(() => ''), this.deps.attachLine(p.boxId));
+    // A failed read is not a blank screen: nothing can be judged, and it is said.
+    const screen = await this.deps.herdr.readScreen(p.paneId).then((s) => s, () => null);
+    if (screen === null) {
+      this.down(p, w, 'reconnecting', "The tab lost its connection to the cloud box. Shephrd can't read the tab's screen right now; trying again.");
+      return this.skip(p, w, "herdr can't read the tab's screen");
+    }
+    const reading = readDrop(screen, this.deps.attachLine(p.boxId));
     // A tab being opened is a stamped shell whose attach line is not typed or not run yet (`openMirror`): not a drop.
     if (!reading.safe && !w.everAttached && now - w.firstSeenAt < (this.deps.openGraceMs ?? 60_000)) return this.skip(p, w, 'the tab was just opened, so its attach line may not have run yet');
     if (!reading.safe && !reading.wait) {
+      w.waitSince = null;
       // Text on the prompt line, or a screen that isn't the bare prompt a drop leaves: Shephrd waits for it to sit
       // unchanged for `detachedGraceMs` (you may still be typing), then retries like any drop. `type` clears the line
       // and proves the prompt empty before it types, so nothing of yours is run, only cleared.
@@ -691,13 +748,15 @@ export class MirrorReattach {
       return this.retry(p, w);
     }
     this.down(p, w, 'reconnecting', w.attempts ? `The tab lost its connection to the cloud box. Reconnecting (attempt ${w.attempts + 1}).` : 'The tab lost its connection to the cloud box. Reconnecting.');
-    if (!reading.safe) return;
+    if (!reading.safe) return this.waiting(p, w, `waiting for the prompt: ${reading.why}`);
     if (reading.tail !== w.tail) {
       w.tail = reading.tail;
       w.tailAt = now;
-      return;
+      return this.waiting(p, w, 'waiting for the screen to stop changing');
     }
-    if (now < w.nextAt || now - w.tailAt < (this.deps.settleMs ?? 4000)) return;
+    w.waitSince = null;
+    if (now < w.nextAt) return this.skip(p, w, `backing off before attempt ${w.attempts + 1}`);
+    if (now - w.tailAt < (this.deps.settleMs ?? 4000)) return this.skip(p, w, 'waiting for the screen to sit unchanged');
     await this.retry(p, w);
   }
 
@@ -758,6 +817,7 @@ export class MirrorReattach {
     };
     w.nextAt = this.now() + wait;
     w.tail = null;
+    w.waitSince = null;
     w.typedAt = this.now();
     const prompt = await this.freshPrompt(p.paneId);
     if (prompt === null) {
