@@ -59,7 +59,7 @@ extension ScrollBottomState {
     var offEnd: Bool { !markerBuilt || markerTop > height + 1 || markerTop < height - 5 }
 
     /// Close enough to glide there; from further up a lazy stack, blank rows would stream past.
-    private var nearEnd: Bool { markerBuilt && markerTop - height < height * 1.5 }
+    var nearEnd: Bool { markerBuilt && markerTop - height < height * 1.5 }
 
     /// Following, and no hand on the scroll view.
     var resting: Bool { anchorsToEnd }
@@ -73,6 +73,7 @@ extension ScrollBottomState {
             // Already at the end: the bottom anchor takes the new row in, and a scroll on top of it only moves it off.
             let away = !following || offEnd
             follow()
+            landing = away
             return away ? .end(animated: nearEnd) : nil
         case .rested:
             return resting && offEnd ? .end(animated: nearEnd) : nil
@@ -163,17 +164,19 @@ final class ChatScroll {
         settling = nil
         switch move {
         case .end(let animated):
-            guard state.resting else { return }
+            guard state.resting else { change { $0.landing = false }; return }
             scrollToEnd(proxy, animated: animated)
             // Rows measured since can move the end: land again while the marker is off it, after the glide is over.
             settling = Task { [weak self] in
                 for _ in 0..<3 {
                     try? await Task.sleep(for: .milliseconds(400))
-                    guard !Task.isCancelled, let self, self.state.resting, self.state.offEnd else { return }
+                    guard !Task.isCancelled, let self, self.state.resting, self.state.offEnd else { break }
                     self.scrollToEnd(proxy, animated: false)
                 }
+                if !Task.isCancelled { self?.change { $0.landing = false } }
             }
         case .row(let id, let animated):
+            change { $0.landing = false }
             guard state.jumping == id else { return }
             if animated { withAnimation { proxy.scrollTo(id, anchor: .center) } } else { proxy.scrollTo(id, anchor: .center) }
             settling = Task { [weak self] in
@@ -182,6 +185,7 @@ final class ChatScroll {
                 self?.change { $0.jumping = nil }
             }
         case .keep(let id, let anchor):
+            change { $0.landing = false }
             guard !state.following else { return }
             proxy.scrollTo(id, anchor: UnitPoint(x: 0.5, y: anchor))
         }

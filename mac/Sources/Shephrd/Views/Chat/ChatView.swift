@@ -319,6 +319,15 @@ private struct ChatTranscriptRows: View, Equatable {
         }
     }
 
+    /// A send or the ↓ button. From further up (not a glide of a screen or two) the window is cut to the newest rows first: a jump through the lazy stack's
+    /// estimate of a hundred rows it had not measured never came back (measured: its height went from 10,000 to 40,000 pt
+    /// under the jump, and the main thread stayed in the layout pass: ChatScrollHangTests). Scrolling up again pages the
+    /// rest in (`EarlierInWindowRow`).
+    private func goToNewest() {
+        if !scroll.following, !scroll.state.nearEnd { window.collapse() }
+        scroll.send(.toNewest)
+    }
+
     /// Written only when it moves: a write evaluates the whole thread again.
     private func settleTail(_ items: [ChatItem], following: Bool) {
         var next = tail
@@ -455,7 +464,7 @@ private struct ChatTranscriptRows: View, Equatable {
                 // Scrolled up: a round ↓ at the bottom right of the transcript with the count of new messages.
                 .overlay(alignment: .bottomTrailing) {
                     if scroll.showsJump {
-                        JumpToBottomButton(newCount: ChatUnread.count(messages, after: readUpTo)) { scroll.send(.toNewest) }
+                        JumpToBottomButton(newCount: ChatUnread.count(messages, after: readUpTo)) { goToNewest() }
                             .padding(.trailing, 16 + scrollGutter).padding(.bottom, 14)
                     }
                 }
@@ -484,11 +493,15 @@ private struct ChatTranscriptRows: View, Equatable {
             }
             // You sent a message here. Asked for by the send itself, not read off the thread: your message becomes the
             // newest a second time when its echo arrives, and by then you may have scrolled up.
-            .onChange(of: store.chatSent[paneId]) { _, id in if id != nil { scroll.send(.toNewest) } }
+            .onChange(of: store.chatSent[paneId]) { _, id in if id != nil { goToNewest() } }
             .onChange(of: scroll.resting) { _, now in if now { scroll.send(.rested) } }
             .onChange(of: scroll.following) { _, now in
                 readUpTo = now ? nil : ChatUnread.mark(messages)
-                if now { window.release() } else { window.hold(in: messages) }
+                // Going back to the end does not `release` the window: dropping the rows at its top while the chat lands, or
+                // sits, at the end made the lazy stack forget what it had measured (its estimate went from 10,000 to 40,000
+                // pt, the offset and the end moved against each other, and the main thread never left the layout pass,
+                // ChatScrollHangTests). The window starts afresh the next time the chat opens.
+                if !now { window.hold(in: messages) }
                 heldOpen = now ? [] : Set([openWork].compactMap { $0 })
                 settleTail(items, following: now)
             }

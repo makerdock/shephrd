@@ -44,8 +44,9 @@ struct ChatWindow: Equatable {
         firstId = messages.isEmpty ? nil : messages[start(in: messages)].id
     }
 
-    /// Following the end again: the newest `size` messages, as before.
-    mutating func release() { firstId = nil }
+    /// Going to the newest message from further up (a send, the ↓ button): only the rows the end is made of (`tailRows`),
+    /// the rest a page away, so the jump crosses no lazy estimate. Not on following again by hand: the rows stay put.
+    mutating func collapse() { firstId = nil; size = Self.tailRows }
 
     /// Widens the window so `messages[index]` and a margin above it are rendered.
     mutating func reveal(index: Int, of total: Int) {
