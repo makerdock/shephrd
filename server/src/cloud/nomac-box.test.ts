@@ -6,7 +6,7 @@ import path from 'node:path';
 import { beforeEach, describe, it } from 'node:test';
 import { CloudBoxes, CloudError } from './lifecycle.ts';
 import { ensureNomacScript, nomacForBox, resetNomacSync, type NomacRunner, type NomacSpendDeps } from './nomac.ts';
-import { ensureGitTlsScript, nomacStatusScript, preworkScript } from './prework.ts';
+import { classifyGitProbeError, ensureGitTlsScript, nomacStatusScript, preworkScript } from './prework.ts';
 import { FakeProvider } from './provider.ts';
 
 const FAKE_KEY = 'fake-key-0000-not-real';
@@ -144,9 +144,38 @@ describe('ensureGitTlsScript, run for real with a fake git', () => {
     assert.match(r.config, /--global http\.sslCAInfo \//);
   });
 
+  it('missing credentials: exit 5 with the auth message, never the CA text, no CA refresh', () => {
+    for (const msg of ["fatal: could not read Username for 'https://github.com': terminal prompts disabled", 'fatal: Authentication failed for x', 'remote: Permission denied', 'fatal: unable to access x: The requested URL returned error: 403', 'HTTP 401']) {
+      const r = run(`echo ${JSON.stringify(msg)} >&2; exit 128`);
+      assert.equal(r.code, 5, msg);
+      assert.match(r.err, /no GitHub credentials/, msg);
+      assert.match(r.err, /Secret GH_TOKEN/, msg);
+      assert.doesNotMatch(r.err, /CA store|add that CA|certificate store/, msg);
+      assert.equal(r.config, '');
+    }
+  });
+
+  it('a network failure that is neither: exit 5, no CA advice', () => {
+    const r = run('echo "fatal: unable to access x: Could not resolve host: github.com" >&2; exit 128');
+    assert.equal(r.code, 5);
+    assert.match(r.err, /check the box's network/);
+    assert.doesNotMatch(r.err, /add that CA|no GitHub credentials/);
+  });
+
+  it('classifies git stderr; auth wins, certificate errors stay certificate errors', () => {
+    for (const m of ["could not read Username for 'https://github.com'", 'Authentication failed', 'Permission denied (publickey)', 'returned error: 401', 'error: 403 Forbidden']) assert.equal(classifyGitProbeError(m), 'auth', m);
+    for (const m of ['SSL certificate problem: unable to get local issuer certificate', 'unable to get issuer certificate', 'certificate verify failed', 'server verification failed: certificate signer not trusted']) assert.equal(classifyGitProbeError(m), 'tls', m);
+    for (const m of ['Could not resolve host', 'Connection timed out after 5000 ms', 'abc4012def', '']) assert.equal(classifyGitProbeError(m), 'other', m);
+  });
+
+  it('a bad secret name is refused', () => {
+    assert.throws(() => ensureGitTlsScript('a/b', "X'; rm -rf ~"));
+  });
+
   it('is in the prework script before the clone, and rejects a bad repo', () => {
     const s = preworkScript({ repo: 'makerdock/shephrd', branch: 'feat/x-1abc', base: 'main', brief: 'x' });
     assert.ok(s.indexOf('ensure_git_tls || exit 5') < s.indexOf('git clone --quiet'));
+    assert.ok(s.indexOf('gh auth setup-git') < s.indexOf('ensure_git_tls || exit 5'));
     assert.throws(() => ensureGitTlsScript("a/b'; rm -rf ~"));
   });
 });

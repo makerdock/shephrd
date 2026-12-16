@@ -145,6 +145,7 @@ test('no box script ever rm -rf an empty variable, $HOME, ~ or /', async () => {
     ensureToolsScript: [],
     ensureNomacScript: [],
     ensureGitTlsScript: ['makerdock/shephrd'],
+    ensureGitAuthScript: [],
     nomacStatusScript: ['the daily cap was reached'],
     boxEnvScript: [],
     npmCiScript: [],

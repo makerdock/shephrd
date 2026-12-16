@@ -85,6 +85,8 @@ export interface PreworkInput {
   context?: CloudContext;
   /** Why this box has no NoMac key (`nomacForBox`), or null/absent when it has one. Written to `~/.shephrd/nomac-status` for `mac/scripts/nomac-check.sh`. The CLI is installed either way. */
   nomacReason?: string | null;
+  /** Name (never the value) of the Instabox Secret holding the GitHub token, for the auth failure message. Default `GH_TOKEN`. */
+  githubSecret?: string;
   /** What the registry says every box gets (`skills/cloud-spec.ts enabledCloudSkills` plus the built-ins). Default: the built-ins. */
   skills?: readonly BoxSkillSpec[];
 }
@@ -316,19 +318,61 @@ ensure_claude || { echo 'prework: Claude Code is not installed and npm could not
 }
 
 /**
- * Bash: before the first `git clone` / `git fetch`, check that git can verify github.com's certificate, and mend it when
- * not. Some boxes sit behind a network whose CA isn't in git's bundle ("server verification failed: certificate signer not
- * trusted"): the clone then died with exit 128 and the Session never started. Order: ask once; refresh the CA store
- * (`update-ca-certificates`, `sudo -n` when not root); point git at a system bundle (`http.sslCAInfo`, kept for the push
- * later). Never turns verification off. Still failing: exit 5 with git's own words and what to do, so the failure is loud
- * and says why, not a bare 128. `repo` is `owner/repo` (already checked by `repoDir`).
+ * What git's stderr says about a failed GitHub probe. ERE sources (for `grep -E` in the box) shared with the TS
+ * classifier below, so the shell and the tests cannot drift. No single quote in any of them: they go in a shell literal.
  */
-export function ensureGitTlsScript(repo: string): string {
+export const GIT_AUTH_ERE = "could not read (Username|Password)|Authentication failed|Permission denied|Invalid username or password|(^|[^0-9])40[13]([^0-9]|$)";
+export const GIT_TLS_ERE = 'SSL certificate problem|unable to get (local )?issuer|certificate verify failed|certificate signer not trusted|server verification failed|self[- ]signed certificate';
+
+export type GitProbeKind = 'auth' | 'tls' | 'other';
+
+/** Classify git's stderr from the GitHub probe. Auth wins: missing credentials are never reported as a certificate problem. */
+export function classifyGitProbeError(stderr: string): GitProbeKind {
+  if (new RegExp(GIT_AUTH_ERE, 'i').test(stderr)) return 'auth';
+  if (new RegExp(GIT_TLS_ERE, 'i').test(stderr)) return 'tls';
+  return 'other';
+}
+
+/**
+ * Bash: set up git's GitHub credential helper (`gh auth setup-git`) before anything talks to GitHub. The helper hands git
+ * the box's `GH_TOKEN` Secret (a placeholder the egress proxy swaps). The snapshot has it baked in, but a box built from
+ * the bare template does not, and the probe in `ensureGitTlsScript` then died with "could not read Username". Idempotent;
+ * best effort (a missing `gh` shows up as the auth message of the probe). No credential in the script.
+ */
+export function ensureGitAuthScript(): string {
+  return `gh auth setup-git >/dev/null 2>&1 || true
+`;
+}
+
+/**
+ * Bash: before the first `git clone` / `git fetch`, check that git can reach GitHub, and say why when it cannot. The
+ * failure is classified from git's stderr (`classifyGitProbeError`):
+ * - auth (no credentials, 401/403): no CA refresh, exit 5 naming the GitHub Secret (`secretName`, a name, never a value);
+ * - tls (a network whose CA isn't in git's bundle: "certificate signer not trusted"): refresh the CA store
+ *   (`update-ca-certificates`, `sudo -n` when not root); point git at a system bundle (`http.sslCAInfo`, kept for the push
+ *   later); still failing: exit 5 saying to add the CA to the snapshot. Never turns verification off;
+ * - other (DNS, timeout): exit 5 with git's own words, no CA advice.
+ * `repo` is `owner/repo` (already checked by `repoDir`).
+ */
+export function ensureGitTlsScript(repo: string, secretName = 'GH_TOKEN'): string {
   if (!REPO_RE.test(repo)) throw new PreworkInputError(`bad repo ${JSON.stringify(repo)}`);
-  return `ensure_git_tls() {
-  local url='https://github.com/${repo}.git' err; err=$(mktemp)
+  if (!/^[A-Z][A-Z0-9_]{0,63}$/.test(secretName)) throw new PreworkInputError(`bad secret name ${JSON.stringify(secretName)}`);
+  return `git_probe_kind() {
+  if grep -qiE '${GIT_AUTH_ERE}' "$1"; then echo auth; elif grep -qiE '${GIT_TLS_ERE}' "$1"; then echo tls; else echo other; fi
+}
+ensure_git_tls() {
+  local url='https://github.com/${repo}.git' err kind; err=$(mktemp)
   if git ls-remote --exit-code "$url" HEAD >/dev/null 2>"$err"; then rm -f "$err"; return 0; fi
-  echo "prework: git cannot reach GitHub over HTTPS ($(tail -n 1 "$err" | cut -c1-200)); trying to refresh the CA store" >&2
+  kind=$(git_probe_kind "$err")
+  if [ "$kind" = auth ]; then
+    echo "prework: git has no GitHub credentials in this box (git said: $(tail -n 1 "$err" | cut -c1-200)). This is an authentication problem, not a certificate one: the Instabox Secret ${secretName} must be attached to the box with the hosts github.com and api.github.com, and 'gh auth setup-git' must have run." >&2
+    rm -f "$err"; return 1
+  fi
+  if [ "$kind" = other ]; then
+    echo "prework: git cannot reach GitHub over HTTPS (git said: $(tail -n 1 "$err" | cut -c1-300)). Not a certificate or credentials error: check the box's network." >&2
+    rm -f "$err"; return 1
+  fi
+  echo "prework: git cannot verify github.com's certificate ($(tail -n 1 "$err" | cut -c1-200)); trying to refresh the CA store" >&2
   if command -v update-ca-certificates >/dev/null 2>&1; then
     if [ "$(id -u)" = 0 ]; then update-ca-certificates >/dev/null 2>&1 || true; else sudo -n update-ca-certificates >/dev/null 2>&1 || true; fi
     if git ls-remote --exit-code "$url" HEAD >/dev/null 2>"$err"; then rm -f "$err"; return 0; fi
@@ -367,7 +411,7 @@ export function preworkScript(input: PreworkInput): string {
   return `set -euo pipefail
 export GIT_TERMINAL_PROMPT=0
 ${ensureToolsScript()}${ensureNomacScript()}mkdir -p "$HOME/.shephrd" ${WORK_ROOT}
-${nomacStatusScript(input.nomacReason)}${boxEnvScript()}${ensureGitTlsScript(input.repo)}if [ ! -d '${dir}/.git' ]; then
+${nomacStatusScript(input.nomacReason)}${boxEnvScript()}${ensureGitAuthScript()}${ensureGitTlsScript(input.repo, input.githubSecret)}if [ ! -d '${dir}/.git' ]; then
   gh auth setup-git >/dev/null 2>&1 || true
   git clone --quiet 'https://github.com/${input.repo}.git' '${dir}'
 fi
