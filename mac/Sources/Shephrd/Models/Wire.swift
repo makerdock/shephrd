@@ -1915,6 +1915,8 @@ struct PrDelivery: Codable, Hashable, Sendable {
 struct PrWriteResult<T: Codable & Hashable & Sendable>: Codable, Hashable, Sendable {
     var posted: T
     var delivered: PrDelivery?
+    /// A review only: `comment` when GitHub can't take the verdict (your own PR) and it went up as a plain comment. nil from an older server.
+    var postedAs: String?
 }
 
 /// A line comment: on `line` (the end of a range from `startLine`), `side` `LEFT` or `RIGHT` (default `RIGHT`).

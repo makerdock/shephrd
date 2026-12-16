@@ -202,6 +202,17 @@ export function workspaceAgentMessage(d: Pick<PullRequestDetail, 'url' | 'headRe
 
 // ---- Validation --------------------------------------------------------------------------------
 
+type PrReviewResult = Awaited<ReturnType<PrGithub['review']>>;
+
+/** GitHub's 422 for a verdict on your own PR ("Can not request changes on your own pull request"). */
+const OWN_PR_REFUSAL = /your own pull request/i;
+
+/** A verdict that can't be a review, as a plain comment: the user's words, led by what they meant. */
+export function commentBody(event: PrReviewEvent, body: string): string {
+  const lead = event === 'APPROVE' ? 'Approved' : 'Requested changes';
+  return body.trim() ? `**${lead}:** ${body.trim()}` : `**${lead}.**`;
+}
+
 const bad = (msg: string) => new PrReviewError(400, msg);
 
 function text(v: unknown, what: string, required = true): string {
@@ -385,12 +396,39 @@ export class PrReview {
     if (event !== 'APPROVE' && !b.trim() && !comments.length) throw bad('A review that comments or requests changes needs a body or a line comment.');
     if (raw.commitId !== undefined && (typeof raw.commitId !== 'string' || !SHA.test(raw.commitId))) throw bad('commitId must be a commit sha');
     const d = await this.known(t);
-    const posted = await this.deps.github.review(t.ref, event, b, comments, (raw.commitId as string | undefined) ?? d.headSha);
+    const commit = (raw.commitId as string | undefined) ?? d.headSha;
+    // GitHub refuses a verdict on your own PR (422). Known up front (the gh login wrote it): post a comment instead.
+    // Unknown up front (no login, a bot or org account): GitHub's 422 below says so and the same fallback runs.
+    const own = !!d.viewer && !!d.author && d.viewer.toLowerCase() === d.author.toLowerCase();
+    if (own && event === 'APPROVE' && !b.trim() && !comments.length) throw bad('You can’t approve your own pull request. Add a note to post it as a comment.');
+    const how = sendOf(body) ? reviewDelivery(event, b, comments) : 'none';
+    const sendText = () => (how === 'none' ? Promise.resolve(PrReview.SKIPPED) : this.deliver(t, d, reviewMessage(d, event, b, comments), how === 'live-only'));
+    let postedAs: 'review' | 'comment' = 'review';
+    let posted: PrReviewResult;
+    try {
+      if (own && event !== 'COMMENT') {
+        postedAs = 'comment';
+        posted = await this.deps.github.review(t.ref, 'COMMENT', commentBody(event, b), comments, commit);
+      } else {
+        try {
+          posted = await this.deps.github.review(t.ref, event, b, comments, commit);
+        } catch (err) {
+          if (event === 'COMMENT' || !(err instanceof GithubError) || err.status !== 422 || !OWN_PR_REFUSAL.test(err.message)) throw err;
+          postedAs = 'comment';
+          posted = await this.deps.github.review(t.ref, 'COMMENT', commentBody(event, b), comments, commit);
+        }
+      }
+    } catch (err) {
+      // GitHub refused: the text still reaches the Session (the user chose that), and the caller keeps it to retry.
+      const delivered = await sendText();
+      const status = err instanceof PrReviewError || err instanceof GithubError ? err.status : 500;
+      const note = delivered?.to === 'session' ? ' Your text was still sent to the Session, and is kept here to retry.' : ' Your text is kept here to retry.';
+      throw new PrReviewError(status, `${(err as Error).message}${note}`);
+    }
     // The user's own review, sent (or not) as they chose here: review triage (pr-sweep.ts) leaves it.
     markDelivered(posted.databaseId, d.url);
-    const how = sendOf(body) ? reviewDelivery(event, b, comments) : 'none';
-    const delivered = how === 'none' ? PrReview.SKIPPED : await this.deliver(t, d, reviewMessage(d, event, b, comments), how === 'live-only');
-    return { posted, delivered } satisfies PrWriteResult<typeof posted>;
+    const delivered = await sendText();
+    return { posted, delivered, postedAs } satisfies PrWriteResult<typeof posted>;
   }
 
   async setResolved(t: PrTarget, threadId: string, resolved: boolean) {
