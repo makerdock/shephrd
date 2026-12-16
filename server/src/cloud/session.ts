@@ -21,6 +21,7 @@
 import { isAppleWork } from './worker-runner.ts';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
+import { randomBytes } from 'node:crypto';
 import type { AgentStatus, CloudChatState, CloudLink, Orchestrator, RunnerChosenBy, SessionOutcome, WorkKind, Workspace } from '@shephrd/shared';
 import { config } from '../config.ts';
 import { clearPane, closeTab, createTab, getSnapshot, paneProcessInfo, readPane, reportAgent, sendKeys, sendText, stampPane } from '../herdr/client.ts';
@@ -239,8 +240,10 @@ async function openMirror(rt: CloudRuntime, herdr: MirrorHerdr, box: string, ws:
 
 /** Start a cloud Session's box and its mirror tab. On any failure nothing is left behind (box deleted, tab closed). */
 export async function spawnCloud(input: CloudSpawnInput, rt: CloudRuntime = cloud(), herdr: MirrorHerdr = realHerdr): Promise<CloudSpawned> {
+  // One key per Session, not per request: several Sessions can share a request, and the box name and label come from this.
   const { box, warning } = await rt.boxes.start({
-    sessionId: input.requestId,
+    sessionId: `${input.requestId}-${randomBytes(3).toString('hex')}`,
+    requestId: input.requestId,
     workspaceId: input.ws.id,
     repo: input.repo,
     branch: input.branch,
@@ -535,7 +538,7 @@ async function reap(fleet: { orchestrators(): Orchestrator[] }, workerBoxes: str
   for (const b of await instance.boxes.ours()) {
     // Worker boxes go through `worker-boxes.ts` (the pushed-work check first).
     if (live.has(b.id) || isWorkerBox(b) || b.state === 'running' || b.state === 'creating') continue;
-    console.error(`[cloud] reaping orphaned box ${b.id} (${b.state}, session ${b.meta.shephrd_session ?? '?'})`);
+    console.error(`[cloud] reaping orphaned box ${b.id} (${b.state}, session ${b.meta.shephrd_session ?? '?'}, request ${b.meta.shephrd_request ?? b.meta.shephrd_session ?? '?'})`);
     await instance.boxes.removeBox(b.id).catch((err) => console.error(`[cloud] reap ${b.id}:`, redact((err as Error).message)));
     instance.bridge.untrack(b.id);
   }

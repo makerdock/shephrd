@@ -25,6 +25,13 @@ import { type CloudSecretNames, plainEnv, redact, secretNames } from './secrets.
 
 /** The label every Shephrd box carries, so caps and the reaper find them in the provider's own list. */
 export const SESSION_META = 'shephrd_session';
+export const REQUEST_META = 'shephrd_request';
+
+/** The box name for a Session key: `shephrd-` + the key, at most 40 chars. A long key loses its front, so a unique suffix (the nonce) survives. */
+export function boxName(key: string): string {
+  const clean = key.toLowerCase().replace(/[^a-z0-9-]/g, '-');
+  return `shephrd-${clean.slice(-(40 - 'shephrd-'.length))}`;
+}
 export const APP_META = 'shephrd';
 /** A Worker's box (`spawn_worker`): `shephrd_role=worker` and the Project pane it works for. A Session's box has neither. */
 export const ROLE_META = 'shephrd_role';
@@ -71,8 +78,13 @@ export class CloudError extends Error {
 }
 
 export interface StartInput extends PreworkInput {
-  /** A short id for this Session (the request id), used for the box name and its label. */
+  /**
+   * This Session's own key, unique per Session: the box name, its `shephrd_session` label and `SHEPHRD_SESSION`. NOT the
+   * request id (several Sessions can share one request): `spawnCloud` makes `<request id>-<nonce>`, a Worker passes its id.
+   */
   sessionId: string;
+  /** The request this Session works for, kept as its own `shephrd_request` label. */
+  requestId?: string;
   workspaceId: string;
   /**
    * Set for a Worker's box: the Project agent's mirror pane it works for. Labels the box (`ROLE_META`,
@@ -179,20 +191,21 @@ export class CloudBoxes {
 
   /**
    * Create refused because the name is taken. Reuse the box only when this instance made it for this very Session
-   * (session label and exact name both match), resuming it if it is paused or stopped. Any other box of this instance
-   * holding the name (half-made, gone) is deleted so create can run once more. A box another instance made, or one with
-   * no label, is never touched: that is a 409.
+   * (its `shephrd_session` label is exactly this Session's key), resuming it if it is paused or stopped. A half-made box
+   * of the same key is deleted so create can run once more. Any other holder (another Session's box, another instance's,
+   * one with no label) is never reused and never deleted: that is a 409.
    */
   private async resolveConflict(name: string, sessionId: string): Promise<Box | null> {
     const holder = (await this.alive()).find((b) => b.name === name);
     if (!holder) return null; // gone in the meantime: just create again
     if (!this.owns(holder)) throw new CloudError(409, `A box named ${name} already exists and was not made by this Shephrd instance, so it is left alone. Remove it in Instabox or start the Session again later.`);
-    if (holder.meta[SESSION_META] === sessionId && (holder.state === 'running' || holder.state === 'paused' || holder.state === 'stopped')) {
+    if (holder.meta[SESSION_META] !== sessionId) throw new CloudError(409, `A box named ${name} already exists and belongs to another Session (${holder.meta[SESSION_META] ?? 'no session label'}), so it is left alone.`);
+    if (holder.state === 'running' || holder.state === 'paused' || holder.state === 'stopped') {
       if (holder.state !== 'running') await this.provider.resume(holder.id);
       console.log(`[cloud] reusing box ${holder.id} (${holder.state}) for session ${sessionId} after a name conflict`);
       return { ...holder, state: 'running' };
     }
-    console.error(`[cloud] removing box ${holder.id} (${holder.state}, session ${holder.meta[SESSION_META] ?? '?'}) that holds the name ${name}`);
+    console.error(`[cloud] removing box ${holder.id} (${holder.state}, session ${sessionId}) that holds the name ${name}`);
     await this.removeBox(holder.id);
     return null;
   }
@@ -221,7 +234,7 @@ export class CloudBoxes {
         ...(readTelemetrySettings().enabled ? {} : { SHEPHRD_TELEMETRY: '0' }),
         ...(input.parentPaneId ? { SHEPHRD_ROLE: 'worker', SHEPHRD_PARENT_PANE: input.parentPaneId } : {}),
       });
-      const name = `shephrd-${input.sessionId}`.toLowerCase().replace(/[^a-z0-9-]/g, '-').slice(0, 40);
+      const name = boxName(input.sessionId);
       const createOpts = {
         name,
         snapshot: s.snapshot,
@@ -234,6 +247,7 @@ export class CloudBoxes {
           [APP_META]: '1',
           [INSTANCE_META]: this.instanceId,
           [SESSION_META]: input.sessionId,
+          ...(input.requestId ? { [REQUEST_META]: input.requestId } : {}),
           shephrd_workspace: input.workspaceId,
           ...(input.parentPaneId ? { [ROLE_META]: 'worker', [PARENT_PANE_META]: input.parentPaneId } : {}),
         },

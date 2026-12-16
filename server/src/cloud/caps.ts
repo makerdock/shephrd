@@ -2,7 +2,7 @@
  * Cost controls for cloud Sessions: environment variables, which Settings → Instabox (`prefs.ts`) overrides. Pure, unit-tested.
  *
  * - `SHEPHRD_CLOUD_MAX` (default 4): boxes Shephrd has alive at once (running or paused; a paused box still holds a
- *   Session). Counted from the provider's own list by the `shephrd_session` label, so a box the server forgot about
+ *   Session). Counted from the provider's own list by the `shephrd` label, so a box the server forgot about
  *   after a restart still counts.
  * - `SHEPHRD_CLOUD_DAILY_USD` (default 5): today's spend on the provider account (UTC day, as `instabox usage`
  *   reports it). At or over the cap no new cloud Session starts; running ones carry on. At 80% the spawn still works but
