@@ -80,7 +80,7 @@ describe('hooks in a box: every event goes upstream', () => {
       assert.ok(e && e.kind === 'hook', l.body.event);
     }
     assert.equal(lines.find((l) => l.body.event === 'PreToolUse').body.input, 'echo PreToolUse');
-    assert.deepEqual(EVENTS.map((ev) => stateForHook(ev)), [null, 'working', 'working', 'working', 'working', 'blocked', 'working', 'idle', null]);
+    assert.deepEqual(EVENTS.map((ev) => stateForHook(ev)), [null, 'working', 'working', 'working', 'working', null, 'working', 'idle', null]);
   });
 
   test('the hook keeps transcript_path and a 2000-character tail of the last reply', async () => {

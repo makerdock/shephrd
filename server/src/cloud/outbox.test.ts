@@ -59,7 +59,7 @@ test('dedupe is bounded: the oldest ids are forgotten past max', () => {
 test('hook events map to herdr states', () => {
   assert.equal(stateForHook('UserPromptSubmit'), 'working');
   assert.equal(stateForHook('PostToolUse'), 'working');
-  assert.equal(stateForHook('Notification'), 'blocked');
+  assert.equal(stateForHook('Notification'), null, 'an idle notification is not a prompt waiting for an answer');
   assert.equal(stateForHook('Stop'), 'idle');
   assert.equal(stateForHook('SubagentStop'), null);
   assert.equal(stateForHook('PreToolUse'), 'working');

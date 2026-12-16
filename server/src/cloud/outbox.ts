@@ -195,9 +195,11 @@ export class OutboxDedupe {
 /**
  * The herdr agent state an outbox hook event implies, or null when it doesn't change it. A box sends every hook event
  * (plugins/claude-code/hooks/hooks.json): a tool starting (`PreToolUse`) or a compaction (`PreCompact`) means the turn is
- * running; `SessionStart` and `SubagentStop` say nothing about the lead agent's turn.
+ * running; `SessionStart` and `SubagentStop` say nothing about the lead agent's turn. `Notification` says nothing either:
+ * Claude sends it for an idle "waiting for your input" as much as for a permission prompt, so it never means `blocked`
+ * (a prompt reaches a card through its hook, or the screen watch).
  */
-export function stateForHook(event: unknown): 'working' | 'blocked' | 'idle' | null {
+export function stateForHook(event: unknown): 'working' | 'idle' | null {
   switch (event) {
     case 'UserPromptSubmit':
     case 'PreToolUse':
@@ -205,8 +207,6 @@ export function stateForHook(event: unknown): 'working' | 'blocked' | 'idle' | n
     case 'PostToolUseFailure':
     case 'PreCompact':
       return 'working';
-    case 'Notification':
-      return 'blocked';
     case 'Stop':
       return 'idle';
     default:

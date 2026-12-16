@@ -11,6 +11,11 @@
  *   types only when Claude Code is the tty's foreground process (never into a box shell) and the screen's tail hash is
  *   still the one the caller checked (`TerminalRead.tail`), so nothing is typed into a prompt that changed between the
  *   check and the keys. Keys go as tmux key names from a fixed list, text as `send-keys -H` hex.
+ * - **Mirror first, while it is proven** (`tryMirror`): a read goes to the mirror tab (herdr `pane.read`, no exec) only
+ *   when every check holds: the link is clear and the foreground is `attached` both before and after the read, a box read
+ *   showed the same tail within `MIRROR_FRESH_MS` (`proveMirror`), the screen isn't a partial or a change from the last
+ *   box-read prompt, and the mirror hasn't disagreed with the box lately. Anything else, or any error, reads the box. The
+ *   mirror is only ever read, never typed into; an answer re-reads the box first (`requireBox`).
  * - **Box unreachable** (exec failed, box not running or unknown, no tmux session): a read falls back to the mirror pane
  *   only when its link is clear (`cloudLinkOf` null) *and* its foreground is positively `attached` (ssh / instabox to
  *   this box, `reattach.ts` `foreground`): `source: 'mirror'`. Anything else is `TerminalUnavailable`. An answer is never
@@ -25,7 +30,7 @@ import { createHash } from 'node:crypto';
 import type { CloudLink } from '@shephrd/shared';
 import { getPane, paneProcessInfo, readPane, sendKeys, sendText } from '../herdr/client.ts';
 import { BOX_TOKEN, RUNNER_TOKEN } from '../herdr/model.ts';
-import type { ScreenInput } from '../prompts/screen.ts';
+import { parseScreen, type ScreenInput } from '../prompts/screen.ts';
 import { CLAUDE_FOREGROUND_JS, onBox } from './box-shared.ts';
 import { trimScreen } from './last-screen.ts';
 import { TMUX_SESSION } from './prework.ts';
@@ -61,6 +66,8 @@ export interface ReadOptions {
   lines?: number;
   /** Serve a cached box read up to this old (a menu watch can live with 15 s). Default `READ_TTL_MS`. */
   maxAgeMs?: number;
+  /** Never the mirror tab: the answer path types against a tail the box itself computed. */
+  requireBox?: boolean;
 }
 
 export interface PromptTerminal {
@@ -94,6 +101,12 @@ export const READ_TTL_MS = 1500;
 export const STALE_OK_MS = 10_000;
 export const MAX_READS_PER_MIN = 40;
 export const BOX_STATE_MS = 30_000;
+/** A mirror read is trusted for this long after a box read showed the same screen tail. */
+export const MIRROR_FRESH_MS = 60_000;
+/** Every this-many mirror reads, the box is read again (and the proof renewed or lost). */
+export const MIRROR_BOX_EVERY = 10;
+/** After the mirror disagreed with the box, it isn't read for this long. */
+export const MIRROR_UNTRUSTED_MS = 5 * 60_000;
 export const BOX_MAX_BYTES = 32 * 1024;
 export const TAIL_LINES = 30;
 const EXEC_TIMEOUT_MS = 15_000;
@@ -216,6 +229,11 @@ interface BoxState {
   inflight: Promise<TerminalRead> | null;
   /** Exec reads in the last minute (timestamps). */
   reads: number[];
+  /** When a box read last showed the mirror's tail unchanged, and how many mirror reads were served since. */
+  proof: { at: number; served: number } | null;
+  untrustedUntil: number;
+  /** The last box read's text: a mirror that no longer matches a prompt seen there goes back to the box. */
+  last: string | null;
 }
 
 export function createPromptTerminal(over: Partial<TerminalDeps> = {}): PromptTerminal & { forgetBox(boxId: string): void } {
@@ -226,7 +244,7 @@ export function createPromptTerminal(over: Partial<TerminalDeps> = {}): PromptTe
 
   const stateOf = (boxId: string): BoxState => {
     let s = boxes.get(boxId);
-    if (!s) boxes.set(boxId, (s = { state: null, cache: null, inflight: null, reads: [] }));
+    if (!s) boxes.set(boxId, (s = { state: null, cache: null, inflight: null, reads: [], proof: null, untrustedUntil: 0, last: null }));
     return s;
   };
 
@@ -287,7 +305,58 @@ export function createPromptTerminal(over: Partial<TerminalDeps> = {}): PromptTe
     if (v.agent === false) throw new TerminalUnavailable('no_agent', "Claude Code isn't running in this Session's box: its terminal is a shell.");
     const read: TerminalRead = { text: trimScreen(v.text ?? ''), source: 'box', at: deps.now(), tail: v.tail ?? tailHash(v.text ?? '') };
     s.cache = { read, lines };
+    s.last = read.text;
     return read;
+  }
+
+  /** Whether the pane is cloud-linked clear and its foreground is positively the ssh to this box. Errors are `false`. */
+  async function mirrorSound(paneId: string, boxId: string): Promise<boolean> {
+    try {
+      return !(await deps.link(paneId)) && (await deps.mirrorAttached(paneId, boxId));
+    } catch {
+      return false;
+    }
+  }
+
+  /** A mirror read, or null when any check says to read the box. Never throws, never types. */
+  async function tryMirror(paneId: string, boxId: string, s: BoxState, lines: number): Promise<TerminalRead | null> {
+    const now = deps.now();
+    if (now < s.untrustedUntil || !s.proof || now - s.proof.at >= MIRROR_FRESH_MS || s.proof.served >= MIRROR_BOX_EVERY - 1) return null;
+    if (!(await mirrorSound(paneId, boxId))) {
+      s.proof = null; // the tab dropped or isn't ours: whatever it shows next has to be proven again
+      return null;
+    }
+    let raw: string | null;
+    try {
+      raw = await deps.herdr.read(paneId, lines);
+    } catch {
+      return null;
+    }
+    // The drop can land between the check and the read: the same checks again, and the text is only kept if they agree.
+    if (!(await mirrorSound(paneId, boxId))) {
+      s.proof = null;
+      return null;
+    }
+    if (!raw || raw.split('\n').filter((l) => l.trim()).length < 3) return null;
+    // A prompt the box showed that the tab now shows differently (gone, cut off, wrapped): the box decides.
+    if (s.last !== null) {
+      const before = parseScreen(s.last);
+      if (before.kind !== 'unknown' && parseScreen(raw).fingerprint !== before.fingerprint) return null;
+    }
+    s.proof.served++;
+    return { text: trimScreen(raw), source: 'mirror', at: now, tail: tailHash(raw) };
+  }
+
+  /** After a box read: does the mirror show the same tail? Equal renews the proof; a different tail distrusts the tab for a while. */
+  async function proveMirror(paneId: string, boxId: string, s: BoxState, boxRead: TerminalRead, lines: number): Promise<void> {
+    if (!(await mirrorSound(paneId, boxId))) return void (s.proof = null);
+    const raw = await deps.herdr.read(paneId, lines).catch(() => null);
+    if (raw === null || !(await mirrorSound(paneId, boxId))) return void (s.proof = null);
+    if (tailHash(raw) === boxRead.tail) s.proof = { at: deps.now(), served: 0 };
+    else {
+      s.proof = null;
+      s.untrustedUntil = deps.now() + MIRROR_UNTRUSTED_MS;
+    }
   }
 
   async function read(paneId: string, opts: ReadOptions = {}): Promise<TerminalRead> {
@@ -300,11 +369,18 @@ export function createPromptTerminal(over: Partial<TerminalDeps> = {}): PromptTe
     const s = stateOf(boxId);
     const maxAge = opts.maxAgeMs ?? READ_TTL_MS;
     if (s.cache && s.cache.lines >= lines && deps.now() - s.cache.read.at < maxAge) return s.cache.read;
+    if (!opts.requireBox) {
+      const m = await tryMirror(paneId, boxId, s, lines);
+      if (m) return m;
+    }
     try {
+      const shared = !!s.inflight;
       if (!s.inflight) s.inflight = readBox(boxId, lines).finally(() => (s.inflight = null));
-      return await s.inflight;
+      const r = await s.inflight;
+      if (!shared) await proveMirror(paneId, boxId, s, r, lines).catch(() => void (s.proof = null));
+      return r;
     } catch (err) {
-      if (!(err instanceof TerminalUnavailable) || (err.code !== 'unreachable' && err.code !== 'no_session')) throw err;
+      if (opts.requireBox || !(err instanceof TerminalUnavailable) || (err.code !== 'unreachable' && err.code !== 'no_session')) throw err;
       // The box can't be read. The mirror tab is a read-only fallback, and only while it is attached to this box.
       if ((await deps.link(paneId)) || !(await deps.mirrorAttached(paneId, boxId).catch(() => false))) throw err;
       const raw = await deps.herdr.read(paneId, lines).catch(() => null);

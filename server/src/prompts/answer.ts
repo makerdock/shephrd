@@ -74,7 +74,7 @@ async function answerOn(terminal: PromptTerminal, prompts: PromptParser, paneId:
   if (typeof answer.text === 'string') {
     if (!p.freeText) throw new PromptChanged('this prompt takes one of its options, not text');
     // A local pane is typed into as before (no re-read); a cloud pane's box checks the tail it is typing over.
-    const tail = cloud ? (await terminal.read(paneId, { lines: 60 })).tail : '';
+    const tail = cloud ? (await terminal.read(paneId, { lines: 60, requireBox: true })).tail : '';
     await terminal.input(paneId, [{ text: answer.text }, { keys: ['enter'] }], tail);
     prompts.forget(paneId);
     return { keys: ['<text>', 'enter'] };
@@ -82,7 +82,7 @@ async function answerOn(terminal: PromptTerminal, prompts: PromptParser, paneId:
 
   const i = answer.optionIndex;
   if (typeof i !== 'number' || i < 0 || i >= p.options.length) throw new PromptChanged('no such option');
-  const read = await terminal.read(paneId, { lines: 60 });
+  const read = await terminal.read(paneId, { lines: 60, requireBox: true });
   const screen = read.text;
   // A prompt screen.ts reads (a menu, a y/n question): typed its way (y/n takes `y` + Enter, not arrows).
   const known = parseScreen(screen);

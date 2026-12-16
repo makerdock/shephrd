@@ -13,7 +13,8 @@ import { inputFor, parseScreen, screenPromptId, toScreenPrompt, type ParsedScree
  * answer (screen.ts `inputFor`) and re-reads the screen for a few seconds to say whether the agent moved on.
  *
  * Screens are read and answers typed through the prompt terminal (`cloud/box-terminal.ts`): a local pane through herdr,
- * a cloud Session's pane (Lead or Worker) in its box, never by typing into its mirror tab. A box that can't be reached,
+ * a cloud Session's pane (Lead or Worker) from its mirror tab while that is proven current, else in its box; an answer
+ * is always read and typed in the box, never by typing into its mirror tab. A box that can't be reached,
  * or whose screen changed between the re-read and the keys, is a 409.
  */
 
@@ -27,7 +28,7 @@ export class ScreenPromptError extends Error {
 
 export interface StuckIo {
   /** The pane's screen: a plain string (tests), or a `TerminalRead` with the tail hash `input` checks against. */
-  read(paneId: string, opts?: { maxAgeMs?: number }): Promise<string | TerminalRead>;
+  read(paneId: string, opts?: { maxAgeMs?: number; requireBox?: boolean }): Promise<string | TerminalRead>;
   /** Type an answer while the screen's tail is still `tail`. When absent, `keys` and `text` type it (tests). */
   input?(paneId: string, steps: ScreenInput[], tail: string): Promise<unknown>;
   keys(paneId: string, keys: string[]): Promise<void>;
@@ -38,7 +39,7 @@ export interface StuckIo {
 
 const unused = () => Promise.reject(new Error('typed through input'));
 const liveIo: StuckIo = {
-  read: (p, opts) => promptTerminal.read(p, { lines: 60, maxAgeMs: opts?.maxAgeMs }),
+  read: (p, opts) => promptTerminal.read(p, { lines: 60, maxAgeMs: opts?.maxAgeMs, requireBox: opts?.requireBox }),
   input: (p, steps, tail) => promptTerminal.input(p, steps, tail),
   keys: unused,
   text: unused,
@@ -134,7 +135,8 @@ export class StuckPrompts {
     const paneId = entry.prompt.paneId;
     let read: { text: string; tail: string };
     try {
-      read = screenOf(await this.io.read(paneId));
+      // The box itself, never the tab: the tail typed against below is one the box computed.
+      read = screenOf(await this.io.read(paneId, { requireBox: true }));
     } catch (err) {
       if (err instanceof TerminalUnavailable) throw new ScreenPromptError(409, err.message);
       throw err;

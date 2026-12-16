@@ -58,7 +58,8 @@ test('delivers each entry once to its fixed route as the mirror pane, and maps h
     ['/api/mcp/report', 'wH:p9'],
     ['/api/hooks/claude', 'wH:p9'],
   ]);
-  assert.deepEqual(h.states, [{ pane: 'wH:p9', state: 'blocked' }]);
+  assert.deepEqual(h.states, [], 'a Notification (idle or not) is delivered but never reports a state, blocked least of all');
+  assert.equal(h.bridge.stateOf('wH:p9'), 'working', 'and the tracked state is left as it was');
   // Nothing new: nothing re-delivered.
   await h.bridge.tick();
   assert.equal(h.delivered.length, 2);
