@@ -255,13 +255,13 @@ test('prework installs the NoMac CLI in every box, with or without the key, and 
 });
 
 test('the box env keeps TMPDIR and the npm cache off the small /tmp tmpfs', () => {
-  assert.deepEqual(BOX_ENV, { TMPDIR: '/data/tmp', npm_config_cache: '/data/npm-cache', SHEPHRD_PROMPT_WAIT_S: '540' });
+  assert.deepEqual(BOX_ENV, { TMPDIR: '/data/tmp', npm_config_cache: '/data/npm-cache', SHEPHRD_PROMPT_WAIT_S: '420' });
   const s = boxEnvScript();
   assert.match(s, /mkdir -p '\/data\/tmp' '\/data\/npm-cache'/);
   assert.match(s, /export TMPDIR='\/data\/tmp'/);
   assert.match(s, /export npm_config_cache='\/data\/npm-cache'/);
   assert.match(s, /\.bashrc/);
-  assert.match(s, /export SHEPHRD_PROMPT_WAIT_S='540'/, 'hook-held cards outlast a short mirror drop');
+  assert.match(s, /export SHEPHRD_PROMPT_WAIT_S='420'/, 'hook-held cards outlast a short mirror drop');
 });
 
 test('prework sets the env, then runs npm ci with it before the agent starts', () => {
@@ -271,7 +271,7 @@ test('prework sets the env, then runs npm ci with it before the agent starts', (
   const tmux = s.indexOf('tmux new-session');
   assert.ok(env > 0 && env < s.indexOf('git clone'), 'env is exported before any clone or install');
   assert.ok(ci > s.indexOf("git switch --quiet -c") && ci < tmux, 'npm ci runs on the checked-out branch, before the agent');
-  assert.match(s, new RegExp(`-e TMPDIR=${BOX_TMPDIR} -e npm_config_cache=${BOX_NPM_CACHE} -e SHEPHRD_PROMPT_WAIT_S=540`));
+  assert.match(s, new RegExp(`-e TMPDIR=${BOX_TMPDIR} -e npm_config_cache=${BOX_NPM_CACHE} -e SHEPHRD_PROMPT_WAIT_S=420`));
   assert.match(npmCiScript(), /package-lock\.json/);
   assert.match(s, /JSON\.parse\(process\.argv\[2\]\)/);
 });

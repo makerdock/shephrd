@@ -191,7 +191,7 @@ to `/api/hooks/claude/prompt`, long-polls `/poll` until the app answers, then pr
 `hookOutput()` and `safeSuggestions()` are exported (pure); the server's `safeSuggestions` in `prompts/pending.ts` is the
 same filter, so change both together. It prints nothing, so the terminal prompt shows, when: Shephrd is down, it is
 outside herdr (in a cloud box it goes through the return channel instead: "Hooks in a box" above), the pane is unknown, or `SHEPHRD_PROMPT_WAIT_S` passes (default 300, at most 540; the
-hooks.json timeout is 600; a cloud box sets 540). On SIGTERM/SIGINT it closes its prompt. Tested end to end by `server/src/prompts/pending.test.ts`.
+hooks.json timeout is 600; a cloud box sets 420). On SIGTERM/SIGINT it closes its prompt. Tested end to end by `server/src/prompts/pending.test.ts`.
 
 ## Install
 

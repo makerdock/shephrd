@@ -89,7 +89,7 @@ back through the hook. Code: `server/src/prompts/pending.ts`, `routes.ts`; hook 
   can also return `{behavior: "deny", message, interrupt}`: No (`interrupt: false`), No with your words, and Cancel
   (`interrupt: true`).
 - **Waiting and falling back.** The hook waits `SHEPHRD_PROMPT_WAIT_S` (default 300, at most 540; its hooks.json `timeout`
-  is 600; a cloud Session's box sets 540, `BOX_PROMPT_WAIT_S` in `cloud/prework.ts`, so a card outlives a short mirror drop). If nobody answers in that time, the hook closes the prompt and prints nothing, and Claude Code shows its normal
+  is 600; a cloud Session's box sets 420, `BOX_PROMPT_WAIT_S` in `cloud/prework.ts`, so a card outlives a short mirror drop). If nobody answers in that time, the hook closes the prompt and prints nothing, and Claude Code shows its normal
   terminal prompt. It does the same outside herdr, with Shephrd down, and for a pane that no Orchestrator owns. In a
   cloud Session's box the hook reaches these same three routes through the return channel (calls `hook_prompt`,
   `hook_prompt_poll`, `hook_prompt_close`; "Cloud Sessions" below), so a box's AskUserQuestion and permission prompts get
