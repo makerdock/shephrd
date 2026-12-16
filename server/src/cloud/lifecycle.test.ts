@@ -14,6 +14,20 @@ function setup(opts: { maxBoxes?: number; dailyUsd?: number } = {}) {
   return { p, boxes };
 }
 
+test('every start (Session or Worker) attaches the GitHub Secret by name and passes its name to prework', async () => {
+  const { p, boxes } = setup();
+  await boxes.start(input());
+  await boxes.start({ ...input(2), parentPaneId: 'w1-2' });
+  const creates = p.calls.filter((c) => c.op === 'create').map((c) => c.args[0] as CreateBoxOptions);
+  assert.equal(creates.length, 2);
+  for (const c of creates) assert.ok(c.secrets.includes('GH_TOKEN') && c.secrets.includes('CLAUDE_CODE_OAUTH_TOKEN'));
+  const execs = p.calls.filter((c) => c.op === 'exec').map((c) => String(c.args[1]));
+  for (const e of execs) {
+    assert.ok(e.indexOf('gh auth setup-git') < e.indexOf('ensure_git_tls || exit 5'), 'the credential helper is set up before the probe');
+    assert.match(e, /Instabox Secret GH_TOKEN must be attached/);
+  }
+});
+
 test('start creates from the snapshot with labels, Secret names and plain env, then runs prework', async () => {
   const { p, boxes } = setup();
   const { box, warning } = await boxes.start(input());
@@ -143,7 +157,7 @@ test('one skills log line per box: the count synced, or why it was skipped; an e
     assert.ok(logs.some((l) => new RegExp(`skills sync box=${b.id}: \\d+ skills \\(`).test(l)), logs.join('\n'));
     p.handlers.unshift({ match: 'SHEPHRD_PREWORK_OK', reply: () => ({ code: 1, stdout: '', stderr: 'boom' }) });
     await assert.rejects(mk(() => []).start(input(3)));
-    assert.ok(errs.some((l) => /skills sync box=\S+ failed/.test(l)), errs.join('\n'));
+    assert.ok(errs.some((l) => /box setup box=\S+ failed \(box deleted\)/.test(l)), errs.join('\n'));
   } finally {
     console.log = log;
     console.error = error;

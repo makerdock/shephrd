@@ -198,7 +198,7 @@ export class CloudBoxes {
 
   async start(input: StartInput): Promise<Started> {
     // The check and the create share one slot, so concurrent spawns can't overshoot the cap.
-    const { box, warning, nomacReason } = await this.gate.run(async () => {
+    const { box, warning, nomacReason, githubSecret } = await this.gate.run(async () => {
       const decision = await this.check(input.sessionId);
       if (!decision.ok) throw new CloudError(429, decision.reason);
       const s = this.settings();
@@ -247,18 +247,18 @@ export class CloudBoxes {
         if (!(err instanceof BoxNameConflictError)) throw err;
         created = (await this.resolveConflict(name, input.sessionId)) ?? (await this.provider.create(createOpts));
       }
-      return { box: created, warning: decision.warning, nomacReason: nomac ? null : (verdict.reason ?? 'no NoMac key') };
+      return { box: created, warning: decision.warning, githubSecret: names.github, nomacReason: nomac ? null : (verdict.reason ?? 'no NoMac key') };
     });
     const skills = this.safeSkills();
     // One line per box: whether the registry's skills (#328) went along with the setup script. Names only, no content.
     console.log(skills.length ? `[cloud] skills sync box=${box.id}: ${skills.length} skills (${skills.map((k) => k.name).join(', ')})` : `[cloud] skills sync box=${box.id}: skipped, no skills to sync`);
     try {
-      const out = await this.provider.exec(box.id, preworkScript({ ...input, nomacReason, skills }), { timeoutMs: 10 * 60_000 });
+      const out = await this.provider.exec(box.id, preworkScript({ ...input, nomacReason, skills, githubSecret }), { timeoutMs: 10 * 60_000 });
       if (out.code !== 0 || !out.stdout.includes('SHEPHRD_PREWORK_OK')) {
         throw new CloudError(502, `Setting up the box failed (exit ${out.code}): ${(out.stderr || out.stdout).trim().split('\n').slice(-6).join(' | ')}`);
       }
     } catch (err) {
-      console.error(`[cloud] skills sync box=${box.id} failed (box setup failed; box deleted):`, redact((err as Error).message));
+      console.error(`[cloud] box setup box=${box.id} failed (box deleted):`, redact((err as Error).message));
       await this.removeBox(box.id).catch((e) => console.error(`[cloud] couldn't delete ${box.id} after a failed setup:`, redact((e as Error).message)));
       throw err instanceof CloudError ? err : new CloudError(502, (err as Error).message);
     }
