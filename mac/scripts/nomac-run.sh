@@ -46,7 +46,9 @@ start_flags=(--max-duration 3600 --max-cost 1.5 --idle-timeout 600)
 key=${NOMAC_SESSION:-$(git branch --show-current)}
 [ -n "$key" ] || key="detached-$(git rev-parse --short HEAD)"
 key=$(printf %s "$key" | tr -c 'A-Za-z0-9._-' '-' | cut -c1-60)
-prefix="$(basename "$repo")-"
+# The repo's name, not this worktree's folder name (feat-x-7e00, wt-1): every worktree stages under one prefix (nomac-repo-name.sh).
+prefix="$(bash "$repo/mac/scripts/nomac-repo-name.sh" 2>/dev/null)-"
+[ "$prefix" != "-" ] || prefix="$(basename "$repo")-"
 
 say() { echo "nomac-run: $*" >&2; }
 

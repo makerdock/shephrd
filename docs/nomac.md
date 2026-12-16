@@ -36,9 +36,15 @@ What one call does:
    `~/.shephrd/nomac-ws/<repo>-<key>` (on macOS `$TMPDIR/nomac-ws`; `$NOMAC_WS_ROOT` overrides both; see "The staging folders" below)
    and synced from there (`nomac sync . --overwrite --delete`), so on the Mac the folder is `~/drive/src/<repo>-<key>` and no
    Session's build sees another's files (`nomac-prune.sh` still removes anything under `mac/` and `mobile/` the worktree
-   does not have). Workspaces untouched for 3 days are deleted. A Session's first build there is cold; later runs reuse its `.build`.
-   **The drive is kept healthy before every sync** by `mac/scripts/nomac-disk.sh`: workspace folders of branches that are gone
-   from origin or merged (after an hour idle), or untouched for 24 h, are deleted unless they hold a live lease; then, if the
+   does not have). `<repo>` is the origin repo's name (`mac/scripts/nomac-repo-name.sh`), the same from every worktree, not the
+   worktree's own folder name. A Session's first build there is cold; later runs reuse its `.build`.
+   **The drive is kept healthy before every sync** by `mac/scripts/nomac-disk.sh`: of EVERY staged folder in `~/drive/src`
+   (one holding `.nomac-manifest`, or `mac/Package.swift` for folders staged before the manifest existed; whatever its prefix, so
+   the folders older Sessions staged under their worktree's name count too; a folder made by hand is never touched), those of
+   branches that are gone from origin or merged (after an hour idle), or untouched for 24 h (the later of the folder's and its
+   manifest's mtime), are deleted, oldest first, unless they may hold a live lease (a folder is leased when its name is a live
+   key or ends in `-<key>`; doubt means leased). A delete renames the folder to `.nomac-trash-*` under the lease book's lock
+   after checking the lease again, then removes it, and logs `nomac-disk: removed <folder> (<GB>, idle N h)`. Then, if the
    drive has under 15 GB or 15% free, the `.build` / DerivedData of the other workspaces go, least recently used first, until it
    has more. This Session's folder and any live lease are never touched. It logs one `nomac-disk: freed …` line, and if the
    drive is still too full it exits 75 (`nomac-disk: only N GB free …`) instead of letting the build die. Tunable with

@@ -63,6 +63,7 @@ exit 0
     fs.copyFileSync(path.join(scripts, 'nomac-prune.sh'), path.join(repo, 'mac', 'scripts', 'nomac-prune.sh'));
     fs.copyFileSync(leaseSh, path.join(repo, 'mac', 'scripts', 'nomac-lease.sh'));
     fs.copyFileSync(diskSh, path.join(repo, 'mac', 'scripts', 'nomac-disk.sh'));
+    fs.copyFileSync(path.join(scripts, 'nomac-repo-name.sh'), path.join(repo, 'mac', 'scripts', 'nomac-repo-name.sh'));
     for (const [f, c] of Object.entries({ 'a.txt': 'x', ...files })) fs.writeFileSync(path.join(repo, f), c);
     const args = (a: string[], extra: Record<string, string> = {}) => [{ cwd: repo, env: { ...env, ...extra }, encoding: 'utf8' as const }, ['bash', runSh, ...a]] as const;
     return {
@@ -434,22 +435,21 @@ describe('nomac-lease.sh (the lease book on the Mac)', () => {
     assert.equal(lease('acquire', 'b').out, 'leased 1');
   });
 
-  it('refuses a key that could escape the book, and deletes only old workspaces of its own prefix', () => {
+  it('refuses a key that could escape the book, and deletes nothing itself (nomac-disk.sh prunes), only touching its own folder', () => {
     const { home, lease } = book();
     assert.equal(lease('acquire', '../x').code, 64);
     const src = path.join(home, 'drive', 'src');
-    for (const d of ['shephrd-old', 'shephrd-new', 'other-old']) fs.mkdirSync(path.join(src, d), { recursive: true });
     const old = new Date(Date.now() - 5 * 86_400_000);
-    for (const d of ['shephrd-old', 'other-old']) fs.utimesSync(path.join(src, d), old, old);
-    lease('acquire', 'a', 'shephrd-');
-    assert.deepEqual(fs.readdirSync(src).sort(), ['other-old', 'shephrd-new']);
-    // Its own old folder stays, under NoMac's suffixed name too.
-    for (const d of ['shephrd-a-0123456789ab', 'shephrd-b-0123456789ab']) {
-      fs.mkdirSync(path.join(src, d));
+    for (const d of ['shephrd-old', 'shephrd-a', 'other-old', 'shephrd-a-0123456789ab']) {
+      fs.mkdirSync(path.join(src, d), { recursive: true });
       fs.utimesSync(path.join(src, d), old, old);
     }
     lease('acquire', 'a', 'shephrd-');
-    assert.deepEqual(fs.readdirSync(src).sort(), ['other-old', 'shephrd-a-0123456789ab', 'shephrd-new']);
+    assert.deepEqual(fs.readdirSync(src).sort(), ['other-old', 'shephrd-a', 'shephrd-a-0123456789ab', 'shephrd-old']);
+    // Its own folder (also NoMac's suffixed name) was touched; the others were not.
+    assert.ok(fs.statSync(path.join(src, 'shephrd-a')).mtimeMs > old.getTime() + 86_400_000);
+    assert.ok(fs.statSync(path.join(src, 'shephrd-a-0123456789ab')).mtimeMs > old.getTime() + 86_400_000);
+    assert.ok(Math.abs(fs.statSync(path.join(src, 'shephrd-old')).mtimeMs - old.getTime()) < 1000);
   });
 });
 
@@ -577,7 +577,7 @@ describe('nomac-disk.sh: the Mac drive keeps room for a build (fake drive tree)'
     assert.ok(d.has('held', 'mac/.build/obj') && d.has('cur', 'mac/.build/obj'));
   });
 
-  it('only <repo>- folders are considered (another repo\'s folder stays)', () => {
+  it('a folder that is not a staged workspace (no manifest, no mac/Package.swift) is never touched, whatever its name', () => {
     const d = drive();
     d.ws('a', 30, 50);
     const other = path.join(path.dirname(d.ws('b', 1)), 'otherrepo-x');
