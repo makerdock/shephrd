@@ -2604,8 +2604,9 @@ true) mirrors `SupervisorSettings.phoneWrites`, which only the Mac sets (`PUT /s
 
 ### Supervisor routes
 
-The Supervisor is headless (no herdr tab, no repo) and runs in `<dataDir>/supervisor` on the harness the orchestrator
-setting picks (Claude SDK, or acpx for Codex/Devin; a setting of eve runs it on Claude for now). Its state is in
+The Supervisor is headless (no herdr tab, no repo) and runs in `<dataDir>/supervisor` on its own harness setting
+(`<dataDir>/supervisor-harness.json`, `GET/PUT /supervisor/harness`; default Claude SDK on `claude-fable-5-2`, or acpx for Codex/Devin;
+eve is not offered), no longer the orchestrator's. Its state is in
 `supervisor_sessions` / `supervisor_kv`, never `workspace_agents`, so it is not in `GET /workspaces/known`, the Standups or
 a machine move. Every turn carries a `<shephrd-context>` block listing the ~12 most active Workspaces.
 
@@ -2616,6 +2617,8 @@ a machine move. Every turn carries a `<shephrd-context>` block listing the ~12 m
 | POST | `/supervisor/uploads` | Raw bytes with their `Content-Type` (image or `text/plain`), as `POST /workspaces/:id/uploads`: stored under `uploads/supervisor/`, answers `UploadedImage`. 415 / 413 / 429 as there. |
 | POST | `/supervisor/interrupt` | Interrupts the running turn. `{ok: true}`. |
 | POST | `/supervisor/approval` `{approvalId, key}` | Answers an approval the Supervisor asked (`agent.approval`), as `POST /workspaces/:id/agent/approval`. `{ok: true}`, 409 when no longer open. |
+| GET | `/supervisor/harness` | `SupervisorHarnessStatus` `{driver: "sdk"\|"acpx", harness: "claude"\|"codex"\|"devin", model, defaultModel?}`. Default `{sdk, claude, "claude-fable-5-2"}`; on acpx `model` null = the harness's own default. Mac only (not on the phone's allowlist). |
+| PUT | `/supervisor/harness` `SupervisorHarnessUpdate` `{driver?, harness?, model?}` | A PATCH like `PUT /orchestrator/harness`, without eve (400): absent untouched, `null` back to the default; `sdk` means Claude; switching harness without naming a model drops the old one. Answers the new `SupervisorHarnessStatus`, writes `supervisor-harness.json` (0600, atomic) and emits SSE `supervisor`. The running Supervisor moves at its next turn boundary (never mid-turn); a saved session on another driver or model is not resumed: it starts fresh with a transcript handoff. A model the SDK or endpoint rejects falls back to the endpoint's default model and sets `agent.warning` on `GET /supervisor` (the Supervisor never stays off); changing the setting retries the configured model. |
 | GET | `/supervisor/settings` | `SupervisorSettings`. |
 | PUT | `/supervisor/settings` `{mode?, caps?, phoneWrites?}` | A PATCH: `mode`, `phoneWrites` (boolean; default true: false makes a turn started from the phone read-only) and/or any of `caps` (whole numbers ≥ 0, ≤ 100000). Mac only: not on the phone's allowlist; the phone reads `phoneWrites` as `PhoneSettings.supervisorWrites`. Answers the new `SupervisorSettings`; 400 on anything else. `off` stops the running agent. Emits SSE `supervisor`. |
 | GET | `/supervisor/tools` | The tool catalog (`{tools}`) for the acpx stdio bridge (`mcp-stdio.ts` with `SHEPHRD_TOOLS_PATH`). Not a client route. Read tools, write tools (below) and the Needs-you tools. |

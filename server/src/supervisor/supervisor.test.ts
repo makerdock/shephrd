@@ -114,6 +114,16 @@ describe('Supervisor server core', () => {
   before(boot);
   after(shutdown);
 
+  it('GET/PUT /supervisor/harness: default, PATCH, 400 on eve, guard 403 without the header', async () => {
+    const got = await call(port, 'GET', '/api/supervisor/harness');
+    assert.deepEqual(got.body, { driver: 'sdk', harness: 'claude', model: 'claude-fable-5-2', defaultModel: 'claude-fable-5-2' });
+    assert.equal((await call(port, 'PUT', '/api/supervisor/harness', { body: { model: 'x' } })).status, 403);
+    assert.equal((await call(port, 'PUT', '/api/supervisor/harness', { headers: WRITE, body: { harness: 'eve' } })).status, 400);
+    const put = await call(port, 'PUT', '/api/supervisor/harness', { headers: WRITE, body: { model: 'claude-opus-5-5' } });
+    assert.equal(put.body.model, 'claude-opus-5-5');
+    await call(port, 'PUT', '/api/supervisor/harness', { headers: WRITE, body: { model: null } });
+  });
+
   it('message → reply → resume across a restart', async () => {
     // Other test files share this data dir and count turns too: compare with the count before this message.
     const turnsBefore = readSupervisorState().turnsToday;
@@ -252,6 +262,17 @@ describe('Supervisor hard rules and context', () => {
     const p = buildSupervisorPrompt();
     assert.match(p, /Hard rules/);
     for (const rule of [/never edit files/, /Never merge, deploy to production or create a repository/, /destructive ones are refused/, /shephrd plugin/]) assert.match(p, rule);
+  });
+
+  it('the prompt carries the intake rules and the planner sequence, and keeps the hard rules', () => {
+    const p = buildSupervisorPrompt();
+    for (const r of [/Split:/, /feature or a bug/, /Big multi-part features/, /self-contained brief/, /acceptance criteria/, /fleet-planner/, /fleet-dispatch/, /fleet-task/, /write-swift/, /emil-design-eng/, /apple-design/, /break-ui/, /Visual proof/, /1 per Workspace/]) assert.match(p, r);
+    const flow = p.slice(p.indexOf('## When you lack context'));
+    const at = (s: string) => flow.indexOf(s);
+    const seq = ["kind: 'plan'", 'READ-ONLY planner', '[report]', 'ask_decision', 'approval ask:', "kind: 'build'"].map(at);
+    assert.ok(seq.every((i) => i >= 0), 'every step is named');
+    assert.deepEqual([...seq].sort((a, b) => a - b), seq, 'in order');
+    assert.ok(at('## Intake') < at('Hard rules'));
   });
 
   it('the context lists the top 12 active Workspaces, needs-you first, and counts the rest', () => {

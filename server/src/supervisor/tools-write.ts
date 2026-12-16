@@ -33,6 +33,21 @@ const REQUEST_ID = /^[\w-]{1,40}$/;
 /** How long `create_workspace` waits for a clone before telling the model it is still going. */
 const CLONE_WAIT_MS = 10 * 60_000;
 
+/** What a `message_workspace_agent` instruction asks of the Workspace agent: plan (read-only planner Session), build (default) or ask (an answer, no Session). */
+export const INSTRUCTION_KINDS = ['plan', 'build', 'ask'] as const;
+export type InstructionKind = (typeof INSTRUCTION_KINDS)[number];
+
+const KIND_HEADER: Record<Exclude<InstructionKind, 'build'>, string> = {
+  plan: '[kind: plan] Start a READ-ONLY planner Session (outcome plan, fleet-planner): it must not edit code or open a PR. Reply with the approaches and a recommended build plan.',
+  ask: '[kind: ask] Answer from the repo and your Sessions; do not start a Session that builds.',
+};
+
+/** The text the Workspace agent receives. A plain `build` with no subject is the body as given (what the Supervisor always sent); `subject` is a passthrough for T8's reply check. */
+export function instructionText(body: string, kind: InstructionKind, subject?: string): string {
+  const head = [kind === 'build' ? null : KIND_HEADER[kind], subject ? `[subject: ${subject}]` : null].filter(Boolean);
+  return head.length ? `${head.join('\n')}\n\n${body}` : body;
+}
+
 const refuseReadOnly = (what: string) => `The Supervisor is read-only: ${what} is a write, so it is refused. The user can turn writes on in Settings → Supervisor.`;
 
 async function audited(what: string, target: string, run: () => Promise<{ outcome: 'ok' | 'refused'; detail: string; result: string }>) {
@@ -129,11 +144,13 @@ export const writeTools: SupervisorToolBuilder = (ctx) => {
     ),
     def(
       'message_workspace_agent',
-      'Instruct a Workspace agent, in the user\'s name, to do ordinary work in its repo (it briefs a Session). It arrives tagged `[from the Supervisor]`, and its answer comes back to you as `[report] <Workspace> replied: …` — wait for that rather than asking again. It never grants approval for merges, deploys or new repos. Returns the `requestId` the reply will carry.',
+      'Instruct a Workspace agent, in the user\'s name, to do ordinary work in its repo (it briefs a Session). It arrives tagged `[from the Supervisor]`, and its answer comes back to you as `[report] <Workspace> replied: …` — wait for that rather than asking again. It never grants approval for merges, deploys or new repos. Pass `kind: \'plan\'` when you lack context: the Workspace agent starts a read-only planner Session and its reply carries the approaches. Returns the `requestId` the reply will carry.',
       {
         id: z.string().describe('The Workspace id (from the context block).'),
         text: z.string().describe('What the user wants done, self-contained.'),
         requestId: z.string().optional().describe('Your own id for this instruction, to match its reply.'),
+        kind: z.enum(INSTRUCTION_KINDS).optional().describe("'plan': start a read-only planner Session and report approaches (no code). 'build' (default): do the work. 'ask': answer without building."),
+        subject: z.string().optional().describe('A short label of what this instruction is about (one task), echoed on its reply.'),
       },
       async (a) => {
         const requestId = a.requestId ?? `sup-${randomUUID().slice(0, 8)}`;
@@ -143,6 +160,10 @@ export const writeTools: SupervisorToolBuilder = (ctx) => {
           if (!REQUEST_ID.test(requestId)) throw new Error('requestId may only hold letters, digits, - and _ (40 at most).');
           const body = a.text.trim();
           if (!body) throw new Error('text is required.');
+          const kind: InstructionKind = a.kind ?? 'build';
+          if (!INSTRUCTION_KINDS.includes(kind)) throw new Error(`kind must be one of ${INSTRUCTION_KINDS.join(', ')}.`);
+          const subject = a.subject?.trim().replace(/\s+/g, ' ');
+          if (subject !== undefined && subject.length > 120) throw new Error('subject may be 120 characters at most.');
           const ws = ctx.fleet.state.workspaces.find((w) => w.id === a.id);
           if (!ws) throw new Error(`No Workspace ${a.id}.`);
           if (!ws.root) throw new Error(`${ws.name} has no folder, so it has no Workspace agent.`);
@@ -151,9 +172,9 @@ export const writeTools: SupervisorToolBuilder = (ctx) => {
             const why = checkInstruction(ws.id, ws.profile?.name ?? ws.name, caps(), ctx.turn);
             if (why) return { outcome: 'refused', detail: why, result: why };
           }
-          agents.get(ws.id).instruct(body, requestId);
+          agents.get(ws.id).instruct(instructionText(body, kind, subject || undefined), requestId);
           if (ctx.turn) recordInstruction(ws.id, requestId, ctx.turn);
-          return { outcome: 'ok', detail: `request ${requestId}: ${body.slice(0, 200)}`, result: JSON.stringify({ ok: true, requestId, workspace: ws.name }) };
+          return { outcome: 'ok', detail: `request ${requestId} (${kind}${subject ? `, ${subject}` : ''}): ${body.slice(0, 200)}`, result: JSON.stringify({ ok: true, requestId, kind, workspace: ws.name }) };
         });
       },
     ),

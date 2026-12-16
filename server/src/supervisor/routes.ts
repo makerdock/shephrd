@@ -13,6 +13,7 @@ import { replyToDecision } from '../workspace-agent/chat-ask.ts';
 import { SupervisorAgent } from './agent.ts';
 import { runDigest } from './prodwatch-digest.ts';
 import type { SupervisorToolContext } from './tools.ts';
+import { parseSupervisorHarness, supervisorHarnessStatus, updateSupervisorHarness } from './harness.ts';
 import { parseSupervisorSettings, readSupervisorSettings, writeSupervisorSettings } from './store.ts';
 
 /**
@@ -173,6 +174,24 @@ export function supervisorRouter(fleet: Pick<Fleet, 'state' | 'emit'>, opts: { a
     if (settings.mode === 'off') agent.stop();
     emit({ type: 'supervisor', agent: { ...agent.state }, state: agent.counters() });
     res.json(settings);
+  });
+
+  // The Supervisor's own driver, harness and model (harness.ts). A change lands at the next turn boundary (`applyConfig`).
+  r.get('/supervisor/harness', (_req, res) => {
+    res.json(supervisorHarnessStatus());
+  });
+
+  r.put('/supervisor/harness', (req, res) => {
+    const patch = parseSupervisorHarness(req.body);
+    if (!patch) return void res.status(400).json({ error: 'expected {driver?: "sdk"|"acpx"|null, harness?: "claude"|"codex"|"devin"|null, model?: string|null}' });
+    try {
+      const status = updateSupervisorHarness(patch);
+      if (patch.driver !== undefined || patch.harness !== undefined || patch.model !== undefined) agent.applyConfig();
+      emit({ type: 'supervisor', agent: { ...agent.state }, state: agent.counters() });
+      res.json(status);
+    } catch (err) {
+      res.status(500).json({ error: (err as Error).message });
+    }
   });
 
   // The acpx stdio bridge's tools (mcp-stdio.ts with SHEPHRD_TOOLS_PATH=/supervisor/tools).
