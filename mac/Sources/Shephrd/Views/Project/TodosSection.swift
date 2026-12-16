@@ -147,14 +147,13 @@ struct TodoRow: View {
             .layoutPriority(1)
 
             if let tag = todo.tag {
-                HStack(spacing: 4) {
-                    Image(systemName: isCloud ? "cloud" : "chevron.right").font(.system(size: 8, weight: .semibold)).foregroundStyle(Theme.text)
-                    Text(tag).font(Theme.font(11, .semibold)).foregroundStyle(Theme.textStrong).lineLimit(1)
+                // The whole tag (up to 110 pt, its words truncating) when the row has room for it, else the icon alone:
+                // a capsule squeezed under its own padding clips its text instead of truncating it.
+                ViewThatFits(in: .horizontal) {
+                    tagCapsule(tag).frame(minWidth: 64, maxWidth: 110, alignment: .trailing)
+                    tagCapsule(nil)
                 }
-                .padding(.horizontal, 8).frame(height: 20)
-                .background(Capsule().fill(Theme.raised))
-                // Ahead of the title for space (up to 110 pt), so the tag keeps its words and the title truncates.
-                .frame(maxWidth: 110, alignment: .trailing)
+                .help(tag)
                 .layoutPriority(2)
             }
 
@@ -197,6 +196,15 @@ struct TodoRow: View {
     }
 
     private var line: TodoRowLine { TodoRowLine(todo: todo, waveRunning: waveRunning, worker: worker) }
+
+    private func tagCapsule(_ tag: String?) -> some View {
+        HStack(spacing: 4) {
+            Image(systemName: isCloud ? "cloud" : "chevron.right").font(.system(size: 8, weight: .semibold)).foregroundStyle(Theme.text)
+            if let tag { Text(tag).font(Theme.font(11, .semibold)).foregroundStyle(Theme.textStrong).lineLimit(1) }
+        }
+        .padding(.horizontal, 8).frame(height: 20)
+        .background(Capsule().fill(Theme.raised))
+    }
 
     private var isCloud: Bool {
         (todo.assignee ?? "").lowercased().contains("cloud") || (todo.tag ?? "").lowercased().contains("review")

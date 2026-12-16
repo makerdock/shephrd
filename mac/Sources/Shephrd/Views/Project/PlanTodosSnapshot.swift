@@ -8,6 +8,7 @@ import SwiftUI
 ///   plus a todo in review, one waiting on you, one failed and merged ones;
 /// - `plan-todos-worst` and `plan-todos-worst-narrow` (300 pt): break-ui data: long and unbreakable titles, non-Latin
 ///   text, emoji, a 14-todo running wave with many Workers, long details and assignees, todos nobody owns.
+/// Dark by default; `SHEPHRD_SNAPSHOT_SCHEME=light` for the light palette (`SnapshotScheme`).
 @MainActor
 enum PlanTodosSnapshot {
     static func renderAndExit(to dir: String) -> Never {
