@@ -36,6 +36,31 @@ export interface OrchestratorHarnessStatus {
   driver: OrchestratorDriver;
   /** The harness in effect; `claude` exactly when driver is `sdk`. */
   harness: OrchestratorHarness;
-  /** The `--model` override in effect; null = the harness's own default, and always null on `sdk` (orchestrator-model.json decides there). */
+  /**
+   * The model override in effect: acpx's `--model`, eve's model id, or the Claude SDK's model; null = the harness's own
+   * default. On `sdk` an endpoint model (orchestrator-model.json or `SHEPHRD_ORCHESTRATOR_MODEL`) still wins over it.
+   */
   model: string | null;
+  /** What runs while `model` is null, when the server knows it (eve's default model); absent or null = the harness decides. */
+  defaultModel?: string | null;
+}
+
+/** One model a harness reports it can run. */
+export interface OrchestratorModelOption {
+  /** What goes in `model`. */
+  id: string;
+  /** A name to show, when the harness gives one. */
+  name?: string;
+  description?: string;
+}
+
+/**
+ * `GET /api/orchestrator/models`: the models the harness in effect reports, asked of the harness itself (the Claude
+ * Agent SDK's `supportedModels()` on a running Workspace agent). Empty when the harness can't list them or no agent is
+ * running to ask: the app then offers a text field.
+ */
+export interface OrchestratorModelList {
+  driver: OrchestratorDriver;
+  harness: OrchestratorHarness;
+  models: OrchestratorModelOption[];
 }

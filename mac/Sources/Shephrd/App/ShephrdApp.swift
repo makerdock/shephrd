@@ -41,7 +41,7 @@ import SwiftUI
 /// `--render-takeover-fullbleed <dir>` renders the taken-over Session page full width, with its details column closed and open (`TakeoverFullBleedSnapshot`), then exits.
 /// `--render-takeover <dir>` renders the Take over view (view only, in control, held by another window, worst-case screens, closed, failed) from fixtures, then exits.
 /// `--render-dev <dir>` renders the Developer Tools tabs (App logs, Requests, Server logs, a worst-case burst) and a failed-then-retried send (fixtures), then exits.
-/// `--render-settings <dir>` renders the whole Settings window (sidebar, title bar, page) for General, Supervisor, Prod watch (worst case: many Workspaces with long names), Artifact host, Orchestrator loading, Memory and Updates (fixtures), then exits.
+/// `--render-settings <dir>` renders the whole Settings window (sidebar, title bar, page) for General, Supervisor, Prod watch (worst case: many Workspaces with long names), Artifact host, the Workspace agent model block, Memory and Updates (fixtures), then exits.
 /// `--render-supervisor-settings <dir>` renders Settings → Supervisor (mode, caps, the phone's write switch) in two states (fixtures), then exits.
 /// `--render-prodwatch-settings <dir>` renders Settings → Prod watch (detect-only, empty, on) from fixtures, then exits.
 /// `--render-workspace-drawer <dir>` renders the Workspace right column before and after, the drawer chip and the side drawer (all sections, worst case, empty) from fixtures, then exits.
@@ -379,8 +379,8 @@ struct ShephrdCommands: Commands {
 
 /// Settings (⌘,): the editor file links open in, the primary harness new agents start on, this Mac's Needs-you
 /// notifications, phone access over the same Wi-Fi, outside apps through Composio (Apps), Sessions in cloud boxes (Instabox), the MCP servers and
-/// skills orchestrators get (Agent tools), the endpoint and model the Workspace agents run on
-/// (Orchestrator), and what Shephrd remembers (Memory).
+/// skills orchestrators get (Agent tools), and what Shephrd remembers (Memory). The harnesses and models agents run on
+/// (primary agent, Workers, the Workspace agents' model and Claude endpoint) are all in General → Agents.
 struct SettingsView: View {
     var body: some View {
         @Bindable var updater = AppUpdate.shared
@@ -397,7 +397,6 @@ struct SettingsView: View {
             case .instabox: InstaboxSettingsView()
             case .keys: KeysSettingsView()
             case .artifactHost: PublicHostSettingsView()
-            case .orchestrator: OrchestratorSettingsView()
             case .memory: MemorySettingsView()
             case .agentTools: AgentToolsSettingsView()
             case .skills: SkillsSettingsView()
@@ -427,18 +426,24 @@ struct GeneralSettingsView: View {
     @State private var savingHarness = false
     @State private var harnessError: String?
     @State private var migrationJobs: [SessionMigrationJob] = []
-    /// `GET /api/orchestrator/harness`: what the Workspace agents run on. Only eve differs from the primary agent, so
-    /// this is what the "Workspace chats run on" row reads; nil (not loaded, or a failed read) leaves the row out.
-    @State private var workspaceChat: OrchestratorHarnessStatus?
+    /// `GET /api/orchestrator/harness`: what the Workspace agents run on, shared with the model block below. It is
+    /// refetched after every save, on appear and when the app comes forward (it was read once, which let a label outlive
+    /// a change made elsewhere). Only eve differs from the primary agent; nil (not loaded, or a failed read) leaves the rows out.
+    @State private var workspaceAgent: OrchestratorHarnessStore
+    private let previewEndpoint: OrchestratorModelStatus?
+    private let previewModels: [OrchestratorModelOption]
 
     /// `previewHarness`: off-screen renders (`--render-settings`) draw the pickers with no server.
-    init(previewHarness: HarnessSettings? = nil, previewWorkspaceChat: OrchestratorHarnessStatus? = nil) {
+    init(previewHarness: HarnessSettings? = nil, previewWorkspaceChat: OrchestratorHarnessStatus? = nil,
+         previewEndpoint: OrchestratorModelStatus? = nil, previewModels: [OrchestratorModelOption] = []) {
         _harness = State(initialValue: previewHarness)
-        _workspaceChat = State(initialValue: previewWorkspaceChat)
+        _workspaceAgent = State(initialValue: OrchestratorHarnessStore(status: previewWorkspaceChat))
+        self.previewEndpoint = previewEndpoint
+        self.previewModels = previewModels
     }
 
     /// The Workspace agents run on eve, not on the primary agent.
-    private var onEve: Bool { workspaceChat?.driver == .eve }
+    private var onEve: Bool { workspaceAgent.status?.driver == .eve }
 
     var body: some View {
         SettingsPage(status: SettingsStatusText.make("", "This Mac and this window.")) {
@@ -450,7 +455,7 @@ struct GeneralSettingsView: View {
 
             MacModeSettings()
 
-            SettingsSection(title: "Agents", footer: harness == nil ? nil : "The primary agent runs new sessions and Workspace chats. Changing it migrates open local Claude, Codex and Devin sessions when idle, preserving context and worktrees. eve runs Workspace chats only, on an OpenAI-compatible model (Settings → Orchestrator), and stays when the primary agent changes. Workers keep their own setting. Cloud sessions currently use Claude.") {
+            SettingsSection(title: "Agents", footer: harness == nil ? nil : "The primary agent runs new sessions and Workspace chats. Changing it migrates open local Claude, Codex and Devin sessions when idle, preserving context and worktrees. eve runs Workspace chats only, on an OpenAI-compatible model (Workspace agent model below), and stays when the primary agent changes. Workers keep their own setting. Cloud sessions currently use Claude.") {
                 if let harness {
                     SettingsRow(icon: "person.crop.circle", title: "Primary agent", subtitle: onEve ? "Runs new sessions" : "Runs new sessions and Workspace chats") {
                         SettingsSegmented("Primary agent", selection: Binding(
@@ -458,7 +463,7 @@ struct GeneralSettingsView: View {
                             set: { kind in saveHarness { $0.orchestrator = kind } }
                         ), options: TabAgentKind.allCases.map { ($0, $0.displayName) })
                     }
-                    if workspaceChat != nil {
+                    if workspaceAgent.status != nil {
                         SettingsRow(icon: "bubble.left.and.bubble.right", title: "Workspace chats run on", subtitle: onEve ? "eve, on an OpenAI-compatible model" : "The primary agent") {
                             SettingsSegmented("Workspace chats run on", selection: Binding(
                                 get: { onEve },
@@ -479,6 +484,12 @@ struct GeneralSettingsView: View {
                 }
             }
             .disabled(savingHarness)
+
+            // The model the Workspace agents run, and Claude's endpoint: it saves explicitly (it restarts them), so it is
+            // outside the instant-save pickers' `.disabled`. Hidden in demo and on a server without the route.
+            if !store.demo || previewEndpoint != nil, workspaceAgent.status != nil {
+                WorkspaceAgentModelSection(harness: workspaceAgent, previewEndpoint: previewEndpoint, previewModels: previewModels)
+            }
 
             if let harnessError { SettingsNotice(text: harnessError) }
             let pending = migrationJobs.filter { $0.state == "queued" || $0.state == "migrating" }.count
@@ -517,7 +528,7 @@ struct GeneralSettingsView: View {
         // Skeleton → pickers, a save pending → saved or failed, the Developer Tools row, the migration notes.
         .motion(value: harness == nil)
         .motion(Motion.quick, value: savingHarness)
-        .motion(value: workspaceChat)
+        .motion(value: workspaceAgent.status)
         .motion(value: harnessError)
         .motion(value: devMode)
         .motion(value: migrationJobs.map(\.state))
@@ -525,11 +536,19 @@ struct GeneralSettingsView: View {
         .task(id: store.serverId) {
             guard !store.demo else { return }
             harness = try? await store.api.harnessSettings()
-            workspaceChat = try? await store.api.orchestratorHarness()
+            await workspaceAgent.refresh { try await store.api.orchestratorHarness() }
+            var tick = 0
             while !Task.isCancelled {
                 migrationJobs = (try? await store.api.send([SessionMigrationJob].self, "GET", "session-migrations")) ?? []
+                tick += 1
+                // A change from the phone or another window: look again every ten seconds, never mid-save.
+                if tick % 5 == 0, !savingHarness { await workspaceAgent.refresh { try await store.api.orchestratorHarness() } }
                 do { try await Task.sleep(for: .seconds(2)) } catch { return }
             }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+            guard !store.demo, !savingHarness else { return }
+            Task { await workspaceAgent.refresh { try await store.api.orchestratorHarness() } }
         }
     }
 
@@ -541,8 +560,11 @@ struct GeneralSettingsView: View {
         harnessError = nil
         Task {
             defer { savingHarness = false }
-            do { harness = try await store.api.setHarnessSettings(next) }
-            catch { harnessError = error.localizedDescription }
+            do {
+                harness = try await store.api.setHarnessSettings(next)
+                // A new primary moves the Workspace agents with it (unless they run on eve): read what they run on now.
+                await workspaceAgent.refresh { try await store.api.orchestratorHarness() }
+            } catch { harnessError = error.localizedDescription }
         }
     }
 
@@ -551,18 +573,18 @@ struct GeneralSettingsView: View {
     /// inherit the primary agent and the primary itself is left as it is. The model is cleared both ways: an eve model
     /// id means nothing to Codex or Devin, and the reverse.
     private func saveWorkspaceChat(eve: Bool) {
-        guard let previous = workspaceChat, eve != onEve else { return }
-        if eve { workspaceChat = OrchestratorHarnessStatus(driver: .eve, harness: .eve, model: nil) }
+        guard let previous = workspaceAgent.status, eve != onEve else { return }
+        if eve { workspaceAgent.show(OrchestratorHarnessStatus(driver: .eve, harness: .eve, model: nil)) }
         savingHarness = true
         harnessError = nil
         Task {
             defer { savingHarness = false }
             do {
-                workspaceChat = try await store.api.setOrchestratorHarness(eve
+                workspaceAgent.apply(try await store.api.setOrchestratorHarness(eve
                     ? OrchestratorHarnessUpdate(driver: .set(.eve), harness: .set(.eve), model: .clear)
-                    : OrchestratorHarnessUpdate(driver: .clear, harness: .clear, model: .clear))
+                    : OrchestratorHarnessUpdate(driver: .clear, harness: .clear, model: .clear)))
             } catch {
-                workspaceChat = previous
+                workspaceAgent.apply(previous)
                 harnessError = error.localizedDescription
             }
         }

@@ -536,6 +536,7 @@ describe('LAN listener', () => {
       ['PUT', '/api/orchestrator/model'],
       ['GET', '/api/orchestrator/harness'],
       ['PUT', '/api/orchestrator/harness'],
+      ['GET', '/api/orchestrator/models'],
       ['GET', '/api/instabox'],
       ['POST', '/api/instabox/login'],
       ['PUT', '/api/instabox/github'],

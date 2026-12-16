@@ -53,7 +53,7 @@ started, progress, settled), `interaction.*`, `task.*` / `child.*` (subagents), 
 | Skills (`extensions/skills.ts`) | ✅ | ✅ | `WorkspaceSkillsSection` / `SkillsView`, `AgentToolsChip` |
 | Connections / integrations settings (chat, personal) | ✅ | ✅ | Connected apps / Keys pages |
 | Token usage / cost (`usage.recorded`) (openinstinct dashboards) | ➖ | ➖ | logged per turn on the server; no template chat shows it |
-| Model selector (openinstinct) | ✅ | ➖ | Mac Settings → Orchestrator; changing the model from a phone is not offered on purpose (the key lives on the server) |
+| Model selector (openinstinct) | ✅ | ➖ | Mac Settings → General → Agents; changing the model from a phone is not offered on purpose (the key lives on the server) |
 | Thread list / new chat (chat, personal, bell-stack) | ➖ | ➖ | one durable session per Workspace by design |
 | Voice call + live transcript + tool trace (voice) | ✅ | ✅ | Mac `Voice/RealtimeCall`, iPhone `CallScreen` |
 | Stream inspector, eval dashboards, browser timing (personal, openinstinct) | ➖ | ➖ | developer tools of those templates |

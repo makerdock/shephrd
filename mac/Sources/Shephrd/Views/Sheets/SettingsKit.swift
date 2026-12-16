@@ -782,7 +782,7 @@ enum SettingsGroup: String, CaseIterable {
         switch self {
         case .thisMac: [.general, .updates, .phone]
         case .server: [.setup, .keys, .apps, .instabox, .artifactHost, .move]
-        case .agents: [.orchestrator, .automations, .supervisor, .prodwatch, .agentTools, .skills, .memory]
+        case .agents: [.automations, .supervisor, .prodwatch, .agentTools, .skills, .memory]
         }
     }
 }
@@ -798,7 +798,6 @@ extension SettingsTab {
         case .instabox: "Instabox"
         case .keys: "Keys"
         case .artifactHost: "Artifact host"
-        case .orchestrator: "Orchestrator"
         case .memory: "Memory"
         case .agentTools: "Agent tools"
         case .skills: "Skills"
@@ -823,7 +822,6 @@ extension SettingsTab {
         case .instabox: "shippingbox"
         case .keys: "key"
         case .artifactHost: "globe"
-        case .orchestrator: "cpu"
         case .memory: "brain"
         case .agentTools: "puzzlepiece.extension"
         case .skills: "sparkles"

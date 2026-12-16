@@ -60,8 +60,10 @@ export function orchestratorHarnessStatus(): OrchestratorHarnessStatus {
   const primary = readHarnessSettings().orchestrator;
   // OpenCode can't run a headless Workspace agent: Claude does.
   const harness = s.driver === 'sdk' ? 'claude' : s.harness ?? (primary === 'opencode' ? 'claude' : primary);
-  // `model` is acpx's `--model`; a leftover one must not name a Codex model to the SDK.
-  return harness === 'claude' ? { driver: 'sdk', harness, model: null } : { driver: 'acpx', harness, model: s.model };
+  // `model` is acpx's `--model`, or the Claude SDK's model. A leftover from another harness can't reach here: a switch
+  // clears it (`updateOrchestratorHarness`), and a legacy acpx + claude file never named a Claude model.
+  if (harness === 'claude') return { driver: 'sdk', harness, model: s.driver === 'sdk' ? s.model : null };
+  return { driver: 'acpx', harness, model: s.model };
 }
 
 /**
@@ -91,11 +93,19 @@ export function parseOrchestratorHarness(raw: unknown): OrchestratorHarnessUpdat
 export function updateOrchestratorHarness(patch: OrchestratorHarnessUpdate): OrchestratorHarnessStatus {
   const s = readOrchestratorHarness();
   if (patch.driver !== undefined || patch.harness !== undefined || patch.model !== undefined) {
+    const before = orchestratorHarnessStatus();
     writeOrchestratorHarness({
       driver: patch.driver === undefined ? s.driver : patch.driver,
       harness: patch.harness === undefined ? s.harness : patch.harness,
       model: patch.model === undefined ? s.model : patch.model,
     });
+    // A model id means nothing on another harness (a Codex id on Claude, an eve id on Codex): moving the harness without
+    // naming a model drops the old one. A PATCH that names the model, or leaves the harness where it was, keeps it.
+    const after = orchestratorHarnessStatus();
+    if (patch.model === undefined && (after.driver !== before.driver || after.harness !== before.harness) && s.model !== null) {
+      const cur = readOrchestratorHarness();
+      writeOrchestratorHarness({ ...cur, model: null });
+    }
   }
   return orchestratorHarnessStatus();
 }

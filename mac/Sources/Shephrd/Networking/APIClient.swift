@@ -443,6 +443,9 @@ struct APIClient: Sendable {
         try await send(OrchestratorModelStatus.self, "PUT", "orchestrator/model", body: update, timeout: APIClient.slowTimeout)
     }
 
+    /// `GET /orchestrator/models`: the models the harness in effect reports; empty when it can't say.
+    func orchestratorModels() async throws -> OrchestratorModelList { try await send(OrchestratorModelList.self, "GET", "orchestrator/models") }
+
     func orchestratorHarness() async throws -> OrchestratorHarnessStatus { try await send(OrchestratorHarnessStatus.self, "GET", "orchestrator/harness") }
 
     /// `PUT /orchestrator/harness`: a PATCH; the server restarts every running Workspace agent on save, and the
