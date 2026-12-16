@@ -156,7 +156,8 @@ Attach the media with `media` on the same `report_to_workspace` call:
 In a cloud box (`SHEPHRD_CLOUD=1`: no herdr, no `herdr worktree` / `herdr pane`), fleet-dispatch's "one agent per
 worktree" step is `spawn_worker` instead. Call it once per issue in the wave, with `title` (the tab label, e.g. the
 ticket id and name), `brief` (the Worker's whole first message: the ticket, its Touches list, the base branch, the
-visual-proof rule above) and `branch` (the issue's branch). `base` defaults to your own branch when it is pushed, so push
+visual-proof rule above), `branch` (the issue's branch) and `todoId` (the todo's `id` in your plan: Shephrd then shows that
+todo running and owned by the Worker while it lives, so the Todos list stays true between your reports). `base` defaults to your own branch when it is pushed, so push
 your root branch first. Shephrd starts each Worker in its own **sibling** box, never inside yours, and lists it under you
 in `hierarchy` (`workers`); its result's `paneId` is the todo's `paneId`. It can take minutes: on `pending: true`, don't
 call it again, check `hierarchy`. Past the cloud caps it fails with the reason; run fewer at once, never retry in a loop.

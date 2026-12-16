@@ -24,7 +24,7 @@ import path from 'node:path';
 import type { AgentStatus, CloudChatState, CloudLink, Orchestrator, RunnerChosenBy, SessionOutcome, WorkKind, Workspace } from '@shephrd/shared';
 import { config } from '../config.ts';
 import { clearPane, closeTab, createTab, getSnapshot, paneProcessInfo, readPane, reportAgent, sendKeys, sendText, stampPane } from '../herdr/client.ts';
-import { BOX_TOKEN, BRANCH_TOKEN, KIND_TOKEN, OUTCOME_TOKEN, PARENT_TOKEN, REQUEST_TOKEN, RUNNER_BY_TOKEN, RUNNER_REASON_TOKEN, RUNNER_TOKEN, SHORT_NAME_TOKEN } from '../herdr/model.ts';
+import { BOX_TOKEN, BRANCH_TOKEN, KIND_TOKEN, OUTCOME_TOKEN, PARENT_TOKEN, REQUEST_TOKEN, RUNNER_BY_TOKEN, RUNNER_REASON_TOKEN, RUNNER_TOKEN, SHORT_NAME_TOKEN, TODO_TOKEN } from '../herdr/model.ts';
 import type { HerdrSnapshot } from '../herdr/types.ts';
 import { CloudBridge, type PaneAgentState } from './bridge.ts';
 import { type Loopback, httpLoopback } from './calls.ts';
@@ -291,6 +291,8 @@ export interface CloudWorkerInput {
   brief: string;
   /** Who chose the box (`shephrd_runner_by`). */
   chosenBy?: RunnerChosenBy;
+  /** The plan todo it works on (`shephrd_todo`). */
+  todoId?: string;
 }
 
 /**
@@ -310,7 +312,7 @@ export async function startCloudWorker(input: CloudWorkerInput, rt: CloudRuntime
     // #191 adds `context` to the prework input: a Worker's is {level: 'worker', parent: input.parentPaneId, …}.
     context: { level: 'worker', workspace: input.ws.name, parent: input.parentPaneId, skill: 'shephrd-project' },
   });
-  const tab = await openMirror(rt, herdr, box.id, input.ws, input.title, { [FLEET_PARENT_TOKEN]: input.parentPaneId, [FLEET_ROLE_TOKEN]: 'task', [BRANCH_TOKEN]: input.branch, ...(input.chosenBy ? { [RUNNER_BY_TOKEN]: input.chosenBy } : {}) }, 'the cloud Worker');
+  const tab = await openMirror(rt, herdr, box.id, input.ws, input.title, { [FLEET_PARENT_TOKEN]: input.parentPaneId, [FLEET_ROLE_TOKEN]: 'task', [BRANCH_TOKEN]: input.branch, ...(input.chosenBy ? { [RUNNER_BY_TOKEN]: input.chosenBy } : {}), ...(input.todoId ? { [TODO_TOKEN]: input.todoId } : {}) }, 'the cloud Worker');
   rt.registry?.add({ paneId: tab.paneId, boxId: box.id, parentPaneId: input.parentPaneId, workspaceId: input.ws.id, repo: input.repo, branch: input.branch, startedAt: Date.now() });
   return { tabId: tab.tabId, paneId: tab.paneId, box: box.id, warning };
 }

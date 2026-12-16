@@ -16,6 +16,7 @@ import { readInstaboxPrefs } from '../cloud/prefs.ts';
 import { AlignmentError } from '../store/alignments.ts';
 import { MeetingError, createMeeting, readMeeting } from '../store/meetings.ts';
 import { PlanError, getPlan, readPlan, savePlan } from '../store/plans.ts';
+import { livePlan } from '../store/plan-live.ts';
 import { writeTodos } from '../hierarchy/todos.ts';
 import { type TodoOp, TodoError, getTodos, openTodos } from '../store/session-todos.ts';
 import { PlaybookError } from '../playbook/store.ts';
@@ -220,8 +221,9 @@ export function mcpRouter(fleet: Fleet, interviews: Interviews, scheduler: Sched
         target = o;
       }
       const plan = savePlan(readPlan(body, { orchestratorId: target.id, workspaceId: target.workspaceId }, getPlan(target.id)));
-      target.plan = plan;
-      fleet.emit('event', { type: 'plan', plan });
+      // What the app shows is the plan with its live Workers joined in (store/plan-live.ts), as the next state will carry.
+      target.plan = livePlan(plan, target.spawned);
+      fleet.emit('event', { type: 'plan', plan: target.plan });
       fleet.publishStateSoon();
       res.json({ ok: true, todos: plan.waves.flatMap((w) => w.todos).length });
     } catch (err) {

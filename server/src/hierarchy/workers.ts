@@ -9,7 +9,7 @@ import { readInstaboxPrefs } from '../cloud/prefs.ts';
 import { CloudError } from '../cloud/lifecycle.ts';
 import { nomacFooter, nomacSecret, nomacSignedIn, syncNomacSecret } from '../cloud/nomac.ts';
 import { chooseWorkerRunner, isAppleWork } from '../cloud/worker-runner.ts';
-import { RUNNER_BY_TOKEN, RUNNER_NOTE_TOKEN } from '../herdr/model.ts';
+import { RUNNER_BY_TOKEN, RUNNER_NOTE_TOKEN, TODO_TOKEN } from '../herdr/model.ts';
 import { freeAgentName } from '../tabs/new-tab.ts';
 import { startWhenShellReady } from '../workspace-agent/sessions.ts';
 import { createWorkerWorktree } from './worker-worktree.ts';
@@ -49,10 +49,13 @@ export interface WorkerArgs {
   base?: string;
   /** `local` forces this Worker onto this machine; `cloud` forces a box (an error, not a fallback, when it can't). Default: a box when Instabox allows. */
   runner?: SessionRunner;
+  /** The plan todo it works on (its id in `report_plan`): stamped on the Worker's pane, so the todo shows it live. */
+  todoId?: string;
 }
 
 const MAX_TITLE = 80;
 const MAX_BRIEF = 20_000;
+const TODO_ID_RE = /^[A-Za-z0-9._-]{1,64}$/;
 const BRANCH_RE = /^[A-Za-z0-9][A-Za-z0-9._/-]{0,99}$/;
 
 function branchArg(v: unknown, key: string): string | undefined {
@@ -72,7 +75,9 @@ export function readWorkerArgs(body: unknown): WorkerArgs {
   const branch = branchArg(b.branch, 'branch');
   if (branch && /^(main|master)$/.test(branch)) throw new ScopeError(400, 'branch: a Worker never works on main');
   if (b.runner !== undefined && b.runner !== null && b.runner !== 'local' && b.runner !== 'cloud') throw new ScopeError(400, "runner: 'local' or 'cloud'");
-  return { title: b.title.trim().replace(/\s+/g, ' ').slice(0, MAX_TITLE), brief: b.brief.trim(), branch, base: branchArg(b.base, 'base'), ...(b.runner ? { runner: b.runner as SessionRunner } : {}) };
+  const todoId = b.todoId === undefined || b.todoId === null || b.todoId === '' ? undefined : b.todoId;
+  if (todoId !== undefined && (typeof todoId !== 'string' || !TODO_ID_RE.test(todoId))) throw new ScopeError(400, 'todoId: the todo id from report_plan (letters, digits, . _ -; at most 64)');
+  return { title: b.title.trim().replace(/\s+/g, ' ').slice(0, MAX_TITLE), brief: b.brief.trim(), branch, base: branchArg(b.base, 'base'), ...(b.runner ? { runner: b.runner as SessionRunner } : {}), ...(todoId ? { todoId } : {}) };
 }
 
 /** Only a Project agent spawns Workers. */
@@ -90,7 +95,7 @@ const slug = (s: string) =>
 
 export interface WorkerDeps {
   cloud(input: CloudWorkerInput): Promise<CloudSpawned>;
-  local(input: { ws: Workspace; parentPaneId: string; parentName: string; title: string; branch: string; base: string; brief: string; note?: string | null; chosenBy?: RunnerChosenBy }): Promise<{ workerId: string; paneId: string; tabId: string }>;
+  local(input: { ws: Workspace; parentPaneId: string; parentName: string; title: string; branch: string; base: string; brief: string; note?: string | null; chosenBy?: RunnerChosenBy; todoId?: string }): Promise<{ workerId: string; paneId: string; tabId: string }>;
   repo(root: string): Promise<string | null>;
   defaultBase(root: string): Promise<string>;
   /** Whether `origin` has this branch (a box can only cut from what is pushed). */
@@ -141,7 +146,7 @@ export async function spawnWorker(c: Caller, args: WorkerArgs, deps: WorkerDeps 
     const workerId = `wk_${tag}`;
     const nomac = apple && (await deps.nomacInBoxes());  // the box gets NoMac either way (lifecycle.ts); this only adds the brief
     try {
-      const out = await deps.cloud({ ws, parentPaneId: c.paneId, workerId, title: args.title, branch, base, repo, chosenBy, brief: `${args.brief}${cloudWorkerFooter(parentName, base)}${nomac ? nomacFooter('box') : ''}` });
+      const out = await deps.cloud({ ws, parentPaneId: c.paneId, workerId, title: args.title, branch, base, repo, chosenBy, ...(args.todoId ? { todoId: args.todoId } : {}), brief: `${args.brief}${cloudWorkerFooter(parentName, base)}${nomac ? nomacFooter('box') : ''}` });
       // A local Project's unpushed branch can't be cut from in a box: say so, the Worker starts from the default branch.
       const unpushed = !args.base && parentBranch && !pushed && !c.orchestrator.session?.cloud ? `Your branch ${parentBranch} isn't on origin, so this Worker was cut from ${base}; push it and pass base to build on it.` : null;
       return { workerId, paneId: out.paneId, tabId: out.tabId, parentPaneId: c.paneId, branch, base, runner: 'cloud', box: out.box, warning: [out.warning, unpushed].filter(Boolean).join(' ') || null };
@@ -155,7 +160,7 @@ export async function spawnWorker(c: Caller, args: WorkerArgs, deps: WorkerDeps 
 
   const base = args.base ?? parentBranch ?? (await deps.currentBranch(c.orchestrator.session?.path || ws.root)) ?? (await deps.defaultBase(ws.root));
   const brief = `${args.brief}${localWorkerFooter(parentName, base)}${apple ? nomacFooter('local') : ''}`;
-  const out = await deps.local({ ws, parentPaneId: c.paneId, parentName, title: args.title, branch, base, brief, note, chosenBy });
+  const out = await deps.local({ ws, parentPaneId: c.paneId, parentName, title: args.title, branch, base, brief, note, chosenBy, ...(args.todoId ? { todoId: args.todoId } : {}) });
   return { ...out, parentPaneId: c.paneId, branch, base, runner: 'local', ...(note ? { note } : {}) };
 }
 
@@ -178,7 +183,7 @@ async function spawnLocalWorker(input: Parameters<WorkerDeps['local']>[0]): Prom
   let launch: string[] | null = null;
   const kind = readHarnessSettings().worker;
   try {
-    await stampPane(wt.paneId, { [FLEET_PARENT_TOKEN]: input.parentPaneId, [FLEET_ROLE_TOKEN]: 'task', ...(input.note ? { [RUNNER_NOTE_TOKEN]: input.note.slice(0, 300) } : {}), ...(input.chosenBy ? { [RUNNER_BY_TOKEN]: input.chosenBy } : {}) });
+    await stampPane(wt.paneId, { [FLEET_PARENT_TOKEN]: input.parentPaneId, [FLEET_ROLE_TOKEN]: 'task', ...(input.note ? { [RUNNER_NOTE_TOKEN]: input.note.slice(0, 300) } : {}), ...(input.chosenBy ? { [RUNNER_BY_TOKEN]: input.chosenBy } : {}), ...(input.todoId ? { [TODO_TOKEN]: input.todoId } : {}) });
     try {
       launch = firstMessageArgs(kind, writePromptFile(`worker-${wt.workerId.replace(/:/g, '-')}`, input.brief));
     } catch {

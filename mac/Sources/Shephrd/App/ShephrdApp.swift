@@ -10,6 +10,7 @@ import SwiftUI
 /// `--render-tab-close <dir>` renders the tab close button and its confirmation sheet off screen (demo fixtures).
 /// `--render-todo-open <dir>` renders what clicking a closed todo and a sub-todo opens (demo fixtures).
 /// `--render-session-todos <dir>` renders a Session's todo list column (empty, typical, all done, 50-item worst case) off screen.
+/// `--render-plan-todos <dir>` renders the plan's Todos section (stale, live with Workers, worst case at 380 and 300 pt) off screen.
 /// `--render-session-needs-you <dir>` renders a Session tab's Needs-you bar (none, one, two cards, mid-slide) off screen, then exits.
 /// `--render-attachments <dir>` renders the composer's attachment strip (mixed images and files, worst-case names and counts) off screen, then exits.
 /// `--render-slash <dir>` renders the composer's `/` skill list (typing, 200-skill worst case, commands group, narrow box, no match) off screen, then exits.
@@ -122,6 +123,7 @@ struct ShephrdApp: App {
         if let i = args.firstIndex(of: "--render-tab-close"), i + 1 < args.count { TabCloseSnapshot.renderAndExit(to: args[i + 1]) }
         if let i = args.firstIndex(of: "--render-todo-open"), i + 1 < args.count { TodoOpenSnapshot.renderAndExit(to: args[i + 1]) }
         if let i = args.firstIndex(of: "--render-session-todos"), i + 1 < args.count { SessionTodosSnapshot.renderAndExit(to: args[i + 1]) }
+        if let i = args.firstIndex(of: "--render-plan-todos"), i + 1 < args.count { PlanTodosSnapshot.renderAndExit(to: args[i + 1]) }
         if let i = args.firstIndex(of: "--render-session-needs-you"), i + 1 < args.count { SessionNeedsYouSnapshot.renderAndExit(to: args[i + 1]) }
         if let i = args.firstIndex(of: "--render-attachments"), i + 1 < args.count { AttachmentsSnapshot.renderAndExit(to: args[i + 1]) }
         if let i = args.firstIndex(of: "--render-slash"), i + 1 < args.count { SlashSnapshot.renderAndExit(to: args[i + 1]) }

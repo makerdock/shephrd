@@ -121,6 +121,7 @@ export function plannerDeclaration(agent: HerdrAgent, pane: HerdrPane | undefine
  */
 export function spawnCountsByTab(snap: HerdrSnapshot, spawnedOut?: Map<string, SpawnedAgent[]>): Map<string, SpawnCount> {
   const paneById = new Map(snap.panes.map((p) => [p.pane_id, p]));
+  const tabById = new Map(snap.tabs.map((t) => [t.tab_id, t]));
   const counts = new Map<string, SpawnCount>();
   for (const agent of snap.agents) {
     const stamp = parentStamp(agent, paneById.get(agent.pane_id));
@@ -137,7 +138,11 @@ export function spawnCountsByTab(snap: HerdrSnapshot, spawnedOut?: Map<string, S
       const list = spawnedOut.get(parentTab) ?? [];
       const t = paneById.get(agent.pane_id)?.tokens ?? {};
       const box = t[RUNNER_TOKEN] === 'cloud' ? t[BOX_TOKEN] : undefined;
+      const tabLabel = tabById.get(agent.tab_id)?.label ?? '';
+      const title = isDefaultLabel(tabLabel) ? '' : tabLabel.trim();
       list.push({
+        ...(title ? { title: title.slice(0, 120) } : {}),
+        ...(t[TODO_TOKEN] ? { todoId: t[TODO_TOKEN].slice(0, 64) } : {}),
         runner: box ? 'cloud' : 'local',
         ...(box ? { box } : {}),
         ...(t[RUNNER_NOTE_TOKEN] ? { note: t[RUNNER_NOTE_TOKEN].slice(0, 300) } : {}),
@@ -292,6 +297,8 @@ export const RUNNER_REASON_TOKEN = 'shephrd_runner_reason';
 export const RUNNER_BY_TOKEN = 'shephrd_runner_by';
 /** A Session's name in 2–4 words (`store/session-records.ts`). */
 export const SHORT_NAME_TOKEN = 'shephrd_short_name';
+/** The plan todo a Worker works on (`spawn_worker {todoId}`); read into `SpawnedAgent.todoId`. */
+export const TODO_TOKEN = 'shephrd_todo';
 
 /**
  * Ideas (server/src/ideas/): the hidden `Ideas` herdr workspace is marked by `shephrd_role=ideas` on its panes, and each

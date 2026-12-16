@@ -120,6 +120,13 @@ export interface SpawnedAgent {
   note?: string;
   /** Who chose its runner (`shephrd_runner_by` stamp); absent on Workers from before M7. */
   chosenBy?: RunnerChosenBy;
+  /** Its tab's label (the title it was spawned with), when herdr has a real one; absent for a default "1", "2" label. */
+  title?: string;
+  /**
+   * The plan todo it works on (`spawn_worker {todoId}`, stamped `shephrd_todo`). The server's live plan overlay
+   * (`server/src/store/plan-live.ts`) uses it to show the todo running and owned by this Worker.
+   */
+  todoId?: string;
 }
 
 export interface Orchestrator extends ListItemFields {

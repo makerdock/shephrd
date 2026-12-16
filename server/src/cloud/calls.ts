@@ -431,7 +431,7 @@ export const CLOUD_CALLS: Record<string, CallSpec> = {
   // Spawning (#190). The route decides: scope (Workspace agent for start_project, Project agent for spawn_worker), and a
   // caller in a box gets a cloud Session / a sibling Worker box. Over the brief cap the route refuses (400).
   start_project: detachedPost(`${MCP}/projects`, (a) => pick(a, { prompt: 20_001, label: 200, kind: 20 })),
-  spawn_worker: detachedPost(`${MCP}/workers`, (a) => pick(a, { title: 200, brief: 20_001, branch: 120, base: 120, runner: 10 })),
+  spawn_worker: detachedPost(`${MCP}/workers`, (a) => pick(a, { title: 200, brief: 20_001, branch: 120, base: 120, runner: 10, todoId: 64 })),
 
   // Closing and messaging the Workers the caller spawned (hierarchy/worker-control.ts). Fixed routes, scope by the route.
   close_worker: post(`${MCP}/workers/close`, { body: (a) => ({ ...pick(a, { worker: 40 }), discard: a.discard === true }) }),

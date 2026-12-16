@@ -8,6 +8,8 @@ import SwiftUI
 struct TodosSection: View {
     @Environment(AppStore.self) private var store
     var plan: ProjectPlan
+    /// The Project's live Workers; nil reads them from the store (`--render-plan-todos` passes its own).
+    var workers: [SpawnedAgent]? = nil
     /// Waves the user toggled; merged waves start collapsed, the rest open.
     @State private var toggled: Set<Int> = []
 
@@ -25,7 +27,8 @@ struct TodosSection: View {
                 }
                 if open {
                     ForEach(wave.todos) { todo in
-                        TodoRow(todo: todo, highlighted: todo.id == highlighted)
+                        TodoRow(todo: todo, highlighted: todo.id == highlighted, waveRunning: wave.status == .running,
+                                worker: todo.paneId.flatMap { pane in liveWorkers.first { $0.paneId == pane } })
                             .motionTransition(Motion.item)
                     }
                 }
@@ -34,6 +37,9 @@ struct TodosSection: View {
         .padding(.top, DetailColumnMetrics.sectionGap)
         .motion(Motion.standard, value: plan.waves)
     }
+
+    /// This Project's live Workers: a todo's owner is looked up here by its `paneId` (the server binds them, plan-live.ts).
+    private var liveWorkers: [SpawnedAgent] { workers ?? store.orchestrator(plan.orchestratorId)?.spawned ?? [] }
 
     /// The todo this Session was opened from in the todo list (`AppStore.highlightedTodo`).
     private var highlighted: String? { store.highlightedTodo[plan.orchestratorId] }
@@ -105,11 +111,15 @@ struct TodoRow: View {
     var todo: Todo
     /// The todo the Session was opened from (todo list): tinted so it is found at a glance.
     var highlighted = false
+    /// Its wave is running: a todo still queued in it is "Up next".
+    var waveRunning = false
+    /// The live Worker on it (the server's overlay sets `paneId` to it), for the owner's name.
+    var worker: SpawnedAgent?
     @State private var hovering = false
 
     var body: some View {
-        // Sized for a ~360–420 pt column: title and a secondary line ("detail · assignee", or "Unassigned") on the
-        // left, the Worker tag and the meta/PR number trailing. Long labels truncate.
+        // Sized for a ~360–420 pt column: title and a secondary line ("Working · detail · owner", `TodoRowLine`) on
+        // the left, the Worker tag, the meta/PR number and (with a Worker) a chevron trailing. Long labels truncate.
         HStack(alignment: .top, spacing: 10) {
             TodoStatusIcon(status: todo.status).padding(.top, 1)
             VStack(alignment: .leading, spacing: 2) {
@@ -118,22 +128,32 @@ struct TodoRow: View {
                     .strikethrough(todo.status == .merged, color: Theme.text)
                     .lineLimit(1).truncationMode(.tail)
                     .help(todo.title)
-                if let secondary {
-                    Text(secondary).font(Theme.font(12)).foregroundStyle(Theme.text).lineLimit(1).truncationMode(.tail)
+                if line.plain != nil {
+                    // The state word never truncates; the detail and owner after it do.
+                    HStack(spacing: 0) {
+                        if let state = line.state {
+                            Text(state).foregroundStyle(line.stateIsWarning ? Theme.warning : Theme.textStrong).fixedSize()
+                            if line.rest != nil { Text("  ·  ").foregroundStyle(Theme.textFaint).fixedSize() }
+                        }
+                        if let rest = line.rest { Text(rest).foregroundStyle(Theme.text).truncationMode(.tail) }
+                    }
+                    .font(Theme.font(12)).lineLimit(1)
+                    .contentTransition(.opacity)
+                    .help(line.plain ?? "")
                 }
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
+            // Room for the title and the state word ahead of the tag, which gives way below this.
+            .frame(minWidth: 120, maxWidth: .infinity, alignment: .leading)
             .layoutPriority(1)
 
             if let tag = todo.tag {
-                HStack(spacing: 4) {
-                    Image(systemName: isCloud ? "cloud" : "chevron.right").font(.system(size: 8, weight: .semibold)).foregroundStyle(Theme.text)
-                    Text(tag).font(Theme.font(11, .semibold)).foregroundStyle(Theme.textStrong).lineLimit(1)
+                // The whole tag (up to 110 pt, its words truncating) when the row has room for it, else the icon alone:
+                // a capsule squeezed under its own padding clips its text instead of truncating it.
+                ViewThatFits(in: .horizontal) {
+                    tagCapsule(tag).frame(minWidth: 64, maxWidth: 110, alignment: .trailing)
+                    tagCapsule(nil)
                 }
-                .padding(.horizontal, 8).frame(height: 20)
-                .background(Capsule().fill(Theme.raised))
-                // Ahead of the title for space (up to 110 pt), so the tag keeps its words and the title truncates.
-                .frame(maxWidth: 110, alignment: .trailing)
+                .help(tag)
                 .layoutPriority(2)
             }
 
@@ -149,6 +169,14 @@ struct TodoRow: View {
             }
             .lineLimit(1)
             .fixedSize()
+
+            if todo.paneId != nil {
+                // It opens the Worker's transcript.
+                Image(systemName: "chevron.right").font(.system(size: 9, weight: .semibold))
+                    .foregroundStyle(hovering ? Theme.text : Theme.iconFaint)
+                    .padding(.top, 3)
+                    .accessibilityHidden(true)
+            }
         }
         .padding(.vertical, 8)
         .padding(.horizontal, highlighted ? 8 : 0)
@@ -167,11 +195,15 @@ struct TodoRow: View {
         .motion(Motion.standard, value: highlighted)
     }
 
-    /// "Running tests · Claude Code"; an unassigned todo says so here instead of in its own column.
-    private var secondary: String? {
-        let who: String? = todo.assignee == nil || (todo.status == .queued && todo.tag == nil) ? (todo.assignee.map { "Unassigned · \($0)" } ?? "Unassigned") : todo.assignee
-        let parts = [todo.detail, who].compactMap { $0 }.filter { !$0.isEmpty }
-        return parts.isEmpty ? nil : parts.joined(separator: " · ")
+    private var line: TodoRowLine { TodoRowLine(todo: todo, waveRunning: waveRunning, worker: worker) }
+
+    private func tagCapsule(_ tag: String?) -> some View {
+        HStack(spacing: 4) {
+            Image(systemName: isCloud ? "cloud" : "chevron.right").font(.system(size: 8, weight: .semibold)).foregroundStyle(Theme.text)
+            if let tag { Text(tag).font(Theme.font(11, .semibold)).foregroundStyle(Theme.textStrong).lineLimit(1) }
+        }
+        .padding(.horizontal, 8).frame(height: 20)
+        .background(Capsule().fill(Theme.raised))
     }
 
     private var isCloud: Bool {
@@ -179,8 +211,8 @@ struct TodoRow: View {
     }
 }
 
-/// A plan todo's status as a round check (`RoundCheck`): merged is the ink check, running and in review the dashed
-/// ring, blocked (it waits on you) the aqua fill with an ink border, failed a destructive ✕, queued an empty ring.
+/// A plan todo's status as a round check (`RoundCheck`): merged is the ink check, running the spinning arc (a live
+/// Worker is on it), in review the dashed ring, blocked (it waits on you) the aqua fill with an ink border, failed a destructive ✕, queued an empty ring.
 struct TodoStatusIcon: View {
     var status: TodoStatus
     var body: some View {
@@ -190,11 +222,50 @@ struct TodoStatusIcon: View {
     static func mark(_ status: TodoStatus) -> RoundCheck.Mark {
         switch status {
         case .merged: return .done
-        case .running, .review: return .running
+        case .running: return .working
+        case .review: return .running
         case .blocked: return .needsYou
         case .failed: return .failed
         default: return .open
         }
+    }
+}
+
+/// A todo row's second line: what is happening to it, its detail, and who owns it. "Working · Running tests · Claude
+/// Code", "In review · #412", "Waiting on you", "Up next" (queued in a running wave). A queued todo nobody owns says
+/// nothing more than its detail: there is no "Unassigned". Pure, so it is tested (`TodoRowLineTests`).
+struct TodoRowLine: Equatable {
+    /// The state word, coloured: nil for a queued todo outside a running wave and for a merged one.
+    var state: String?
+    var stateIsWarning = false
+    /// The rest, " · "-joined: detail, owner.
+    var rest: String?
+
+    init(todo: Todo, waveRunning: Bool, worker: SpawnedAgent?) {
+        switch todo.status {
+        case .running: state = "Working"
+        case .review: state = todo.pr.map { "In review · #\($0)" } ?? "In review"
+        case .blocked: state = "Waiting on you"; stateIsWarning = true
+        case .failed: state = "Failed"; stateIsWarning = true
+        case .queued, .unknown: state = waveRunning ? "Up next" : nil
+        case .merged: state = nil
+        }
+        let parts = [todo.detail, Self.owner(todo: todo, worker: worker)].compactMap { $0?.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
+        rest = parts.isEmpty ? nil : parts.joined(separator: " · ")
+    }
+
+    /// Who does it: the assignee ("Claude Code", "Claude Code · Instabox"), else the live Worker's harness. The Worker's
+    /// tab title is left out: it mostly repeats the todo's own ("T2 Mac rows" on todo T2), and the row opens it.
+    static func owner(todo: Todo, worker: SpawnedAgent?) -> String? {
+        if let a = todo.assignee, !a.isEmpty { return a }
+        guard let w = worker else { return nil }
+        let name = Harness(id: w.harnessId)?.displayName ?? "Worker"
+        return w.runner == "cloud" ? "\(name) · Instabox" : name
+    }
+
+    var plain: String? {
+        let s = [state, rest].compactMap { $0 }.joined(separator: " · ")
+        return s.isEmpty ? nil : s
     }
 }
 

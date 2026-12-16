@@ -220,6 +220,10 @@ struct SpawnedAgent: Codable, Hashable, Identifiable, Sendable {
     var note: String?
     /// Who chose its runner (`shephrd_runner_by`); nil on Workers from before M7.
     var chosenBy: String?
+    /// Its tab's label (the title it was spawned with); nil for a default "1", "2" label or an older server.
+    var title: String?
+    /// The plan todo it works on (`spawn_worker {todoId}`); the server's live plan overlay binds the todo to it.
+    var todoId: String?
     var id: String { paneId }
     var harnessId: String { Harness.id(harness, kind: kind) }
 }
