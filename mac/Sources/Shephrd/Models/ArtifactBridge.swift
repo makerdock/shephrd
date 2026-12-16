@@ -81,6 +81,14 @@ enum ArtifactBridge {
         return true
     }
 
+    /// Whether a server answer to a decision ends the viewer: only the whole plan approved. The page sends a decision
+    /// only for Approve or Request changes (its answers to single questions stay on the page until then, and Approve has
+    /// no partial form), so `choice` and the server's own `approved` status are the whole signal. Request changes
+    /// leaves the plan a draft, and a failed call never gets here (it throws).
+    static func closesViewer(choice: String, result: ArtifactDecisionResult) -> Bool {
+        choice == "approve" && result.ok && result.status == "approved"
+    }
+
     /// A fresh per-load nonce (never a secret: it only ties a decision to the page load the host answered).
     static func newNonce() -> String { UUID().uuidString.replacingOccurrences(of: "-", with: "").lowercased() }
 
@@ -258,6 +266,8 @@ final class ArtifactBridgeHost: NSObject, WKScriptMessageHandler {
     private(set) var nonce: String?
     private var sending = false
     private var declined = 0
+    /// Called once the server has accepted an approval of the whole plan: the viewer goes back to where it was opened.
+    var onApproved: (@MainActor () -> Void)?
 
     init(artifactId: String, version: Int, platform: String, backend: Backend,
          confirm: @escaping @MainActor (ArtifactDecisionPrompt) async -> Bool) {
@@ -326,6 +336,8 @@ final class ArtifactBridgeHost: NSObject, WKScriptMessageHandler {
             }
             let r = try await backend.decide(request)
             run(ArtifactBridge.script(ArtifactBridge.Result(ok: r.ok, status: r.status)))
+            // Only after the server said yes. A refusal or an error took the `refuse` path above and the page shows it.
+            if ArtifactBridge.closesViewer(choice: choice, result: r) { onApproved?() }
         } catch {
             refuse(error.localizedDescription)
         }
