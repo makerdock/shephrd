@@ -1569,6 +1569,16 @@ struct SessionPr: Codable, Hashable, Identifiable, Sendable {
     var worker: String?
     var mergedAt: Double?
     var updatedAt: Double?
+    /// GitHub's review decision and merge state, the base branch and head commit (absent from older servers).
+    var reviewDecision: String?
+    var mergeable: Bool?
+    var mergeState: String?
+    var base: String?
+    var headSha: String?
+    /// The buttons the row offers in place, state plus your pins and hides (server `pr-ctas.ts`); nil from older servers.
+    var ctas: [PrCta]?
+    /// What the PR-ready routine is doing about it, if anything.
+    var sweep: PrSweepLine?
     var id: String { url }
 
     var isSettled: Bool { state == "merged" || state == "closed" }
@@ -1629,6 +1639,12 @@ struct RepoPr: Codable, Hashable, Identifiable, Sendable {
     /// When it merged / was closed, ms epoch (absent on older servers).
     var mergedAt: Double?
     var closedAt: Double?
+    var mergeState: String?
+    var base: String?
+    var headSha: String?
+    /// The buttons the row offers in place (see `SessionPr.ctas`).
+    var ctas: [PrCta]?
+    var sweep: PrSweepLine?
     var id: String { url }
 
     /// Merged or closed: a recent row, not an open one.
@@ -1638,7 +1654,8 @@ struct RepoPr: Codable, Hashable, Identifiable, Sendable {
     var asSessionPr: SessionPr {
         SessionPr(url: url, number: number, repo: repo, title: title, state: state, checks: checks, ready: ready, blocker: blocker,
                   additions: additions, deletions: deletions, session: .init(orchestratorId: nil, name: "", requestId: nil), worker: nil,
-                  mergedAt: mergedAt, updatedAt: updatedAt)
+                  mergedAt: mergedAt, updatedAt: updatedAt, reviewDecision: reviewDecision, mergeable: mergeable,
+                  mergeState: mergeState, base: base, headSha: headSha, ctas: ctas, sweep: sweep)
     }
     /// "Checks passing", "Checks failing", "Checks running"; nil when there are none.
     var checksText: String? {
@@ -1668,6 +1685,73 @@ struct WorkspacePrs: Codable, Hashable, Sendable {
     var repoPrs: [RepoPr]?
     /// True while the server's first repo read is still out: ask again in a few seconds.
     var repoPrsPending: Bool?
+}
+
+// MARK: - PR row actions (`PrCta` … in packages/shared `shephrd.ts`, docs/API.md "PR actions")
+
+/// A button a PR row offers in place. Lenient: a button a newer server adds decodes as `.unknown` (and is not drawn)
+/// instead of failing the whole list.
+enum PrCtaId: String, LenientEnum {
+    case merge, open, review
+    case fixChecks = "fix-checks", fixConflicts = "fix-conflicts", addressReview = "address-review"
+    case updateBranch = "update-branch", rerun, markReady = "mark-ready", close, openGithub = "open-github"
+    case unknown
+    static let unknownCase = PrCtaId.unknown
+    /// Run by the app itself (the viewer, the browser), never sent to the server.
+    var isLocal: Bool { self == .open || self == .openGithub }
+}
+
+struct PrCta: Codable, Hashable, Sendable {
+    var id: PrCtaId
+    /// "Merge", "Fix conflicts", "Close (inactive 21d)".
+    var label: String
+    /// The row's one filled button.
+    var primary: Bool?
+    /// Ask first, with this line ("Merge #519 into main?").
+    var confirm: String?
+    /// A pinned button the state forbids now: why (greyed, as its help).
+    var disabled: String?
+}
+
+/// Your per-PR pins and hides (`PUT …/pull-requests/:number/ctas`).
+struct PrCtaPrefs: Codable, Hashable, Sendable {
+    var pinned: [PrCtaId]
+    var hidden: [PrCtaId]
+}
+
+/// One line under a PR row saying what Shephrd is doing about it.
+struct PrSweepLine: Codable, Hashable, Sendable {
+    /// `info`, `working`, `warning`.
+    var text: String
+    var tone: String
+    var at: Double
+}
+
+/// `POST …/pull-requests/:number/actions`.
+struct PrActionRequest: Codable, Hashable, Sendable {
+    var action: PrCtaId
+    var expectedHeadSha: String?
+}
+
+/// What a row action did, in one plain line, and the PR read again (nil when it couldn't be).
+struct PrActionResult: Codable, Hashable, Sendable {
+    var ok: Bool
+    var action: PrCtaId
+    var message: String
+    var pr: AttentionPr?
+    var sentTo: String?
+}
+
+/// `PUT …/ctas`: what was saved, and the row's buttons now.
+struct PrCtaPrefsResult: Codable, Hashable, Sendable {
+    var prefs: PrCtaPrefs
+    var ctas: [PrCta]
+}
+
+/// `POST /workspaces/:id/pull-requests/refresh`: the list read again (`fresh` false when a read under 20 s old was reused).
+struct PrRefreshResult: Codable, Hashable, Sendable {
+    var prs: WorkspacePrs
+    var fresh: Bool
 }
 
 // MARK: - PR viewer (`packages/shared/src/pull-requests.ts`, docs/API.md "PR viewer")

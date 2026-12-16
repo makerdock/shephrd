@@ -70,6 +70,8 @@ const QUERY = `query($owner:String!,$name:String!,$number:Int!){
   }
 }`;
 
+const PR_NODE_ID = `query($owner: String!, $name: String!, $number: Int!) { repository(owner: $owner, name: $name) { pullRequest(number: $number) { id } } }`;
+const MARK_READY = `mutation($id: ID!) { markPullRequestReadyForReview(input: { pullRequestId: $id }) { pullRequest { id isDraft } } }`;
 const RESOLVE = `mutation($id:ID!){resolveReviewThread(input:{threadId:$id}){thread{id isResolved}}}`;
 const UNRESOLVE = `mutation($id:ID!){unresolveReviewThread(input:{threadId:$id}){thread{id isResolved}}}`;
 
@@ -331,7 +333,7 @@ export class PrGithub {
   }
 
   /** A write: `body` as a JSON file (`--input`), removed afterwards. */
-  private async send(method: 'POST' | 'PUT' | 'DELETE', apiPath: string, body: unknown | null): Promise<GhHttp> {
+  private async send(method: 'POST' | 'PUT' | 'PATCH' | 'DELETE', apiPath: string, body: unknown | null): Promise<GhHttp> {
     if (body === null) return (await this.api(apiPath, ['--method', method], WRITE_TIMEOUT_MS)).http;
     const dir = await mkdtemp(path.join(os.tmpdir(), 'shephrd-gh-'));
     const file = path.join(dir, 'body.json');
@@ -494,4 +496,48 @@ export class PrGithub {
     }
     return result;
   }
+  // ---- The PR row actions (workspace-agent/pr-actions.ts). Each is your click on a row, checked there first. ----
+
+  /** Close the PR (REST `PATCH pulls/{n}`, `state: closed`) after posting `comment` on it. The branch is never deleted. */
+  async close(ref: PrRef, comment: string): Promise<void> {
+    if (comment) this.ok(await this.send('POST', `${base(ref)}/issues/${ref.number}/comments`, { body: comment }), 'GitHub didn’t take the comment');
+    this.ok(await this.send('PATCH', `${base(ref)}/pulls/${ref.number}`, { state: 'closed' }), 'GitHub didn’t close it');
+    this.forget(ref);
+  }
+
+  /** Bring the base into the PR's branch on GitHub (REST `PUT pulls/{n}/update-branch`), only if the head is still `sha`. */
+  async updateBranch(ref: PrRef, sha: string | null): Promise<string> {
+    const out = obj(this.ok(await this.send('PUT', `${base(ref)}/pulls/${ref.number}/update-branch`, sha ? { expected_head_sha: sha } : {}), 'GitHub didn’t update the branch'));
+    this.forget(ref);
+    return str(out.message) ?? 'Updating the branch.';
+  }
+
+  /** Mark a draft ready for review (GraphQL `markPullRequestReadyForReview`; REST has no write for it). */
+  async markReady(ref: PrRef): Promise<void> {
+    const data = await this.graphql({ query: PR_NODE_ID, variables: { owner: ref.owner, name: ref.name, number: ref.number } }, 'Couldn’t read the PR', false);
+    const id = str(obj(obj(data.repository).pullRequest).id);
+    if (!id) throw new GithubError(404, 'GitHub has no such PR.');
+    await this.graphql({ query: MARK_READY, variables: { id } }, 'Couldn’t mark it ready', true);
+    this.forget(ref);
+  }
+
+  /**
+   * Re-run the failed jobs of every failed GitHub Actions run on the head commit `sha` (REST
+   * `POST actions/runs/{id}/rerun-failed-jobs`). Returns how many runs were started again; 0 when none had failed.
+   */
+  async rerunFailed(ref: PrRef, sha: string): Promise<number> {
+    const { http } = await this.api(`${base(ref)}/actions/runs?head_sha=${encodeURIComponent(sha)}&per_page=50`);
+    const body = obj(this.ok(http, 'Couldn’t read the checks’ runs'));
+    const runs = Array.isArray(body.workflow_runs) ? body.workflow_runs.map(obj) : [];
+    const failed = runs.filter((r) => r.status === 'completed' && ['failure', 'timed_out', 'cancelled'].includes(String(r.conclusion)));
+    let n = 0;
+    for (const r of failed) {
+      if (typeof r.id !== 'number') continue;
+      this.ok(await this.send('POST', `${base(ref)}/actions/runs/${r.id}/rerun-failed-jobs`, null), 'GitHub didn’t re-run the checks');
+      n += 1;
+    }
+    this.forget(ref);
+    return n;
+  }
+
 }

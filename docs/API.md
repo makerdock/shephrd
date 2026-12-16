@@ -456,6 +456,28 @@ Every write drops the cached detail. The writes need `X-Shephrd` (http/guard.ts)
 on the phone's allowlist: they post to GitHub as the server's login and type into Sessions, and the viewer's merge is not
 held to the merge gate the phone's card Merge is. Full-scope devices (a paired Mac) can use them.
 
+### PR actions (the Pull requests list's in-place buttons)
+
+A click on a PR row expands it in place with buttons its state picks (`SessionPr.ctas`, `RepoPr.ctas`: `PrCta[]`, server
+`workspace-agent/pr-ctas.ts`, pure), then your per-PR pins and hides. The table, first match wins: merged/closed → Open; a
+fix under way (recovery.ts) → Open only; draft → Fix conflicts / Fix checks / Mark ready (green, clean) / Open; conflicts
+(`mergeable` false or `DIRTY`) → **Fix conflicts** (a PR with conflicts never offers Merge, even green and approved);
+checks failing → Fix checks, Re-run (once per head commit); `BEHIND` → Update branch; changes requested → Address review;
+review required → Review; checks running or branch rules → Open; ready (`readyBlocker` null) → **Merge** (+ Review when it
+has none). Close joins a draft quiet 14 days or any open PR quiet 30 (`closeEligible`, by `updatedAt`). Open on GitHub is
+always last. Merge and Close carry a `confirm` line. A pinned button the state forbids comes greyed with `disabled` (why).
+`open` and `open-github` are the app's own; every other button is the route below, and **each click is checked again
+against the PR as read then** (`actionBlocker`): a button the state no longer allows is 409 with the reason, whatever the
+app showed. Code: `workspace-agent/pr-actions.ts` (service, routes), `Attention.mergeListPr` / `fixListPr` /
+`refreshPrs` / `ctaFacts` (attention.ts), GitHub writes in `github/pr-detail.ts` (`close`, `updateBranch`, `markReady`,
+`rerunFailed`). Scope like the viewer (`?repo=`, 403 outside the Workspace's repo). Not on the LAN allowlist.
+
+| Method | Path | Does |
+|---|---|---|
+| POST | `/workspaces/:id/pull-requests/:number/actions` `PrActionRequest` `{action, expectedHeadSha?}` | Runs one button → `PrActionResult` `{ok, action, message, pr, sentTo?}` (`message` one plain line: "Merged #519 into main.", "Closed #491 (draft, inactive 21d). Its branch is kept."; `pr` read again and pushed to cards and lists). `merge`: re-read now, refused unless `mergeBlocker` is null and the head is still `expectedHeadSha`, then `gh pr merge --squash` (`SHEPHRD_MERGE_METHOD`) and every card with it clears; your click is the go-ahead, nothing else merges here. `close`: a comment with the reason, then closed; the branch is kept, the ledger records it. `fix-conflicts` / `fix-checks` / `address-review`: the owning Session through recovery.ts (code `conflicts` / `checks-failing` / `changes-requested`; a closed Session is reopened, one claim per PR); 409 with no Session. `update-branch`: REST `update-branch` pinned to the head; a live owner is told to `git pull`. `rerun`: the failed GitHub Actions runs of the head commit (`rerun-failed-jobs`), once per head. `mark-ready`: GraphQL `markPullRequestReadyForReview`. `review`: the Workspace agent is asked to start one reviewer Session that posts a GitHub review (never merges); one at a time per PR (2 h). 400 an unknown action, `open`/`open-github`, a bad sha; 409 the state doesn't allow it (the reason), the head moved, or GitHub refused (its words); 502 the PR couldn't be read. |
+| PUT | `/workspaces/:id/pull-requests/:number/ctas` `PrCtaPrefs` `{pinned, hidden}` | Your per-PR pins and hides (`pr_cta_prefs`; empty lists delete them) → `{prefs, ctas}`, the row's buttons now. 400 an unknown button id. |
+| POST | `/workspaces/:id/pull-requests/refresh` | The PRs section's refresh button: the repo's PR lists (`gh pr list`, past the 60 s cache) and each listed open PR (`prInfo(url, 0)`, six at a time) read again, cards updated → `PrRefreshResult` `{prs: WorkspacePrs, fresh}`. One read per Workspace at a time (a second click joins it); one under 20 s old is reused (`fresh: false`). 404 for an unknown Workspace. |
+
 ## PA (one global chat, reachable from any Workspace)
 
 | Method | Path | Does |

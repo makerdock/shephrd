@@ -154,6 +154,7 @@ const WHAT: Record<AttentionFailureCode, string> = {
   'checks-pending': 'waiting for checks',
   review: 'waiting for a review',
   auth: 'waiting for a GitHub sign-in',
+  'changes-requested': 'addressing the review',
 };
 
 /** What "fixed" means, after "<Session> ". */
@@ -163,6 +164,7 @@ const FIXED: Partial<Record<AttentionFailureCode, string>> = {
   behind: 'updated the branch',
   draft: 'marked the PR ready',
   'branch-rules': 'cleared the branch rule',
+  'changes-requested': 'addressed the review',
 };
 
 /** The exact next step for the user once an attempt failed or no Session can take it. */
@@ -178,6 +180,7 @@ function nextStep(code: AttentionFailureCode, pr: string): string {
     case 'checks-pending': return 'Look at the running checks on GitHub: they may be stuck.';
     case 'review': return 'Approve the PR on GitHub, or ask someone who can.';
     case 'auth': return 'Run gh auth login on this Mac, then merge again.';
+    case 'changes-requested': return 'Open the PR and say how to answer the review, or press Address review to try again.';
   }
 }
 
@@ -190,6 +193,8 @@ const HOW: Partial<Record<AttentionFailureCode, (pr: AttentionPr) => string>> = 
   draft: () => 'If the work is finished and verified, mark the PR ready for review. If it is not, finish it first.',
   'branch-rules': () => 'Find out which branch rule blocks it (unresolved threads, a required check or review) and fix what is yours to fix. Never change the rules themselves.',
   refused: () => 'Find out why GitHub refuses it and fix what is yours to fix.',
+  'changes-requested': (pr) =>
+    `A review on ${pr.url} requested changes. Read every unresolved review thread and review comment (gh pr view ${pr.number ?? ''} --comments, or the GitHub API), make the changes, re-run lint and the tests, push, and reply on each thread with what you changed. If a comment asks for a product or scope choice rather than a code change, don't guess: report blocked with 2–4 choices.`,
 };
 
 /** The message a Session gets: what failed, exactly, and the limits. Tool output is quoted as data and redacted. */
@@ -237,6 +242,8 @@ export function verdict(row: Pick<RecoveryRow, 'code'>, pr: AttentionPr | null):
     case 'branch-rules':
       if (pr.mergeState === 'BLOCKED') return pr.checks === 'pending' ? 'pending' : 'bad';
       return unknownState ? 'pending' : 'ok';
+    case 'changes-requested':
+      return pr.reviewDecision === 'CHANGES_REQUESTED' ? 'bad' : 'ok';
     case 'auth':
       // Reading a PR proves nothing about merging it: only a merge that gets further ends this (`begin`).
       return 'bad';

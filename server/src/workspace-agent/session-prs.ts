@@ -51,6 +51,11 @@ export function toSessionPr(pr: AttentionPr, src: PrSource, mergedAt: number | n
     worker: src.worker,
     mergedAt: pr.state === 'merged' ? mergedAt : null,
     updatedAt: pr.updatedAt ?? null,
+    reviewDecision: pr.reviewDecision ?? null,
+    mergeable: pr.mergeable,
+    mergeState: pr.mergeState ?? null,
+    base: pr.base ?? null,
+    headSha: pr.headSha ?? null,
   };
 }
 
