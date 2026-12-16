@@ -17,7 +17,8 @@ import { ScheduleError, describeSchedule, formatAt, isRecurring, localTimezone, 
  * - Dedupe: the same Workspace, target, normalized task and `when` as an active reminder returns that one.
  * - Caps: at most 10 active recurring non-built-in reminders per Workspace; recurring floor 15 min
  *   (`SHEPHRD_REMINDER_MIN_EVERY_MS` overrides it, for the e2e script).
- * - Built-ins: one `builtin: 'health'` Session health check per Workspace, created once by `ensureBuiltins` and never
+ * - Built-ins (`BUILTINS`): the `health` Session health check and the `pr-ready` PR-ready check, one each per Workspace,
+ *   created once by `ensureBuiltins` and never
  *   recreated (cancelling it pauses it). What it does when it fires is a handler registered with `setBuiltinHandler`.
  *
  * Importable without a live herdr (tests import it directly): no `Fleet` here, the scheduler takes plain callbacks.
@@ -38,6 +39,19 @@ export const HEALTH_CHECK = {
   task: 'Check every active Session: moving, stuck, waiting on the user, or done.',
   when: 'every 2h',
 } as const;
+
+/** The PR-ready routine (pr-sweep.ts): keeps every Session PR ready for the user to merge; never merges. */
+export const PR_READY_CHECK = {
+  title: 'PR-ready check',
+  task: "Keep every open Session PR ready to merge: conflicts and failing checks to their Session, stale branches updated, stale drafts closed. Never merge.",
+  when: 'every 30m',
+} as const;
+
+/** Every built-in, made once per Workspace by `ensureBuiltins`. */
+export const BUILTINS = [
+  { builtin: 'health', ...HEALTH_CHECK },
+  { builtin: 'pr-ready', ...PR_READY_CHECK },
+] as const;
 
 /** A request the caller should fix (cap, floor, paused): a 400, like `ScheduleError`. */
 export class ReminderError extends Error {}
@@ -170,7 +184,7 @@ export function updateReminder(id: string, patch: { enabled?: boolean; when?: st
   const r = getReminder(id);
   if (!r) return null;
   if (r.status !== 'active') throw new ReminderError(`reminder ${id} is ${r.status}`);
-  if (patch.enabled !== undefined && patch.enabled !== r.enabled && !r.builtin) throw new ReminderError('only the built-in health check can be paused; cancel this reminder instead');
+  if (patch.enabled !== undefined && patch.enabled !== r.enabled && !r.builtin) throw new ReminderError('only the built-in checks (Session health, PR-ready) can be paused; cancel this reminder instead');
   if (patch.when !== undefined) {
     const when = patch.when.trim().replace(/\s+/g, ' ');
     const schedule = parseSchedule(when, now, r.timezone);
@@ -208,14 +222,16 @@ export function scheduledItems(workspaceId: string): ScheduledItems {
   return { reminders, routines, finishedReminders, finishedRoutines };
 }
 
-/** One Session health check per Workspace, created once (a paused or cancelled one is never recreated). Returns how many it made. */
+/** Each built-in once per Workspace (`BUILTINS`; a paused or cancelled one is never recreated). Returns how many it made. */
 export function ensureBuiltins(workspaceIds: string[], now = Date.now()): number {
   let made = 0;
   for (const workspaceId of workspaceIds) {
-    const has = db.prepare(`SELECT 1 FROM reminders WHERE workspace_id = ? AND json_extract(json, '$.builtin') = 'health' LIMIT 1`).get(workspaceId);
-    if (has) continue;
-    addReminder({ workspaceId, orchestratorId: null, title: HEALTH_CHECK.title, task: HEALTH_CHECK.task, when: HEALTH_CHECK.when, createdBy: 'shephrd', builtin: 'health' }, now);
-    made++;
+    for (const b of BUILTINS) {
+      const has = db.prepare(`SELECT 1 FROM reminders WHERE workspace_id = ? AND json_extract(json, '$.builtin') = ? LIMIT 1`).get(workspaceId, b.builtin);
+      if (has) continue;
+      addReminder({ workspaceId, orchestratorId: null, title: b.title, task: b.task, when: b.when, createdBy: 'shephrd', builtin: b.builtin }, now);
+      made++;
+    }
   }
   return made;
 }

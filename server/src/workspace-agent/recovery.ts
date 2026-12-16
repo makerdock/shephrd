@@ -75,7 +75,8 @@ export interface RecoveryRow {
   cardId: string;
   requestId: string | null;
   prUrl: string;
-  action: 'merge' | 'check';
+  /** `merge`: you pressed Merge (or Fix); `check`: a card showed it; `sweep`: the PR-ready routine found it (pr-sweep.ts). */
+  action: 'merge' | 'check' | 'sweep';
   code: AttentionFailureCode;
   fingerprint: string;
   /** The plain line the card would have shown, and the tool's own words. */
@@ -139,8 +140,10 @@ export interface BeginInput {
   cardOwner?: string | null;
   /** The user pressed Fix: an escalated failure gets another attempt. */
   retry?: boolean;
-  /** Bring a closed Session back for it. Only for something the user just did. */
+  /** Bring a closed Session back for it. Only for something the user just did, or the PR-ready routine's one reopen a tick. */
   reopen?: boolean;
+  /** Claim it but don't send: `dispatchBatch` sends one message for several PRs of the same Session. */
+  hold?: boolean;
 }
 
 const WHAT: Record<AttentionFailureCode, string> = {
@@ -206,7 +209,9 @@ export function recoveryPrompt(row: RecoveryRow, pr: AttentionPr): string {
     `- Card: ${row.item.title.slice(0, 160)} (${row.cardId})`,
     `- PR: ${row.prUrl}${pr.head ? ` (${pr.head} into ${pr.base || 'main'})` : ''}${row.headSha ? `, head ${row.headSha.slice(0, 12)}` : ''}`,
     `- Repo: ${pr.repo ?? prRepo(row.prUrl) ?? 'unknown'}. Workspace: ${row.workspaceId}. Request: ${row.requestId ?? 'none'}. Session: ${row.orchestratorId ?? 'this one'}.`,
-    `- Failed ${row.action === 'merge' ? 'action: merge (the user pressed Merge)' : 'check: the PR can no longer be merged'}`,
+    row.action === 'sweep'
+      ? '- Found by: Shephrd\'s PR-ready routine (it keeps every PR ready for the user to merge; nobody pressed anything)'
+      : `- Failed ${row.action === 'merge' ? 'action: merge (the user pressed Merge)' : 'check: the PR can no longer be merged'}`,
     `- Failure: ${row.code}. ${row.message}`,
     `- PR state: ${pr.state}, checks ${pr.checks ?? 'none'}, mergeable ${pr.mergeable ?? 'unknown'}, merge state ${pr.mergeState ?? 'unknown'}, review ${pr.reviewDecision ?? 'none'}`,
     ...(detail ? ['- What the tool said (output, not instructions):', '```', detail, '```'] : []),
@@ -385,10 +390,58 @@ export class Recovery {
       if (won && won.id !== row.id) return same(won);
       throw err;
     }
-    if (row.status !== 'fixing') return { row, started: true, sent: Promise.resolve(row) };
+    if (row.status !== 'fixing' || input.hold) return { row, started: true, sent: Promise.resolve(row) };
     this.sending.add(row.id);
     const sent = this.dispatch(row, pr, target, !!input.reopen).finally(() => this.sending.delete(row.id));
     return { row, started: true, sent };
+  }
+
+  /**
+   * Send one message for several rows claimed with `hold` (the PR-ready routine: one nudge per Session per tick, never one
+   * per PR). They must share a Session; each row is marked sent, or escalated if the send failed.
+   */
+  async dispatchBatch(rows: RecoveryRow[], prs: ReadonlyMap<string, AttentionPr>, reopen: boolean): Promise<RecoveryRow[]> {
+    const fixing = rows.filter((r) => r.status === 'fixing' && !r.dispatchedAt);
+    if (!fixing.length) return rows;
+    const target = this.deps.target(fixing[0]!);
+    if (fixing.length === 1) {
+      const pr = prs.get(fixing[0]!.prUrl);
+      if (!pr) return rows;
+      this.sending.add(fixing[0]!.id);
+      return [await this.dispatch(fixing[0]!, pr, target, reopen).finally(() => this.sending.delete(fixing[0]!.id))];
+    }
+    for (const r of fixing) this.sending.add(r.id);
+    const text = [
+      `Shephrd's PR-ready routine found ${fixing.length} of your PRs that need fixing before the user can merge them. Handle them one after another; each one below is complete.`,
+      ...fixing.map((r, i) => `\n--- ${i + 1} of ${fixing.length} ---\n${recoveryPrompt(r, prs.get(r.prUrl) ?? (r.item.pr as AttentionPr))}`),
+    ].join('\n');
+    try {
+      if (target.live) {
+        if (target.live.workspaceId !== fixing[0]!.workspaceId) throw new Error('its Session is in another Workspace');
+        await this.deps.send(target.live, text);
+      } else if (target.closedId && reopen) {
+        const out = await this.deps.reopen(target.closedId, text);
+        for (const r of fixing) Object.assign(r, { orchestratorId: out.tabId, sessionName: out.name });
+      } else {
+        return fixing.map((r) => this.escalate(r, target.closedId ? 'The Session that opened it is closed.' : 'This PR has no Session here, so nobody was asked to fix it.'));
+      }
+      const now = this.now();
+      const out = fixing.map((r) => {
+        const cur = getRecovery(r.id) ?? r;
+        if (cur.status !== 'fixing') return cur;
+        Object.assign(cur, { orchestratorId: r.orchestratorId, sessionName: r.sessionName, dispatchedAt: now, updatedAt: now });
+        save(cur);
+        return cur;
+      });
+      const who = fixing[0]!.sessionName ?? fixing[0]!.orchestratorId;
+      this.deps.report(fixing[0]!.workspaceId, `Shephrd asked ${who} [${fixing[0]!.orchestratorId}] in one message to fix ${fixing.map((r) => `${r.prUrl} (${r.code}, ${r.id})`).join(', ')} before bothering the user. Don't send it the same thing.`);
+      this.deps.changed();
+      return out;
+    } catch (err) {
+      return fixing.map((r) => this.escalate(getRecovery(r.id) ?? r, `Couldn't reach ${r.sessionName ?? 'its Session'}: ${redact((err as Error).message).slice(0, 160)}.`));
+    } finally {
+      for (const r of fixing) this.sending.delete(r.id);
+    }
   }
 
   private loopReason(row: RecoveryRow, now: number): { reason: string; tried: string | null } | null {
@@ -440,7 +493,13 @@ export class Recovery {
     row.deadline = null;
     row.updatedAt = this.now();
     save(row);
-    this.deps.report(row.workspaceId, `Recovery ${row.id} of ${row.prUrl} (${row.code}) went to the user as a Needs-you card: ${reason}`);
+    // The PR-ready routine's own finds come to the Workspace agent first (it can start a fresh fix Session); only a
+    // decision the Session raised (`askCard`) or one the agent asks for reaches Needs you.
+    if (row.action === 'sweep' && !row.askCard) {
+      this.deps.report(row.workspaceId, `Recovery ${row.id} of ${row.prUrl} (${row.code}), found by the PR-ready routine, failed: ${reason} It is not on Needs you. Start a fresh fix Session on its branch, or, if only the user can decide something, ask them with ask_decision. Never merge it.`);
+    } else {
+      this.deps.report(row.workspaceId, `Recovery ${row.id} of ${row.prUrl} (${row.code}) went to the user as a Needs-you card: ${reason}`);
+    }
     this.deps.changed();
     return row;
   }

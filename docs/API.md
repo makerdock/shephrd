@@ -478,6 +478,30 @@ app showed. Code: `workspace-agent/pr-actions.ts` (service, routes), `Attention.
 | PUT | `/workspaces/:id/pull-requests/:number/ctas` `PrCtaPrefs` `{pinned, hidden}` | Your per-PR pins and hides (`pr_cta_prefs`; empty lists delete them) → `{prefs, ctas}`, the row's buttons now. 400 an unknown button id. |
 | POST | `/workspaces/:id/pull-requests/refresh` | The PRs section's refresh button: the repo's PR lists (`gh pr list`, past the 60 s cache) and each listed open PR (`prInfo(url, 0)`, six at a time) read again, cards updated → `PrRefreshResult` `{prs: WorkspacePrs, fresh}`. One read per Workspace at a time (a second click joins it); one under 20 s old is reused (`fresh: false`). 404 for an unknown Workspace. |
 
+### The PR-ready routine (keeps Session PRs ready to merge; never merges)
+
+A built-in check per Workspace (`Reminder.builtin: 'pr-ready'`, "PR-ready check", `every 30m`; pause or reschedule it like
+the health check, `PATCH /reminders/:id`), plus a run 15 s after any PR in the Workspace's repo merges (every other PR's
+base moved; at most every 5 min) and on the PRs section's refresh (`POST …/pull-requests/refresh`). Code:
+`server/src/workspace-agent/pr-sweep.ts`. Only PRs a Session here raised (`WorkspacePrs.prs`) are acted on; a human's PR
+only gets its row's buttons. Per open PR, first match (`decidePr`, pure): a fix under way or an escalated one → nothing;
+a draft quiet 14 days whose Session is closed or gone → **closed** (a comment says why, the branch is kept, the ledger
+records it, and a `system:pr-closed:<ws>` card names it for 3 days); **conflicts** (`mergeable` false or `DIRTY`; a PR
+with conflicts is never ready) → its Session resolves them (recovery.ts `conflicts`; the prompt says a product or scope
+choice is reported `blocked` with choices, which is the user's decision card; done only when GitHub says MERGEABLE);
+`mergeable` unknown → wait (a fresh read after two); checks failing → their failed Actions runs re-run once per head
+commit, then the Session fixes them; `BEHIND` → Update branch on GitHub (the live Session is told to pull); refused →
+the Session updates it (`behind`); anything else → nothing (Merge is the user's button). A tick never fans out
+(`planTick`): one message per owning Session (its PRs claimed with `hold`, sent by `Recovery.dispatchBatch`), at most
+`MAX_AUTO` (3) fixes under way per Workspace, one closed Session reopened, one Session-less PR handed to the Workspace
+agent (once a day per PR), five GitHub writes; the rest waits for the next tick. It spawns no Session. When it did
+something the Workspace agent gets one `[reminder] PR-ready check: …` (ending "Merging stays the user's"); otherwise
+it is silent and the reminder's `lastResult` says what it checked. A fix it started that fails goes to the Workspace
+agent, not to Needs you (recovery.ts `escalate` for `action: 'sweep'`), unless the Session raised a decision card. Each
+row's `sweep` line says what is under way or what was done (6 h). While the routine is on, the health check leaves PR
+conflicts and failing checks to it (`SessionFacts.prRoutine`), and neither suggests merging a green PR without the
+user's go-ahead.
+
 ## PA (one global chat, reachable from any Workspace)
 
 | Method | Path | Does |

@@ -170,7 +170,7 @@ private struct ScheduledReminderRow: View {
                     .frame(width: 12).padding(.top, 2)
                 VStack(alignment: .leading, spacing: 3) {
                     Text(r.title).font(Theme.font(13.5, .medium)).foregroundStyle(paused ? Theme.text : Theme.textStrong).lineLimit(1)
-                    if r.isHealthCheck, let last = r.lastResult, !last.isEmpty {
+                    if r.isBuiltinCheck, let last = r.lastResult, !last.isEmpty {
                         Text(last).font(Theme.font(12.5)).foregroundStyle(paused ? Theme.textFaint : Theme.text).lineLimit(1)
                     }
                     ScheduledSubtitle(parts: subtitle, orchestratorId: r.orchestratorId)
@@ -196,6 +196,7 @@ private struct ScheduledReminderRow: View {
 
     private var icon: String {
         if reminder.isHealthCheck { return "waveform.path.ecg" }
+        if reminder.isPrReadyCheck { return "arrow.triangle.pull" }
         return reminder.isRecurring ? "repeat" : "bell"
     }
 
@@ -221,9 +222,9 @@ private struct ScheduledReminderRow: View {
                     .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
                     .help("Snooze")
             }
-            if r.isHealthCheck {
+            if r.isBuiltinCheck {
                 Menu {
-                    ForEach(ScheduleText.healthIntervals, id: \.self) { when in
+                    ForEach(r.isPrReadyCheck ? ScheduleText.prReadyIntervals : ScheduleText.healthIntervals, id: \.self) { when in
                         Button { store.reschedule(r, when: when) } label: {
                             if ScheduleText.same(r, when) { Label(when.capitalizedFirst, systemImage: "checkmark") } else { Text(when.capitalizedFirst) }
                         }
@@ -233,7 +234,7 @@ private struct ScheduledReminderRow: View {
                     .help("How often it runs")
                 Button { store.setEnabled(r, !r.enabled) } label: { ScheduledIcon(name: r.enabled ? "pause" : "play") }
                     .buttonStyle(.plain)
-                    .help(r.enabled ? "Pause the health check" : "Resume the health check")
+                    .help(r.enabled ? "Pause the \(r.isPrReadyCheck ? "PR-ready" : "health") check" : "Resume the \(r.isPrReadyCheck ? "PR-ready" : "health") check")
             } else {
                 Button {
                     withAnimation(Motion.standard) { hide() }
@@ -370,6 +371,8 @@ enum ScheduleText {
                           Snooze(label: "3 days", value: "3d", phrase: "for 3 days")]
     /// The health check's interval menu (`PATCH {when}`).
     static let healthIntervals = ["every 1h", "every 2h", "every 4h", "every 8h"]
+    /// The PR-ready check's choices (the server's floor is 15 minutes).
+    static let prReadyIntervals = ["every 15m", "every 30m", "every 1h", "every 2h"]
 
     /// "now", "in 45m", "in 2h", "in 3h 20m", "Tue 10:00", "Mar 3 10:00"; "—" with no next run.
     static func next(_ ms: Double?, now: Date = Date()) -> String {

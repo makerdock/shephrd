@@ -56,4 +56,10 @@ final class PrCtaDecodingTests: XCTestCase {
         XCTAssertTrue(body.contains(#""action":"fix-conflicts""#))
         XCTAssertTrue(PrCtaId.open.isLocal && PrCtaId.openGithub.isLocal && !PrCtaId.merge.isLocal)
     }
+
+    func testThePrReadyCheckIsABuiltin() throws {
+        let b = try JSONDecoder().decode([ReminderBuiltin].self, from: Data(#"["health","pr-ready","next"]"#.utf8))
+        XCTAssertEqual(b, [.health, .prReady, .unknown])
+        XCTAssertEqual(ScheduleText.prReadyIntervals.first, "every 15m")
+    }
 }

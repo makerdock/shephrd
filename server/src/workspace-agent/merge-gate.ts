@@ -116,7 +116,7 @@ export function mergeDetail(raw: string): string | null {
 export function fixPrompt(problem: AttentionFixProblem, pr: AttentionPr): string {
   const base = pr.base || 'main';
   if (problem === 'conflicts') {
-    return `Your PR ${pr.url} conflicts with ${base}. Bring origin/${base} in (fetch, then merge or rebase it into your branch), resolve the conflicts keeping both sides' intent, re-run lint and the tests, push, and report when GitHub shows the PR as MERGEABLE.`;
+    return `Your PR ${pr.url} conflicts with ${base}. Bring origin/${base} in (fetch, then merge or rebase it into your branch), resolve the conflicts keeping both sides' intent, re-run lint and the tests, push, and report when GitHub shows the PR as MERGEABLE. If the two sides want different behaviour (a product or scope choice, not just code), don't pick: report blocked with 2–4 choices.`;
   }
   return `Look into the failing checks on ${pr.url}: find why they fail, fix it, push, and report when they're green and the PR is mergeable.`;
 }

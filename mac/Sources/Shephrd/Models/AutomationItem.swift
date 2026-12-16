@@ -57,7 +57,7 @@ struct AutomationItem: Identifiable, Hashable, Sendable {
         state = r.status != .active ? .finished : (r.enabled ? .active : .paused)
         nextAt = state == .active ? r.nextAt : nil
         lastRun = r.lastRun; instructions = r.task; orchestratorId = r.orchestratorId
-        isBuiltin = r.isHealthCheck; createdBy = r.createdBy
+        isBuiltin = r.isBuiltinCheck; createdBy = r.createdBy
     }
 
     init(_ r: Routine, in w: Workspace) {
