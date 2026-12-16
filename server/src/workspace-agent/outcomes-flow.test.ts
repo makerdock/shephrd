@@ -34,7 +34,7 @@ function harness() {
   const agents = { state: () => ({ approval: null, lastActivityAt: 0 }), get: () => ({ report: (t: string) => reports.push(t), send: (t: string) => sent.push(t) }) };
   const events: ServerEvent[] = [];
   const attention = new Attention(fleet as never, agents as never, {} as never, (ev) => events.push(ev));
-  const settle = () => new Promise((r) => setTimeout(r, 1300));
+  const settle = () => attention.flush();
   return { attention, reports, sent, events, settle };
 }
 

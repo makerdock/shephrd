@@ -52,7 +52,7 @@ test('no card while the budget is fine', async () => {
   nomacLow.fn = async () => null;
   const h = harness(['wC']);
   (h.fleet as EventEmitter).emit('change');
-  await new Promise((r) => setTimeout(r, 1500));
+  await h.attention.flush();
   assert.deepEqual(h.attention.list('wC').map((i: AttentionItem) => i.id), []);
 });
 
@@ -68,7 +68,7 @@ test('a dismissed card stays gone through the 2-minute refresh with new numbers;
   const rebuild = async () => {
     now += 121_000; // past the cache
     h.attention.soon();
-    await new Promise((r) => setTimeout(r, 1500));
+    await h.attention.flush();
   };
   /** Rebuild until the list is `want` (a rebuild only runs on a change). */
   const settle = async (want: string[]) => {

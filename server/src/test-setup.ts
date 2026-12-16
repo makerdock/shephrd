@@ -4,7 +4,7 @@
  * and a home directory: inherited from a cloud Session's box they wrote the fixtures' questions, secret requests and
  * artifacts to the real `~/.shephrd/outbox.jsonl`, where they showed up as live Needs-you cards.
  *
- * So: every `SHEPHRD_*` variable goes except `SHEPHRD_DATA_DIR` (the temp dir the script sets), and `HOME` is a temp dir
+ * So: every `SHEPHRD_*` variable goes except `SHEPHRD_DATA_DIR`, which is then set to a folder of this file's own, and `HOME` is a temp dir
  * of its own. Tests that need a variable set it themselves, after this.
  *
  * Each test file is its own process, and everything it makes under `os.tmpdir()` (that home, its `mkdtemp` folders, its
@@ -30,3 +30,8 @@ process.on('exit', () => {
 process.env.HOME = path.join(base, 'home');
 fs.mkdirSync(process.env.HOME);
 process.env.USERPROFILE = process.env.HOME;
+// One data dir per test file. `scripts/with-data-dir.ts` gives the whole run one, and every file (its own process, running in
+// parallel) then shared one SQLite db: a card, request or dismissal one file made showed up in another's list. Under `base`,
+// it goes with the rest of the file's scratch at exit. (Files that point SHEPHRD_DATA_DIR elsewhere themselves still can.)
+process.env.SHEPHRD_DATA_DIR = path.join(base, 'data');
+fs.mkdirSync(process.env.SHEPHRD_DATA_DIR);

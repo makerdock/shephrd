@@ -100,7 +100,7 @@ test('a card clears itself when its PR merged or closed elsewhere, conflicts rea
   const events: ServerEvent[] = [];
   const agents = { state: () => ({ approval: null, lastActivityAt: 0 }), get: () => ({ report: () => {} }) };
   const attention = new Attention(fleet as never, agents as never, {} as never, (ev: ServerEvent) => events.push(ev));
-  const settle = () => new Promise((r) => setTimeout(r, 1300));
+  const settle = () => attention.flush();
   // A rebuild runs `gh` once per PR (a process each): wait for what it should show, not for a fixed time.
   const until = async (ok: () => boolean, what: string) => {
     for (let t = Date.now(); !ok(); await new Promise((r) => setTimeout(r, 100))) if (Date.now() - t > 10_000) assert.fail(`timed out: ${what}`);

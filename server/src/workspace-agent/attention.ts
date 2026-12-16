@@ -635,8 +635,34 @@ export class Attention {
     if (this.timer) return;
     this.timer = setTimeout(() => {
       this.timer = null;
-      this.rebuild().catch((err) => console.error('[attention] rebuild failed:', (err as Error).message));
+      void this.runRebuild();
     }, 1000);
+  }
+
+  private inflight: Promise<void> | null = null;
+  private runRebuild(): Promise<void> {
+    const p: Promise<void> = this.rebuild()
+      .catch((err) => console.error('[attention] rebuild failed:', (err as Error).message))
+      .finally(() => {
+        if (this.inflight === p) this.inflight = null;
+      });
+    this.inflight = p;
+    return p;
+  }
+
+  /**
+   * Test seam: run the rebuild now instead of after the 1 s debounce, and resolve once none is pending or running (a rebuild
+   * that schedules another is followed). Tests wait on this, never on a fixed sleep: a sleep is only right on a quiet machine.
+   */
+  async flush() {
+    for (let i = 0; i < 10; i++) {
+      if (this.timer) {
+        clearTimeout(this.timer);
+        this.timer = null;
+        await this.runRebuild();
+      } else if (this.inflight) await this.inflight;
+      else return;
+    }
   }
 
   /**

@@ -14,6 +14,8 @@ test('tests run with no inherited SHEPHRD_* identity and their own home', () => 
   assert.deepEqual(left, []);
   assert.equal(os.homedir(), path.join(os.tmpdir(), 'home'));
   assert.match(path.basename(os.tmpdir()), /^sht-/);
+  // Its own data dir, so no other parallel file's cards or requests are in its db.
+  assert.equal(process.env.SHEPHRD_DATA_DIR, path.join(os.tmpdir(), 'data'));
 });
 
 test('what a test file leaves in the temp folder goes with its process, whatever its exit code', () => {
