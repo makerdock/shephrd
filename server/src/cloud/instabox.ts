@@ -15,7 +15,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { promisify } from 'node:util';
 import { config } from '../config.ts';
-import type { Box, BoxProvider, BoxState, CreateBoxOptions, ExecResult } from './provider.ts';
+import { type Box, type BoxProvider, type BoxState, BoxNameConflictError, type CreateBoxOptions, type ExecResult, isNameConflict } from './provider.ts';
 import { redact } from './secrets.ts';
 import { keyValue, loginFileText } from '../secrets/registry.ts';
 import { ownChild } from '../shutdown.ts';
@@ -244,8 +244,12 @@ export class InstaboxProvider implements BoxProvider {
 
   async create(o: CreateBoxOptions): Promise<Box> {
     const env = Object.keys(o.env).length ? envFile(o.env) : undefined;
-    const m = await cliJson<MachineJson>(createArgs(o), { stdin: env, timeoutMs: 6 * 60_000 });
-    return toBox(m);
+    try {
+      return toBox(await cliJson<MachineJson>(createArgs(o), { stdin: env, timeoutMs: 6 * 60_000 }));
+    } catch (err) {
+      if (isNameConflict((err as Error).message)) throw new BoxNameConflictError(o.name, (err as Error).message);
+      throw err;
+    }
   }
 
   async list(meta: Record<string, string>): Promise<Box[]> {

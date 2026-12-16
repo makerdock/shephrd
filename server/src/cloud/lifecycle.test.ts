@@ -149,3 +149,117 @@ test('one skills log line per box: the count synced, or why it was skipped; an e
     console.error = error;
   }
 });
+
+// --- name conflict on retry (a create whose reply was lost leaves a box holding the name) ---
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { LastScreens } from './last-screen.ts';
+import { BoxNameConflictError } from './provider.ts';
+
+const nameOf = (n: number) => `shephrd-r_${n}`.replace(/[^a-z0-9-]/g, '-');
+const preexisting = (p: FakeProvider, boxes: CloudBoxes, n: number, over: { state?: 'running' | 'paused' | 'stopped' | 'creating'; instance?: string | null; session?: string } = {}) => {
+  const meta: Record<string, string> = { shephrd: '1', shephrd_session: over.session ?? `r_${n}` };
+  if (over.instance !== null) meta.shephrd_instance = over.instance ?? boxes.instanceId;
+  p.boxes.set('old-1', { id: 'old-1', name: nameOf(n), state: over.state ?? 'running', meta });
+};
+const creates = (p: FakeProvider) => p.calls.filter((c) => c.op === 'create').length;
+
+test('conflict: a running box this instance made for the Session is reused, not recreated', async () => {
+  const { p, boxes } = setup();
+  preexisting(p, boxes, 1);
+  const { box } = await boxes.start(input(1));
+  assert.equal(box.id, 'old-1');
+  assert.equal(creates(p), 1);
+  assert.ok(!p.calls.some((c) => c.op === 'remove'));
+  assert.ok(p.calls.some((c) => c.op === 'exec' && c.args[0] === 'old-1'), 'prework ran on the reused box');
+});
+
+test('conflict: a paused or stopped matching box is resumed and reused', async () => {
+  for (const state of ['paused', 'stopped'] as const) {
+    const { p, boxes } = setup();
+    preexisting(p, boxes, 1, { state });
+    const { box } = await boxes.start(input(1));
+    assert.equal(box.id, 'old-1');
+    assert.equal(box.state, 'running');
+    assert.deepEqual(p.calls.filter((c) => c.op === 'resume').map((c) => c.args[0]), ['old-1']);
+    assert.equal(creates(p), 1, 'no second create');
+  }
+});
+
+test('conflict: a half-made box of this instance holding the name is removed and create is retried once', async () => {
+  const { p, boxes } = setup();
+  preexisting(p, boxes, 1, { state: 'creating' });
+  const { box } = await boxes.start(input(1));
+  assert.notEqual(box.id, 'old-1');
+  assert.ok(!p.boxes.has('old-1'));
+  assert.equal(creates(p), 2);
+});
+
+test('conflict: a box another instance (or nobody) made is never reused or deleted: 409', async () => {
+  for (const instance of ['someone-else', null]) {
+    const { p, boxes } = setup();
+    preexisting(p, boxes, 1, { instance });
+    await assert.rejects(boxes.start(input(1)), (e: Error) => e instanceof CloudError && e.status === 409);
+    assert.ok(p.boxes.has('old-1'));
+    assert.ok(!p.calls.some((c) => c.op === 'remove' || c.op === 'resume'));
+  }
+});
+
+test('conflict: retried once only, and other create errors keep their own message', async () => {
+  const { p, boxes } = setup();
+  p.create = async () => {
+    p.calls.push({ op: 'create', args: [] });
+    throw new BoxNameConflictError('x', 'again');
+  };
+  await assert.rejects(boxes.start(input(1)), BoxNameConflictError);
+  assert.equal(creates(p), 2);
+  const other = setup();
+  other.p.failCreate = new Error('instabox create failed (exit 1): no capacity');
+  await assert.rejects(other.boxes.start(input(1)), (e: Error) => !(e instanceof CloudError) && /no capacity/.test(e.message));
+  assert.equal(creates(other.p), 1);
+});
+
+test('cap: the Session’s own box is not counted, so a retry at the cap is not a 429; another Session’s box still is', async () => {
+  const { p, boxes } = setup({ maxBoxes: 1 });
+  preexisting(p, boxes, 1);
+  assert.equal((await boxes.start(input(1))).box.id, 'old-1');
+  const full = setup({ maxBoxes: 1 });
+  preexisting(full.p, full.boxes, 1, { session: 'r_other' });
+  await assert.rejects(full.boxes.start(input(2)), (e: Error) => e instanceof CloudError && e.status === 429);
+});
+
+test('record cleanup: every delete path and a box found gone drop the local record folder', async () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'shephrd-cloud-'));
+  try {
+    const screens = new LastScreens(() => root);
+    const dir = (id: string) => path.join(root, id);
+    const p = new FakeProvider();
+    p.handlers.push({ match: 'SHEPHRD_PREWORK_OK', reply: () => ({ code: 0, stdout: 'SHEPHRD_PREWORK_OK\n', stderr: '' }) });
+    const boxes = new CloudBoxes(p, { caps: () => ({ maxBoxes: 9, dailyUsd: 5 }), settings, nomac: async () => null, onRemoved: (id) => screens.forget(id) });
+    const keep = (id: string) => screens.note(id, 'screen', 1);
+    // close (discard)
+    const a = (await boxes.start(input(1))).box;
+    keep(a.id);
+    await boxes.close(a.id, 'o/r', { discard: true });
+    assert.ok(!fs.existsSync(dir(a.id)));
+    // a box already gone at close
+    keep('ghost');
+    assert.deepEqual(await boxes.close('ghost', 'o/r', { discard: true }), { closed: true, deleted: false });
+    assert.ok(!fs.existsSync(dir('ghost')));
+    // a conflict removal
+    preexisting(p, boxes, 3, { state: 'creating' });
+    keep('old-1');
+    await boxes.start(input(3));
+    assert.ok(!fs.existsSync(dir('old-1')));
+    // a failed prework
+    p.handlers.unshift({ match: 'SHEPHRD_PREWORK_OK', reply: () => ({ code: 1, stdout: '', stderr: 'boom' }) });
+    const before = new Set(p.boxes.keys());
+    await assert.rejects(boxes.start(input(4)));
+    const made = [...p.calls].filter((c) => c.op === 'remove').map((c) => c.args[0] as string).pop()!;
+    assert.ok(!before.has(made));
+    assert.ok(!fs.existsSync(dir(made)));
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});

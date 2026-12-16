@@ -17,7 +17,7 @@ import { type CapDecision, CapGate, type CloudCaps, checkCaps, readCaps } from '
 import { type BoxPlan, readInstaboxPrefs } from './prefs.ts';
 import { enabledCloudSkills } from '../skills/cloud-spec.ts';
 import { type BoxSkillSpec, type PreworkInput, builtinSkillSpecs, describeUnpushed, parseUnpushed, preworkScript, unpushedScript } from './prework.ts';
-import type { Box, BoxProvider } from './provider.ts';
+import { type Box, type BoxProvider, BoxNameConflictError } from './provider.ts';
 import { nomacForBox, type NomacVerdict } from './nomac.ts';
 import { spendWatch } from './spend.ts';
 import { type CloudSecretNames, plainEnv, redact, secretNames } from './secrets.ts';
@@ -98,15 +98,18 @@ export class CloudBoxes {
   private readonly nomac: (name: string) => Promise<string | null | NomacVerdict>;
   private readonly skills: () => readonly BoxSkillSpec[];
   private readonly gate = new CapGate();
+  /** Called with a box id every time this instance deletes a box or finds it gone: the place to drop its local record (`<dataDir>/cloud/<box>/`, offsets, transcript cache). */
+  private readonly onRemoved: (boxId: string) => void;
   /** This instance's id (`instance-id.ts`). The default is a throwaway one, so a caller that forgets it owns nothing. */
   readonly instanceId: string;
   /** Ids of boxes this instance's own data dir / herdr records (its Workers' registry, bridge offsets, its Sessions' panes). */
   private readonly recorded: () => ReadonlySet<string>;
 
-  constructor(provider: BoxProvider, opts: { instanceId?: string; recorded?: () => ReadonlySet<string>; caps?: () => CloudCaps; settings?: () => CloudSettings; secrets?: () => CloudSecretNames; nomac?: (name: string) => Promise<string | null | NomacVerdict>; skills?: () => readonly BoxSkillSpec[] } = {}) {
+  constructor(provider: BoxProvider, opts: { instanceId?: string; recorded?: () => ReadonlySet<string>; caps?: () => CloudCaps; settings?: () => CloudSettings; secrets?: () => CloudSecretNames; nomac?: (name: string) => Promise<string | null | NomacVerdict>; skills?: () => readonly BoxSkillSpec[]; onRemoved?: (boxId: string) => void } = {}) {
     this.provider = provider;
     this.instanceId = opts.instanceId ?? `ephemeral-${randomUUID()}`;
     this.recorded = opts.recorded ?? (() => new Set());
+    this.onRemoved = opts.onRemoved ?? (() => {});
     this.caps = opts.caps ?? (() => readCaps(process.env, readInstaboxPrefs()));
     this.settings = opts.settings ?? (() => readSettings(process.env, readInstaboxPrefs().plan));
     this.secrets = opts.secrets ?? (() => secretNames());
@@ -142,17 +145,61 @@ export class CloudBoxes {
     return (await this.alive()).filter((b) => this.owns(b));
   }
 
-  /** The cap decision for one more box, without starting it. */
-  async check(): Promise<CapDecision> {
-    const [alive, spent] = await Promise.all([this.alive(), this.provider.spentToday().catch(() => null)]);
+  /**
+   * Delete a box and drop its local record. The one way this instance deletes a box, so no path (failed setup, conflict,
+   * close, the reaper, a failed mirror tab) leaves a record folder behind. A failed delete rethrows and keeps the record,
+   * since the box may still exist.
+   */
+  async removeBox(boxId: string): Promise<void> {
+    await this.provider.remove(boxId);
+    this.forgetRecord(boxId);
+  }
+
+  /** The box is gone (deleted, or the provider no longer lists it): drop what this server kept for it. Never throws. */
+  forgetRecord(boxId: string): void {
+    try {
+      this.onRemoved(boxId);
+    } catch (err) {
+      console.error(`[cloud] couldn't drop the record of ${boxId}:`, redact((err as Error).message));
+    }
+  }
+
+  /**
+   * The cap decision for one more box, without starting it. `exceptSession`: that Session's own box (made by this
+   * instance, e.g. by a create whose reply was lost) is not counted, so a retry isn't refused for holding the slot it is
+   * about to reuse.
+   */
+  async check(exceptSession?: string): Promise<CapDecision> {
+    const [all, spent] = await Promise.all([this.alive(), this.provider.spentToday().catch(() => null)]);
+    const alive = exceptSession === undefined ? all : all.filter((b) => !(b.meta[SESSION_META] === exceptSession && this.owns(b)));
     spendWatch.note(spent, this.caps().dailyUsd, Date.now());
     return checkCaps(this.caps(), alive.length, spent);
+  }
+
+  /**
+   * Create refused because the name is taken. Reuse the box only when this instance made it for this very Session
+   * (session label and exact name both match), resuming it if it is paused or stopped. Any other box of this instance
+   * holding the name (half-made, gone) is deleted so create can run once more. A box another instance made, or one with
+   * no label, is never touched: that is a 409.
+   */
+  private async resolveConflict(name: string, sessionId: string): Promise<Box | null> {
+    const holder = (await this.alive()).find((b) => b.name === name);
+    if (!holder) return null; // gone in the meantime: just create again
+    if (!this.owns(holder)) throw new CloudError(409, `A box named ${name} already exists and was not made by this Shephrd instance, so it is left alone. Remove it in Instabox or start the Session again later.`);
+    if (holder.meta[SESSION_META] === sessionId && (holder.state === 'running' || holder.state === 'paused' || holder.state === 'stopped')) {
+      if (holder.state !== 'running') await this.provider.resume(holder.id);
+      console.log(`[cloud] reusing box ${holder.id} (${holder.state}) for session ${sessionId} after a name conflict`);
+      return { ...holder, state: 'running' };
+    }
+    console.error(`[cloud] removing box ${holder.id} (${holder.state}, session ${holder.meta[SESSION_META] ?? '?'}) that holds the name ${name}`);
+    await this.removeBox(holder.id);
+    return null;
   }
 
   async start(input: StartInput): Promise<Started> {
     // The check and the create share one slot, so concurrent spawns can't overshoot the cap.
     const { box, warning, nomacReason } = await this.gate.run(async () => {
-      const decision = await this.check();
+      const decision = await this.check(input.sessionId);
       if (!decision.ok) throw new CloudError(429, decision.reason);
       const s = this.settings();
       const names = this.secrets();
@@ -173,8 +220,9 @@ export class CloudBoxes {
         ...(readTelemetrySettings().enabled ? {} : { SHEPHRD_TELEMETRY: '0' }),
         ...(input.parentPaneId ? { SHEPHRD_ROLE: 'worker', SHEPHRD_PARENT_PANE: input.parentPaneId } : {}),
       });
-      const created = await this.provider.create({
-        name: `shephrd-${input.sessionId}`.toLowerCase().replace(/[^a-z0-9-]/g, '-').slice(0, 40),
+      const name = `shephrd-${input.sessionId}`.toLowerCase().replace(/[^a-z0-9-]/g, '-').slice(0, 40);
+      const createOpts = {
+        name,
         snapshot: s.snapshot,
         template: s.snapshot ? null : s.template,
         vcpus: s.vcpus,
@@ -190,7 +238,15 @@ export class CloudBoxes {
         },
         autoSuspendMin: s.autoSuspendMin,
         deleteAfterHours: s.deleteAfterHours,
-      });
+      };
+      let created: Box;
+      try {
+        created = await this.provider.create(createOpts);
+      } catch (err) {
+        // Only a name conflict is handled, once. Any other failure keeps its own message.
+        if (!(err instanceof BoxNameConflictError)) throw err;
+        created = (await this.resolveConflict(name, input.sessionId)) ?? (await this.provider.create(createOpts));
+      }
       return { box: created, warning: decision.warning, nomacReason: nomac ? null : (verdict.reason ?? 'no NoMac key') };
     });
     const skills = this.safeSkills();
@@ -203,7 +259,7 @@ export class CloudBoxes {
       }
     } catch (err) {
       console.error(`[cloud] skills sync box=${box.id} failed (box setup failed; box deleted):`, redact((err as Error).message));
-      await this.provider.remove(box.id).catch((e) => console.error(`[cloud] couldn't delete ${box.id} after a failed setup:`, redact((e as Error).message)));
+      await this.removeBox(box.id).catch((e) => console.error(`[cloud] couldn't delete ${box.id} after a failed setup:`, redact((e as Error).message)));
       throw err instanceof CloudError ? err : new CloudError(502, (err as Error).message);
     }
     return { box, warning };
@@ -218,7 +274,10 @@ export class CloudBoxes {
     const mine = await this.alive().catch(() => null);
     if (!mine) return { closed: false, reason: "the provider's box list can't be read, so it can't be checked that the box is this instance's" };
     const box = mine.find((b) => b.id === boxId);
-    if (!box) return { closed: true, deleted: false };
+    if (!box) {
+      this.forgetRecord(boxId);
+      return { closed: true, deleted: false };
+    }
     if (!this.owns(box)) return { closed: false, reason: `the box ${boxId} was not made by this Shephrd instance, so it is left alone` };
     // Never under an upload: the file is still being read out of the box (with or without `discard`).
     const uploading = inFlightFor({ boxId });
@@ -229,7 +288,7 @@ export class CloudBoxes {
       const lost = describeUnpushed(facts);
       if (lost.length) return { closed: false, branch: facts.branch, reason: `the cloud box has ${lost.join(', ')}. Have it commit, push and open a PR, or close with discard: true to drop it.` };
     }
-    await this.provider.remove(boxId);
+    await this.removeBox(boxId);
     return { closed: true, deleted: true };
   }
 }
