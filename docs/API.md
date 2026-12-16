@@ -722,7 +722,8 @@ plan, a comparison, a mockup, a dashboard. Types: `packages/shared/src/artifacts
 | GET | `/artifacts/:id` | 301 to `/artifacts/:id/`, so relative URLs in the page resolve under the artifact. |
 | GET | `/artifacts/:id/` · `/artifacts/:id/<file>` | The page (`index.html`) and its files, with the headers below. 404 for an unknown id, a missing file, `..`, a dotfile, or anything outside the artifact's folder. Also on the LAN. |
 | POST | `/mcp/artifacts` `PublishArtifactRequest` | `publish_artifact` (any agent in a herdr pane, `X-Shephrd-Pane`). One of `path` (an `.html`/`.htm`/`.md` file or a folder with `index.html` — or `index.md`/`README.md`, rendered — resolved against `cwd` only when that is inside the caller's roots) or `content` (HTML or Markdown, sniffed unless `format`). `title` required; `kind` defaults to `report`; `id` republishes over one you own (the Workspace agent may republish any in its Workspace). The source must be inside the caller's pane cwd (from herdr), its Session checkout, the Workspace root or the system temp dir (`SHEPHRD_ARTIFACT_TMP_ROOTS` overrides; empty turns that off), else 403. Limits: 200 files, 25 MB (`SHEPHRD_ARTIFACT_MAX_FILES`, `SHEPHRD_ARTIFACT_MAX_BYTES`) → 413. Body limit 26 MB. Returns the compact artifact plus `replaced` and a `note`; emits SSE `artifact` `{artifact}`. |
-| GET | `/mcp/artifacts` | `list_artifacts`: the Workspace agent sees its Workspace's, anyone else its own Project's (50, compact). |
+| GET | `/mcp/artifacts[?scope=workspace]` | `list_artifacts`: the Workspace agent sees its Workspace's, anyone else its own Project's, or the whole Workspace's with `scope=workspace` (50, compact). |
+| GET | `/mcp/artifacts/:id[?file=]` | `read_artifact`: the artifact as text (`{…compact, file, text, truncated}`): `source.md` for Markdown, else `index.html`, or another text `file` inside it; clipped at 150 000 chars. Only artifacts of the caller's own Workspace (404 otherwise). Lets a cloud box read a plan whose files are on this server. |
 
 ### Artifact bridge (plan pages decide themselves)
 
@@ -1849,7 +1850,7 @@ CloudChatState { source: 'transcript' | 'screen' | 'none'; reason?: 'mirror-down
   `CloudCall {id, v, ts, kind: 'call', tool, args}` (`v` = `OUTBOX_PROTOCOL_VERSION`, 1); the server maps the **tool name**
   to one fixed route (`server/src/cloud/calls.ts`), runs it on loopback as the mirror pane (GET or POST, the same route
   the local plugin calls: `hierarchy`, `read_agent` (`/mcp/agents/:paneId`), `list_open_cards`, `recall`,
-  `read_playbook`, `list_artifacts`, `list_reminders`, `answer_question`, `ask_decision`, `update_playbook`,
+  `read_playbook`, `list_artifacts`, `read_artifact`, `list_reminders`, `answer_question`, `ask_decision`, `update_playbook`,
   `message_project`, `add_routine`, `add_reminder`, `cancel_reminder`, `snooze_reminder`, `book_meeting`,
   `ask_alignment_question`, `finish_alignment`, `start_idea_from_description`, `graduate_idea`, `report_to_workspace`,
   `report_plan`, `close_worker`, `message_worker`, and as detached handlers that may take minutes `start_project` and `spawn_worker`), and writes `CloudReply {id, v, ok, status, result | error}` into the box at

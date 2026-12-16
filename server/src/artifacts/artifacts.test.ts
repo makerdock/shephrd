@@ -266,6 +266,32 @@ describe('routes', () => {
     assert.ok(JSON.parse((await mcp('w2:p5')).text).length <= 1, 'another Workspace sees none of w1');
   });
 
+  it('a Project agent lists the whole Workspace with scope=workspace, and reads any artifact of its Workspace as text', async () => {
+    const md = await mcp('w1:p1', { title: 'Plan for cloud', content: '# Plan\n\nDo the thing.' });
+    const id = JSON.parse(md.text).id as string;
+    const get = (pane: string, p: string) => request(port, 'GET', p, { headers: { 'x-shephrd-pane': pane } });
+    // Not in the Project's own list (the Workspace agent published it), but in the Workspace-wide one.
+    const own = JSON.parse((await get('w1:p2', '/api/mcp/artifacts')).text) as { id: string }[];
+    assert.ok(!own.some((a) => a.id === id));
+    const wide = JSON.parse((await get('w1:p2', '/api/mcp/artifacts?scope=workspace')).text) as { id: string }[];
+    assert.ok(wide.some((a) => a.id === id));
+    // Read: the Markdown source, not the rendered page.
+    const read = await get('w1:p2', `/api/mcp/artifacts/${id}`);
+    assert.equal(read.status, 200, read.text);
+    const out = JSON.parse(read.text);
+    assert.equal(out.id, id);
+    assert.equal(out.file, 'source.md');
+    assert.equal(out.text, '# Plan\n\nDo the thing.');
+    assert.equal(out.truncated, false);
+    // The rendered page is reachable by name; a file that isn't text, a dotfile and traversal are not.
+    assert.equal(JSON.parse((await get('w1:p2', `/api/mcp/artifacts/${id}?file=index.html`)).text).file, 'index.html');
+    for (const f of ['..%2F..%2Fetc%2Fpasswd', '.hidden', 'nope.md']) assert.equal((await get('w1:p2', `/api/mcp/artifacts/${id}?file=${f}`)).status, 404, f);
+    // Another Workspace's agent, an unknown pane and an unknown id get nothing.
+    assert.equal((await get('w2:p5', `/api/mcp/artifacts/${id}`)).status, 404);
+    assert.equal((await get('w9:p9', `/api/mcp/artifacts/${id}`)).status, 403);
+    assert.equal((await get('w1:p2', '/api/mcp/artifacts/art-000000000000')).status, 404);
+  });
+
   it('lists by Workspace (required) and Project', async () => {
     assert.equal((await request(port, 'GET', '/api/artifacts')).status, 400);
     assert.equal((await request(port, 'GET', '/api/artifacts?workspace=nope')).status, 404);

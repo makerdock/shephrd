@@ -7,7 +7,7 @@ import { cloudPullDir } from '../cloud/pull.ts';
 import { config } from '../config.ts';
 import type { Fleet } from '../fleet.ts';
 import { ScopeError, resolveCaller, type Caller } from '../hierarchy/scope.ts';
-import { ArtifactError, artifactFile, compactArtifact, getArtifact, listArtifacts, publishArtifact, readPublish, type Publisher } from './store.ts';
+import { ArtifactError, artifactFile, compactArtifact, getArtifact, listArtifacts, publishArtifact, readArtifact, readPublish, type Publisher } from './store.ts';
 
 /**
  * HTML artifacts over HTTP (docs/API.md "Artifacts"):
@@ -200,12 +200,35 @@ export function artifactRouter(fleet: Fleet) {
     }
   });
 
-  /** The Workspace agent sees its Workspace's artifacts; anyone else its own Project's. */
+  /**
+   * The Workspace agent sees its Workspace's artifacts; anyone else its own Project's, or the whole Workspace's with
+   * `?scope=workspace` (a plan the Workspace agent published is in the same Workspace but not their Project).
+   */
   r.get('/mcp/artifacts', (req, res) => {
     try {
       const c = caller(req);
-      const list = listArtifacts(c.workspace.id, { orchestratorId: c.level === 'workspace' ? undefined : c.orchestrator.id, limit: 50 });
+      const wide = c.level === 'workspace' || req.query.scope === 'workspace';
+      const list = listArtifacts(c.workspace.id, { orchestratorId: wide ? undefined : c.orchestrator.id, limit: 50 });
       res.json(list.map(compactArtifact));
+    } catch (err) {
+      fail(res, err);
+    }
+  });
+
+  /**
+   * `read_artifact`: one artifact's content as text (`{...compact, file, text, truncated}`), for an agent that can't open
+   * the page: a cloud Session's box reads a plan this way. Only artifacts of the caller's own Workspace (404 otherwise,
+   * so another Workspace's ids are not confirmed). `?file=` names another text file inside it.
+   */
+  r.get('/mcp/artifacts/:id', (req, res) => {
+    try {
+      const c = caller(req);
+      const a = getArtifact(String(req.params.id));
+      if (!a || a.workspaceId !== c.workspace.id) return void res.status(404).json({ error: 'no such artifact in this Workspace' });
+      const file = typeof req.query.file === 'string' ? req.query.file : undefined;
+      const out = readArtifact(a, file);
+      if (!out) return void res.status(404).json({ error: file ? `${file} is not a text file of this artifact` : 'this artifact has no readable page' });
+      res.json({ ...compactArtifact(a), ...out });
     } catch (err) {
       fail(res, err);
     }

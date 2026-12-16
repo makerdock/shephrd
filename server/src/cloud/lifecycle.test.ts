@@ -28,6 +28,28 @@ test('every start (Session or Worker) attaches the GitHub Secret by name and pas
   }
 });
 
+test('start copies an upload the brief names into the box and rewrites its path before prework', async () => {
+  const { config } = await import('../config.ts');
+  const dir = path.join(config.dataDir, 'uploads', 'wLifeTest');
+  fs.mkdirSync(dir, { recursive: true });
+  const file = path.join(dir, 'abcdef0123456789.png');
+  fs.writeFileSync(file, 'png-bytes');
+  try {
+    const { p, boxes } = setup();
+    p.handlers.push({ match: 'SHEPHRD_UPLOAD_EOF', reply: () => ({ code: 0, stdout: 'SHEPHRD_UPLOAD_OK\n', stderr: '' }) });
+    await boxes.start({ ...input(), brief: `see screenshot ${file}` });
+    const execs = p.calls.filter((c) => c.op === 'exec').map((c) => String(c.args[1]));
+    assert.ok(execs[0]!.includes('SHEPHRD_UPLOAD_EOF'), 'the upload is copied first');
+    const prework = execs.at(-1)!;
+    // The brief rides base64 in the prework script: decode every long base64 run and look for the box path.
+    const decoded = [...prework.matchAll(/[A-Za-z0-9+/=]{40,}/g)].map((m) => Buffer.from(m[0], 'base64').toString('utf8')).join('\n');
+    assert.ok(decoded.includes('/data/tmp/shephrd-uploads/wLifeTest/abcdef0123456789.png'), 'the brief names the box copy');
+    assert.ok(!decoded.includes(file), 'the server path is gone from the brief');
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test('start creates from the snapshot with labels, Secret names and plain env, then runs prework', async () => {
   const { p, boxes } = setup();
   const { box, warning } = await boxes.start(input());
