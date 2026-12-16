@@ -31,8 +31,10 @@ echo "$f $*" >> "$FAKE/log"
 proj="$FAKE/machome/drive/src/$f"
 case "$1" in
   status)
-    if [ -e "$FAKE/statusgarbage" ]; then echo "502 bad gateway"
+    if [ -s "$FAKE/statusflap" ] && [ "$(cat "$FAKE/statusflap")" -gt 0 ]; then echo $(( $(cat "$FAKE/statusflap") - 1 )) > "$FAKE/statusflap"; echo "Run nomac start to allocate or reconcile your Mac." >&2; exit 1
+    elif [ -e "$FAKE/statusgarbage" ]; then echo "502 bad gateway"
     elif [ ! -e "$FAKE/mac" ] && [ -e "$FAKE/statustext" ]; then echo "Run nomac start to allocate or reconcile your Mac."; exit 1
+    elif [ ! -e "$FAKE/mac" ] && [ -e "$FAKE/statuserr" ]; then echo "Run nomac start to allocate or reconcile your Mac." >&2; exit 1
     elif [ ! -e "$FAKE/mac" ]; then echo '{"session":null}'
     elif [ -e "$FAKE/attached.$f" ]; then echo '{"session":{"id":"ses_fake","state":"ready"}}'
     else echo '{"session":null,"running_elsewhere":"ses_fake"}'; fi ;;
@@ -143,6 +145,24 @@ describe('nomac-run.sh: Sessions share one Mac by lease (fake NoMac account)', (
     assert.equal(r.status, 0, r.stderr);
     assert.equal(w.count('start'), 1);
     assert.match(r.stderr, /no Mac running, starting one/);
+  });
+
+  it('the "Run nomac start" text on stderr with exit 1 and empty stdout also starts a Mac', () => {
+    const w = world();
+    fs.writeFileSync(path.join(w.fake, 'statuserr'), '');
+    const r = w.box('fix/a').run(['--done', 'echo ran > nomac-out/a.txt']);
+    assert.equal(r.status, 0, r.stderr);
+    assert.equal(w.count('start'), 1);
+  });
+
+  it('the text and then {"session":null,"running_elsewhere":…} (as seen from one box) attaches instead of giving up', () => {
+    const w = world();
+    fs.writeFileSync(path.join(w.fake, 'mac'), '');
+    fs.writeFileSync(path.join(w.fake, 'statusflap'), '2');
+    const r = w.box('fix/a').run(['--done', 'echo ran > nomac-out/a.txt']);
+    assert.equal(r.status, 0, r.stderr);
+    assert.match(r.stderr, /attaching to the running Mac ses_fake/);
+    assert.equal(w.count('attach'), 1);
   });
 
   it('an unusable status answer is retried a bounded number of times, then fails loudly', () => {

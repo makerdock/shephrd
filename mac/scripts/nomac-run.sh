@@ -141,9 +141,13 @@ fi
 
 # `nomac status --json` as one line: `ready ID`, `starting ID`, `elsewhere ID` (running, started from another folder), `none`, `unknown`.
 mac_state() {
-  # The CLI answers `{"session":null}` JSON when there is no Mac, but plain text ("Run nomac start to allocate or reconcile your
-  # Mac.") when the account has none to reconcile (a Mac stopped at its time limit, a deleted shared Mac). Both mean `none`.
-  nomac status --json 2>/dev/null | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{try{const j=JSON.parse(s);if(j.session){const t=j.session.state;console.log((!t||t==="ready"?"ready ":"starting ")+j.session.id)}else if(j.running_elsewhere)console.log("elsewhere "+j.running_elsewhere);else console.log("none")}catch{console.log(/run nomac start|allocate or reconcile/i.test(s)?"none":"unknown")}})' 2>/dev/null || echo unknown
+  # `nomac status --json` answers JSON on stdout (`{"session":null}`, `{"session":null,"running_elsewhere":"ses_…"}`, a session), or
+  # plain text ("Run nomac start to allocate or reconcile your Mac.") when the account has no Mac to reconcile, on either stream and
+  # with any exit code. JSON on stdout wins; the text, from stdout or stderr, means `none`; anything else is `unknown`.
+  local errf out; errf=$(mktemp) || { echo unknown; return; }
+  out=$(nomac status --json 2>"$errf"); { printf '%s\n' "$out"; cat "$errf"; } > "$errf.all" 2>/dev/null
+  printf '%s' "$out" | MAC_ERR="$errf" node -e 'const fs=require("fs");let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{let e="";try{e=fs.readFileSync(process.env.MAC_ERR,"utf8")}catch{};try{const j=JSON.parse(s);if(j.session){const t=j.session.state;console.log((!t||t==="ready"?"ready ":"starting ")+j.session.id)}else if(j.running_elsewhere)console.log("elsewhere "+j.running_elsewhere);else console.log("none")}catch{console.log(/run\s+`?nomac start|allocate or reconcile/i.test(s+" "+e)?"none":"unknown")}})' 2>/dev/null || echo unknown
+  rm -f "$errf" "$errf.all"
 }
 
 # Get a Mac this folder can use and hold this Session's lease on it; sets $mac. Waits for one that is starting or that another
