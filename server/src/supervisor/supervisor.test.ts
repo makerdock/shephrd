@@ -264,6 +264,17 @@ describe('Supervisor hard rules and context', () => {
     for (const rule of [/never edit files/, /Never merge, deploy to production or create a repository/, /destructive ones are refused/, /shephrd plugin/]) assert.match(p, rule);
   });
 
+  it('the prompt carries the intake rules and the planner sequence, and keeps the hard rules', () => {
+    const p = buildSupervisorPrompt();
+    for (const r of [/Split:/, /feature or a bug/, /Big multi-part features/, /self-contained brief/, /acceptance criteria/, /fleet-planner/, /fleet-dispatch/, /fleet-task/, /write-swift/, /emil-design-eng/, /apple-design/, /break-ui/, /Visual proof/, /1 per Workspace/]) assert.match(p, r);
+    const flow = p.slice(p.indexOf('## When you lack context'));
+    const at = (s: string) => flow.indexOf(s);
+    const seq = ["kind: 'plan'", 'READ-ONLY planner', '[report]', 'ask_decision', 'approval ask:', "kind: 'build'"].map(at);
+    assert.ok(seq.every((i) => i >= 0), 'every step is named');
+    assert.deepEqual([...seq].sort((a, b) => a - b), seq, 'in order');
+    assert.ok(at('## Intake') < at('Hard rules'));
+  });
+
   it('the context lists the top 12 active Workspaces, needs-you first, and counts the rest', () => {
     const many = Array.from({ length: 15 }, (_, i) => workspace(`w${i}`, { workspaceAgent: { workspaceId: `w${i}`, harness: 'claude', sessionId: null, status: 'off', approval: null, queued: 0, queue: [], error: null, lastActivityAt: i } }));
     many[14] = workspace('quiet-but-needy', { orchestrators: [{ id: 'o', level: 'project', needsYou: true, status: 'working', lastActivityAt: 0 } as never] });
