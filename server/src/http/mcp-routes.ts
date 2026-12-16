@@ -117,8 +117,11 @@ export function mcpRouter(fleet: Fleet, interviews: Interviews, scheduler: Sched
     try {
       const c = caller(fleet, req);
       if (c.level !== 'workspace') throw new ScopeError(403, `only the Workspace agent can start Projects${c.level === 'project' ? '; to hand off part of your work, use spawn_worker' : ''}`);
-      const { prompt, kind, label } = req.body ?? {};
+      const { prompt, kind, label, needsMac } = req.body ?? {};
       if (typeof prompt !== 'string' || !prompt.trim()) throw new PlanError('prompt is required');
+      if (needsMac !== undefined && needsMac !== null && typeof needsMac !== 'boolean') throw new PlanError('needsMac must be true or false');
+      // The caller's own call on whether it builds Swift (worker-runner.ts macVerdict); only a cloud Session reads it.
+      const mac = typeof needsMac === 'boolean' ? { needsMac } : {};
       if (kind !== undefined && !TAB_AGENT_KINDS.includes(kind)) throw new PlanError(`kind must be one of ${TAB_AGENT_KINDS.join(', ')}`);
       const name = typeof label === 'string' ? label : undefined;
       // A caller in a cloud box starts a cloud Session (startProjectAs): no Mac load to admit, the cloud caps refuse instead.
@@ -126,7 +129,7 @@ export function mcpRouter(fleet: Fleet, interviews: Interviews, scheduler: Sched
       const choice = await resolveRunner(c.workspace, { harness: kind as TabAgentKind | undefined });
       const preferCloud = choice.runner === 'cloud';
       const out = await startProjectAs(c, kind as TabAgentKind | undefined, prompt.trim(), name, {
-        cloud: (ws, p) => spawnSession(ws, { ...p, kind: 'feature', runner: 'cloud', runnerReason: choice.reason, runnerBy: choice.chosenBy }),
+        cloud: (ws, p) => spawnSession(ws, { ...p, ...mac, kind: 'feature', runner: 'cloud', runnerReason: choice.reason, runnerBy: choice.chosenBy }),
         // Queued while the Mac is overloaded (system/load-guard.ts): `{queued: true, …}`, and a note in your pane once it starts.
         local: (ws, k, p, l) =>
           admitLocal(
@@ -134,7 +137,7 @@ export function mcpRouter(fleet: Fleet, interviews: Interviews, scheduler: Sched
             () => startProject(ws, k, p, [], l),
             (r, err) => void promptPane(c.paneId, systemTurn('shephrd', err ? `The queued Project could not start: ${err.message}` : `The queued Project started now that a local slot is free: ${JSON.stringify(r)}`)).catch(() => {}),
             // Over the limit with Instabox on: a cloud Session instead of waiting (a Project that asked for another harness stays local).
-            readInstaboxPrefs().enabled && (k === 'claude') ? () => spawnSession(ws, { title: l?.trim() || p.slice(0, 48), prompt: p, request: (p.split('\n')[0] ?? p).slice(0, 200), kind: 'feature', runner: 'cloud' }) : undefined,
+            readInstaboxPrefs().enabled && (k === 'claude') ? () => spawnSession(ws, { title: l?.trim() || p.slice(0, 48), prompt: p, request: (p.split('\n')[0] ?? p).slice(0, 200), kind: 'feature', runner: 'cloud', ...mac }) : undefined,
           ).then((o) => (o.queued ? o : o.result)),
       }, preferCloud);
       res.json(out);

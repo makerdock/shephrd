@@ -22,6 +22,7 @@ import { type Box, type BoxProvider, BoxNameConflictError } from './provider.ts'
 import { nomacForBox, type NomacVerdict } from './nomac.ts';
 import { spendWatch } from './spend.ts';
 import { type CloudSecretNames, plainEnv, redact, secretNames } from './secrets.ts';
+import { quoteEvidence } from './worker-runner.ts';
 
 /** The label every Shephrd box carries, so caps and the reaper find them in the provider's own list. */
 export const SESSION_META = 'shephrd_session';
@@ -94,6 +95,8 @@ export interface StartInput extends PreworkInput {
   parentPaneId?: string;
   /** The task is Swift/Xcode work: with no NoMac key for this box, the start is refused (409) instead of leaving a blocked Session. */
   needsMac?: boolean;
+  /** The words that made it Swift/Xcode work (`worker-runner.ts` `AppleVerdict.evidence`), quoted in that refusal. */
+  macEvidence?: string | null;
 }
 
 export interface Started {
@@ -222,7 +225,11 @@ export class CloudBoxes {
       const verdict: NomacVerdict = got !== null && typeof got === 'object' ? got : { secret: got, reason: got ? null : 'NoMac is not set up for boxes on this Shephrd server' };
       const nomac = verdict.secret;
       console.log(`[cloud] nomac box=${input.sessionId}: ${nomac ? 'key attached' : `no key (${verdict.reason})`}`);
-      if (!nomac && input.needsMac) throw new CloudError(409, `This task needs NoMac (Swift/Xcode), but a new box would have no NoMac key: ${verdict.reason}. Fix that on the Shephrd server, then start it again.`);
+      if (!nomac && input.needsMac) {
+        const why = input.macEvidence ? ` because ${quoteEvidence(input.macEvidence)}` : '';
+        console.log(`[cloud] nomac box=${input.sessionId}: refused, Swift/Xcode work${why}`);
+        throw new CloudError(409, `This task needs NoMac (Swift/Xcode)${why}, but a new box would have no NoMac key: ${verdict.reason}. Start it with runner: local, or with needsMac: false if it won't build Swift, or fix NoMac on the Shephrd server and start it again.`);
+      }
       const env = plainEnv({
         SHEPHRD_CLOUD: '1',
         SHEPHRD_INSTANCE: this.instanceId,

@@ -150,7 +150,10 @@ Run `mac/scripts/nomac-check.sh` (`nomac-run.sh` runs it first). One line, one e
 `NOMAC_NO_CLI` (69), `NOMAC_AUTH_FAILED` (77), or `NOMAC_NO_KEY: <why>` (78). The why is written at spawn to
 `~/.shephrd/nomac-status` (low credit, the daily cap, the Secret could not be saved, or no key on the server). The CLI is
 installed on every box, key or not. A Session whose task is Swift/Xcode work is **refused at spawn** (409, with the same
-why) when its box would get no key, rather than started and blocked. Before spawn, git's HTTPS trust is checked
+why, quoting the words that made it Swift work) when its box would get no key, rather than started and blocked. Swift
+work means a build, test or simulator run, or a Swift edit (`worker-runner.ts` `appleWork`), judged from the title and
+the user's own words: a `mac/` or `mobile/` path, reading Swift, research and server work don't count, and a `plan` or
+`answer` Session never needs NoMac. `needsMac: true|false` on `spawn_session`, `start_project` or `spawn_worker` overrides it. Before spawn, git's HTTPS trust is checked
 (`ensureGitTlsScript`): a box whose network presents a CA git does not trust gets its CA store refreshed or fails
 with exit 5 and the reason, never with verification off.
 
