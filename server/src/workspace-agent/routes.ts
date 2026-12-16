@@ -869,7 +869,7 @@ export function workspaceAgentRouter(fleet: Fleet, prompts: PromptParser) {
           return (await workspaceFacts(w)).facts;
         },
         attention: (id) => attention.list(id),
-        readSession: (paneId, n) => readAgentText(fleet, paneId, n),
+        readSession: (paneId, n) => readAgentText(fleet, paneId, n, 7_600), // under calls/tools.ts MAX_OUTPUT, so its fence is never cut
         sendToSession: async (o, prompt) => {
           await sendToSession(o, prompt, null);
         },

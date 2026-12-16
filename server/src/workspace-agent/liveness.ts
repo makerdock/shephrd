@@ -2,6 +2,7 @@ import type { AgentStatus } from '@shephrd/shared';
 import { parseScreen, type ParsedScreen } from '../prompts/screen.ts';
 import { db } from '../store/db.ts';
 import { remember } from './ledger.ts';
+import { untrustedBlock } from '../untrusted.ts';
 
 /**
  * Session liveness: the backstop for "a Session sits on a prompt nobody sees". Launch-time mechanisms
@@ -253,7 +254,7 @@ export class SessionLiveness {
     const careful = p.destructive ? ` Careful: ${p.reason ?? "this looks destructive — strictly the user's call"}.` : '';
     const text =
       `[liveness] ${this.where(row, o)} has been sitting on a prompt it can't answer itself${p.question ? `: "${p.question}"` : ''}.${options}${careful} ` +
-      `Nothing was answered automatically — it needs a decision from the user or you.\n\nScreen tail${FROM[source]}:\n${p.screen}`;
+      `Nothing was answered automatically — it needs a decision from the user or you.\n\nScreen tail${FROM[source]}:\n${untrustedBlock(p.screen, { source: "screen of the Session's pane" })}`;
     remember({ kind: 'report', ref: `lv_${row.paneId}_${fp.slice(0, 10)}`, workspaceId: row.workspaceId, text });
     this.deps.alert(row.workspaceId, text);
   }
@@ -262,7 +263,7 @@ export class SessionLiveness {
     const minutes = Math.max(1, Math.round((now - row.armedAt) / 60_000));
     const text =
       `[liveness] ${this.where(row, o)} shows no sign of life ${minutes} min after launch: no prompt on screen, ` +
-      `it never reported working and its screen hasn't changed — its initial brief may not have landed. Check its pane and resend if it's empty.\n\nScreen tail${FROM[source]}:\n${p.screen}`;
+      `it never reported working and its screen hasn't changed — its initial brief may not have landed. Check its pane and resend if it's empty.\n\nScreen tail${FROM[source]}:\n${untrustedBlock(p.screen, { source: "screen of the Session's pane" })}`;
     remember({ kind: 'report', ref: `lv_${row.paneId}_quiet`, workspaceId: row.workspaceId, text });
     this.deps.alert(row.workspaceId, text);
   }
