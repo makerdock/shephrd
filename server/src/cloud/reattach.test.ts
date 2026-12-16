@@ -8,7 +8,7 @@ import { InstaboxProvider } from './instabox.ts';
 import { screenIsStale } from './link-card.ts';
 import { ATTACH_COMMAND } from './prework.ts';
 import { FakeProvider } from './provider.ts';
-import { parseCpuTime, parseProcStat } from './cpu.ts';
+import { parseCpuTime, parseProcStat, parseRusageOut } from './cpu.ts';
 import { spawnSync } from 'node:child_process';
 import { DEFAULT_BACKOFF_MS, type MirrorEscalation, MirrorReattach, RESET_AFTER, ReattachError, foreground, readDrop, screenLines } from './reattach.ts';
 import { RESET_TERMINAL_MODES, attachLine, mirrorPanes } from './session.ts';
@@ -1009,4 +1009,12 @@ test('the next attempt is never due in the past right after one: the backoff run
   await h.pass();
   const link = h.w.link(PANE);
   assert.ok(link?.nextAt !== undefined && link.nextAt > 1_000_000 + 5000 + 3000, 'nextAt counts from the end of the attempt');
+});
+
+test('parseRusageOut sums the own and reaped-children seconds the macOS helper prints', () => {
+  assert.equal(parseRusageOut('0.0031196249999999996 1.9271401249999998\n'), 0.0031196249999999996 + 1.9271401249999998);
+  assert.equal(parseRusageOut('12 0'), 12);
+  assert.equal(parseRusageOut('1e-05 2\n'), 2.00001);
+  assert.equal(parseRusageOut(''), null);
+  assert.equal(parseRusageOut('0:03.45'), null);
 });
