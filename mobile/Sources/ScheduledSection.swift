@@ -136,7 +136,7 @@ private struct ScheduledReminderRow: View {
                 .frame(width: 14).padding(.top, 3)
             VStack(alignment: .leading, spacing: 2) {
                 Text(reminder.title).font(.subheadline.weight(.medium)).foregroundStyle(paused ? Theme.text2 : Theme.text).lineLimit(2)
-                if reminder.isHealthCheck, let last = reminder.lastResult, !last.isEmpty {
+                if reminder.isBuiltinCheck, let last = reminder.lastResult, !last.isEmpty {
                     Text(last).font(.caption).foregroundStyle(Theme.text3).lineLimit(1)
                 }
                 Text(subtitle).font(.caption).foregroundStyle(Theme.text3).lineLimit(1)

@@ -111,6 +111,12 @@ final class AppStore {
     /// Per Workspace: how many quick re-reads were spent waiting for the server's first repo read (`repoPrsPending`).
     @ObservationIgnored var workspaceRepoPrsRetries: [String: Int] = [:]
     @ObservationIgnored var workspacePrsLoadedAt: [String: Date] = [:]
+    /// Per PR URL: the row button running now (`runPrAction`), so the row shows it busy and takes no second click.
+    var prActionsRunning: [String: PrCtaId] = [:]
+    /// Workspaces whose PRs section refresh is running (`refreshPrs`): the header button spins and is disabled.
+    var prsRefreshing: Set<String> = []
+    /// Per PR URL: the pins and hides saved from this app (`setPrCtaPrefs`), so Customize shows them. The list itself sends none.
+    var prCtaPrefs: [String: PrCtaPrefs] = [:]
     // MARK: Coverage
     /// The JSON of the latest `state` event, for the self-check's raw counts.
     @ObservationIgnored var lastStateJSON: Data?

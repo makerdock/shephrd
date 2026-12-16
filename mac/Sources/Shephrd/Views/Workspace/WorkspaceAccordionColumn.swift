@@ -152,6 +152,8 @@ struct WorkspaceAccordionColumn: View {
                 .accessibilityLabel(kind.title)
                 .accessibilityValue(isOpen ? "expanded" : "collapsed")
                 .accessibilityAddTraits(.isHeader)
+                // Re-read the PRs and run the PR-ready check now, open or folded: right-aligned in its header.
+                if kind == .prs { PrsRefreshButton(workspaceId: workspace.id, tint: ink.muted) }
                 if kind == .needsYou {
                     // "‹ 7 / 8 ›" while the section is open (a folded strip keeps only its count), left of the toggle.
                     if isOpen { NeedsYouPager(workspaceId: workspace.id, ink: ink) }

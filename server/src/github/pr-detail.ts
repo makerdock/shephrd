@@ -70,6 +70,22 @@ const QUERY = `query($owner:String!,$name:String!,$number:Int!){
   }
 }`;
 
+/** Reviews and open threads only (review triage, `PrGithub.reviews`): none of the files, checks or comments `QUERY` reads. */
+const REVIEWS_QUERY = `query($owner: String!, $name: String!, $number: Int!) {
+  repository(owner: $owner, name: $name) {
+    pullRequest(number: $number) {
+      author{login} headRefOid reviewDecision
+      reviews(last:30){nodes{id databaseId author{login} state body submittedAt url commit{oid}}}
+      reviewThreads(last:100){nodes{
+        id path line originalLine isResolved isOutdated
+        comments(first:1){nodes{author{login} body pullRequestReview{databaseId}}}
+      }}
+    }
+  }
+}`;
+
+const PR_NODE_ID = `query($owner: String!, $name: String!, $number: Int!) { repository(owner: $owner, name: $name) { pullRequest(number: $number) { id } } }`;
+const MARK_READY = `mutation($id: ID!) { markPullRequestReadyForReview(input: { pullRequestId: $id }) { pullRequest { id isDraft } } }`;
 const RESOLVE = `mutation($id:ID!){resolveReviewThread(input:{threadId:$id}){thread{id isResolved}}}`;
 const UNRESOLVE = `mutation($id:ID!){unresolveReviewThread(input:{threadId:$id}){thread{id isResolved}}}`;
 
@@ -255,6 +271,42 @@ export function restIssueComment(raw: unknown): PrIssueComment {
   return { id: str(c.node_id) ?? String(num(c.id) ?? ''), databaseId: num(c.id), author: str(obj(c.user).login), avatarUrl: str(obj(c.user).avatar_url), body: str(c.body) ?? '', createdAt: time(c.created_at), url: str(c.html_url) };
 }
 
+/** A PR's reviews and its open review threads, as review triage reads them (`PrGithub.reviews`). */
+export interface PrReviewSet {
+  author: string | null;
+  headSha: string | null;
+  reviewDecision: string | null;
+  reviews: (PrReview & { commit: string | null })[];
+  /** Unresolved threads, each with its first comment and the review it was written in. */
+  threads: { id: string; path: string; line: number | null; outdated: boolean; author: string | null; body: string; reviewId: number | null }[];
+}
+
+/** The `REVIEWS_QUERY` answer → `PrReviewSet`. Null when there is no such PR. */
+export function toReviewSet(data: unknown): PrReviewSet | null {
+  const pr = obj(obj(obj(data).repository).pullRequest);
+  if (!Object.keys(pr).length) return null;
+  return {
+    author: login(pr.author),
+    headSha: str(pr.headRefOid),
+    reviewDecision: str(pr.reviewDecision),
+    reviews: nodes(pr.reviews).map((r) => ({ ...toPrReview(r), commit: str(obj(r.commit).oid) })),
+    threads: nodes(pr.reviewThreads)
+      .filter((t) => t.isResolved !== true)
+      .map((t) => {
+        const c = nodes(t.comments)[0] ?? {};
+        return {
+          id: str(t.id) ?? '',
+          path: str(t.path) ?? '',
+          line: num(t.line) ?? num(t.originalLine),
+          outdated: t.isOutdated === true,
+          author: login(c.author),
+          body: str(c.body) ?? '',
+          reviewId: num(obj(c.pullRequestReview).databaseId),
+        };
+      }),
+  };
+}
+
 /** A REST review → `PrReview`. */
 export function restReview(raw: unknown): PrReview {
   const r = obj(raw);
@@ -331,7 +383,7 @@ export class PrGithub {
   }
 
   /** A write: `body` as a JSON file (`--input`), removed afterwards. */
-  private async send(method: 'POST' | 'PUT' | 'DELETE', apiPath: string, body: unknown | null): Promise<GhHttp> {
+  private async send(method: 'POST' | 'PUT' | 'PATCH' | 'DELETE', apiPath: string, body: unknown | null): Promise<GhHttp> {
     if (body === null) return (await this.api(apiPath, ['--method', method], WRITE_TIMEOUT_MS)).http;
     const dir = await mkdtemp(path.join(os.tmpdir(), 'shephrd-gh-'));
     const file = path.join(dir, 'body.json');
@@ -379,6 +431,12 @@ export class PrGithub {
   }
 
   /** The PR in full, at most `DETAIL_TTL_MS` old unless `fresh`. */
+  /** Reviews and open threads only: one small GraphQL read, no files (review triage). Null when there is no such PR. */
+  async reviews(ref: PrRef): Promise<PrReviewSet | null> {
+    const data = await this.graphql({ query: REVIEWS_QUERY, variables: { owner: ref.owner, name: ref.name, number: ref.number } }, 'Couldn’t read the reviews', false);
+    return toReviewSet(data);
+  }
+
   async detail(ref: PrRef, fresh = false): Promise<PullRequestDetail> {
     const k = key(ref);
     const hit = this.details.get(k);
@@ -494,4 +552,48 @@ export class PrGithub {
     }
     return result;
   }
+  // ---- The PR row actions (workspace-agent/pr-actions.ts). Each is your click on a row, checked there first. ----
+
+  /** Close the PR (REST `PATCH pulls/{n}`, `state: closed`) after posting `comment` on it. The branch is never deleted. */
+  async close(ref: PrRef, comment: string): Promise<void> {
+    if (comment) this.ok(await this.send('POST', `${base(ref)}/issues/${ref.number}/comments`, { body: comment }), 'GitHub didn’t take the comment');
+    this.ok(await this.send('PATCH', `${base(ref)}/pulls/${ref.number}`, { state: 'closed' }), 'GitHub didn’t close it');
+    this.forget(ref);
+  }
+
+  /** Bring the base into the PR's branch on GitHub (REST `PUT pulls/{n}/update-branch`), only if the head is still `sha`. */
+  async updateBranch(ref: PrRef, sha: string | null): Promise<string> {
+    const out = obj(this.ok(await this.send('PUT', `${base(ref)}/pulls/${ref.number}/update-branch`, sha ? { expected_head_sha: sha } : {}), 'GitHub didn’t update the branch'));
+    this.forget(ref);
+    return str(out.message) ?? 'Updating the branch.';
+  }
+
+  /** Mark a draft ready for review (GraphQL `markPullRequestReadyForReview`; REST has no write for it). */
+  async markReady(ref: PrRef): Promise<void> {
+    const data = await this.graphql({ query: PR_NODE_ID, variables: { owner: ref.owner, name: ref.name, number: ref.number } }, 'Couldn’t read the PR', false);
+    const id = str(obj(obj(data.repository).pullRequest).id);
+    if (!id) throw new GithubError(404, 'GitHub has no such PR.');
+    await this.graphql({ query: MARK_READY, variables: { id } }, 'Couldn’t mark it ready', true);
+    this.forget(ref);
+  }
+
+  /**
+   * Re-run the failed jobs of every failed GitHub Actions run on the head commit `sha` (REST
+   * `POST actions/runs/{id}/rerun-failed-jobs`). Returns how many runs were started again; 0 when none had failed.
+   */
+  async rerunFailed(ref: PrRef, sha: string): Promise<number> {
+    const { http } = await this.api(`${base(ref)}/actions/runs?head_sha=${encodeURIComponent(sha)}&per_page=50`);
+    const body = obj(this.ok(http, 'Couldn’t read the checks’ runs'));
+    const runs = Array.isArray(body.workflow_runs) ? body.workflow_runs.map(obj) : [];
+    const failed = runs.filter((r) => r.status === 'completed' && ['failure', 'timed_out', 'cancelled'].includes(String(r.conclusion)));
+    let n = 0;
+    for (const r of failed) {
+      if (typeof r.id !== 'number') continue;
+      this.ok(await this.send('POST', `${base(ref)}/actions/runs/${r.id}/rerun-failed-jobs`, null), 'GitHub didn’t re-run the checks');
+      n += 1;
+    }
+    this.forget(ref);
+    return n;
+  }
+
 }

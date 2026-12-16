@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { isHandled } from './review-triage.ts';
 import fs from 'node:fs';
 import type { AddressInfo } from 'node:net';
 import { describe, it } from 'node:test';
@@ -335,6 +336,8 @@ describe('PR viewer: writes call gh with the right arguments', () => {
       ],
     });
     assert.equal(out.posted.state, 'COMMENTED');
+    // Written here: the PR-ready routine's review triage leaves it (review-triage.ts).
+    assert.equal(out.posted.databaseId !== null && isHandled(out.posted.databaseId), true);
     await assert.rejects(svc.review(t, { event: 'COMMENT' }), /needs a body/);
     await assert.rejects(svc.review(t, { event: 'LGTM' }), /event must be/);
   });
@@ -431,10 +434,13 @@ describe('PR viewer: delivery to the Session that owns the PR', () => {
     open();
     const [a, b] = await Promise.all([first, second]);
     assert.equal(sent.reopen.length, 1);
-    assert.deepEqual(a.delivered, { to: 'session', orchestratorId: 't-new', reopened: true, error: null });
-    assert.deepEqual(b.delivered, { to: 'session', orchestratorId: 't-new', reopened: false, error: null });
+    // Whichever write reaches delivery first reopens it (the two race through their GitHub posts); the other is typed
+    // into that tab. Never two reopens.
+    const [won, lost] = a.delivered?.reopened ? [a, b] : [b, a];
+    assert.deepEqual(won.delivered, { to: 'session', orchestratorId: 't-new', reopened: true, error: null });
+    assert.deepEqual(lost.delivered, { to: 'session', orchestratorId: 't-new', reopened: false, error: null });
     assert.equal(sent.reopened[0]![0], 'p-new');
-    assert.match(sent.reopened[0]![1], /two/);
+    assert.match(sent.reopen[0]![1] + sent.reopened[0]![1], /one[\s\S]*two|two[\s\S]*one/, 'each write is delivered once');
     // Later, while the fleet's state still names the closed record: the same tab, not a second reopen.
     await svc.comment(t, { body: 'three' });
     assert.deepEqual([sent.reopen.length, sent.reopened.length], [1, 2]);

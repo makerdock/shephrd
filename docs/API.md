@@ -456,6 +456,62 @@ Every write drops the cached detail. The writes need `X-Shephrd` (http/guard.ts)
 on the phone's allowlist: they post to GitHub as the server's login and type into Sessions, and the viewer's merge is not
 held to the merge gate the phone's card Merge is. Full-scope devices (a paired Mac) can use them.
 
+### PR actions (the Pull requests list's in-place buttons)
+
+A click on a PR row expands it in place with buttons its state picks (`SessionPr.ctas`, `RepoPr.ctas`: `PrCta[]`, server
+`workspace-agent/pr-ctas.ts`, pure), then your per-PR pins and hides. The table, first match wins: merged/closed → Open; a
+fix under way (recovery.ts) → Open only; draft → Fix conflicts / Fix checks / Mark ready (green, clean) / Open; conflicts
+(`mergeable` false or `DIRTY`) → **Fix conflicts** (a PR with conflicts never offers Merge, even green and approved);
+checks failing → Fix checks, Re-run (once per head commit); `BEHIND` → Update branch; changes requested → Address review;
+review required → Review; checks running or branch rules → Open; ready (`readyBlocker` null) → **Merge** (+ Review when it
+has none). Close joins a draft quiet 14 days or any open PR quiet 30 (`closeEligible`, by `updatedAt`). Open on GitHub is
+always last. Merge and Close carry a `confirm` line. A pinned button the state forbids comes greyed with `disabled` (why).
+`open` and `open-github` are the app's own; every other button is the route below, and **each click is checked again
+against the PR as read then** (`actionBlocker`): a button the state no longer allows is 409 with the reason, whatever the
+app showed. Code: `workspace-agent/pr-actions.ts` (service, routes), `Attention.mergeListPr` / `fixListPr` /
+`refreshPrs` / `ctaFacts` (attention.ts), GitHub writes in `github/pr-detail.ts` (`close`, `updateBranch`, `markReady`,
+`rerunFailed`). Scope like the viewer (`?repo=`, 403 outside the Workspace's repo). Not on the LAN allowlist.
+
+| Method | Path | Does |
+|---|---|---|
+| POST | `/workspaces/:id/pull-requests/:number/actions` `PrActionRequest` `{action, expectedHeadSha?}` | Runs one button → `PrActionResult` `{ok, action, message, pr, sentTo?}` (`message` one plain line: "Merged #519 into main.", "Closed #491 (draft, inactive 21d). Its branch is kept."; `pr` read again and pushed to cards and lists). `merge`: re-read now, refused unless `mergeBlocker` is null and the head is still `expectedHeadSha`, then `gh pr merge --squash` (`SHEPHRD_MERGE_METHOD`) and every card with it clears; your click is the go-ahead, nothing else merges here. `close`: a comment with the reason, then closed; the branch is kept, the ledger records it. `fix-conflicts` / `fix-checks` / `address-review`: the owning Session through recovery.ts (code `conflicts` / `checks-failing` / `changes-requested`; a closed Session is reopened, one claim per PR); 409 with no Session. `update-branch`: REST `update-branch` pinned to the head; a live owner is told to `git pull`. `rerun`: the failed GitHub Actions runs of the head commit (`rerun-failed-jobs`), once per head. `mark-ready`: GraphQL `markPullRequestReadyForReview`. `review`: the Workspace agent is asked to start one reviewer Session that posts a GitHub review (never merges); one at a time per PR (2 h). 400 an unknown action, `open`/`open-github`, a bad sha; 409 the state doesn't allow it (the reason), the head moved, or GitHub refused (its words); 502 the PR couldn't be read. |
+| PUT | `/workspaces/:id/pull-requests/:number/ctas` `PrCtaPrefs` `{pinned, hidden}` | Your per-PR pins and hides (`pr_cta_prefs`; empty lists delete them) → `{prefs, ctas}`, the row's buttons now. 400 an unknown button id. |
+| POST | `/workspaces/:id/pull-requests/refresh` | The PRs section's refresh button: the repo's PR lists (`gh pr list`, past the 60 s cache) and each listed open PR (`prInfo(url, 0)`, six at a time) read again, cards updated → `PrRefreshResult` `{prs: WorkspacePrs, fresh}`. One read per Workspace at a time (a second click joins it); one under 20 s old is reused (`fresh: false`). 404 for an unknown Workspace. |
+
+### The PR-ready routine (keeps Session PRs ready to merge; never merges)
+
+A built-in check per Workspace (`Reminder.builtin: 'pr-ready'`, "PR-ready check", `every 30m`; pause or reschedule it like
+the health check, `PATCH /reminders/:id`), plus a run 15 s after any PR in the Workspace's repo merges (every other PR's
+base moved; at most every 5 min) and on the PRs section's refresh (`POST …/pull-requests/refresh`). Code:
+`server/src/workspace-agent/pr-sweep.ts`. Only PRs a Session here raised (`WorkspacePrs.prs`) are acted on; a human's PR
+only gets its row's buttons. Per open PR, first match (`decidePr`, pure): a fix under way or an escalated one → nothing;
+a draft quiet 14 days whose Session is closed or gone → **closed** (a comment says why, the branch is kept, the ledger
+records it, and a `system:pr-closed:<ws>` card names it for 3 days); **conflicts** (`mergeable` false or `DIRTY`; a PR
+with conflicts is never ready) → its Session resolves them (recovery.ts `conflicts`; the prompt says a product or scope
+choice is reported `blocked` with choices, which is the user's decision card; done only when GitHub says MERGEABLE);
+`mergeable` unknown → wait (a fresh read after two); checks failing → their failed Actions runs re-run once per head
+commit, then the Session fixes them; `BEHIND` → Update branch on GitHub (the live Session is told to pull); refused →
+the Session updates it (`behind`); anything else → nothing (Merge is the user's button). A tick never fans out
+(`planTick`): one message per owning Session (its PRs claimed with `hold`, sent by `Recovery.dispatchBatch`), at most
+`MAX_AUTO` (3) fixes under way per Workspace, one closed Session reopened, one Session-less PR handed to the Workspace
+agent (once a day per PR), five GitHub writes; the rest waits for the next tick. It spawns no Session. When it did
+something the Workspace agent gets one `[reminder] PR-ready check: …` (ending "Merging stays the user's"); otherwise
+it is silent and the reminder's `lastResult` says what it checked. A fix it started that fails goes to the Workspace
+agent, not to Needs you (recovery.ts `escalate` for `action: 'sweep'`), unless the Session raised a decision card. Each
+row's `sweep` line says what is under way or what was done (6 h).
+
+**Reviews** (`review-triage.ts`): on a PR with nothing else to do whose `reviewDecision` or `updatedAt` changed (at
+most 3 a tick), the routine reads its reviews and open threads (`PrGithub.reviews`, one small GraphQL query) and takes
+each new changes request, or comment-only review with an open thread. It skips the author's own, approvals and
+dismissed ones, and reviews posted from the in-app viewer (that path delivers them itself). One Haiku verdict per
+review: **fix** (anything unreadable is a fix) goes to the owning Session in its one message as recovery code
+`changes-requested` with the threads quoted (done when the Session pushed past the head it started from, or the
+reviewer cleared it); **decision** (a product or scope call) becomes a Needs-you decision card (`recordDecision`) whose
+pick goes to the Session's chat, and the Session is told to leave that part until it comes. Each review is handled once
+(`pr_review_triage`, by review id); a fix deferred by a busy Session is sent later without a second model call. While the routine is on, the health check leaves PR
+conflicts and failing checks to it (`SessionFacts.prRoutine`), and neither suggests merging a green PR without the
+user's go-ahead.
+
 ## PA (one global chat, reachable from any Workspace)
 
 | Method | Path | Does |

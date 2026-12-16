@@ -1,4 +1,5 @@
 import express, { type Request, type Response } from 'express';
+import { markDelivered } from './review-triage.ts';
 import type {
   PrCommentRequest,
   PrDelivery,
@@ -385,6 +386,8 @@ export class PrReview {
     if (raw.commitId !== undefined && (typeof raw.commitId !== 'string' || !SHA.test(raw.commitId))) throw bad('commitId must be a commit sha');
     const d = await this.known(t);
     const posted = await this.deps.github.review(t.ref, event, b, comments, (raw.commitId as string | undefined) ?? d.headSha);
+    // The user's own review, sent (or not) as they chose here: review triage (pr-sweep.ts) leaves it.
+    markDelivered(posted.databaseId, d.url);
     const how = sendOf(body) ? reviewDelivery(event, b, comments) : 'none';
     const delivered = how === 'none' ? PrReview.SKIPPED : await this.deliver(t, d, reviewMessage(d, event, b, comments), how === 'live-only');
     return { posted, delivered } satisfies PrWriteResult<typeof posted>;

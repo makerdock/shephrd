@@ -1077,6 +1077,20 @@ export interface SessionPr {
   mergedAt: number | null;
   /** Last update on GitHub, ms epoch. */
   updatedAt: number | null;
+  /** GitHub's review decision (`APPROVED`, `CHANGES_REQUESTED`, `REVIEW_REQUIRED`) or null. Absent from older servers. */
+  reviewDecision?: string | null;
+  /** GitHub's `mergeable` (false: conflicts; null: not worked out). Absent from servers before the PR actions. */
+  mergeable?: boolean | null;
+  /** GitHub's `mergeStateStatus` (`CLEAN`, `DIRTY`, `BEHIND`, `BLOCKED`, …), when read. */
+  mergeState?: string | null;
+  /** The branch it merges into. */
+  base?: string | null;
+  /** The head commit when it was read: the PR actions pin a Merge or Update branch to it. */
+  headSha?: string | null;
+  /** The buttons the row offers in place (server `pr-ctas.ts`, state plus your per-PR pins and hides). Absent from older servers. */
+  ctas?: PrCta[];
+  /** What the PR-ready routine is doing about it ("Fixing: Mirror reattach asked 12m ago"); null or absent when nothing. */
+  sweep?: PrSweepLine | null;
 }
 
 /**
@@ -1114,6 +1128,77 @@ export interface RepoPr {
   mergedAt?: number | null;
   /** When it was closed or merged, ms epoch; null while open. */
   closedAt?: number | null;
+  /** GitHub's `mergeStateStatus`, when read (open rows). */
+  mergeState?: string | null;
+  /** The branch it merges into. */
+  base?: string | null;
+  /** The head commit (open rows): the PR actions pin a Merge or Update branch to it. */
+  headSha?: string | null;
+  /** The buttons the row offers in place (see `SessionPr.ctas`). */
+  ctas?: PrCta[];
+  /** What the PR-ready routine is doing about it, if anything. */
+  sweep?: PrSweepLine | null;
+}
+
+// ---- PR row actions (server workspace-agent/pr-ctas.ts, pr-actions.ts; docs/API.md "PR actions") ----
+
+/**
+ * A button a PR row offers in place. `open` and `open-github` are the app's own (the viewer, the browser); every other
+ * one is `POST /workspaces/:id/pull-requests/:number/actions` and is checked again on the server against the PR as read
+ * then, so a button the PR no longer allows is refused (409) whatever the app showed.
+ */
+export type PrCtaId =
+  | 'merge' | 'open' | 'review' | 'fix-checks' | 'fix-conflicts' | 'address-review'
+  | 'update-branch' | 'rerun' | 'mark-ready' | 'close' | 'open-github';
+
+export interface PrCta {
+  id: PrCtaId;
+  /** Button text: "Merge", "Fix conflicts", "Close (inactive 21d)". */
+  label: string;
+  /** The one filled button of the row (at most one). */
+  primary?: boolean;
+  /** Ask before running it, with this line ("Squash-merge #519 into main?"). Merge and Close always ask. */
+  confirm?: string | null;
+  /** A button you pinned that the PR's state doesn't allow now: why, shown greyed with this as its help. */
+  disabled?: string | null;
+}
+
+/** Your per-PR changes to the row's buttons: pinned ones always show (greyed when the state forbids them), hidden ones never. */
+export interface PrCtaPrefs {
+  pinned: PrCtaId[];
+  hidden: PrCtaId[];
+}
+
+/** One line under a PR row saying what Shephrd is doing about it. */
+export interface PrSweepLine {
+  text: string;
+  tone: 'info' | 'working' | 'warning';
+  at: number;
+}
+
+/** `POST /workspaces/:id/pull-requests/:number/actions` (`?repo=` like the viewer). */
+export interface PrActionRequest {
+  action: PrCtaId;
+  /** Merge and Update branch: the head the row showed; refused (409) when the PR moved since. */
+  expectedHeadSha?: string | null;
+}
+
+/** The answer: one plain line saying what happened ("Merged #519.", "Closed #491; its branch is kept."), and the PR read again. */
+export interface PrActionResult {
+  ok: true;
+  action: PrCtaId;
+  message: string;
+  /** The PR's state after the action, for the row (null when it couldn't be read again). */
+  pr: AttentionPr | null;
+  /** The Session a fix or review went to, when one did. */
+  sentTo?: string | null;
+}
+
+/** `POST /workspaces/:id/pull-requests/refresh`: the list read again from GitHub (cache bypassed, at most every 20 s). */
+export interface PrRefreshResult {
+  prs: WorkspacePrs;
+  /** False when the last forced read was under 20 s ago and its answer was reused. */
+  fresh: boolean;
 }
 
 export interface WorkspacePrs {
@@ -1439,7 +1524,7 @@ export interface AttentionSummary {
 /** Why a card's action failed (server merge-gate.ts `mergeFailureCode`, plus `foreign-repo`). */
 export type AttentionFailureCode =
   | 'foreign-repo' | 'conflicts' | 'checks-failing' | 'behind' | 'draft' | 'branch-rules' | 'refused'
-  | 'checks-pending' | 'review' | 'auth';
+  | 'checks-pending' | 'review' | 'auth' | 'changes-requested';
 
 /**
  * A card's recovery (server recovery.ts): a failed action goes to the Session it came from, once, before it goes to you.
@@ -1567,7 +1652,8 @@ export type ReminderSchedule =
 
 /**
  * A time-triggered check-in. When due, the Workspace agent gets `[reminder] <title>: <task>` through the same path as
- * `[report]`. `builtin: 'health'` is the Session health check, one per Workspace.
+ * `[report]`. `builtin: 'health'` is the Session health check, `'pr-ready'` the PR-ready check (server pr-sweep.ts), one
+ * each per Workspace.
  */
 export interface Reminder {
   /** "rm-xxxxxxxx" */
@@ -1584,7 +1670,7 @@ export interface Reminder {
   /** IANA timezone the schedule is read in. */
   timezone: string;
   /** `health`: the built-in Session health check (one per Workspace). null for agent/user reminders. */
-  builtin: 'health' | null;
+  builtin: 'health' | 'pr-ready' | null;
   /** false = paused (only the built-in can be paused; cancelling it pauses it). */
   enabled: boolean;
   status: 'active' | 'done' | 'cancelled';

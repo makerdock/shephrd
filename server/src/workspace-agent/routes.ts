@@ -27,6 +27,9 @@ import { setAgentApprover } from '../composio/routes.ts';
 import { composio } from '../composio/service.ts';
 import { Attention, MergeError, onPrMerged, prInfo, prMerged } from './attention.ts';
 import { PrReview, prReviewRouter } from './pr-review.ts';
+import { PrActionError, PrActions, prActionsRouter } from './pr-actions.ts';
+import { allCtaPrefs } from './pr-ctas.ts';
+import { PrSweep } from './pr-sweep.ts';
 import { PrGithub } from '../github/pr-detail.ts';
 import { messageLead } from '../http/session-chat.ts';
 import { deliverWhenReady } from '../herdr/client.ts';
@@ -70,7 +73,7 @@ import { schedulerRunsRouter } from './scheduler-runs-routes.ts';
 import { addReminderFromTool, cancelForTool, compactReminder, listForTool, snoozeForTool } from './reminder-tools.ts';
 import { addReminder, cancelReminder, getReminder, isBadRequest, listReminders, scheduledItems, setBuiltinHandler, snoozeReminder, updateReminder } from './reminders.ts';
 import { classifyWithHaiku, gatherFacts, runHealthCheck } from './health.ts';
-import { workspaceRepos } from './scope.ts';
+import { prInScope, workspaceRepos } from './scope.ts';
 import { markActed } from './phase.ts';
 import { Calls } from '../calls/calls.ts';
 import { callsRouter } from '../calls/routes.ts';
@@ -243,6 +246,7 @@ export function workspaceAgentRouter(fleet: Fleet, prompts: PromptParser) {
           failedTests: (id: string, ms: number) => activity.failedTests(id, ms),
           lastMessage: (pane: string) => fleet.lastMessage(pane),
           isTestCommand,
+          prRoutine: listReminders(rm.workspaceId, true).some((x) => x.builtin === 'pr-ready' && x.enabled),
           outcome: (o: Parameters<typeof attention.shipFacts>[0]) => {
             const r = requestForSession(o.session?.requestId ?? null, o.leadPaneId);
             return { outcome: outcomeOf(r, o.session?.outcome), delivery: r?.delivery ?? null, decision: r?.decision ?? null };
@@ -525,39 +529,109 @@ export function workspaceAgentRouter(fleet: Fleet, prompts: PromptParser) {
   // The PR viewer (pr-review.ts): one PR of the Workspace's repo in full, its diff, and the review writes, each comment
   // also sent to the Session that owns the PR (its chat path; a closed one is reopened, as the app's Reopen does) or,
   // with none, to the Workspace agent. The reads are also on the LAN; the writes are not.
+  const prGithub = new PrGithub();
+  const prReview = new PrReview({
+    github: prGithub,
+    workspaceRoot: (id) => {
+      const w = fleet.state.workspaces.find((x) => x.id === id);
+      return w ? (w.root ?? null) : undefined;
+    },
+    repos: workspaceRepos,
+    session: (id, url, head) => attention.prSession(id, url, head),
+    toSession: async (orchestratorId, text) => {
+      const o = fleet.orchestrators().find((x) => x.id === orchestratorId && x.level !== 'workspace');
+      if (!o) throw new Error('its tab is gone');
+      await messageLead(fleet, o, text, { answersDecision: false });
+    },
+    reopen: async (closedId, text) => {
+      const out = await reopenSession(fleet, closedId);
+      deliverWhenReady(out.paneId, text);
+      markActed(out.tabId);
+      fleet.publishStateSoon();
+      return { tabId: out.tabId, paneId: out.paneId };
+    },
+    toReopened: (tab, text) => deliverWhenReady(tab.paneId, text),
+    toWorkspaceAgent: (id, text) => {
+      agents.get(id).send(text);
+    },
+    afterMerge: (url) =>
+      void prInfo(url, 0)
+        .then((pr) => {
+          if (pr?.state === 'merged') prMerged.fn?.(pr);
+        })
+        .catch(() => {}),
+  });
+  r.use(prReviewRouter(prReview));
+
+  // The PR row actions (pr-actions.ts): the buttons a row of the Pull requests list offers in place, each re-checked
+  // against the PR as read now; your per-PR pins and hides; the PRs section's refresh button. Not on the LAN.
+  const prTarget = (id: string, n: string, repo?: unknown) => prReview.target(id, n, repo);
+  const leadOf = (orchestratorId: string) => fleet.orchestrators().find((x) => x.id === orchestratorId && x.level !== 'workspace');
+  // The PR-ready routine (pr-sweep.ts): the built-in `pr-ready` check, a run soon after any PR merges (every other PR's
+  // base moved), and the PRs section's refresh. Keeps Session PRs ready to merge; never merges.
+  const prSweep = new PrSweep({
+    prs: async (id) => (await attention.workspacePrs(id)).prs,
+    read: (url, maxAge) => prInfo(url, maxAge),
+    owner: (id, row, pr) => attention.sweepOwner(id, row, pr),
+    recovery: (url) => attention.recoveryFor(url),
+    activeFixes: (id) => attention.activeRecoveries(id),
+    fix: (id, items, reopen) => attention.sweepFix(id, items, reopen),
+    github: prGithub,
+    toSession: async (orchestratorId, text) => {
+      const o = leadOf(orchestratorId);
+      if (!o) throw new Error('its tab is gone');
+      await messageLead(fleet, o, text, { answersDecision: false });
+    },
+    record: (workspaceId, url, text) => remember({ kind: 'pr', ref: url, workspaceId, text }),
+    changed: () => attention.soon(),
+    triage: {
+      reviews: (ref) => prGithub.reviews(ref),
+      ask: (prompt) => askHaiku(prompt),
+      // The pick goes to the owning Session's chat; without a live one, to the Workspace agent.
+      decision: async (workspaceId, owner, body) => {
+        const pane = owner.live ? leadOf(owner.live.id)?.leadPaneId : null;
+        return (await recordDecision(fleet, workspaceId, body, pane ?? `agent:${workspaceId}`)).card;
+      },
+    },
+  });
+  setBuiltinHandler('pr-ready', async (rm) => {
+    const out = await prSweep.run(rm.workspaceId);
+    return { message: out.message, summary: out.summary };
+  });
+  onPrMerged((pr) => {
+    void (async () => {
+      for (const w of fleet.state.workspaces) if (prInScope(pr.url, await workspaceRepos(w.root))) prSweep.nudge(w.id);
+    })().catch(() => {});
+  });
   r.use(
-    prReviewRouter(
-      new PrReview({
-        github: new PrGithub(),
-        workspaceRoot: (id) => {
-          const w = fleet.state.workspaces.find((x) => x.id === id);
-          return w ? (w.root ?? null) : undefined;
-        },
-        repos: workspaceRepos,
-        session: (id, url, head) => attention.prSession(id, url, head),
+    prActionsRouter(
+      new PrActions({
+        target: prTarget,
+        read: (url) => prInfo(url, 15_000),
+        facts: (pr) => attention.ctaFacts(pr, allCtaPrefs()),
+        merge: (id, url, sha) => attention.mergeListPr(id, url, sha),
+        fix: (id, url, code) => attention.fixListPr(id, url, code),
+        github: prGithub,
+        owner: (id, url, head) => attention.prSession(id, url, head),
         toSession: async (orchestratorId, text) => {
           const o = fleet.orchestrators().find((x) => x.id === orchestratorId && x.level !== 'workspace');
           if (!o) throw new Error('its tab is gone');
           await messageLead(fleet, o, text, { answersDecision: false });
         },
-        reopen: async (closedId, text) => {
-          const out = await reopenSession(fleet, closedId);
-          deliverWhenReady(out.paneId, text);
-          markActed(out.tabId);
-          fleet.publishStateSoon();
-          return { tabId: out.tabId, paneId: out.paneId };
-        },
-        toReopened: (tab, text) => deliverWhenReady(tab.paneId, text),
         toWorkspaceAgent: (id, text) => {
           agents.get(id).send(text);
         },
-        afterMerge: (url) =>
-          void prInfo(url, 0)
-            .then((pr) => {
-              if (pr?.state === 'merged') prMerged.fn?.(pr);
-            })
-            .catch(() => {}),
+        changed: (url) => attention.prChanged(url),
+        record: (workspaceId, url, text) => remember({ kind: 'pr', ref: url, workspaceId, text }),
+        refresh: async (id) => {
+          if (!fleet.state.workspaces.some((w) => w.id === id)) throw new PrActionError(404, 'Workspace not found');
+          await attention.refreshPrs(id);
+          // The same pass the routine makes, on what was just read; then the list as it is after it.
+          await prSweep.run(id).catch((err) => console.error('[pr-sweep] refresh run failed:', (err as Error).message));
+          return attention.workspacePrs(id);
+        },
       }),
+      { target: prTarget },
     ),
   );
 

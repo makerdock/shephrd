@@ -1,5 +1,6 @@
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
+import type { PrCtaPrefs, RepoPr } from '@shephrd/shared';
 import type { Agent, AgentStatus, AttentionCleared, AttentionFailureCode, AttentionFixProblem, AttentionFixResult, AttentionItem, AttentionMedia, AttentionPr, ChatMessage, OutcomeDecisionKind, Orchestrator, PrSessionLink, RequestRecord, ServerEvent, SessionPr, WorkspacePrs } from '@shephrd/shared';
 import { SUPERVISOR_ID } from '@shephrd/shared';
 import { screenIsStale } from '../cloud/link-card.ts';
@@ -15,7 +16,9 @@ import { setPlanStatus } from './plan-registry.ts';
 import { getRequest, listChatRequests, listRequests, requestForSession, saveRequest } from './ledger.ts';
 import { feedbackProgress, fixRequestFor, listFeedback } from './feedback.ts';
 import { anchorMessage, answerItem, decisionItem, pendingChat, resolveDecision } from './chat-cards.ts';
-import { cachedRepoPr, cachedWorkspaceRepoPrs, repoGroups } from './repo-prs.ts';
+import { cachedRepoPr, cachedWorkspaceRepoPrs, forceWorkspaceRepoPrs, repoGroups } from './repo-prs.ts';
+import { allCtaPrefs, isReviewing, prCtas, prefsFor, rerunDone, type CtaFacts } from './pr-ctas.ts';
+import { closedCardText, getMemory, recentClosures, sweepLine, type SweepOwner } from './pr-sweep.ts';
 import { agentSessionRows, sessionsByBranch } from './session-tracker.ts';
 import { betterSource, MAX_SESSION_PRS, openedPrUrls, orderPrs, pool, toSessionPr, type PrSource } from './session-prs.ts';
 import { friendlyMergeError, gateMerge, mergeBlocker, mergeChoice, mergeDetail, mergeApproval, mergeFailureCode, OTHER_REPO, pickCardPr, prRefUrls, settled } from './merge-gate.ts';
@@ -1068,6 +1071,8 @@ export class Attention {
     for (const row of this.recovery.openAll()) {
       const i = row.item;
       if (i.workspaceId !== workspaceId || items.some((x) => x.pr?.url === row.prUrl)) continue;
+      // The PR-ready routine's failed fix went to the Workspace agent, not to you (it asks you itself if it must).
+      if (row.action === 'sweep' && row.status === 'needs-you' && !row.askCard) continue;
       const pr = (await prInfo(row.prUrl)) ?? i.pr;
       if (!pr || settled(pr)) continue;
       if (row.code !== 'foreign-repo' && this.prCardElsewhere(workspaceId, row.prUrl)) continue;
@@ -1149,6 +1154,70 @@ export class Attention {
    * merged or closed (cleared.ts); one with another open PR gets it on the rebuild this starts. Only a live prompt's card
    * is kept as "✓ Merged" / "Closed" until dismissed.
    */
+  /** A PR's recovery row (the PR-ready routine reads it). */
+  recoveryFor(url: string): RecoveryRow | null {
+    return this.recovery.forPr(url);
+  }
+
+  /** Fixes under way in a Workspace (recovery.ts), counted against `MAX_AUTO`. */
+  activeRecoveries(workspaceId: string): number {
+    return this.recovery.activeCount(workspaceId);
+  }
+
+  /** The PR-ready routine's view of who owns a Session PR now (pr-sweep.ts): live (busy while it works), closed, or none. */
+  sweepOwner(workspaceId: string, row: SessionPr, pr: AttentionPr): SweepOwner | null {
+    let t = this.prOwner(pr, pr.url, row.session.requestId, workspaceId, true);
+    if (!t && row.session.orchestratorId) t = follow(row.session.orchestratorId, this.targets(workspaceId));
+    if (!t || (!t.live && !t.closedId)) return null;
+    const live = t.live;
+    const busy = !!live && (this.recovery.activeFor(live.id).length > 0 || (!!live.phase && !showsCards(live.phase)));
+    return { live: live ? { id: live.id, name: live.name } : null, closedId: t.closedId, busy };
+  }
+
+  /**
+   * The PR-ready routine's fixes for one Session: each PR claimed through recovery.ts (`action: 'sweep'`, held), then one
+   * message for all of them (`dispatchBatch`). `reopen` brings a closed Session back (the routine's one reopen a tick).
+   */
+  async sweepFix(
+    workspaceId: string,
+    items: { pr: AttentionPr; code: Extract<AttentionFailureCode, 'conflicts' | 'checks-failing' | 'behind' | 'changes-requested'>; row: SessionPr; detail?: string }[],
+    reopen: boolean,
+  ): Promise<RecoveryRow[]> {
+    const held: RecoveryRow[] = [];
+    const prs = new Map<string, AttentionPr>();
+    for (const { pr, code, row, detail } of items) {
+      const item: AttentionItem = this.find(`pr:${pr.url}`) ?? {
+        id: `pr:${pr.url}`, workspaceId, kind: 'pr', title: `Review ${pr.title}`, summary: '', at: Date.now(), orchestratorId: row.session.orchestratorId, paneId: null, requestId: row.session.requestId, pr, options: [], actions: ['open', 'dismiss'],
+      };
+      const message =
+        code === 'conflicts'
+          ? `It conflicts with ${pr.base || 'main'}.`
+          : code === 'behind'
+            ? `It's behind ${pr.base || 'main'}, and GitHub couldn't update it.`
+            : code === 'changes-requested'
+              ? 'A review asks for changes (below): address each point, push, and reply on each thread.'
+              : 'Its checks are failing.';
+      const { row: rec, started } = this.recovery.begin({ item, workspaceId, pr, action: 'sweep', code, message, detail: detail ?? null, ownRepo: true, cardOwner: null, reopen, hold: true });
+      if (started && rec.status === 'fixing' && !rec.dispatchedAt) {
+        held.push(rec);
+        prs.set(pr.url, pr);
+      }
+    }
+    if (!held.length) return [];
+    const out = await this.recovery.dispatchBatch(held, prs, reopen);
+    this.soon();
+    return out;
+  }
+
+  /** A PR row action wrote to GitHub: read the PR again now and put it on every card and list that shows it. */
+  async prChanged(url: string): Promise<AttentionPr | null> {
+    prCache.delete(url);
+    const pr = await prInfo(url, 0);
+    if (pr) await this.applyPr(pr);
+    this.soon();
+    return pr;
+  }
+
   private async applyPr(pr: AttentionPr) {
     const merged: AttentionItem[] = [];
     for (const [wsId, list] of this.items) {
@@ -1333,8 +1402,108 @@ export class Attention {
     // `scope`: a renamed repo's names, so a PR raised under the old one is never listed twice.
     const groups = repoGroups([...sessionPrs, ...own], cached.open, cached.recent, branches, Date.now(), scope);
     const prs = orderPrs([...sessionPrs, ...groups.owned], MAX_SESSION_PRS + groups.owned.length);
-    this.lastPrs.set(workspaceId, prs);
-    return { workspaceId, prs, repoPrs: groups.repoPrs, repoPrsPending: cached.pending };
+    // Each row's in-place buttons (pr-ctas.ts): its state, what is under way for it, and your pins and hides.
+    const prefs = allCtaPrefs();
+    const now = Date.now();
+    const withCtas = <T extends SessionPr | RepoPr>(p: T): T => ({
+      ...p,
+      ctas: prCtas(p, this.ctaFacts(p, prefs, now)),
+      sweep: settled(p as unknown as AttentionPr) ? null : sweepLine(this.recovery.forPr(p.url), getMemory(p.url), now),
+    });
+    const rows = prs.map(withCtas);
+    this.lastPrs.set(workspaceId, rows);
+    return { workspaceId, prs: rows, repoPrs: groups.repoPrs.map(withCtas), repoPrsPending: cached.pending };
+  }
+
+  /** What a PR row's buttons depend on beyond the PR itself (pr-ctas.ts `CtaFacts`). */
+  ctaFacts(p: { url: string; headSha?: string | null; reviewDecision?: string | null }, prefs: Map<string, PrCtaPrefs> | null, now = Date.now()): CtaFacts {
+    const row = this.recovery.forPr(p.url);
+    return {
+      now,
+      fixing: !!row && isActive(row),
+      rerunDone: rerunDone(p.url, p.headSha),
+      reviewing: isReviewing(p.url, now),
+      reviewed: p.reviewDecision === 'APPROVED' || p.reviewDecision === 'CHANGES_REQUESTED',
+      prefs: prefs ? prefsFor(prefs, p.url) : null,
+    };
+  }
+
+  /**
+   * The PRs section's refresh button: the repo's PR lists and every listed open PR read again from GitHub now (past the
+   * caches), then the list as `workspacePrs` builds it. Callers rate-limit it (pr-actions.ts).
+   */
+  async refreshPrs(workspaceId: string): Promise<WorkspacePrs> {
+    const ws = this.fleet.state.workspaces.find((w) => w.id === workspaceId);
+    await forceWorkspaceRepoPrs(ws?.root ?? null);
+    const open = (this.lastPrs.get(workspaceId) ?? []).filter((p) => !settled(p as unknown as AttentionPr)).map((p) => p.url);
+    await pool(open, 6, (u) => prInfo(u, 0));
+    for (const u of open) {
+      const pr = cachedPr(u);
+      if (pr) await this.applyPr(pr);
+    }
+    return this.workspacePrs(workspaceId);
+  }
+
+  /**
+   * Merge a PR from its row in the Pull requests list (`pr-actions.ts`): you clicked Merge and confirmed it. The PR is
+   * read again now and refused unless `mergeBlocker` allows it and its head is still `expectedHeadSha` (when given), so a
+   * confirm never merges something other than what it showed. Then the same as a card's Merge: every card that carried it
+   * clears, and the Workspace agent is told.
+   */
+  async mergeListPr(workspaceId: string, url: string, expectedHeadSha: string | null): Promise<{ message: string; pr: AttentionPr | null }> {
+    const pr = await prInfo(url, 0);
+    if (!pr) throw new OutcomeError(502, friendlyMergeError(null, ''));
+    await this.applyPr(pr);
+    const ref = `#${pr.number ?? ''}`;
+    if (pr.state === 'merged') return { message: `${ref} is already merged.`, pr };
+    const blocker = mergeBlocker(pr);
+    if (blocker) throw new OutcomeError(409, friendlyMergeError(pr, ''));
+    if (expectedHeadSha && pr.headSha && expectedHeadSha !== pr.headSha) throw new OutcomeError(409, `${ref} has new commits since you looked. Look at it again before merging.`);
+    const method = process.env.SHEPHRD_MERGE_METHOD ?? 'squash';
+    try {
+      await run('gh', ['pr', 'merge', url, `--${method}`], { timeout: 60_000, env: { ...process.env, PATH, GH_PROMPT_DISABLED: '1' } });
+    } catch (err) {
+      const e = err as Error & { stderr?: string };
+      const raw = `${e.stderr || ''}\n${e.message}`.trim();
+      const fresh = await prInfo(url, 0);
+      if (fresh) await this.applyPr(fresh);
+      if (fresh?.state === 'merged') return { message: `${ref} is already merged.`, pr: fresh };
+      throw new OutcomeError(409, friendlyMergeError(fresh, raw));
+    }
+    this.mergedHere.add(url);
+    prCache.delete(url);
+    const merged: AttentionPr = { ...pr, state: 'merged' };
+    await this.applyPr(merged);
+    this.agents.get(workspaceId).report(`The user merged ${pr.repo ?? ''}${ref} (${url}) from the Pull requests list.`);
+    this.soon();
+    return { message: `Merged ${ref} into ${pr.base || 'main'}.`, pr: merged };
+  }
+
+  /**
+   * A row's Fix conflicts / Fix checks / Address review: the PR's Session is asked to fix it, through recovery.ts like a
+   * card's Fix (one claim per PR; a closed Session is reopened, since you asked). The card it stands on is the PR's own
+   * card when there is one, else a plain PR card for it.
+   */
+  async fixListPr(workspaceId: string, url: string, code: Extract<AttentionFailureCode, 'conflicts' | 'checks-failing' | 'changes-requested'>): Promise<{ message: string; pr: AttentionPr | null; sentTo: string | null }> {
+    const pr = await prInfo(url, 15_000);
+    if (!pr) throw new OutcomeError(502, "Couldn't read the PR from GitHub.");
+    if (settled(pr)) throw new OutcomeError(409, `The PR is already ${pr.state}.`);
+    const item: AttentionItem = this.find(`pr:${url}`) ?? {
+      id: `pr:${url}`, workspaceId, kind: 'pr', title: `Review ${pr.title}`, summary: '', at: Date.now(), orchestratorId: null, paneId: null, requestId: null, pr, options: [], actions: ['open', 'dismiss'],
+    };
+    const ref = `#${pr.number ?? ''}`;
+    const message = code === 'conflicts' ? `It conflicts with ${pr.base || 'main'}.` : code === 'checks-failing' ? 'Its checks are failing.' : 'A review requested changes.';
+    const { row, started, sent } = this.recovery.begin({
+      item, workspaceId, pr, action: 'merge', code, ...(await this.ownership(item, pr)), message, detail: null, retry: true, reopen: true,
+    });
+    const before = row.orchestratorId;
+    const out = await sent;
+    this.soon();
+    if (out.status === 'needs-you') throw new OutcomeError(409, out.reason ?? `${ref} has no Session here to send it to.`);
+    const reopened = started && !before && !!out.orchestratorId;
+    const who = out.sessionName ?? out.orchestratorId ?? 'its Session';
+    const what = code === 'conflicts' ? 'resolve the conflicts' : code === 'checks-failing' ? 'fix the checks' : 'address the review';
+    return { message: `${reopened ? 'Reopened' : 'Asked'} ${who} to ${what} on ${ref}.`, pr, sentTo: out.orchestratorId };
   }
 
   /** The Pull requests list's last answer per Workspace: the Session history joins its PR chips to it (no `gh` call). */
@@ -1863,6 +2032,16 @@ export class Attention {
           options: [],
           actions: ['dismiss'],
         });
+      }
+
+      // Stale drafts the PR-ready routine closed lately (pr-sweep.ts): one informational card, so you see what was closed.
+      const closures = recentClosures(ws.id);
+      const closedText = closedCardText(closures);
+      if (closedText) {
+        const id = `system:pr-closed:${ws.id}`;
+        // A dismissal holds until another PR is closed.
+        this.stableKeys.set(id, { key: `closed|${closures.map((c) => c.url).join(',')}`, legacy: '' });
+        items.push({ id, workspaceId: ws.id, kind: 'system', ...closedText, orchestratorId: null, paneId: null, requestId: null, pr: null, options: [], actions: ['dismiss'] });
       }
 
       // NoMac's credit is low or the daily cap is near (cloud/nomac.ts): one card for the machine, on its first Workspace.

@@ -4,6 +4,7 @@ import { randomUUID } from 'node:crypto';
 import type { Reminder } from '@shephrd/shared';
 import {
   HEALTH_CHECK,
+  PR_READY_CHECK,
   RECURRING_CAP,
   ReminderError,
   ReminderScheduler,
@@ -204,14 +205,18 @@ test('snooze: a recurring one resumes its schedule after the snoozed run', async
   assert.equal(getReminder(reminder.id)!.nextAt, T0 + 4 * H, 'back to every 1h');
 });
 
-test('ensureBuiltins: exactly one 2h health check per Workspace, shown in the Scheduled list', () => {
+test('ensureBuiltins: exactly one 2h health check and one 30m PR-ready check per Workspace, shown in the Scheduled list', () => {
   const [a, b] = [wsId(), wsId()];
-  assert.equal(ensureBuiltins([a, b], T0), 2);
+  assert.equal(ensureBuiltins([a, b], T0), 4);
   assert.equal(ensureBuiltins([a, b], T0 + MIN), 0);
   for (const ws of [a, b]) {
     const items = scheduledItems(ws);
-    assert.equal(items.reminders.length, 1);
-    const h = items.reminders[0]!;
+    assert.equal(items.reminders.length, 2);
+    const p = items.reminders.find((r) => r.builtin === 'pr-ready')!;
+    assert.equal(p.title, PR_READY_CHECK.title);
+    assert.deepEqual(p.schedule, { kind: 'every', everyMs: 30 * MIN });
+    assert.match(p.task, /Never merge/);
+    const h = items.reminders.find((r) => r.builtin === 'health')!;
     assert.equal(h.builtin, 'health');
     assert.equal(h.title, HEALTH_CHECK.title);
     assert.equal(h.task, HEALTH_CHECK.task);
@@ -227,7 +232,8 @@ test('ensureBuiltins: exactly one 2h health check per Workspace, shown in the Sc
 test('the built-in pauses instead of cancelling, resumes, reschedules, and is never recreated', () => {
   const ws = wsId();
   ensureBuiltins([ws], T0);
-  const h = scheduledItems(ws).reminders[0]!;
+  const h = scheduledItems(ws).reminders.find((r) => r.builtin === 'health')!;
+  const pr = scheduledItems(ws).reminders.find((r) => r.builtin === 'pr-ready')!;
   const paused = cancelReminder(h.id)!;
   assert.equal(paused.status, 'active');
   assert.equal(paused.enabled, false);
@@ -235,7 +241,10 @@ test('the built-in pauses instead of cancelling, resumes, reschedules, and is ne
   assert.equal(ensureBuiltins([ws], T0 + H), 0, 'a paused built-in is not recreated');
   // Still listed, paused, last.
   const { reminder: other } = add(ws, 'in 3h');
-  assert.deepEqual(scheduledItems(ws).reminders.map((r) => r.id), [other.id, h.id]);
+  assert.deepEqual(scheduledItems(ws).reminders.map((r) => r.id), [pr.id, other.id, h.id]);
+  // The PR-ready check pauses the same way.
+  assert.equal(cancelReminder(pr.id)!.enabled, false);
+  assert.equal(ensureBuiltins([ws], T0 + H), 0);
   const resumed = updateReminder(h.id, { enabled: true }, T0 + H)!;
   assert.equal(resumed.enabled, true);
   assert.equal(resumed.nextAt, T0 + 3 * H);
@@ -253,7 +262,9 @@ test('a built-in without a handler fires silently and reschedules; with one, onl
   const { s, sent, changes } = harness(ws, [ws]);
   await s.tick(T0);
   assert.equal(changes(), 1, 'creating the built-in publishes state');
-  const h = scheduledItems(ws).reminders[0]!;
+  const h = scheduledItems(ws).reminders.find((r) => r.builtin === 'health')!;
+  // Only the health check here: the PR-ready check is paused for this test.
+  cancelReminder(scheduledItems(ws).reminders.find((r) => r.builtin === 'pr-ready')!.id);
   await s.tick(T0 + 2 * H);
   assert.equal(sent.length, 0);
   let r = getReminder(h.id)!;
