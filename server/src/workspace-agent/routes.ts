@@ -17,7 +17,8 @@ import { stripSupervisorTag } from '../transcripts/notice.ts';
 import { ScopeError, resolveCaller } from '../hierarchy/scope.ts';
 import { WorkspaceAgents } from './agent.ts';
 import { OrchestratorModelError, orchestratorModelStatus, parseOrchestratorModel, updateOrchestratorModel } from './model.ts';
-import { applyOrchestratorHarness, followPrimaryHarness, orchestratorHarnessStatus, parseOrchestratorHarness } from './orchestrator-harness.ts';
+import { applyOrchestratorHarness, followPrimaryHarness, parseOrchestratorHarness } from './orchestrator-harness.ts';
+import { listOrchestratorModels, orchestratorHarnessView } from './orchestrator-models.ts';
 import { phoneSettingsRouter } from '../phone-settings.ts';
 import { instabox } from '../cloud/service.ts';
 import { onHarnessSettingsChange } from '../settings.ts';
@@ -173,7 +174,12 @@ export function workspaceAgentRouter(fleet: Fleet, prompts: PromptParser) {
   });
   /** Which driver and harness the Workspace agents run on (workspace-agent/orchestrator-harness.ts). */
   r.get('/orchestrator/harness', (_req, res) => {
-    res.json(orchestratorHarnessStatus());
+    res.json(orchestratorHarnessView());
+  });
+
+  /** The models the harness in effect reports (orchestrator-models.ts); empty when it can't say. */
+  r.get('/orchestrator/models', async (_req, res) => {
+    res.json(await listOrchestratorModels(agents.all()));
   });
 
   /**
@@ -187,7 +193,8 @@ export function workspaceAgentRouter(fleet: Fleet, prompts: PromptParser) {
       // eve is an orchestrator-only driver: it never becomes the primary harness new Sessions start on.
       const status = applyOrchestratorHarness(patch);
       if (patch.driver !== undefined || patch.harness !== undefined || patch.model !== undefined) for (const a of agents.all()) a.reconfigure();
-      res.json(status);
+      void status;
+      res.json(orchestratorHarnessView());
     } catch (err) {
       res.status(500).json({ error: (err as Error).message });
     }

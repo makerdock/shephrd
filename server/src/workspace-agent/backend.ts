@@ -1,3 +1,4 @@
+import type { OrchestratorModelOption } from '@shephrd/shared';
 import type { LiveTextUpdate } from './live-text.ts';
 
 /** One MCP server as a harness reports it: the `init` handshake's server list, or the SDK's `mcpServerStatus()`. Names only. */
@@ -49,6 +50,8 @@ export interface AgentBackend {
   close(): void;
   /** Fresher MCP server statuses after a turn (the SDK's `mcpServerStatus()`); null where there is no equivalent. */
   probeMcp?(): Promise<LiveMcp[] | null>;
+  /** The models this harness says it can run (the SDK's `supportedModels()`); null where it can't say. */
+  models?(): Promise<OrchestratorModelOption[] | null>;
 }
 
 /** The input a `turnEnded` settles, from a backend that knows it. */

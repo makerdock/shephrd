@@ -306,7 +306,7 @@ open local sessions for migration), but only these fields.
 
 - `agents` (`HarnessSettings`) and `agentKinds`: the primary harness for new agents and new Workers.
 - `orchestrator`: `harness` (`claude` | `codex` | `devin` | `eve`), `driver`, `harnesses`, `model` (Codex/Devin
-  `--model` or eve's model; null = default, always null on Claude); `endpoint` `{provider, model, tokenSet, modelPinned}`
+  `--model` or eve's model; null = default; on Claude set from the Mac only); `endpoint` `{provider, model, tokenSet, modelPinned}`
   (Claude's Anthropic-compatible endpoint: `provider` is `"Anthropic"` or the endpoint URL's **host only**, never its
   path or the token); `eve` `{defaultModel, provider, keySet}` (host only; the key as a boolean).
 - `sandbox` (Instabox; null when it couldn't be read): `installed`, `signedIn`, `githubSet`, `claudeSet`, `ready`,
@@ -533,8 +533,9 @@ user's go-ahead.
 | POST | `/workspaces/:id/agent/interrupt` | Stops the current turn (`{ok: true}`, also when none is running). No body. 404 for an unknown Workspace. Also on the phone's LAN allowlist. |
 | GET | `/orchestrator/model` | `OrchestratorModelStatus`: which Anthropic Messages-compatible endpoint and model every Workspace agent runs on (see "Orchestrator model" below), plus `tokenSource` and `envOverrides` — never the token itself. |
 | PUT | `/orchestrator/model` `OrchestratorModelUpdate` `{baseUrl?, model?, token?}` | A PATCH: each field absent keeps it, `null` clears it, a string sets it → the new `OrchestratorModelStatus`. 400 for a bad body; 409 when a patched field comes from `SHEPHRD_ORCHESTRATOR_*` in the server env or `~/.shephrd/.env`. On save, every running Workspace agent is stopped; each resumes its session on the new settings with its next message. |
-| GET | `/orchestrator/harness` | `OrchestratorHarnessStatus`: which driver and harness every Workspace agent runs on — `sdk` (the embedded Claude Agent SDK, always and only for Claude, the default) or `acpx` driving `codex`/`devin`, plus the optional `--model` override (docs/plans/orchestrator-harness.md). Or `eve`: Vercel eve (`eve-agent/`) on an OpenAI-compatible model, SubQ by default, `model` its model id; choosing it leaves the primary Session harness alone. |
+| GET | `/orchestrator/harness` | `OrchestratorHarnessStatus`: which driver and harness every Workspace agent runs on — `sdk` (the embedded Claude Agent SDK, always and only for Claude, the default) or `acpx` driving `codex`/`devin`, plus the optional model override (acpx `--model`, or the Claude SDK model; an endpoint model still wins on the SDK) and, for eve, `defaultModel` (docs/plans/orchestrator-harness.md). Or `eve`: Vercel eve (`eve-agent/`) on an OpenAI-compatible model, SubQ by default, `model` its model id; choosing it leaves the primary Session harness alone. |
 | POST | `/sessions/:id/migrate` `{harness: claude\|codex\|devin}` | Queues moving a local Session to another harness (202). 409 for cloud Sessions and other harnesses. `GET /session-migrations` lists the jobs, `GET /sessions/:id/migrations` a Session's saved handoffs |
+| GET | `/orchestrator/models` | `OrchestratorModelList` `{driver, harness, models: [{id, name?, description?}]}`: the models the harness in effect reports, asked of the harness itself (the Claude Agent SDK's `supportedModels()` on a running Workspace agent; kept a minute). Empty when it can't say or no agent runs; the Mac then shows a text field. Not on the LAN allowlist. |
 | PUT | `/orchestrator/harness` `OrchestratorHarnessUpdate` `{driver?, harness?, model?}` | A PATCH: each field absent keeps it, `null` clears it back to the default → the new `OrchestratorHarnessStatus`. 400 for a bad body. On save, every running Workspace agent is stopped; each starts **fresh** on the new driver with its next message — conversations don't port across harnesses (the ledger's `workspace_agents.driver` keys sessions per driver so one is never resumed on the wrong one). Setting `claude`, `codex` or `devin` also makes it the primary harness (`HarnessSettings.orchestrator`); `eve` does not. `{driver: null, harness: null, model: null}` means "run on the primary agent" (how the Mac's Settings → General leaves eve): the Workspace agents inherit the primary and the primary is not written. |
 | GET | `/workspaces/:id/agent/tools` | The Workspace agent's tool catalog (`{tools: [{name, description, inputSchema}]}`, JSON Schemas converted from the zod shapes): the stdio MCP server (mcp-stdio.ts) the acpx backend points its harness at fetches it here, so it never drifts from orchestrator-tools.ts. |
 | POST | `/workspaces/:id/agent/tools/call` `{name, arguments}` | One orchestrator tool call through the live agent's in-process context, for the same stdio bridge → `{result}` in the MCP shape (`content`/`isError`; validation failures are tool error results the model reads, never a thrown error). 404 for an unknown tool name. |
@@ -617,7 +618,7 @@ env or the env file (`SHEPHRD_ORCHESTRATOR_BASE_URL`, `SHEPHRD_ORCHESTRATOR_MODE
 env wins over the file (the Composio precedence), and an env-pinned field can't be changed by `PUT` (409).
 `tokenSource`/`envOverrides` in the status say where each value came from; the token is never returned. Read on each
 agent start (`server/src/workspace-agent/model.ts`), applied to running agents by restarting them on save. Wire
-types: `packages/shared/src/orchestrator-model.ts`. Mac: Settings → Orchestrator.
+types: `packages/shared/src/orchestrator-model.ts`. Mac: Settings → General → Agents ("Workspace agent model").
 
 ## Workspace agent playbook
 

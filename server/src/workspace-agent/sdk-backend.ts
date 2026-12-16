@@ -1,5 +1,6 @@
 import { createSdkMcpServer, query, tool, type CanUseTool, type McpServerConfig, type Query, type SDKSystemMessage, type SDKUserMessage } from '@anthropic-ai/claude-agent-sdk';
 import type { AgentBackend, BackendEvents, BackendUserContent } from './backend.ts';
+import type { OrchestratorModelOption } from '@shephrd/shared';
 import type { LiveInit, LiveMcp } from './backend.ts';
 import type { OrchestratorToolDef } from './orchestrator-tools.ts';
 import { spawnHeadless } from './scope.ts';
@@ -142,6 +143,17 @@ export class SdkBackend implements AgentBackend {
     try {
       const status = await this.q.mcpServerStatus();
       return status.map((s) => ({ name: s.name, status: s.status, source: s.source }));
+    } catch {
+      return null;
+    }
+  }
+
+  /** The models Claude Code reports for this login and endpoint. Null when the query is gone or can't answer. */
+  async models(): Promise<OrchestratorModelOption[] | null> {
+    if (!this.q) return null;
+    try {
+      const list = await this.q.supportedModels();
+      return list.map((m) => ({ id: m.value, name: m.displayName, description: m.description }));
     } catch {
       return null;
     }

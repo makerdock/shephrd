@@ -1,4 +1,5 @@
 import { QUEUED_TEXT_MAX, QUEUE_LIST_MAX } from '@shephrd/shared';
+import type { OrchestratorModelOption } from '@shephrd/shared';
 import { randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import { getTracker, locateTranscript } from '../transcripts/claude.ts';
@@ -625,7 +626,8 @@ export class WorkspaceAgent {
           cwd: ws.root,
           // Never inherit a herdr pane identity from the server's own terminal: herdr would bind this session to that pane.
           env: { ...headlessEnv(), ...endpoint.env },
-          model: endpoint.model,
+          // An endpoint model (Settings, or SHEPHRD_ORCHESTRATOR_MODEL) wins; else the harness setting's model.
+          model: endpoint.model ?? harness.model,
           resume,
           systemPromptAppend: systemPrompt,
           tools: this.toolDefs(),
@@ -734,6 +736,14 @@ export class WorkspaceAgent {
       console.log(`[workspace-agent] ${this.workspaceId} MCP servers at start: ${init.mcpServers.map((s) => `${s.name} (${s.status})`).join(', ') || 'none'}`);
     }
     this.publishCapabilities(init.mcpServers);
+  }
+
+  /** The models the running harness reports (`GET /api/orchestrator/models`); null when stopped or it can't say. */
+  async listModels(): Promise<{ kind: AgentBackend['kind']; models: OrchestratorModelOption[] } | null> {
+    const b = this.backend;
+    if (!b?.models) return null;
+    const models = await b.models().catch(() => null);
+    return models ? { kind: b.kind, models } : null;
   }
 
   /** After a turn: the backend's probe (`mcpServerStatus()` on the SDK) is fresher than `init`. A failed probe keeps what was published. */

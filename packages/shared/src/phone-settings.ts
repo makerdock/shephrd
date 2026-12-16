@@ -29,7 +29,7 @@ export interface PhoneOrchestratorSettings {
   driver: OrchestratorDriver;
   /** Every value `harness` may take. */
   harnesses: OrchestratorHarness[];
-  /** Codex / Devin `--model` or eve's model override; null = the harness default. Always null on Claude. */
+  /** Codex / Devin `--model` or eve's model override; null = the harness default. Claude: set from the Mac (Settings → General), not the phone. */
   model: string | null;
   /** Claude only: the Anthropic-compatible endpoint (Settings → Orchestrator on the Mac). Read-only on the phone except `model`. */
   endpoint: {
