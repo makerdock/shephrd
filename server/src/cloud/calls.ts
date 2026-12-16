@@ -450,6 +450,13 @@ export const CLOUD_CALLS: Record<string, CallSpec> = {
   // Closing and messaging the Workers the caller spawned (hierarchy/worker-control.ts). Fixed routes, scope by the route.
   close_worker: post(`${MCP}/workers/close`, { body: (a) => ({ ...pick(a, { worker: 40 }), discard: a.discard === true }) }),
   message_worker: post(`${MCP}/workers/message`, { body: (a) => pick(a, { worker: 40, text: 20_001 }) }),
+  watch_agent: post(`${MCP}/watches`, {
+    body: (a) => ({
+      ...pick(a, { action: 10, paneId: 40, label: 200, id: 40 }),
+      ...(Array.isArray(a.until) ? { until: a.until.filter((u) => typeof u === 'string').slice(0, 4) } : {}),
+      ...(typeof a.timeoutMin === 'number' ? { timeoutMin: a.timeoutMin } : {}),
+    }),
+  }),
 
   // The prompt hook (plugins/claude-code/hooks/prompt.mjs in a box): AskUserQuestion / PermissionRequest cards, the
   // same three routes the local hook calls (server/src/prompts/routes.ts). Not MCP tools; only the hook calls them.

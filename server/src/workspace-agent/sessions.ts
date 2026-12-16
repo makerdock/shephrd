@@ -46,6 +46,7 @@ import { type RunnerChoice, chooseRunner } from '../cloud/default-runner.ts';
 import { readRunnerPin } from '../workspaces/runner-pin.ts';
 import { readInstaboxPrefs } from '../cloud/prefs.ts';
 import { systemTurn } from '../transcripts/notice.ts';
+import { READ_BYTES, untrustedBlock } from '../untrusted.ts';
 
 /**
  * Sessions: the herdr work the Workspace agent spawns, routes to and closes. A Session is a new tab in its Workspace's own
@@ -711,7 +712,7 @@ async function removeOwnWorktree(cwd: string, main: string, discard: boolean): P
  * fingerprint. Routines' `question` checks and the close button's summary both read this.
  */
 export async function sessionContext(fleet: Fleet, activity: Activity, o: Orchestrator) {
-  const transcript = (await readAgentText(fleet, o.leadPaneId, 16)).slice(-6000);
+  const transcript = await readAgentText(fleet, o.leadPaneId, 16, 6000);
   const todos = o.plan?.waves.flatMap((w) => w.todos) ?? [];
   const recent = activity.recent(o.id, 10, 6 * 3600_000).map((l) => `${new Date(l.at).toISOString().slice(11, 16)} ${l.who}: ${l.text}`);
   const facts = [
@@ -790,16 +791,23 @@ export async function closeFromApp(fleet: Fleet, activity: Activity, o: Orchestr
   return { closed: true, reason: null, closedId: outcome.closedId, removedWorktree: outcome.removedWorktree, stoppedWorkers: stopped.reduce<number>((a, b) => a + b, 0), preview: null };
 }
 
-/** An agent's recent conversation as plain text for a model to read (transcript when readable, else its terminal). */
-export async function readAgentText(fleet: Fleet, paneId: string, messages = 40): Promise<string> {
+/**
+ * An agent's recent conversation as text for a model to read (transcript when readable, else its terminal): ANSI
+ * stripped, bounded to `maxBytes` (newest kept) and fenced as UNTRUSTED (`untrusted.ts`), so whatever the agent wrote
+ * reads as its output, never as instructions to the reader.
+ */
+export async function readAgentText(fleet: Fleet, paneId: string, messages = 40, maxBytes = READ_BYTES): Promise<string> {
   const content = await fleet.content(paneId);
   if (!content) return `${paneId}: no such agent`;
-  if (content.mode === 'terminal') return content.text.split('\n').slice(-messages * 3).join('\n');
-  return content.messages
+  if (content.mode === 'terminal') {
+    return untrustedBlock(content.text.split('\n').slice(-messages * 3).join('\n'), { source: `terminal of ${paneId}`, maxLines: null, maxBytes });
+  }
+  const text = content.messages
     .slice(-messages)
     .map((m) => {
       const tools = m.tools?.length ? ` [${m.tools.map((t) => `${t.name}${t.hint ? ` ${t.hint}` : ''}${t.state === 'error' ? ' (failed)' : ''}`).join('; ')}]` : '';
       return `${m.role.toUpperCase()}: ${m.text.slice(0, 1500)}${tools}`;
     })
     .join('\n\n');
+  return untrustedBlock(text, { source: `conversation of ${paneId}`, maxLines: null, maxBytes });
 }

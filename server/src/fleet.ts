@@ -94,6 +94,8 @@ export class Fleet extends EventEmitter implements CheckSource {
   readonly statusChecks = new StatusChecks(this, this.laya, (v) => this.applyVerdict(v));
   /** The last herdr snapshot, raw; the audit compares the model against it. */
   snapshot: HerdrSnapshot | null = null;
+  /** When `snapshot` was last read (ms epoch); 0 before the first. Agent watches fail when it grows old (herdr down). */
+  snapshotAt = 0;
   private seen = new Map<string, Seen>();
   private tabLabels = new Map<string, string>();
   private activity = new Map<string, number>();
@@ -392,6 +394,7 @@ export class Fleet extends EventEmitter implements CheckSource {
     this.state.herdrVersion = snap.version;
     const first = this.snapshot === null;
     this.snapshot = snap;
+    this.snapshotAt = Date.now();
     // A pane it stamps shows its harness from the next snapshot on.
     void this.harnesses.observe(snap).then((stamped) => {
       if (stamped.length) this.scheduleRefresh(0);
