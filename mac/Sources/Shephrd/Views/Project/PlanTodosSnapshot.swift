@@ -117,7 +117,7 @@ enum PlanTodosSnapshot {
                     default: return todo("W\(i)", "Todo number \(i) in a busy wave", i.isMultiple(of: 2) ? .running : .queued, pane: i.isMultiple(of: 2) && i <= 10 ? "wW:p\(i)" : nil)
                     }
                 }),
-            Wave(n: 2, summary: "", status: .queued, note: nil, todos: [todo("X1", "", .queued)]),
+            Wave(n: 2, summary: "Revoke and expire", status: .queued, note: nil, todos: [todo("X1", "One todo nobody owns, in a queued wave")]),
         ])
     }
 }

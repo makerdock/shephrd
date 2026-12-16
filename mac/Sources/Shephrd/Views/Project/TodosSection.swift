@@ -128,13 +128,22 @@ struct TodoRow: View {
                     .strikethrough(todo.status == .merged, color: Theme.text)
                     .lineLimit(1).truncationMode(.tail)
                     .help(todo.title)
-                if let text = line.text {
-                    text.font(Theme.font(12)).foregroundStyle(Theme.text).lineLimit(1).truncationMode(.tail)
-                        .contentTransition(.opacity)
-                        .help(line.plain ?? "")
+                if line.plain != nil {
+                    // The state word never truncates; the detail and owner after it do.
+                    HStack(spacing: 0) {
+                        if let state = line.state {
+                            Text(state).foregroundStyle(line.stateIsWarning ? Theme.warning : Theme.textStrong).fixedSize()
+                            if line.rest != nil { Text("  ·  ").foregroundStyle(Theme.textFaint).fixedSize() }
+                        }
+                        if let rest = line.rest { Text(rest).foregroundStyle(Theme.text).truncationMode(.tail) }
+                    }
+                    .font(Theme.font(12)).lineLimit(1)
+                    .contentTransition(.opacity)
+                    .help(line.plain ?? "")
                 }
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
+            // Room for the title and the state word ahead of the tag, which gives way below this.
+            .frame(minWidth: 120, maxWidth: .infinity, alignment: .leading)
             .layoutPriority(1)
 
             if let tag = todo.tag {
@@ -249,16 +258,6 @@ struct TodoRowLine: Equatable {
     var plain: String? {
         let s = [state, rest].compactMap { $0 }.joined(separator: " · ")
         return s.isEmpty ? nil : s
-    }
-
-    var text: Text? {
-        switch (state, rest) {
-        case (nil, nil): return nil
-        case (let s?, nil): return Text(s).foregroundColor(stateIsWarning ? Theme.warning : Theme.textStrong)
-        case (nil, let r?): return Text(r)
-        case (let s?, let r?):
-            return Text(s).foregroundColor(stateIsWarning ? Theme.warning : Theme.textStrong) + Text("  ·  ").foregroundColor(Theme.textFaint) + Text(r)
-        }
     }
 }
 
