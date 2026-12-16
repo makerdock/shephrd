@@ -28,7 +28,7 @@ import { acceptOwnWorktreeTrust, briefFor, repoFolder, startWhenShellReady, work
 import { deliverNote } from './outcomes.ts';
 import { carryTodos } from '../store/session-todos.ts';
 import { getRecord, recordOpened, shortenTitle } from '../store/session-records.ts';
-import { isAppleWork } from '../cloud/worker-runner.ts';
+import { appleWork } from '../cloud/worker-runner.ts';
 
 /**
  * Closed Projects and Sessions, so closing is reversible. `closeSession` records one before it closes anything;
@@ -329,10 +329,11 @@ async function reopenClosed(fleet: Fleet, cs: ClosedSession, deps: ReopenDeps): 
     if (!why) {
       const outcome = req?.outcome ?? 'pr';
       const repo = (await deps.originRepo(ws.root!))!;
+      const mac = appleWork(cs.name, `${req?.text ?? ''}\n${req?.prompt ?? ''}`, outcome);
       started = await deps
         // Needs NoMac by the same rule as a new Session (sessions.ts): its title and the user's own request, never the composed
         // brief. Unset, spawnCloud judged the title alone and a reopened Swift task whose title doesn't say so lost its Mac.
-        .startBox({ ws, title: cs.name.replace(/^☁︎\s*/, ''), kind: cs.kind ?? req?.kind ?? 'feature', outcome, branch: cs.branch, base: await deps.originDefault(ws.root!), repo, requestId: cs.requestId ?? cs.id, needsMac: isAppleWork(cs.name, `${req?.text ?? ''}\n${req?.prompt ?? ''}`), brief: reopenBrief(cs, req, outcome) })
+        .startBox({ ws, title: cs.name.replace(/^☁︎\s*/, ''), kind: cs.kind ?? req?.kind ?? 'feature', outcome, branch: cs.branch, base: await deps.originDefault(ws.root!), repo, requestId: cs.requestId ?? cs.id, needsMac: mac.apple, macEvidence: mac.evidence, brief: reopenBrief(cs, req, outcome) })
         .catch((err: Error) => {
           warning = err.message;
           return null;
