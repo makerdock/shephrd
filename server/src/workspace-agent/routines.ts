@@ -11,7 +11,7 @@ import { sessionContext } from './sessions.ts';
 import { ReminderScheduler } from './reminders.ts';
 import { cancelOpenRuns, failInterruptedRuns, finishRun, startRun } from './scheduler-runs.ts';
 import { SessionLiveness } from './liveness.ts';
-import { readPane } from '../herdr/client.ts';
+import { promptTerminal } from '../cloud/box-terminal.ts';
 
 /**
  * Routines: a yes/no check an orchestrator registers when it is waiting on something ("is PR #19 merged?", "has the
@@ -153,7 +153,9 @@ export class Routines {
           .orchestrators()
           .filter((o) => o.session)
           .map((o) => ({ paneId: o.leadPaneId, orchestratorId: o.id, workspaceId: o.workspaceId, name: o.name, status: o.status })),
-      screen: (paneId) => readPane(paneId, 60).then((s) => s, () => null),
+      // Through the prompt terminal: a cloud Session's box, never a dropped tab's screen (cloud/box-terminal.ts). It
+      // shares each box's read cache with the Needs-you cards, so a tick adds no exec a card read already made.
+      screen: (paneId) => promptTerminal.read(paneId, { lines: 60 }).then((r) => ({ text: r.text, source: r.source }), () => null),
       output: async (paneId) => {
         const c = await this.fleet.content(paneId).catch(() => null);
         return !c || c.mode === 'terminal' ? -1 : c.messages.length;

@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import type { PaAgent, PanePrompt, PromptOption } from '@shephrd/shared';
 import { config } from '../config.ts';
-import { readPane } from '../herdr/client.ts';
+import { TerminalUnavailable, promptTerminal, type PromptTerminal } from '../cloud/box-terminal.ts';
 import { newSession, runPrompt, type AcpxTarget } from '../pa/acpx.ts';
 import { backgroundHarness } from '../pa/settings.ts';
 import { parseScreen } from './screen.ts';
@@ -90,8 +90,12 @@ export class PromptParser {
   /** True for a pane whose agent process is gone: its screen is a shell, never a prompt to parse or answer. */
   private readonly exited: (paneId: string) => Promise<boolean>;
 
-  constructor(exited: (paneId: string) => Promise<boolean> = async () => false) {
+  /** Where the screen is read: herdr for a local pane, a cloud Session's box for its mirror pane (box-terminal.ts). */
+  private readonly terminal: Pick<PromptTerminal, 'read'>;
+
+  constructor(exited: (paneId: string) => Promise<boolean> = async () => false, terminal: Pick<PromptTerminal, 'read'> = promptTerminal) {
     this.exited = exited;
+    this.terminal = terminal;
     fs.mkdirSync(this.home, { recursive: true });
   }
 
@@ -102,7 +106,14 @@ export class PromptParser {
   async prompt(paneId: string): Promise<PanePrompt> {
     // A dead agent's shell is no prompt: parsing it would ask a model, and an answer would run as a command.
     if (await this.exited(paneId)) return { status: 'failed', error: AGENT_EXITED };
-    const screen = (await readPane(paneId, SCREEN_LINES)).trimEnd();
+    let screen: string;
+    try {
+      screen = (await this.terminal.read(paneId, { lines: SCREEN_LINES })).text.trimEnd();
+    } catch (err) {
+      // A cloud Session's box that can't be read: never its mirror tab's screen instead (it may be this Mac's shell).
+      if (err instanceof TerminalUnavailable) return { status: 'failed', error: err.message };
+      throw err;
+    }
     const key = createHash('sha1')
       .update(screen.split('\n').slice(-KEY_LINES).map((l) => l.trimEnd()).join('\n'))
       .digest('hex');

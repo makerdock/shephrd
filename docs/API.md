@@ -23,7 +23,7 @@ A phone reaches a small allowlist of these routes through a separate, opt-in lis
 | GET | `/agents/:paneId/screen?lines=` | Raw terminal text. |
 | GET | `/agents/:paneId/prompt` | `PanePrompt` for a blocked agent (poll while `parsing`). |
 | POST | `/agents/:paneId/prompt` `{text}` | Types `text` into the agent and presses Enter. A local agent still launching (its first turn, up to 60 s; herdr refuses it) is retried for 10 s (`send_to_session`, `message_project`: 65 s), then `agent_starting`. A cloud Session's mirror pane: into its box, confirmed ("Cloud Sessions" → Prompts; errors carry `code` `box_unreachable`, `box_no_agent`, `box_unconfirmed` or `agent_blocked`). |
-| POST | `/agents/:paneId/prompt/answer` `{optionIndex, expect}` or `{text, expect}` | Answers a blocked agent's prompt the ovis way: finds the options on screen, presses ↑/↓ to the chosen one, Enter (never types the option's number; many menus aren't numbered). `text` only when `prompt.freeText`. 409 when the prompt on screen is no longer `expect`. For a cloud Session's mirror pane with a `session.cloud.link`, nothing is typed: `{optionIndex: 0}` on a `detached` link is its card's Reconnect (the same as `/reconnect`), anything else is 409 with `link.detail`. |
+| POST | `/agents/:paneId/prompt/answer` `{optionIndex, expect}` or `{text, expect}` | Answers a blocked agent's prompt the ovis way: finds the options on screen, presses ↑/↓ to the chosen one, Enter (never types the option's number; many menus aren't numbered). `text` only when `prompt.freeText`. 409 when the prompt on screen is no longer `expect`. A cloud Session's pane (Lead or Worker) is read and answered **in its box** ("Cloud Sessions" → Prompts in the terminal), whether or not its mirror tab is attached, and never by typing into the tab. There `expect` is required whenever the prompt has a question (409 "look again" without it), and the answer is 409 only when the box can't be reached, Claude Code isn't running in it, or its screen changed before the keys (nothing is typed then). `{optionIndex: 0}` is always the prompt's first option: Reconnect is `/reconnect` only. |
 | POST | `/agents/:paneId/keys` `{keys[]}` | Raw keys (`pane.send_keys`, which works while blocked): Esc, interrupts. Use `/prompt/answer` for options. 409 with the reason for a cloud Session's mirror pane that is not attached to its box (`session.cloud.link`): the pane shows this Mac's shell then. |
 | POST | `/agents/:paneId/reconnect` (`?fresh=1`: Reset tab) | Reattaches a cloud Session's mirror tab whose connection to its box dropped ("Cloud Sessions" → Reconnecting). `?fresh=1` clears the pane's screen first (`link.canReset`). → `{ok: true, already}` (`already`: it was attached) only once the attach line ran. 404 not a mirror tab; 409 with what to do instead (something is running in the tab, the tab is on another tmux session, the box is paused or deleted, the prompt couldn't be shown empty, the line never echoed); 502 Instabox unreachable. Localhost only. |
 | POST | `/agents/:paneId/focus` | Focuses the pane in the herdr TUI ("Open in herdr"). |
@@ -58,13 +58,15 @@ the card goes when the screen no longer shows it.
   ("Yes") and Codex's hook review ("Continue without trusting") on a pane Shephrd started for a folder it made (a Session's
   worktree; an idea folder, checked by the pane's stamp and cwd). The idea pipeline also answers them later on, when such a
   pane is found stuck on one after its start-up watch ended (a server restart). Any other trust screen is a card.
+- **Cloud Sessions.** A cloud Session's panes (Lead and Workers) are read and answered in the box, not on the mirror tab
+  ("Cloud Sessions" → Prompts in the terminal), so a prompt waiting in the box gets its card even while the tab is down.
 - **Answering** re-reads the screen and refuses (409) when the prompt there is not that one; then it types the answer: a
   menu option as ↑/↓ from the cursor then Enter (never a digit; on a scope row, ←/→ between its scopes), a y/n as `y`/`n`
   then Enter, text then Enter. It re-reads the screen for up to 5 s and says whether the agent moved on.
 
 | Method | Path | Does |
 |---|---|---|
-| POST | `/screen-prompts/:id/answer` `ScreenPromptAnswer` | `{option: n}` (0-based) or `{text}` → `ScreenPromptAnswerResult {ok, keys, movedOn, prompt}` (`prompt`: what is on screen now when it didn't move on). 409 when the prompt left the screen or changed; 400 for an answer that doesn't fit it (text for a menu, no such option). Only a prompt Shephrd put on a card has an id here. On the LAN too (below). A `file` request takes no pasted value (400). |
+| POST | `/screen-prompts/:id/answer` `ScreenPromptAnswer` | `{option: n}` (0-based) or `{text}` → `ScreenPromptAnswerResult {ok, keys, movedOn, prompt}` (`prompt`: what is on screen now when it didn't move on). 409 when the prompt left the screen or changed; 400 for an answer that doesn't fit it (text for a menu, no such option). A cloud Session's pane is answered in its box, never through its mirror tab: 409 when the box can't be reached or Claude Code isn't running in it. Only a prompt Shephrd put on a card has an id here. On the LAN too (below). A `file` request takes no pasted value (400). |
 | POST | `/secrets/:id/file?filename=<name>` raw bytes (`application/octet-stream`) | The upload for a `file` request: same reply as `/answer`. 400 a wrong extension, an empty file or a text request, 413 over 1 MB, 409 not open, 403 an unsafe env target. Authenticated like every route (the Mac's `X-Shephrd` + token; a paired phone on the LAN, exact path on the allowlist). The body is never logged or echoed. |
 
 `GET /agents/:paneId/prompt` (the chat's blocked panel) answers a recognised menu or y/n question at once from the same
@@ -1855,6 +1857,18 @@ CloudChatState { source: 'transcript' | 'screen' | 'none'; reason?: 'mirror-down
   typed into the Mac's pane. Errors: `box_unreachable` (exec failed; not confirmed), `box_no_agent`, `agent_blocked`,
   `box_unconfirmed` (typed, never taken), `box_error`. A slash command is confirmed by leaving the composer. One Message
   at a time per box; a delivered one marks the box working so the bridge polls it.
+- **Prompts in the terminal.** A prompt no hook holds (a hook card that timed out after `SHEPHRD_PROMPT_WAIT_S`, folder
+  trust, a y/n) is read off the **box's** tmux, not the mirror tab (`server/src/cloud/box-terminal.ts`, routed by the
+  pane's `shephrd_runner`/`shephrd_box` stamps): the Needs-you screen card, the chat prompt card
+  (`GET /agents/:paneId/prompt`), both answer routes and Session liveness use it. One exec reads the last 60 rows
+  (`capture-pane -p -J`, ≤ 32 KB from the box), redacted and trimmed to 120 lines / 40 KB on the server. An answer is one
+  exec that types only when Claude Code is the tty's foreground process and the screen's tail is still the one the server
+  checked; keys are tmux key names from a fixed list, text is `send-keys -H` hex with control characters dropped, and it
+  queues with Messages (one writer per box). Per box: the state from the provider's list (a paused box is never woken),
+  concurrent reads share one exec, a read is reused for 1.5 s (a menu watch 15 s), at most 40 read execs a minute. When
+  the box can't be read, the tab's screen is used for **reading** only while its link is clear and its foreground is the
+  ssh to that box (liveness alerts then say "read from its mirror tab"; box reads say "read from its box"); otherwise
+  nothing is read, no card is made, and an answer is 409. Nothing on a prompt path is ever typed into a mirror tab.
 - **Close.** `POST /sessions/:id/close` and `close_session` check the box for uncommitted or unpushed work over exec and
   refuse (`closed: false` with the reason) unless `discard: true`; then the box is deleted and the tab closed. A box that
   can't be read is never treated as safe. Reopening a closed cloud Session is not supported.
