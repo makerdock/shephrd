@@ -28,13 +28,6 @@ final class PRViewerModel {
     enum Tab: String, CaseIterable, Identifiable {
         case conversation, files, checks
         var id: String { rawValue }
-        var symbol: String {
-            switch self {
-            case .comment: return "bubble.left"
-            case .approve: return "checkmark"
-            case .requestChanges: return "arrow.uturn.backward"
-            }
-        }
         var title: String {
             switch self {
             case .conversation: return "Conversation"
@@ -47,6 +40,13 @@ final class PRViewerModel {
     enum ReviewEvent: String, CaseIterable, Identifiable {
         case comment = "COMMENT", approve = "APPROVE", requestChanges = "REQUEST_CHANGES"
         var id: String { rawValue }
+        var symbol: String {
+            switch self {
+            case .comment: return "bubble.left"
+            case .approve: return "checkmark"
+            case .requestChanges: return "arrow.uturn.backward"
+            }
+        }
         var title: String {
             switch self {
             case .comment: return "Comment"

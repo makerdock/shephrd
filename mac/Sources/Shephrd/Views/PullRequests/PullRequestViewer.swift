@@ -440,10 +440,11 @@ struct PRVerdictControl: View {
         HStack(spacing: 2) {
             ForEach(PRViewerModel.ReviewEvent.allCases) { e in
                 let on = selection == e
+                let iconColor: Color = (on && e == .approve) ? Theme.ok : Theme.textFaint
                 Button { selection = e } label: {
                     HStack(spacing: 5) {
                         Image(systemName: e.symbol).font(.system(size: 10.5, weight: .semibold))
-                            .foregroundStyle(on && e == .approve ? Theme.ok : Theme.textFaint)
+                            .foregroundStyle(iconColor)
                         Text(e.title).font(Theme.font(12, on ? .semibold : .medium))
                     }
                     .foregroundStyle(on ? Theme.textStrong : Theme.text)
