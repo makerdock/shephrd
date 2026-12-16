@@ -148,6 +148,12 @@ export interface CloudSpawnInput {
   repo: string;
   requestId: string;
   brief: string;
+  /**
+   * The task itself is Swift/Xcode work (judged from the title and the user's own request, never the composed `brief`, which
+   * carries memory and repo notes that mention Swift and `mac/` on any task). Unset: judged from the title alone. With no NoMac
+   * key a true value refuses the start; a false one starts the box without it.
+   */
+  needsMac?: boolean;
   /** Why it runs in a box and who chose it (`shephrd_runner_reason` / `shephrd_runner_by`). */
   runnerReason?: string;
   runnerBy?: RunnerChosenBy;
@@ -249,7 +255,7 @@ export async function spawnCloud(input: CloudSpawnInput, rt: CloudRuntime = clou
     branch: input.branch,
     base: input.base,
     brief: input.brief,
-    needsMac: isAppleWork(input.title, input.brief),
+    needsMac: input.needsMac ?? isAppleWork(input.title, ''),
     // ~/.shephrd/context.json in the box: the SessionStart hook's level line (prework.ts contextJson).
     context: { level: 'project', workspace: input.ws.name, parent: input.ws.id, skill: 'shephrd-project' },
   });
