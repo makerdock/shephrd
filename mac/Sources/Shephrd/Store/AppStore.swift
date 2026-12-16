@@ -380,6 +380,8 @@ final class AppStore {
     var workspaceVisitedAt: [String: Double] = [:]
     /// When you last unarchived a Workspace (ms, by `archiveKey`). It is not auto-archived again until it has new activity.
     var keptAt: [String: Double] = [:]
+    /// Now in ms; tests set it to pin the 3-day rule.
+    @ObservationIgnored var clock: () -> Double = { Date().timeIntervalSince1970 * 1000 }
     /// Where the four above are kept: `UserDefaults.standard` in the app; an off-screen render passes a scratch suite so
     /// it never writes the app's preferences (`--render-server-switcher`).
     @ObservationIgnored let prefs: UserDefaults
@@ -830,13 +832,18 @@ final class AppStore {
     var activeWorkspaces: [Workspace] { workspaces.filter { !isArchived($0) } }
     var archivedWorkspaces: [Workspace] { workspaces.filter { isArchived($0) } }
 
-    /// Archived by hand, or automatically: idle, nothing needs you, nothing unread, and not the open Workspace.
-    /// A Workspace with an open Needs-you card is never archived, by hand or not: the card brings it back, and the
-    /// archive rule applies again once the last card clears. Likewise a running turn (a Project agent or any Session
-    /// working) surfaces the Workspace as active, without touching `archivedWorkspaceKeys`: the user's archive intent
-    /// returns when the run ends.
+    /// Archived by hand, or automatically (`isAutoArchived`). A Workspace with an open Needs-you card is never archived,
+    /// by hand or not: the card brings it back, and the archive rule applies again once the last card clears. Likewise
+    /// a Workspace with queued or running work (`isBusy`) shows as active, without touching `archivedWorkspaceKeys`: the
+    /// user's archive intent returns when the work ends.
     func isArchived(_ ws: Workspace) -> Bool {
-        !hasOpenCards(ws) && runningAgents(in: ws) == 0 && (isManuallyArchived(ws) || isAutoArchived(ws))
+        !hasOpenCards(ws) && !isBusy(ws) && (isManuallyArchived(ws) || isAutoArchived(ws))
+    }
+
+    /// Queued or running work in the Workspace (`WorkspaceArchive.isBusy`): the local-agent queue (`systemLoad.slots`),
+    /// Sessions and Projects (cloud boxes too), Workers and the Workspace agent.
+    func isBusy(_ ws: Workspace) -> Bool {
+        WorkspaceArchive.isBusy(ws, running: runningAgents(in: ws), slotQueue: systemLoad?.slots.queue ?? [])
     }
 
     /// An open Needs-you card: a live one or a Project that needs you. A snoozed card counts too (quietly: no badge),
@@ -847,13 +854,15 @@ final class AppStore {
 
     func isManuallyArchived(_ ws: Workspace) -> Bool { archivedWorkspaceKeys.contains(Self.archiveKey(ws)) }
 
+    /// Auto-archive: not the open Workspace, nothing queued or running, nothing needs you, and no activity for 3 days
+    /// (`WorkspaceArchive.idleLimit`). Nothing is stored: a Workspace that gets work or activity is active again.
     func isAutoArchived(_ ws: Workspace) -> Bool {
         let key = Self.archiveKey(ws)
         guard ws.id != selectedWorkspaceId,
-              runningAgents(in: ws) == 0,
+              !isBusy(ws),
               !ws.orchestrators.contains(where: \.needsYou),
               attentionCount(ws.id) == 0,
-              !hasUnread(ws) else { return false }
+              WorkspaceArchive.isIdleLongEnough(lastActivity: max(ws.lastActivityAt ?? 0, latestActivity(ws)), now: clock()) else { return false }
         // Unarchived by hand: stays out until something new happens there.
         if let kept = keptAt[key], latestActivity(ws) <= kept { return false }
         return true

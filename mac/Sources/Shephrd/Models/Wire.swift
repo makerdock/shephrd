@@ -426,6 +426,9 @@ struct Workspace: Codable, Hashable, Identifiable, Sendable {
     var logo: WorkspaceLogo?
     /// Where new Sessions run: `auto` (when absent), `local` or `cloud`. Set from the sidebar menu.
     var runnerDefault: String?
+    /// ms: the newest sign of life (an agent turn, a Session started or ended, a message to its agent, a merged PR), computed
+    /// by the server (`workspace-agent/last-activity.ts`). `WorkspaceArchive` archives a Workspace only 3 days after it. Absent on older servers.
+    var lastActivityAt: Double?
 
     var displayName: String { profile?.name ?? name }
     /// The repo's folder name ("lumen-app"), else the herdr label: what the monogram is made from.
@@ -516,8 +519,9 @@ struct WorkspacePatch: Decodable, Hashable, Sendable {
     var scheduled: ScheduledItems??
     var profile: WorkspaceProfile??
     var logo: WorkspaceLogo??
+    var lastActivityAt: Double??
 
-    private enum Keys: String, CodingKey { case id, name, root, orchestrators, workspaceAgentId, workspaceAgent, closedSessions, agentSessions, scheduled, profile, logo }
+    private enum Keys: String, CodingKey { case id, name, root, orchestrators, workspaceAgentId, workspaceAgent, closedSessions, agentSessions, scheduled, profile, logo, lastActivityAt }
 
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: Keys.self)
@@ -537,6 +541,7 @@ struct WorkspacePatch: Decodable, Hashable, Sendable {
         scheduled = try field(.scheduled)
         profile = try field(.profile)
         logo = try field(.logo)
+        lastActivityAt = try field(.lastActivityAt)
     }
 
     func apply(to ws: inout Workspace) {
@@ -550,6 +555,7 @@ struct WorkspacePatch: Decodable, Hashable, Sendable {
         if let scheduled { ws.scheduled = scheduled }
         if let profile { ws.profile = profile }
         if let logo { ws.logo = logo }
+        if let lastActivityAt { ws.lastActivityAt = lastActivityAt }
     }
 }
 
