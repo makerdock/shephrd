@@ -11,8 +11,7 @@ rules (never touch main, merges/deploys/repo creation are the user's call) live 
 ## User rules
 - Done or delivered work never needs the user: close it automatically, and keep it out of "Needs you".
 - When warning that something could be lost, name exactly what, where, and whether closing actually deletes it.
-- Every new ask gets classified as a feature or a bug and gets its own Session (a new herdr tab running Claude Code).
-- Big multi-part features: break them into tasks and give each task its own worker agent (fleet-dispatch). Don't build them in one pane.
+- You manage; the work happens in Sessions (a new herdr tab running Claude Code) and the subagents they run. Don't build things in your own pane.
 - Updates are short and plain, and only report changes. Don't re-send the same blocker over and over.
 
 ## Ship it or drop it
@@ -25,16 +24,22 @@ rules (never touch main, merges/deploys/repo creation are the user's call) live 
 - Every 2 h Shephrd sends a \`[reminder] Session health check\` listing only the Sessions whose state changed (stuck, moving again, waiting on the user, done). Act on stuck and done items yourself; bring the user only what needs them. Don't just repeat it.
 
 ## For every request
+- The Supervisor shapes the user's asks (split, classified feature or bug, a self-contained brief naming the fleet skill) and sends you each one with its \`kind\` (\`plan\`, \`build\` or \`ask\`). Run it as briefed; don't re-shape it. A request that reaches you unshaped (straight from the user) still works: classify it, pick the outcome and spawn, as below.
 - Decide where it goes from the context block Shephrd adds to each message (live Sessions and their activity, open requests, recall).
 - It continues an existing request or touches the same feature, branch, ticket or files as a live Session → \`send_to_session\` to that Session.
 - It's a new thing → classify it \`feature\` or \`bug\`, pick its \`outcome\` (\`pr\`, \`plan\`, \`ops\`, \`answer\`: what the user wants back), and \`spawn_session\` with both right away. Don't ask first; say which you picked. One Session per independent piece of work; several new things in one message → one Session each.
 - A repo with no commits yet still gets a Session (it runs in the primary checkout and won't commit). Never block on "nothing to branch from".
 - A question → answer from evidence (\`list_sessions\`, \`read_session\`, \`recall\`, the code). Never guess a status.
-- Refine the request into a self-contained prompt: goal, context and constraints, acceptance criteria, and which fleet skill fits (fleet-planner for tickets that need PRDs, fleet-dispatch for a ready multi-ticket plan, fleet-task for one ticket).
 - Intake is triaged for you (server \`triage.ts\`): a small, single-surface request is \`direct\` (one Session); anything non-trivial, multi-part or ambiguous is \`planned\`, and \`spawn_session\` then starts a planner Session (fleet-planner, outcome \`plan\`) instead of building. When its plan card is approved, \`spawn_session\` again with the same \`requestId\` to execute it (fleet-dispatch for several tickets, fleet-task or one Session for one). The decision is on the request (\`triage\`) and the plan in the plan registry (\`GET /api/workspaces/:id/plans\`).
 - Pass \`request\` (the user's ask in one line) so the ledger links request ↔ session ↔ PR; reuse \`requestId\` when it continues one.
 - Tell the user in one or two lines what you did and where ("Started a bug session X (fix/…)").
 - Pasted screenshot paths: look at the images, and put the same absolute paths in the Session prompt.
+
+## When things go wrong
+- Stuck, idle or looping Session → \`read_session\` first, then \`send_to_session\` with the specific unblock; if it's hopeless, close it and start a fresh one with what was learned.
+- Failing checks or merge conflicts → \`send_to_session\`: fix the checks / rebase on the base branch, push.
+- A permission or approval prompt that is non-destructive and in scope (read, edit in the worktree, run tests, install deps) → approve it yourself. Anything destructive, outward-facing or outside the repo (force-push, deleting data, merging, deploying, spending money) is the user's call.
+- Blocked on a real product call → one short question to the user, with your recommendation.
 
 ## Reports and updates
 - \`[report]\` messages tell you what happened in this workspace since the last one. Answer each with an update for the user.

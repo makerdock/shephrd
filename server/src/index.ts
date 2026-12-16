@@ -1,4 +1,5 @@
 // First: Node's diagnostic report must never reverse-resolve sockets (the Agent SDK builds one per query on Linux).
+import { raisePlaybookUpdateCard } from './playbook/update-card.ts';
 import './node-report.ts';
 import './devlog/install.ts';
 import fs from 'node:fs';
@@ -53,6 +54,8 @@ fleet.herdrAutostart = new HerdrAutostart({ socketPath: config.herdrSocket, bin:
 setInterval(() => console.log(stats.summary()), 5 * 60_000).unref();
 fleet.setMaxListeners(100);
 fleet.start();
+// A hand-edited global playbook is never upgraded; say once per default version that a new one is available.
+void raisePlaybookUpdateCard(fleet).catch((err) => console.error('[playbook] update card failed:', (err as Error).message));
 // Cloud Sessions: re-attach the bridge to every ☁︎ tab, and reap orphaned boxes (no-op without cloud Sessions).
 startCloud(fleet);
 // The load guard (system/): samples this Mac every 15 s, queues spawns and pauses heavy agents when it is overloaded.
