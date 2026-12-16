@@ -32,8 +32,11 @@ final class SideChatTests: XCTestCase {
     func testTargetsListTheWorkspaceAgentThenEachProjectWithItsWorkers() throws {
         let store = demoStore()
         let targets = store.sideChatTargets(in: try workspace(store))
-        XCTAssertEqual(targets.first?.paneId, "agent:wA")
-        XCTAssertEqual(targets.first?.kind, .workspaceAgent)
+        XCTAssertEqual(targets.first?.paneId, Supervisor.paneId)
+        XCTAssertEqual(targets.first?.kind, .supervisor)
+        XCTAssertEqual(targets.first?.label, "Supervisor")
+        XCTAssertEqual(targets[1].paneId, "agent:wA")
+        XCTAssertEqual(targets[1].kind, .workspaceAgent)
         XCTAssertEqual(Set(targets.map(\.paneId)).count, targets.count, "no pane listed twice")
 
         let lead = try XCTUnwrap(targets.firstIndex { $0.paneId == "wA:share.lead" })
@@ -49,9 +52,46 @@ final class SideChatTests: XCTestCase {
         XCTAssertTrue(targets.contains { $0.paneId == "wA:feed.w1" && $0.kind == .worker })
     }
 
-    func testDefaultMountIsTheWorkspaceAgent() throws {
+    func testDefaultMountIsTheSupervisor() throws {
         let store = demoStore()
+        let target = store.sideChatTarget(for: try workspace(store))
+        XCTAssertEqual(target.paneId, "agent:supervisor")
+        XCTAssertEqual(target.kind, .supervisor)
+    }
+
+    func testASavedWorkspaceAgentMountIsKept() throws {
+        let store = demoStore()
+        store.setSideChatMount(paneId: "agent:wA", workspaceId: "wA")
         XCTAssertEqual(store.sideChatTarget(for: try workspace(store)).paneId, "agent:wA")
+        let next = demoStore(fresh: false)
+        XCTAssertEqual(next.sideChatTarget(for: try workspace(next)).paneId, "agent:wA", "kept across a relaunch")
+    }
+
+    func testTheSupervisorShowsThePagesTranscript() throws {
+        let store = demoStore()
+        let target = store.sideChatTarget(for: try workspace(store))
+        XCTAssertEqual(store.messages(for: target.paneId).count, store.transcripts[Supervisor.paneId]?.count)
+        XCTAssertFalse(store.messages(for: target.paneId).isEmpty)
+    }
+
+    func testOpeningTheSupervisorMountsItInTheSelectedWorkspace() throws {
+        let store = demoStore()
+        store.setSideChatMount(paneId: "wA:share.w2", workspaceId: "wA")
+        store.openInSideChat(paneId: Supervisor.paneId)
+        XCTAssertEqual(store.sideChatTarget(for: try workspace(store)).paneId, Supervisor.paneId)
+        XCTAssertEqual(store.selectedWorkspace?.id, "wA", "it doesn't select a pseudo-Workspace")
+    }
+
+    func testTheSideChatIsHiddenOnlyOnTheSupervisorPage() {
+        let store = demoStore()
+        store.showOverview = true
+        store.overviewTab = .supervisor
+        XCTAssertTrue(store.supervisorPageShowing)
+        store.overviewTab = .standup
+        XCTAssertFalse(store.supervisorPageShowing)
+        store.showOverview = false
+        store.overviewTab = .supervisor
+        XCTAssertFalse(store.supervisorPageShowing)
     }
 
     func testOpenInSideChatMountsPersistsAndAsksForFocus() throws {
@@ -76,10 +116,10 @@ final class SideChatTests: XCTestCase {
         XCTAssertFalse(store.sideChat.wantsFocus, "setting the mount alone doesn't ask for focus")
     }
 
-    func testAGonePaneFallsBackToTheWorkspaceAgent() throws {
+    func testAGonePaneFallsBackToTheSupervisor() throws {
         let store = demoStore()
         store.setSideChatMount(paneId: "wA:closed-long-ago.lead", workspaceId: "wA")
-        XCTAssertEqual(store.sideChatTarget(for: try workspace(store)).paneId, "agent:wA")
+        XCTAssertEqual(store.sideChatTarget(for: try workspace(store)).paneId, "agent:supervisor")
     }
 
     func testSendingFromAWorkerChatShowsTheMessageInIt() {

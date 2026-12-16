@@ -1,11 +1,12 @@
 import Foundation
 import Observation
 
-/// One chat the right side panel can mount (`SideChatPanel`): the Workspace agent, a Session/Project's lead (or another
+/// One chat the right side panel can mount (`SideChatPanel`): the Supervisor (the default; its pane is `Supervisor.paneId`,
+/// the same transcript as the Overview's Supervisor page), the Workspace agent, a Session/Project's lead (or another
 /// agent in its tab), or a Worker it spawned. Any of them renders through `ChatView(paneId:)`: the Workspace agent's
 /// headless pane is `agent:<workspaceId>`, the rest are herdr panes (`GET /agents/:paneId/content`).
 struct SideChatTarget: Identifiable, Hashable {
-    enum Kind: Hashable { case workspaceAgent, project, worker }
+    enum Kind: Hashable { case supervisor, workspaceAgent, project, worker }
 
     var paneId: String
     var kind: Kind
@@ -39,12 +40,14 @@ final class SideChatState {
 }
 
 extension AppStore {
-    /// Every chat the side panel can mount for `ws`, in picker order: the Workspace agent, then each Session/Project's
+    /// Every chat the side panel can mount for `ws`, in picker order: the Supervisor, the Workspace agent, then each Session/Project's
     /// lead, the other agents in its tab and its Workers.
     func sideChatTargets(in ws: Workspace) -> [SideChatTarget] {
-        var out = [SideChatTarget(paneId: AppStore.agentPane(ws.id), kind: .workspaceAgent, label: "Workspace agent",
+        var out = [SideChatTarget(paneId: Supervisor.paneId, kind: .supervisor, label: "Supervisor",
+                                  detail: "Every Workspace", orchestratorId: nil, status: agentState(Supervisor.id).status.agentStatus),
+                   SideChatTarget(paneId: AppStore.agentPane(ws.id), kind: .workspaceAgent, label: "Workspace agent",
                                   detail: ws.displayName, orchestratorId: nil, status: agentState(ws.id).status.agentStatus)]
-        var seen: Set<String> = [out[0].paneId]
+        var seen: Set<String> = Set(out.map(\.paneId))
         for o in projects(in: ws) {
             for (i, a) in o.agents.enumerated() where seen.insert(a.paneId).inserted {
                 let label = i == 0 ? o.displayName : "\(o.displayName) · @\(a.handle ?? a.kind)"
@@ -73,7 +76,7 @@ extension AppStore {
         return out
     }
 
-    /// The chat the side panel shows for `ws`: its last mount while that pane still exists, else the Workspace agent.
+    /// The chat the side panel shows for `ws`: its last mount while that pane still exists, else the Supervisor (no saved choice, or its pane is gone).
     func sideChatTarget(for ws: Workspace) -> SideChatTarget {
         let targets = sideChatTargets(in: ws)
         let saved = sideChat.mounts[ws.id] ?? prefs.string(forKey: SideChatState.mountKey(ws.id))
@@ -91,7 +94,9 @@ extension AppStore {
     /// the panel's composer focus, and asks `RootView` to open the panel (`openRequest`). A pane in another Workspace
     /// selects that Workspace first, since the panel shows the selected one's chats.
     func openInSideChat(paneId: String) {
-        guard let wsId = sideChatWorkspaceId(ofPane: paneId) else {
+        // The Supervisor belongs to no Workspace: it mounts in the selected one's panel.
+        let wsId = paneId == Supervisor.paneId ? selectedWorkspace?.id : sideChatWorkspaceId(ofPane: paneId)
+        guard let wsId else {
             toast = "No agent \(paneId) in the fleet"
             return
         }
@@ -120,6 +125,9 @@ extension AppStore {
         if unlessSideChat && sideChat.wantsFocus { return }
         requestComposerFocus(force: force)
     }
+
+    /// True on the Overview's Supervisor page, where the side chat is hidden: that page already shows the Supervisor chat.
+    var supervisorPageShowing: Bool { showOverview && overviewTab == .supervisor }
 
     /// Remember the mount without asking for focus.
     func setSideChatMount(paneId: String, workspaceId: String) {
