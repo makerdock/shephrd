@@ -761,7 +761,7 @@ works. Text over the 4000 limit once folded, or `request-changes` with nothing t
 user's confirmation there calls `POST /artifacts/:id/decision`, with the `version` the viewer opened and the `planId` and
 `deliveredAt` of the state the sheet was built from (the page never supplies them). Both apps re-read the Workspace's
 artifact list when an artifact is opened, and their loaded lists when the event stream reconnects, so that `version` is the
-current one. The page sends only answered questions. Cancelling answers the page with
+current one. **After the server accepts an Approve** (`choice: approve`, result `ok` and `status: approved`: `ArtifactBridge.closesViewer`) the Mac viewer closes itself, back over the page it was opened from, with a "Plan approved" toast; Request changes, a cancelled sheet or any error leaves it open and the page shows the result. There is no partial approval: the page sends nothing for a single answer, and its answers ride along with Approve. The page sends only answered questions. Cancelling answers the page with
 `shephrd:result` `ok:false`; one sheet at a time, and after 3 cancels the viewer stops asking until it is reopened. Types: `ArtifactDecisionRequest`,
 `ArtifactDecisionState`, `ArtifactDecisionResult` (Swift mirrors in `mac/Sources/Shephrd/Models/Wire.swift`). Code:
 `server/src/artifacts/decision.ts`.
