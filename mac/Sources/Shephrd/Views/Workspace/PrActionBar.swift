@@ -2,10 +2,12 @@ import AppKit
 import SwiftUI
 
 /// The buttons under an expanded PR row (`SessionPr.ctas` / `RepoPr.ctas`, picked by the server from the PR's state and
-/// your pins and hides; docs/API.md "PR actions"). The primary one is filled, the rest bordered, then `…` with Open on
-/// GitHub, Copy link and Customize actions. Merge and Close ask first in a small popover with the server's line ("Merge
-/// #519 into main?"). A pinned button the state forbids is greyed with the reason as its help. While one runs, it shows
-/// a spinner and the others wait.
+/// your pins and hides; docs/API.md "PR actions"), drawn like a Needs-you card's merge controls: Merge is the cards'
+/// aqua pill (`MergePillStyle`, lock icon), another primary an ink capsule, the rest outlined capsules (`ChatButtonStyle`;
+/// Close the destructive one; Fix conflicts / Fix checks with the cards' icons), then the card header's quiet `…` (Open
+/// on GitHub, Copy link, Customize actions). Merge and Close confirm in place of the row, as a card's merge does (the
+/// server's line, Confirm, ✕). A pinned button the state forbids is greyed with the reason as its help; the one running
+/// shows the app's `Spinner` and the others wait.
 struct PrActionBar: View {
     @Environment(AppStore.self) private var store
     var url: String
@@ -15,71 +17,111 @@ struct PrActionBar: View {
     var ctas: [PrCta]
     var workspaceId: String
     var orchestratorId: String?
-    /// Snapshots only: draw this button's confirm popover content inline, as if it were open.
-    var showsConfirmFor: PrCtaId? = nil
     @State private var confirming: PrCtaId?
+
+    init(url: String, number: Int?, repo: String?, headSha: String?, ctas: [PrCta], workspaceId: String, orchestratorId: String?,
+         showsConfirmFor: PrCtaId? = nil) {
+        self.url = url
+        self.number = number
+        self.repo = repo
+        self.headSha = headSha
+        self.ctas = ctas
+        self.workspaceId = workspaceId
+        self.orchestratorId = orchestratorId
+        _confirming = State(initialValue: showsConfirmFor)
+    }
 
     /// Open on GitHub lives in `…`; every other known button is drawn.
     private var shown: [PrCta] { ctas.filter { $0.id != .unknown && $0.id != .openGithub } }
     private var running: PrCtaId? { store.prActionsRunning[url] }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            FlowRow(spacing: 6) {
-                ForEach(shown, id: \.id) { cta in button(cta) }
-                more
-            }
-            if let id = showsConfirmFor, let cta = ctas.first(where: { $0.id == id }), let line = cta.confirm {
-                confirmBox(cta, line)
+        Group {
+            // Like a Needs-you card's Merge: the confirm takes the buttons' place in the row, not a popover.
+            if let id = confirming, let cta = ctas.first(where: { $0.id == id }) {
+                confirmRow(cta)
+            } else {
+                FlowRow(spacing: 6) {
+                    ForEach(shown, id: \.id) { cta in button(cta) }
+                    more
+                }
             }
         }
+        .motionTransition(Motion.item)
+        .motion(value: confirming)
     }
 
     @ViewBuilder private func button(_ cta: PrCta) -> some View {
         let busy = running == cta.id
         let disabled = cta.disabled != nil || (running != nil && !busy && !cta.id.isLocal)
-        Button {
-            if cta.confirm != nil { confirming = cta.id } else { run(cta.id) }
-        } label: {
-            HStack(spacing: 5) {
-                if busy { ProgressView().controlSize(.mini) }
-                Text(cta.label).lineLimit(1)
+        let tap = { if cta.confirm != nil { confirming = cta.id } else { run(cta.id) } }
+        Group {
+            if cta.id == .merge {
+                // The cards' Merge: a PR ready to merge waits on you, so it is the one aqua pill.
+                Button(action: tap) { label(cta, busy: busy, icon: "lock.fill", tint: Theme.onField) }
+                    .buttonStyle(MergePillStyle(horizontal: 13))
+            } else {
+                Button(action: tap) { label(cta, busy: busy, icon: Self.icon(cta.id), tint: cta.primary == true ? Theme.onInk : (cta.id == .close ? Theme.destructive : Theme.textStrong)) }
+                    .buttonStyle(ChatButtonStyle(kind: cta.id == .close ? .destructive : (cta.primary == true ? .ink : .outline), size: 12.5, horizontal: 13, vertical: 7))
             }
-            .font(Theme.font(12, .semibold))
-            .padding(.horizontal, 10).frame(height: 26)
-            .foregroundStyle(cta.primary == true ? Theme.onAccent : (cta.id == .close ? Theme.destructive : Theme.textStrong))
-            .background(RoundedRectangle(cornerRadius: Theme.radiusSm).fill(cta.primary == true ? Theme.accent : Color.clear))
-            .overlay(RoundedRectangle(cornerRadius: Theme.radiusSm).strokeBorder(cta.primary == true ? Color.clear : Theme.line))
-            .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
-        .opacity(disabled ? 0.45 : 1)
+        .fixedSize()
         .disabled(disabled || busy)
+        .opacity(cta.disabled != nil ? 0.45 : 1)
         .help(cta.disabled ?? cta.confirm ?? cta.label)
         .accessibilityLabel(cta.label)
         .accessibilityHint(cta.disabled ?? "")
-        .popover(isPresented: Binding(get: { confirming == cta.id }, set: { if !$0 { confirming = nil } }), arrowEdge: .bottom) {
-            confirmBox(cta, cta.confirm ?? cta.label).padding(4)
+    }
+
+    private func label(_ cta: PrCta, busy: Bool, icon: String?, tint: Color) -> some View {
+        HStack(spacing: 5) {
+            if busy { Spinner(size: 10, color: tint) } else if let icon { Image(systemName: icon).font(.system(size: 10.5, weight: .semibold)) }
+            Text(cta.label).font(Theme.font(12.5, cta.id == .merge ? .semibold : .medium)).lineLimit(1)
         }
     }
 
-    private func confirmBox(_ cta: PrCta, _ line: String) -> some View {
-        VStack(alignment: .leading, spacing: 10) {
-            Text(line).font(Theme.font(13, .semibold)).foregroundStyle(Theme.textStrong).fixedSize(horizontal: false, vertical: true)
-            Text(cta.id == .merge ? "Squash-merges it now. Shephrd checks it is still ready first." : "Closes it on GitHub with a comment saying why.")
-                .font(Theme.font(12)).foregroundStyle(Theme.text).fixedSize(horizontal: false, vertical: true)
-            HStack(spacing: 8) {
-                Spacer(minLength: 0)
-                Button("Cancel") { confirming = nil }.keyboardShortcut(.cancelAction)
-                Button(cta.id == .merge ? "Merge" : "Close PR") { confirming = nil; run(cta.id) }
-                    .keyboardShortcut(.defaultAction)
-            }
-            .controlSize(.small)
+    /// The cards' icons for the same actions (`FixButton`, `MergeButton`); the rest are text only.
+    static func icon(_ id: PrCtaId) -> String? {
+        switch id {
+        case .fixConflicts: return "arrow.triangle.merge"
+        case .fixChecks: return "wrench.and.screwdriver"
+        default: return nil
         }
-        .padding(12)
-        .frame(width: 260, alignment: .leading)
-        .background(RoundedRectangle(cornerRadius: Theme.radiusMd).fill(Theme.sheet))
-        .overlay(RoundedRectangle(cornerRadius: Theme.radiusMd).strokeBorder(Theme.line))
+    }
+
+    /// "Merge #412 into main?" then an aqua Confirm and a ✕, as a card's merge confirm. Return confirms, Esc cancels.
+    private func confirmRow(_ cta: PrCta) -> some View {
+        HStack(spacing: 8) {
+            Text(cta.confirm ?? cta.label).font(Theme.font(12.5, .medium)).foregroundStyle(Theme.textStrong)
+                .lineLimit(3).fixedSize(horizontal: false, vertical: true)
+            Spacer(minLength: 0)
+            Group {
+                if cta.id == .merge {
+                    Button { confirming = nil; run(cta.id) } label: {
+                        HStack(spacing: 5) {
+                            Image(systemName: "lock.open.fill").font(.system(size: 10))
+                            Text("Confirm").font(Theme.font(13, .semibold))
+                        }
+                    }
+                    .buttonStyle(MergePillStyle(horizontal: 12))
+                } else {
+                    Button { confirming = nil; run(cta.id) } label: { Text("Close PR").font(Theme.font(12.5, .semibold)) }
+                        .buttonStyle(ChatButtonStyle(kind: .destructive, size: 12.5, horizontal: 13, vertical: 7))
+                }
+            }
+            .keyboardShortcut(.defaultAction)
+            .fixedSize()
+            Button { confirming = nil } label: {
+                Image(systemName: "xmark").font(.system(size: 10.5, weight: .semibold)).foregroundStyle(Theme.text)
+                    .frame(width: 28, height: 28)
+                    .overlay(Circle().strokeBorder(Theme.line))
+                    .contentShape(Circle())
+            }
+            .buttonStyle(CardPressStyle())
+            .keyboardShortcut(.cancelAction)
+            .help("Cancel")
+            .accessibilityLabel("Cancel")
+        }
     }
 
     private var more: some View {
@@ -91,10 +133,9 @@ struct PrActionBar: View {
             Divider()
             Menu("Customize actions") { customize }
         } label: {
+            // The Needs-you card header's quiet `…`.
             Image(systemName: "ellipsis").font(.system(size: 12, weight: .semibold)).foregroundStyle(Theme.text)
-                .frame(width: 28, height: 26)
-                .overlay(RoundedRectangle(cornerRadius: Theme.radiusSm).strokeBorder(Theme.line))
-                .contentShape(Rectangle())
+                .frame(width: 28, height: 28).contentShape(Rectangle())
         }
         .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
         .help("More")
@@ -177,7 +218,7 @@ struct PrsRefreshButton: View {
         let busy = store.prsRefreshing.contains(workspaceId)
         Button { Task { await store.refreshPrs(workspaceId) } } label: {
             ZStack {
-                if busy { ProgressView().controlSize(.small).scaleEffect(0.8) } else { Image(systemName: "arrow.clockwise").font(.system(size: 12, weight: .medium)) }
+                if busy { Spinner(size: 11, color: tint) } else { Image(systemName: "arrow.clockwise").font(.system(size: 12, weight: .medium)) }
             }
             .foregroundStyle(tint).frame(width: 28, height: 24).contentShape(Rectangle())
         }

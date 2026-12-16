@@ -441,7 +441,7 @@ struct PRCard: View {
 }
 
 /// The Merge and Confirm pills (Aqua redesign): the aqua field with `onField` text, a little darker when pressed.
-private struct MergePillStyle: ButtonStyle {
+struct MergePillStyle: ButtonStyle {
     var horizontal: CGFloat
 
     func makeBody(configuration: Configuration) -> some View { Styled(configuration: configuration, horizontal: horizontal) }
