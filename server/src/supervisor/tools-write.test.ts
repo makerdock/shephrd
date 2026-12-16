@@ -167,6 +167,23 @@ const until = async (fn: () => boolean, ms = 4000) => {
 };
 
 describe('write tools', () => {
+  it('message_workspace_agent kind and subject: plan and ask are headed, build is as given, bad values are refused', async () => {
+    const sent: string[] = [];
+    const ctx = ctxFor({ agents: { get: () => ({ instruct: (t) => void sent.push(t) }) } });
+    await run(ctx, 'message_workspace_agent', { id: 'wA', text: 'map the options', kind: 'plan', subject: ' dark  mode ' });
+    await run(ctx, 'message_workspace_agent', { id: 'wA', text: 'build it', kind: 'build' });
+    await run(ctx, 'message_workspace_agent', { id: 'wA', text: 'what is the port?', kind: 'ask' });
+    await run(ctx, 'message_workspace_agent', { id: 'wA', text: 'with subject', subject: 'T1' });
+    assert.match(sent[0]!, /^\[kind: plan\] Start a READ-ONLY planner Session[^\n]*\n\[subject: dark mode\]\n\nmap the options$/);
+    assert.equal(sent[1], 'build it');
+    assert.match(sent[2]!, /^\[kind: ask\][^\n]*\n\nwhat is the port\?$/);
+    assert.equal(sent[3], '[subject: T1]\n\nwith subject');
+    assert.match(await run(ctx, 'message_workspace_agent', { id: 'wA', text: 'x', kind: 'nuke' as never }), /kind must be one of|Invalid|invalid/);
+    assert.match(await run(ctx, 'message_workspace_agent', { id: 'wA', text: 'x', subject: 'y'.repeat(121) }), /subject may be 120/);
+    assert.equal(sent.length, 4);
+    assert.ok((await listActions()).some((r) => r.what === 'message_workspace_agent' && r.detail.includes('(plan, dark mode)')));
+  });
+
   it('message_workspace_agent instructs the Workspace agent and leaves an audit row', async () => {
     const sent: unknown[][] = [];
     const ctx = ctxFor({ agents: { get: (id) => ({ instruct: (...a) => void sent.push([id, ...a]) }) } });
