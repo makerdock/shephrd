@@ -9,7 +9,7 @@ import path from 'node:path';
 import type { RunnerChosenBy, ClosePreview, ClosedSession, CloseSessionResult, Orchestrator, RequestRecord, SessionOutcome, SessionRunner, TabAgentKind, TriageDecision, WorkKind, Workspace } from '@shephrd/shared';
 import { config } from '../config.ts';
 import type { Fleet } from '../fleet.ts';
-import { closePane, closeTab, createTab, deliverWhenReady, getSnapshot, readPane, removeWorktree, sendKeys, stampPane, startAgent } from '../herdr/client.ts';
+import { closePane, closeTab, createTab, deliverWhenReady, getSnapshot, readPane, removeWorktree, sendKeys, stampPane, startAgent, type HerdrError } from '../herdr/client.ts';
 import { TOOL_LAUNCH_WAIT_MS, promptPane } from '../cloud/prompt.ts';
 import { locateOptions } from '../prompts/answer.ts';
 import { BRANCH_TOKEN, KIND_TOKEN, OUTCOME_TOKEN, PARENT_TOKEN, REQUEST_TOKEN, RUNNER_BY_TOKEN, RUNNER_REASON_TOKEN, SHORT_NAME_TOKEN } from '../herdr/model.ts';
@@ -118,13 +118,13 @@ async function baseRef(root: string): Promise<string> {
   return 'HEAD';
 }
 
-/** A new workspace's shell takes a moment to come up; herdr refuses `agent.start` until it has ("not an available shell"). */
+/** A new workspace's shell takes a moment to come up; herdr refuses `agent.start` until it has (`agent_pane_busy`, "not an available shell"). */
 export async function startWhenShellReady(paneId: string, kind: TabAgentKind | string, name: string, args: string[] = []) {
   for (let i = 0; ; i++) {
     try {
       return await startAgent(paneId, kind, name, 60_000, args);
     } catch (err) {
-      if (i >= 20 || !/not an available shell/i.test((err as Error).message)) throw err;
+      if (i >= 20 || (err as HerdrError).code !== 'agent_pane_busy') throw err;
       await new Promise((r) => setTimeout(r, 500));
     }
   }

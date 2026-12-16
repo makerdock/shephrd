@@ -1,7 +1,7 @@
 import express, { type Request, type Response } from 'express';
 import { TAB_AGENT_KINDS, type SessionTodoAuthor, type TabAgentKind } from '@shephrd/shared';
 import type { Fleet } from '../fleet.ts';
-import { readPane } from '../herdr/client.ts';
+import { deliveryNote, readPane } from '../herdr/client.ts';
 import { TOOL_LAUNCH_WAIT_MS, promptPane } from '../cloud/prompt.ts';
 import type { Interviews } from '../alignment/interview.ts';
 import type { Scheduler } from '../calendar/scheduler.ts';
@@ -97,9 +97,10 @@ export function mcpRouter(fleet: Fleet, interviews: Interviews, scheduler: Sched
       const o = findInScope(c, orchestrator);
       if (!o) throw new ScopeError(404, `no Project “${orchestrator}” in ${c.workspace.name}`);
       if (o.id === c.orchestrator.id) throw new PlanError('that is you');
-      await promptPane(o.leadPaneId, systemTurn('from the Workspace agent', text.trim()), { launchWaitMs: TOOL_LAUNCH_WAIT_MS });
+      const delivery = await promptPane(o.leadPaneId, systemTurn('from the Workspace agent', text.trim()), { launchWaitMs: TOOL_LAUNCH_WAIT_MS });
       fleet.post(o, 'message', `Workspace agent → ${o.name}: ${truncate(text.trim(), 300)}`, null, c.paneId);
-      res.json({ ok: true, delivered: o.leadPaneId });
+      const note = deliveryNote(delivery);
+      res.json({ ok: true, delivered: o.leadPaneId, delivery, ...(note ? { note } : {}) });
     } catch (err) {
       fail(res, err);
     }
