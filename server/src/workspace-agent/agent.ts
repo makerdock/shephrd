@@ -32,6 +32,7 @@ import { imageBlocks } from '../tabs/new-tab.ts';
 import { effectivePlaybook, fingerprintOf } from '../playbook/store.ts';
 import { userPlaybookSection } from '../playbook/compose.ts';
 import { redact } from '../redact.ts';
+import { instructionSubject, type SupervisorReply, type SupervisorReplyFlag } from '../supervisor/reply.ts';
 import { SECRET_LINE } from '../secrets/help.ts';
 import { stripSupervisorTag, systemTurn } from '../transcripts/notice.ts';
 import { composioMcpServer } from '../composio/agent-config.ts';
@@ -400,7 +401,7 @@ export class WorkspaceAgent {
    */
   private turnOrigins: { id: string; origin: string | null }[] = [];
   /** Where a Supervisor instruction's reply goes (set by `WorkspaceAgents`; null: nobody listens). */
-  onSupervisorReply: ((reply: { workspaceId: string; requestId: string; text: string; error: string | null }) => void) | null = null;
+  onSupervisorReply: ((reply: SupervisorReply) => void) | null = null;
   private configurationWait: Promise<void> | null = null;
   private releaseConfiguration: (() => void) | null = null;
 
@@ -504,6 +505,13 @@ export class WorkspaceAgent {
   /** Notes that the backend gets this input now (call it right before the push). `origin`: see `turnOrigins`. */
   private handOver(id: string, origin: string | null) {
     this.unsentIds.delete(id);
+    // A Supervisor instruction's watch (`watches`): which other inputs the backend holds with it.
+    const own = origin ? this.watches.get(origin) : undefined;
+    if (own) {
+      own.id = id;
+      own.others = new Set(this.turnOrigins.map((t) => t.id));
+    }
+    for (const w of this.watches.values()) if (w.id && w.id !== id) w.others.add(id);
     this.turnOrigins.push({ id, origin });
   }
 
@@ -665,6 +673,8 @@ export class WorkspaceAgent {
     partialText: (sessionId, update) => this.onPartialText(sessionId, update),
     chatChanged: () => this.onChatChanged?.(),
     inputJoined: (id, joined) => {
+      // A user message joined the turn an instruction began (the oldest input in flight): that turn is not its own.
+      if (joined) for (const w of this.watches.values()) if (w.id && w.id === this.turnOrigins[0]?.id) w.userJoined = true;
       const entry = this.queueAll.find((q) => q.id === id);
       if (!entry || !!entry.joined === joined) return;
       const { joined: _was, ...rest } = entry;
@@ -700,7 +710,7 @@ export class WorkspaceAgent {
       // The SDK runs all it was given before it ends: an instruction it still counts was answered in another input's turn,
       // so its reply is the transcript's last one, as at any SDK turn's end.
       const answered = this.dropHanded(this.backend?.kind === 'sdk' ? null : 'The Workspace agent stopped before it got to this.', settling);
-      for (const origin of answered) void this.forwardReply(origin, null);
+      for (const origin of answered) void this.forwardReply(origin, null, undefined, true);
       this.set({ status: this.turnOrigins.length ? 'working' : this.state.sessionId ? 'idle' : 'off' });
       this.backend = null;
       if (this.configurationWait) this.finishConfigurationDrain();
@@ -887,8 +897,9 @@ export class WorkspaceAgent {
    * when its turn ends the agent's final text is forwarded back under `requestId` (`onSupervisorReply`): the text eve says
    * that turn replied with, or on the other harnesses the transcript's last reply (`finalText`).
    */
-  instruct(text: string, requestId: string) {
+  instruct(text: string, requestId: string, subject?: string | null) {
     this.instructedAt.set(requestId, Date.now());
+    this.watches.set(requestId, { subject: instructionSubject(text, subject), id: '', others: new Set(), userJoined: false });
     this.report(`${text.trim()}\n\n(request ${requestId})`, 'from the Supervisor', requestId);
   }
 
@@ -910,13 +921,31 @@ export class WorkspaceAgent {
   /** Test seam: the wait between transcript reads in `finalText`. */
   replyRetryMs = 250;
 
-  /** `reply`: the turn's own text from a backend that knows it (null: it said nothing); undefined reads the transcript. */
-  private async forwardReply(requestId: string, errorDetail: string | null, reply?: string | null) {
+  /**
+   * `reply`: the turn's own text from a backend that knows it (null: it said nothing); undefined reads the transcript.
+   * `shared`: the turn that answered was another input's (the SDK ran this one inside it), so the reply is not its own.
+   * The reply carries the instruction's `subject` and, when the turn can't be trusted as its answer, a `flag`
+   * (supervisor/reply.ts shows it). An instruction with no watch (made before subjects existed) is never flagged.
+   */
+  private async forwardReply(requestId: string, errorDetail: string | null, reply?: string | null, shared = false) {
     const since = this.instructedAt.get(requestId) ?? Date.now() - 60 * 60_000;
     this.instructedAt.delete(requestId);
+    const watch = this.watches.get(requestId);
+    this.watches.delete(requestId);
     const text = errorDetail ? null : reply !== undefined ? reply : await this.finalText(since).catch(() => null);
-    this.onSupervisorReply?.({ workspaceId: this.workspaceId, requestId, text: text ?? '', error: errorDetail });
+    let flag: SupervisorReplyFlag | null = null;
+    if (watch) {
+      // eve gives each message its own turn: only a user message joining this one's turn mixes it. SDK and acpx may
+      // run several inputs in one turn, so any input held alongside it counts.
+      const mixed = shared || (this.backend?.kind === 'eve' ? watch.userJoined : watch.others.size > 0 || watch.userJoined);
+      if (errorDetail) flag = { kind: 'failed', reason: 'its turn failed' };
+      else if (mixed) flag = { kind: 'mixed', reason: 'its turn also handled other messages' };
+      else if (!text) flag = { kind: 'failed', reason: 'it sent no text' };
+    }
+    this.onSupervisorReply?.({ workspaceId: this.workspaceId, requestId, text: text ?? '', error: errorDetail, subject: watch?.subject ?? null, flag });
   }
+  /** Supervisor instructions awaiting their turn's end (`instruct`): `id` is its input's, `others` the inputs held alongside it. */
+  private watches = new Map<string, { subject: string; id: string; others: Set<string>; userJoined: boolean }>();
   private instructedAt = new Map<string, number>();
 
   async interrupt() {
