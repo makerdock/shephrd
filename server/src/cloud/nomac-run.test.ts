@@ -611,14 +611,18 @@ describe('nomac-run.sh frees the drive before it syncs', () => {
   it('forwards the caller\'s NOMAC_MIN_FREE_GB / NOMAC_MIN_FREE_PCT / NOMAC_STALE_HOURS to the check on the Mac', () => {
     const w = world();
     const a = w.box('fix/over');
-    // 14 of 100 "GB" free: under the 15 GB / 15% defaults.
+    // 3 of 100 "GB" free: under the 4 GB / 10% defaults.
     const bin = path.join(w.root, 'bin');
-    fs.writeFileSync(path.join(bin, 'df'), '#!/bin/bash\necho H; echo "fake 104857600 90177536 14680064 86% /"\n', { mode: 0o755 });
+    fs.writeFileSync(path.join(bin, 'df'), '#!/bin/bash\necho H; echo "fake 104857600 101711872 3145728 97% /"\n', { mode: 0o755 });
     const blocked = a.run(['echo hi']);
     assert.equal(blocked.status, 75, blocked.stderr);
-    assert.match(blocked.stderr, /only 14\.0 GB free .*need 15 GB/);
-    const lowered = a.run(['echo hi'], { NOMAC_MIN_FREE_GB: '10', NOMAC_MIN_FREE_PCT: '10' });
+    assert.match(blocked.stderr, /only 3\.0 GB free .*need 4 GB/);
+    const lowered = a.run(['echo hi'], { NOMAC_MIN_FREE_GB: '2', NOMAC_MIN_FREE_PCT: '2' });
     assert.equal(lowered.status, 0, lowered.stderr);
+    // The case that blocked a Session: 13.4 of 19.8 GB free passes with the defaults.
+    fs.writeFileSync(path.join(bin, 'df'), '#!/bin/bash\necho H; echo "fake 20761805 6710887 14050918 33% /"\n', { mode: 0o755 });
+    const small = a.run(['echo hi']);
+    assert.equal(small.status, 0, small.stderr);
     // Junk is refused locally, before anything reaches the Mac's shell.
     const junk = a.run(['echo hi'], { NOMAC_MIN_FREE_GB: "1'; touch pwned; '" });
     assert.equal(junk.status, 64);

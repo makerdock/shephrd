@@ -37,7 +37,7 @@ case "$out/" in .git/*|./.git/*) tracked=.git ;; *) tracked=$(git --literal-path
 lease_sh="$repo/mac/scripts/nomac-lease.sh"
 poll=${NOMAC_POLL_SECS:-10} heartbeat=${NOMAC_HEARTBEAT_SECS:-60} wait_secs=${NOMAC_WAIT_SECS:-1200}
 # Caller overrides for the drive check (nomac-disk.sh, which runs on the Mac and never sees this shell's env): forwarded below.
-# Whole numbers only, since they end up in a shell script on the Mac. Unset = nomac-disk.sh's own defaults (15 GB, 15 %, 24 h).
+# Whole numbers only, since they end up in a shell script on the Mac. Unset = nomac-disk.sh's own defaults (4 GB, 10 %, 24 h).
 for v in NOMAC_MIN_FREE_GB NOMAC_MIN_FREE_PCT NOMAC_STALE_HOURS; do
   case "${!v:-0}" in *[!0-9]*) echo "nomac-run: $v must be a whole number, got '${!v}'" >&2; exit 64 ;; esac
 done

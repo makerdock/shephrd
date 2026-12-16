@@ -4,7 +4,7 @@
 # healthy, because every Session stages its own ~/drive/src/<repo>-<key> folder and its `.build` (several GB) outlives the Session.
 #   1. Whole workspace folders are dropped when their branch is gone from origin or merged (NOMAC_LIVE, space-separated keys of the
 #      open, unmerged branches; no list = this step is skipped), or when untouched for NOMAC_STALE_HOURS (24) with no live lease.
-#   2. If free space is still under NOMAC_MIN_FREE_GB (15) or NOMAC_MIN_FREE_PCT (15)%, the `.build` / DerivedData caches of the
+#   2. If free space is still under NOMAC_MIN_FREE_GB (4) or NOMAC_MIN_FREE_PCT (10)%, the `.build` / DerivedData caches of the
 #      other workspaces are deleted, least recently used first, until it is above.
 #   3. Still under: exit 75 and say so, rather than let `swift build` die with "No space left on device".
 # Candidates are EVERY staged folder under ~/drive/src, whatever its prefix (older Sessions staged under their worktree's own
@@ -23,7 +23,7 @@ key=${NOMAC_KEY:?NOMAC_KEY missing} prefix=${NOMAC_PREFIX:?NOMAC_PREFIX missing}
 src=${NOMAC_SRC:-$HOME/drive/src}
 leases=${NOMAC_LEASE_DIR:-$HOME/.shephrd-nomac}/leases
 ttl=${NOMAC_LEASE_TTL_MIN:-15} stale_h=${NOMAC_STALE_HOURS:-24}
-min_gb=${NOMAC_MIN_FREE_GB:-15} min_pct=${NOMAC_MIN_FREE_PCT:-15}
+min_gb=${NOMAC_MIN_FREE_GB:-4} min_pct=${NOMAC_MIN_FREE_PCT:-10}
 live=${NOMAC_LIVE:-}
 # The folder this runs in is the Session's own, whatever its name: NoMac adds `-<12 hex>` to the name when another local folder
 # claimed it first (the same branch staged from another path), and such a folder belongs to the same key.

@@ -45,12 +45,12 @@ What one call does:
    manifest's mtime), are deleted, oldest first, unless they may hold a live lease (a folder is leased when its name is a live
    key or ends in `-<key>`; doubt means leased). A delete renames the folder to `.nomac-trash-*` under the lease book's lock
    after checking the lease again, then removes it, and logs `nomac-disk: removed <folder> (<GB>, idle N h)`. Then, if the
-   drive has under 15 GB or 15% free, the `.build` / DerivedData of the other workspaces go, least recently used first, until it
+   drive has under 4 GB or 10% free, the `.build` / DerivedData of the other workspaces go, least recently used first, until it
    has more. This Session's folder and any live lease are never touched. It logs one `nomac-disk: freed …` line, and if the
    drive is still too full it exits 75 (`nomac-disk: only N GB free …`) instead of letting the build die. Tunable with
    `NOMAC_MIN_FREE_GB`, `NOMAC_MIN_FREE_PCT`, `NOMAC_STALE_HOURS`: set them in the shell that runs `nomac-run.sh` and it
-   forwards them to the check on the Mac (whole numbers; anything else exits 64). Unset keeps the defaults (15 GB, 15 %, 24 h).
-   For example, to run on a Mac with 14 GB free: `NOMAC_MIN_FREE_GB=10 mac/scripts/nomac-run.sh "cd mac && swift test"`.
+   forwards them to the check on the Mac (whole numbers; anything else exits 64). Unset keeps the defaults (4 GB, 10 %, 24 h).
+   For example, to run on a Mac with 3 GB free: `NOMAC_MIN_FREE_GB=2 NOMAC_MIN_FREE_PCT=2 mac/scripts/nomac-run.sh "cd mac && swift test"`.
    Lower them only for a run you know fits; a build that runs out of disk fails midway.
    NoMac calls the folder on the Mac `<repo>-<key>-<12 hex>` when another local folder claimed the plain name first (the same
    branch staged from another path before). The lease and the drive check treat it as the same Session's.
