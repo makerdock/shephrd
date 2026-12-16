@@ -432,7 +432,6 @@ struct PRReviewBar: View {
             .controlSize(.mini)
             .help("Also send what you write here to the Session that raised this PR, so it can make the changes")
             .fixedSize()
-            if !model.hasSession { PRStartSessionButton(model: model) }
         }
     }
 
