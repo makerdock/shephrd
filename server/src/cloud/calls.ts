@@ -83,6 +83,7 @@ const MCP = '/api/mcp';
 const PANE_RE = /^[A-Za-z0-9_-]{1,32}:[A-Za-z0-9_-]{1,32}$/;
 const MAC_RE = /^[A-Za-z0-9_-]{1,64}$/;
 const LEASE_KEY_RE = /^[A-Za-z0-9._-]{1,80}$/;
+const ARTIFACT_ID_RE = /^art-[0-9a-f]{12}$/;
 const REMINDER_RE = /^rm-[A-Za-z0-9-]{1,40}$/;
 const IDEA_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$/;
 
@@ -374,7 +375,20 @@ export const CLOUD_CALLS: Record<string, CallSpec> = {
     body: () => undefined,
   },
   publish_artifact: { method: 'POST', route: () => `${MCP}/artifacts`, handler: publishFromBox },
-  list_artifacts: get(`${MCP}/artifacts`),
+  list_artifacts: {
+    method: 'GET',
+    route: (a) => withQuery(`${MCP}/artifacts`, new URLSearchParams(a.scope === 'workspace' ? { scope: 'workspace' } : {})),
+    body: () => undefined,
+  },
+  read_artifact: {
+    method: 'GET',
+    route: (a) => {
+      const q = new URLSearchParams();
+      if (typeof a.file === 'string' && a.file) q.set('file', a.file.slice(0, 200));
+      return withQuery(`${MCP}/artifacts/${encodeURIComponent(str(a, 'id', ARTIFACT_ID_RE, 'artifact id (art-…)'))}`, q);
+    },
+    body: () => undefined,
+  },
 
   // File hand-off (handoff/): a file in the box streams to the server in chunks (resumable, sha256-checked); the server
   // then attaches it to a Release with its own gh login. Both slow, so detached handlers.
@@ -431,11 +445,18 @@ export const CLOUD_CALLS: Record<string, CallSpec> = {
   // Spawning (#190). The route decides: scope (Workspace agent for start_project, Project agent for spawn_worker), and a
   // caller in a box gets a cloud Session / a sibling Worker box. Over the brief cap the route refuses (400).
   start_project: detachedPost(`${MCP}/projects`, (a) => pick(a, { prompt: 20_001, label: 200, kind: 20 })),
-  spawn_worker: detachedPost(`${MCP}/workers`, (a) => pick(a, { title: 200, brief: 20_001, branch: 120, base: 120, runner: 10 })),
+  spawn_worker: detachedPost(`${MCP}/workers`, (a) => pick(a, { title: 200, brief: 20_001, branch: 120, base: 120, runner: 10, todoId: 64 })),
 
   // Closing and messaging the Workers the caller spawned (hierarchy/worker-control.ts). Fixed routes, scope by the route.
   close_worker: post(`${MCP}/workers/close`, { body: (a) => ({ ...pick(a, { worker: 40 }), discard: a.discard === true }) }),
   message_worker: post(`${MCP}/workers/message`, { body: (a) => pick(a, { worker: 40, text: 20_001 }) }),
+  watch_agent: post(`${MCP}/watches`, {
+    body: (a) => ({
+      ...pick(a, { action: 10, paneId: 40, label: 200, id: 40 }),
+      ...(Array.isArray(a.until) ? { until: a.until.filter((u) => typeof u === 'string').slice(0, 4) } : {}),
+      ...(typeof a.timeoutMin === 'number' ? { timeoutMin: a.timeoutMin } : {}),
+    }),
+  }),
 
   // The prompt hook (plugins/claude-code/hooks/prompt.mjs in a box): AskUserQuestion / PermissionRequest cards, the
   // same three routes the local hook calls (server/src/prompts/routes.ts). Not MCP tools; only the hook calls them.

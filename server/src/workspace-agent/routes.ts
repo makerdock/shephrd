@@ -17,8 +17,11 @@ import { stripSupervisorTag } from '../transcripts/notice.ts';
 import { ScopeError, resolveCaller } from '../hierarchy/scope.ts';
 import { WorkspaceAgents } from './agent.ts';
 import { OrchestratorModelError, orchestratorModelStatus, parseOrchestratorModel, updateOrchestratorModel } from './model.ts';
-import { applyOrchestratorHarness, followPrimaryHarness, parseOrchestratorHarness } from './orchestrator-harness.ts';
+import { applyOrchestratorHarness, followPrimaryHarness, parseOrchestratorHarness, previewOrchestratorHarness } from './orchestrator-harness.ts';
 import { listOrchestratorModels, orchestratorHarnessView } from './orchestrator-models.ts';
+import { revertToPrevious } from './last-good.ts';
+import { agentConfigReport, configTarget, readAutoMoveSessions, writeAutoMoveSessions } from './agent-config.ts';
+import { preflightOrchestratorConfig } from './config-preflight.ts';
 import { phoneSettingsRouter } from '../phone-settings.ts';
 import { instabox } from '../cloud/service.ts';
 import { onHarnessSettingsChange } from '../settings.ts';
@@ -127,7 +130,8 @@ export function workspaceAgentRouter(fleet: Fleet, prompts: PromptParser) {
     // The Workspace agents follow the primary, except on eve, which stays until the user leaves it (`followPrimaryHarness`).
     if (source === 'primary') followPrimaryHarness(next.orchestrator);
     for (const a of agents.all()) a.reconfigure();
-    if (migrationHarness(next.orchestrator)) migrations.applyPrimary(next.orchestrator);
+    // Sessions move on a click (the Outdated banner) unless the user opted in to "Move Sessions automatically when idle".
+    if (migrationHarness(next.orchestrator) && readAutoMoveSessions()) migrations.applyPrimary(next.orchestrator);
   });
   // The iPhone's Settings page (phone-settings.ts): a narrow, secret-free view of the harness, model and Instabox settings.
   r.use(phoneSettingsRouter({ instabox, reconfigure: () => { for (const a of agents.all()) a.reconfigure(); } }));
@@ -161,9 +165,12 @@ export function workspaceAgentRouter(fleet: Fleet, prompts: PromptParser) {
    * field comes from the server env or env file. A saved change stops every running agent (the Composio precedent):
    * each resumes its session on the new endpoint with its next message.
    */
-  r.put('/orchestrator/model', (req, res) => {
+  r.put('/orchestrator/model', async (req, res) => {
     const patch = parseOrchestratorModel(req.body);
     if (!patch) return void res.status(400).json({ error: 'expected {baseUrl?: string|null, model?: string|null, token?: string|null}' });
+    // A new endpoint that doesn't answer is refused before it is written; `?force=1` saves it anyway.
+    const failure = await preflightOrchestratorConfig(null, { endpoint: patch.baseUrl, skipEndpoint: req.query.force === '1' });
+    if (failure) return void res.status(422).json({ error: failure.reason, check: failure.check });
     try {
       const status = updateOrchestratorModel(patch);
       // An empty patch writes nothing; don't restart the agents for it.
@@ -184,21 +191,58 @@ export function workspaceAgentRouter(fleet: Fleet, prompts: PromptParser) {
   });
 
   /**
-   * `OrchestratorHarnessUpdate` PATCH → the new `OrchestratorHarnessStatus`. A saved change stops every running agent
-   * (the model setting's precedent): each starts fresh on the new driver with its next message — sessions don't port.
+   * `OrchestratorHarnessUpdate` PATCH → the new `OrchestratorHarnessStatus`. The config is checked first (422, nothing
+   * written, when it can't run); a saved change reaches each running agent at the end of its turn (`reconfigure()`), the
+   * conversation handed over to the new driver — native session ids don't port.
    */
-  r.put('/orchestrator/harness', (req, res) => {
+  r.put('/orchestrator/harness', async (req, res) => {
     const patch = parseOrchestratorHarness(req.body);
     if (!patch) return void res.status(400).json({ error: 'expected {driver?: "sdk"|"acpx"|"eve"|null, harness?: "claude"|"codex"|"devin"|"eve"|null, model?: string|null}' });
+    // Nothing is written or stopped when the new config can't run (a missing CLI, no eve key).
+    const failure = await preflightOrchestratorConfig(previewOrchestratorHarness(patch));
+    if (failure) return void res.status(422).json({ error: failure.reason, check: failure.check });
     try {
       // eve is an orchestrator-only driver: it never becomes the primary harness new Sessions start on.
-      const status = applyOrchestratorHarness(patch);
+      applyOrchestratorHarness(patch);
       if (patch.driver !== undefined || patch.harness !== undefined || patch.model !== undefined) for (const a of agents.all()) a.reconfigure();
-      void status;
       res.json(orchestratorHarnessView());
     } catch (err) {
       res.status(500).json({ error: (err as Error).message });
     }
+  });
+
+  /** One-click Revert: the earlier good orchestrator config comes back and the agents move onto it (never automatic). */
+  r.post('/orchestrator/revert', (_req, res) => {
+    if (!revertToPrevious()) return void res.status(409).json({ error: 'There is no earlier config to go back to.' });
+    for (const a of agents.all()) a.reconfigure();
+    res.json(orchestratorHarnessView());
+  });
+
+  // ---- Sessions on an older config (agent-config.ts): the Outdated banner's data and actions --------------------------
+  r.get('/agent-config', (_req, res) => res.json(agentConfigReport(fleet, migrations.list())));
+  r.post('/agent-config/apply', (req, res) => {
+    const target = configTarget();
+    if (!target) return void res.status(409).json({ error: 'The primary agent is OpenCode, which Sessions cannot be moved to.' });
+    const ids = req.body?.sessionIds;
+    if (ids !== undefined && (!Array.isArray(ids) || ids.some((i) => typeof i !== 'string'))) return void res.status(400).json({ error: 'expected {sessionIds?: string[]}' });
+    const outdated = agentConfigReport(fleet, migrations.list()).sessions.filter((row) => row.phase === 'outdated' || row.phase === 'failed');
+    const wanted = ids === undefined ? outdated : outdated.filter((row) => (ids as string[]).includes(row.id));
+    const queued: string[] = [];
+    for (const row of wanted) {
+      try { migrations.enqueue(row.id, target); queued.push(row.id); } catch { /* moving already */ }
+    }
+    res.status(202).json({ queued });
+  });
+  r.post('/agent-config/cancel', (req, res) => {
+    const id = req.body?.sessionId;
+    if (typeof id !== 'string') return void res.status(400).json({ error: 'expected {sessionId: string}' });
+    res.json({ cancelled: migrations.cancel(id) });
+  });
+  r.put('/agent-config/settings', (req, res) => {
+    if (typeof req.body?.autoMoveSessions !== 'boolean') return void res.status(400).json({ error: 'expected {autoMoveSessions: boolean}' });
+    writeAutoMoveSessions(req.body.autoMoveSessions);
+    if (req.body.autoMoveSessions) { const t = configTarget(); if (t) migrations.applyPrimary(t); }
+    res.json(agentConfigReport(fleet, migrations.list()));
   });
 
   const note = wireReports(fleet, agents);
@@ -228,7 +272,7 @@ export function workspaceAgentRouter(fleet: Fleet, prompts: PromptParser) {
     artifactActionRouter({
       suggestions: new ArtifactSuggestions((prompt) => askHaiku(prompt, SUGGEST_MODEL)),
       orchestrator: (id) => fleet.state.workspaces.flatMap((w) => w.orchestrators).find((o) => o.id === id && o.level === 'project'),
-      toSession: (paneId, text) => promptPane(paneId, text),
+      toSession: async (paneId, text) => void (await promptPane(paneId, text)),
       toWorkspaceAgent: (workspaceId, text) => agents.get(workspaceId).send(text),
       hasWorkspace: (id) => fleet.state.workspaces.some((w) => w.id === id),
     }),
@@ -575,7 +619,7 @@ export function workspaceAgentRouter(fleet: Fleet, prompts: PromptParser) {
       fleet.publishStateSoon();
       return { tabId: out.tabId, paneId: out.paneId };
     },
-    toReopened: (tab, text) => deliverWhenReady(tab.paneId, text),
+    toReopened: (tab, text) => void deliverWhenReady(tab.paneId, text),
     toWorkspaceAgent: (id, text) => {
       agents.get(id).send(text);
     },
@@ -849,7 +893,7 @@ export function workspaceAgentRouter(fleet: Fleet, prompts: PromptParser) {
           return (await workspaceFacts(w)).facts;
         },
         attention: (id) => attention.list(id),
-        readSession: (paneId, n) => readAgentText(fleet, paneId, n),
+        readSession: (paneId, n) => readAgentText(fleet, paneId, n, 7_600), // under calls/tools.ts MAX_OUTPUT, so its fence is never cut
         sendToSession: async (o, prompt) => {
           await sendToSession(o, prompt, null);
         },
@@ -1237,9 +1281,9 @@ export function workspaceAgentRouter(fleet: Fleet, prompts: PromptParser) {
           const a = getArtifact(d.artifactId);
           if (!a || a.workspaceId !== o.workspaceId) throw new OutcomeError(400, `No artifact ${d.artifactId} in this Workspace: publish it with publish_artifact first.`);
         } else if (d.path || (typeof body.content === 'string' && body.content.trim())) {
-          // A markdown file in the checkout, or the document itself (`content`, all a cloud box can send), is published
+          // A file in the checkout, or the document itself (`content`: Markdown or HTML, sniffed), is published
           // for it as an artifact, so the card opens it inline and it outlives the worktree.
-          const source = d.path ? { path: d.path, cwd: typeof body.cwd === 'string' ? body.cwd : undefined } : { content: body.content as string, format: 'markdown' };
+          const source = d.path ? { path: d.path, cwd: typeof body.cwd === 'string' ? body.cwd : undefined } : { content: body.content as string };
           const title = `${d.outcome === 'plan' ? 'Plan' : d.outcome === 'ops' ? 'Ops' : 'Answer'}: ${o.name}`;
           const out = publishAndAnnounce(fleet, { title, kind: d.outcome === 'plan' ? 'plan' : 'report', summary: d.summary.slice(0, 200), suggestedActions: body.suggestedActions, ...source }, publisherFor(fleet, caller));
           d.artifactId = out.artifact.id;

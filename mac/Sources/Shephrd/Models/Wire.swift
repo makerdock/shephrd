@@ -220,6 +220,10 @@ struct SpawnedAgent: Codable, Hashable, Identifiable, Sendable {
     var note: String?
     /// Who chose its runner (`shephrd_runner_by`); nil on Workers from before M7.
     var chosenBy: String?
+    /// Its tab's label (the title it was spawned with); nil for a default "1", "2" label or an older server.
+    var title: String?
+    /// The plan todo it works on (`spawn_worker {todoId}`); the server's live plan overlay binds the todo to it.
+    var todoId: String?
     var id: String { paneId }
     var harnessId: String { Harness.id(harness, kind: kind) }
 }
@@ -821,15 +825,19 @@ struct ChatMessage: Decodable, Hashable, Identifiable, Sendable {
     /// A turn Shephrd wrote (a report, reminder, compaction summary or `[shephrd]` prompt), parsed on the server
     /// (`ChatNotice`): both apps draw it as a chip (SystemChips.swift).
     var notice: ChatNotice?
+    /// A message another agent sent this one (the Workspace agent's relay, a Project agent's message to its Worker),
+    /// parsed on the server (`ChatRelay`): both apps draw it as a collapsed notice line (RelayViews.swift), not your bubble.
+    var relay: ChatRelay?
 
-    private enum Keys: String, CodingKey { case id, role, text, ts, tools, prUrl, rich, streaming, reasoning, ack, decision, replyTo, notice }
+    private enum Keys: String, CodingKey { case id, role, text, ts, tools, prUrl, rich, streaming, reasoning, ack, decision, replyTo, notice, relay }
 
     init(id: String, role: ChatRole, text: String, ts: Double, tools: [ToolCall]? = nil, prUrl: String? = nil,
          rich: [RichSegment]? = nil, streaming: Bool? = nil, reasoning: String? = nil, ack: MessageAck? = nil, decision: MessageDecision? = nil,
-         replyTo: ReplyRef? = nil, notice: ChatNotice? = nil) {
+         replyTo: ReplyRef? = nil, notice: ChatNotice? = nil, relay: ChatRelay? = nil) {
         self.id = id; self.role = role; self.text = text; self.ts = ts
         self.tools = tools; self.prUrl = prUrl; self.rich = rich; self.streaming = streaming; self.reasoning = reasoning; self.ack = ack; self.decision = decision; self.replyTo = replyTo
         self.notice = notice
+        self.relay = relay
     }
 
     init(from decoder: Decoder) throws {
@@ -850,13 +858,46 @@ struct ChatMessage: Decodable, Hashable, Identifiable, Sendable {
         replyTo = (try? c.decodeIfPresent(ReplyRef.self, forKey: .replyTo)) ?? nil
         // And for a notice: the turn then shows by its tag or opening words (`ChatNotice.of`).
         notice = (try? c.decodeIfPresent(ChatNotice.self, forKey: .notice)) ?? nil
+        // And for a relay: the turn then shows by its tag (`ChatRelay.of`).
+        relay = (try? c.decodeIfPresent(ChatRelay.self, forKey: .relay)) ?? nil
     }
 
     /// The notice to fold this turn into: the server's, or for an older server (and the demo data) one read from the
-    /// tag alone, with no Session and the first line as its summary. Nil for anything that isn't Shephrd's own turn.
+    /// tag alone, with no Session and the first line as its summary. Nil for anything that isn't Shephrd's own turn,
+    /// and for a relay (a Project agent's message wears the `[shephrd]` tag but is a message, not a chip).
     var folded: ChatNotice? {
-        guard role == .user else { return nil }
+        guard role == .user, relayed == nil else { return nil }
         return notice ?? ChatNotice.of(text)
+    }
+
+    /// The relay this turn is: the server's, or for an older server (and the demo data) one read from its tag. Nil for
+    /// anything another agent didn't send.
+    var relayed: ChatRelay? {
+        guard role == .user else { return nil }
+        return relay ?? ChatRelay.of(text)
+    }
+}
+
+/// A message one agent sent another (`ChatRelay` in packages/shared, set in server/src/transcripts/notice.ts). `from`
+/// is who sent it; the receiver is the chat it sits in. `body` is the text without its tag: what the block shows and copies.
+struct ChatRelay: Codable, Hashable, Sendable {
+    enum From: String, LenientEnum {
+        case workspaceAgent = "workspace-agent", projectAgent = "project-agent", unknown
+        static let unknownCase = From.unknown
+    }
+    var from: From
+    var body: String
+
+    /// The server's tags (`relayOf`): the Workspace agent's relay, a Project agent's message to its Worker.
+    static let workspaceTag = "[from the Workspace agent]"
+    static let projectTag = "[shephrd] Message from your Project agent:"
+
+    /// The fallback when the server sent no relay: the tag at the very start, and the rest as the body.
+    static func of(_ text: String) -> ChatRelay? {
+        for (tag, from) in [(workspaceTag, From.workspaceAgent), (projectTag, .projectAgent)] where text.hasPrefix(tag) {
+            return ChatRelay(from: from, body: String(text.dropFirst(tag.count)).trimmingCharacters(in: .whitespacesAndNewlines))
+        }
+        return nil
     }
 }
 
@@ -1153,6 +1194,9 @@ struct WorkspaceAgentState: Codable, Hashable, Sendable {
     /// A non-fatal notice the agent keeps showing (the Supervisor: "claude-fable-5-2 was rejected, running on the default
     /// model"); absent or null = none.
     var warning: String?
+
+    /// Where it is on a changed agent config (Settings → General → Agents); absent on older servers.
+    var config: AgentConfigState?
 
     static func off(_ workspaceId: String) -> WorkspaceAgentState {
         WorkspaceAgentState(workspaceId: workspaceId, sessionId: nil, status: .off, approval: nil, queued: 0, error: nil, lastActivityAt: nil)

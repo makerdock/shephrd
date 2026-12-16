@@ -109,7 +109,7 @@ export function readDelivery(body: Record<string, unknown>, declared: SessionOut
   };
   if (d.artifactId && !/^art-[0-9a-f]{6,32}$/.test(d.artifactId)) throw new OutcomeError(400, `artifactId ${d.artifactId} is not an artifact id (art-…)`);
   if (d.link && !/^https?:\/\//i.test(d.link)) throw new OutcomeError(400, 'link must be an http(s) URL');
-  // `content` (the plan as Markdown) is published by the route and becomes `artifactId`: a cloud Session has no publish_artifact.
+  // `content` (the plan as Markdown or HTML) is published by the route and becomes `artifactId`; a cloud Session's long page goes through publish_artifact `path` instead.
   const content = typeof body.content === 'string' && body.content.trim().length > 0;
   if (outcome === 'plan' && !d.artifactId && !d.path && !content) throw new OutcomeError(400, 'A plan needs its document: publish it with publish_artifact and pass artifactId, or pass the markdown file as path, or the plan itself as content.');
   if (outcome === 'ops' && !d.link && !d.details && !d.command) throw new OutcomeError(400, 'An ops delivery needs its result: a link, details (version, build, what you verified), or the command the user must run.');
@@ -211,9 +211,12 @@ export const outcomeOf = (r: Pick<RequestRecord, 'outcome'> | null | undefined, 
  * - ops: verified on delivery (no `command` left for the user) unless they asked for a retry, or they marked it done;
  * - answer: delivered.
  */
-export function closeReady(r: Pick<RequestRecord, 'delivery' | 'decision'> | null): string | null {
+export function closeReady(r: Pick<RequestRecord, 'delivery' | 'decision'> | null, selfId?: string | null): string | null {
   const d = r?.delivery;
   if (!d) return null;
+  // The delivery and its decision belong to the Session that delivered: another Session on the same request, still
+  // building, is never closed by them.
+  if (selfId && d.orchestratorId && d.orchestratorId !== selfId) return null;
   const decision = r?.decision?.kind ?? null;
   switch (d.outcome) {
     case 'plan':
@@ -285,9 +288,11 @@ export function autoCloseReason(
   prs: ClosePr[],
   main: string,
   pulse?: ClosePulse,
+  /** The Session being considered: with it, a delivery by another Session on the same request never closes it. */
+  selfId?: string | null,
 ): string | null {
   if (prs.some((p) => p.state === 'open' || p.state === 'draft')) return null;
-  if (outcome !== 'pr') return closeReady(r);
+  if (outcome !== 'pr') return closeReady(r, selfId);
   const merged = prs.filter((p) => p.state === 'merged');
   if (!merged.length || merged.some((p) => p.base && p.base !== main)) return null;
   if (pulse?.asking) return null;
@@ -296,4 +301,13 @@ export function autoCloseReason(
     if (pulse.userPromptAt > settled) return null;
   }
   return `PR ${merged.map((p) => `#${p.number ?? p.url}`).join(', ')} merged to ${main}`;
+}
+
+/**
+ * The PRs that are this Session's own, out of every PR linked to it. A request is shared by every Session on it, so its
+ * PR list and a PR link in a transcript say nothing about who raised one: only a PR on this Session's branch, or one its
+ * own plan or harness records (`ownedUrls`) is its. With no branch and no record, none is.
+ */
+export function ownPrs<T extends { url: string; head?: string | null }>(prs: readonly T[], own: { branch: string | null; urls: ReadonlySet<string> }): T[] {
+  return prs.filter((p) => own.urls.has(p.url) || (!!own.branch && p.head === own.branch));
 }

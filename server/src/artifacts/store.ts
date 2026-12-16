@@ -303,6 +303,22 @@ export function publishArtifact(req: PublishArtifactRequest, pub: Publisher, now
  * The file an artifact URL asks for, or null. `rel` is the path after `/api/artifacts/<id>/` (empty = the entry page).
  * Refuses `..`, dotfiles, absolute paths and anything whose real path leaves the artifact's folder.
  */
+export const READ_MAX_CHARS = 150_000;
+const READABLE = /\.(html?|md|markdown|txt|json|csv|css|js|mjs|svg)$/i;
+
+/**
+ * An artifact's content as text, for an agent that can't open the page (a cloud Session's box): the Markdown source when
+ * it was published as Markdown (`source.md`), else the entry page, or `file` (a path inside the artifact, same rules as
+ * the URL). Text types only; clipped to `READ_MAX_CHARS` with `truncated` set.
+ */
+export function readArtifact(a: Artifact, file?: string): { file: string; text: string; truncated: boolean } | null {
+  const rel = file || (a.format === 'markdown' && artifactFile(a, 'source.md') ? 'source.md' : 'index.html');
+  const full = artifactFile(a, rel);
+  if (!full || !READABLE.test(full)) return null;
+  const text = fs.readFileSync(full, 'utf8');
+  return { file: rel, text: text.slice(0, READ_MAX_CHARS), truncated: text.length > READ_MAX_CHARS };
+}
+
 export function artifactFile(a: Artifact, rel: string): string | null {
   const parts = (rel || 'index.html').split('/').filter((p) => p !== '');
   if (!parts.length) parts.push('index.html');

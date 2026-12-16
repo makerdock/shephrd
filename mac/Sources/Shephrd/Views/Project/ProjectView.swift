@@ -48,6 +48,10 @@ struct ProjectView: View {
                             .padding(.top, 20)
                             .motionTransition(Motion.item)
                     }
+                    // Settings → General → Agents changed since this Session started: a quiet strip, never a modal.
+                    OutdatedBannerHost(orchestratorId: orchestrator.id)
+                        .padding(.horizontal, ProjectHeader.margin)
+                        .padding(.top, 12)
                     VStack(spacing: 0) {
                         AgentHeader(orchestrator: orchestrator, plan: plan, inVoice: inVoice, chatPane: chatPane)
                             // Without the detail column beside it, keep the window's 32 pt margin on the right too.
@@ -64,9 +68,9 @@ struct ProjectView: View {
                                     orchestrator: orchestrator,
                                     placeholder: chatPane == orchestrator.leadPaneId ? "Message the \(agentName)…"
                                         : "Message @\(orchestrator.agents.first { $0.paneId == chatPane }?.handle ?? "agent")…",
-                                    hint: plan?.allTodos.contains(where: { $0.paneId != nil }) == true
-                                        ? "@ a todo to talk to the subagent working on it"
-                                        : "@ an agent or Worker in this tab to talk to it",
+                                    // No hint line under the composer (removed at the user's request, as in the side chat and the
+                                    // Workspace agent): the placeholder says who you are writing to; @-mentions still work.
+                                    hint: "",
                                     mentionables: mentionables(plan),
                                     maxWidth: .infinity,
                                     horizontalPadding: 0,

@@ -43,7 +43,7 @@ test('a card image in a Session scratchpad is stored on first sight and still sh
   });
   const agents = { state: () => ({ approval: null, lastActivityAt: 0 }), get: () => ({ report: () => {} }) };
   const attention = new Attention(fleet as never, agents as never, {} as never, () => {});
-  const settle = () => new Promise((r) => setTimeout(r, 1300));
+  const settle = () => attention.flush();
 
   // A scratchpad like a Session's (/tmp/claude-*/…): under /tmp, which chat images may be copied from.
   const scratch = fs.realpathSync(fs.mkdtempSync('/tmp/shephrd-card-media-'));
@@ -91,7 +91,7 @@ test('a GitHub image URL in reported media is fetched into the store and the car
   });
   const agents = { state: () => ({ approval: null, lastActivityAt: 0 }), get: () => ({ report: () => {} }) };
   const attention = new Attention(fleet as never, agents as never, {} as never, () => {});
-  const settle = () => new Promise((r) => setTimeout(r, 1300));
+  const settle = () => attention.flush();
 
   // The bug: a card carried a user-attachments URL nobody fetched, so the apps 404'd on it forever ("Image no longer
   // available"). The fetch is injected here as the test's GitHub (a token would leak nowhere anyway).

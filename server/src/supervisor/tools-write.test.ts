@@ -156,6 +156,23 @@ describe('forward-back correlation', () => {
     assert.ok(!got.some((t) => t.includes('[from the Supervisor]')));
   });
 
+  it('the reply is the one under the instruction, even when another turn has answered after it', async () => {
+    const { agent } = workspaceAgent('wFwdC');
+    const cwd = (agent as unknown as { cwd: string }).cwd;
+    const dir = path.join(config.claudeProjectsDir, cwd.replace(/[^a-zA-Z0-9]/g, '-'));
+    fs.mkdirSync(dir, { recursive: true });
+    const t = Date.now();
+    // The instruction's turn, then a user turn and its reply: all already in the transcript when it is read.
+    fs.writeFileSync(
+      path.join(dir, 'sess-wFwdC.jsonl'),
+      [userLine('do C\n\n(request sup-C)', t), assistantLine('C is done', t + 1), userLine('a user question', t + 2), assistantLine('someone else', t + 3)].join('\n') + '\n',
+    );
+    const got: { text: string }[] = [];
+    agent.onSupervisorReply = (r) => void got.push(r);
+    await (agent as unknown as { forwardReply(id: string, err: string | null): Promise<void> }).forwardReply('sup-C', null);
+    assert.deepEqual(got.map((r) => r.text), ['C is done']);
+  });
+
   it('a failed turn is forwarded as such', () => {
     const text = supervisorReplyReport({ state: { workspaces: [ws('w1')] } } as never, { workspaceId: 'w1', requestId: 'sup-9', text: '', error: 'boom' });
     assert.equal(text, 'Name w1 replied: (its turn failed: boom) (request sup-9)\nSubject: unknown');

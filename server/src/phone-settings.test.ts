@@ -42,7 +42,7 @@ async function serve(ready = true) {
   let reconfigured = 0;
   const app = express();
   app.use(express.json());
-  app.use('/api', phoneSettingsRouter({ instabox: box, reconfigure: () => void reconfigured++, env: { SUBQ_API_KEY: EVE_KEY } }));
+  app.use('/api', phoneSettingsRouter({ instabox: box, reconfigure: () => void reconfigured++, env: { SUBQ_API_KEY: EVE_KEY }, preflight: { which: () => '/usr/bin/codex', key: () => EVE_KEY, reach: async () => true } }));
   const server = http.createServer(app);
   await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
   const port = (server.address() as AddressInfo).port;

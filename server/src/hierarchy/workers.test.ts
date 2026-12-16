@@ -162,3 +162,19 @@ test('start_project from a local pane goes to a box when Instabox is on for Sess
   await startProjectAs({ workspace: ws, orchestrator: localProject }, undefined, 'Build it', undefined, starters, false);
   assert.deepEqual(calls, ['cloud', 'local']);
 });
+
+test('todoId: validated, and handed to the box or the local Worker so its pane is stamped shephrd_todo', async () => {
+  assert.equal(readWorkerArgs({ title: 'x', brief: 'y' }).todoId, undefined);
+  assert.equal(readWorkerArgs({ title: 'x', brief: 'y', todoId: '' }).todoId, undefined);
+  assert.equal(readWorkerArgs({ title: 'x', brief: 'y', todoId: 'CAP-331' }).todoId, 'CAP-331');
+  assert.throws(() => readWorkerArgs({ title: 'x', brief: 'y', todoId: 'T 2' }), /todoId/);
+  assert.throws(() => readWorkerArgs({ title: 'x', brief: 'y', todoId: 'x'.repeat(65) }), /todoId/);
+  assert.throws(() => readWorkerArgs({ title: 'x', brief: 'y', todoId: 7 }), /todoId/);
+
+  const cloud = deps();
+  await spawnWorker(caller(cloudProject), readWorkerArgs({ title: 'T2 rows', brief: 'y', todoId: 'T2' }), cloud.d);
+  assert.equal((cloud.seen.cloud[0] as { todoId?: string }).todoId, 'T2');
+  const local = deps();
+  await spawnWorker(caller(localProject), readWorkerArgs({ title: 'T2 rows', brief: 'y', todoId: 'T2', runner: 'local' }), local.d);
+  assert.equal((local.seen.local[0] as { todoId?: string }).todoId, 'T2');
+});

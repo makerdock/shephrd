@@ -332,6 +332,30 @@ export interface WorkspaceAgentState {
    */
   warning?: string | null;
   lastActivityAt: number;
+  /**
+   * Where it is on a changed config (Settings → General → Agents): absent from older servers. See `AgentConfigState`.
+   */
+  config?: AgentConfigState;
+}
+
+/**
+ * A Workspace agent's move onto a changed orchestrator config (docs/plans/live-agent-config.md). It switches by itself at
+ * a turn boundary, so `switching` is the only live state: `waitingOn` says what it is waiting for (`turn`: the running
+ * turn or queued input; `approval`: an open Needs-you card), `stalled` that it has waited past the drain timeout (it is
+ * never forced). `failed` means the new config did not start and the agent is back on the last good one: `error` says why.
+ */
+export interface AgentConfigState {
+  phase: 'current' | 'switching' | 'failed';
+  waitingOn?: 'turn' | 'approval';
+  stalled?: boolean;
+  error?: string;
+  /**
+   * An earlier good config exists (`POST /api/orchestrator/revert`). The app offers Revert when the agent errors after a
+   * switch that had worked: it never reverts on its own.
+   */
+  revertable?: true;
+  /** Epoch ms the phase began. */
+  since: number;
 }
 
 /**

@@ -8,6 +8,7 @@ import { prInScope, refWorkspace, workspaceRepos } from './scope.ts';
 import { outcomeOf } from './outcomes.ts';
 import type { MirrorEscalation } from '../cloud/reattach.ts';
 import { harnessLabel } from '../herdr/model.ts';
+import { untrustedQuote } from '../untrusted.ts';
 
 /**
  * The Workspace agent listens to every session in its Workspace — Sessions it spawned, every other Project tab, and their
@@ -84,7 +85,7 @@ export function wireReports(fleet: Fleet, agents: WorkspaceAgents): Note {
     if (o.level !== 'project' || e.agent.paneId !== o.leadPaneId) return;
     if (e.to === 'blocked') {
       const tail = await fleet.lastMessage(o.leadPaneId).catch(() => null);
-      note(o.workspaceId, o.id, `${label(o)} [${o.id}] is blocked, waiting on a decision.${tail ? ` Last message: ${tail.slice(-400)}` : ''}`);
+      note(o.workspaceId, o.id, `${label(o)} [${o.id}] is blocked, waiting on a decision.${tail ? ` Last message: ${untrustedQuote(tail.slice(-400), 400)}` : ''}`);
     } else if (e.from === 'working' && (e.to === 'idle' || e.to === 'done')) {
       const reply = await fleet.lastMessage(o.leadPaneId).catch(() => null);
       if (reply) remember({ kind: 'reply', ref: o.id, workspaceId: o.workspaceId, text: `${o.name}: ${reply}` });
@@ -97,7 +98,7 @@ export function wireReports(fleet: Fleet, agents: WorkspaceAgents): Note {
           : outcomeOf(requestForSession(o.session?.requestId ?? null, o.leadPaneId), o.session?.outcome) === 'pr'
             ? 'ended a turn (not necessarily done: done means its PR merged or it says the request is delivered)'
             : `ended a turn (not necessarily done: its outcome is ${outcomeOf(requestForSession(o.session?.requestId ?? null, o.leadPaneId), o.session?.outcome)}, done when it reports it delivered, not when a PR merges)`;
-      note(o.workspaceId, o.id, `${label(o)} [${o.id}] ${state}.${reply ? ` It said: ${reply.slice(0, 700)}` : ''}`);
+      note(o.workspaceId, o.id, `${label(o)} [${o.id}] ${state}.${reply ? ` It said: ${untrustedQuote(reply, 700)}` : ''}`);
     }
     // "Started working" is not reported: it fires on every turn of every agent and would cost a Workspace agent turn each time.
   });

@@ -57,8 +57,11 @@ function writeOrchestratorHarness(s: Stored) {
 
 const hasFile = () => fs.existsSync(file());
 
-/** The pre-eve-default resolution: what an install with this file content ran on. Used to pin existing installs. */
-function legacyStatus(s: Stored): OrchestratorHarnessStatus {
+/**
+ * The pre-eve-default resolution of a stored setting: what an install with this file content ran on. Used to pin
+ * existing installs and by the live config switch to compare settings.
+ */
+function statusOf(s: Stored): OrchestratorHarnessStatus {
   // eve (eve-agent/, server/src/eve/): its own driver, never chosen by the primary Session harness. `model` is eve's.
   if (s.driver === 'eve' || (s.harness === 'eve' && s.driver !== 'sdk')) return { driver: 'eve', harness: 'eve', model: s.model };
   const primary = readHarnessSettings().orchestrator;
@@ -98,7 +101,7 @@ export function eveFallbackNotice(): string | null {
  */
 export function orchestratorHarnessStatus(): OrchestratorHarnessStatus {
   if (!hasFile()) return eveRunnable() ? { driver: 'eve', harness: 'eve', model: null } : { driver: 'sdk', harness: 'claude', model: null };
-  return legacyStatus(readOrchestratorHarness());
+  return statusOf(readOrchestratorHarness());
 }
 
 /**
@@ -145,7 +148,7 @@ function hasAgentRows(): boolean {
  */
 export function pinExistingInstall(hasAgents: () => boolean = hasAgentRows): boolean {
   if (hasFile() || isFreshInstall(config.dataDir, hasAgents)) return false;
-  const s = legacyStatus({ driver: null, harness: null, model: null });
+  const s = statusOf({ driver: null, harness: null, model: null });
   writeOrchestratorHarness({ driver: s.driver, harness: s.harness, model: s.model });
   return true;
 }
@@ -192,6 +195,16 @@ export function updateOrchestratorHarness(patch: OrchestratorHarnessUpdate): Orc
     }
   }
   return orchestratorHarnessStatus();
+}
+
+/** The status a PATCH would produce, without writing it: what `preflightOrchestratorConfig` checks before anything is saved. */
+export function previewOrchestratorHarness(patch: OrchestratorHarnessUpdate): OrchestratorHarnessStatus {
+  const s = readOrchestratorHarness();
+  return statusOf({
+    driver: patch.driver === undefined ? s.driver : patch.driver,
+    harness: patch.harness === undefined ? s.harness : patch.harness,
+    model: patch.model === undefined ? s.model : patch.model,
+  });
 }
 
 /**

@@ -1,4 +1,5 @@
 import type { Agent, HarnessId, Orchestrator, RunnerChosenBy, SessionInfo, SpawnCount, SpawnTally, SpawnedAgent, SessionOutcome, UnattributedCount, WorkKind, Workspace } from '@shephrd/shared';
+import type { RepoRef } from '../workspaces/repo-identity.ts';
 import type { HerdrAgent, HerdrPane, HerdrSnapshot, HerdrTab, HerdrTokens, HerdrWorkspace, RawHerdrAgent, RawHerdrSnapshot } from './types.ts';
 
 /** `Agent.kind` for an agent herdr has not detected yet (its tab is still starting). */
@@ -120,6 +121,7 @@ export function plannerDeclaration(agent: HerdrAgent, pane: HerdrPane | undefine
  */
 export function spawnCountsByTab(snap: HerdrSnapshot, spawnedOut?: Map<string, SpawnedAgent[]>): Map<string, SpawnCount> {
   const paneById = new Map(snap.panes.map((p) => [p.pane_id, p]));
+  const tabById = new Map(snap.tabs.map((t) => [t.tab_id, t]));
   const counts = new Map<string, SpawnCount>();
   for (const agent of snap.agents) {
     const stamp = parentStamp(agent, paneById.get(agent.pane_id));
@@ -136,7 +138,11 @@ export function spawnCountsByTab(snap: HerdrSnapshot, spawnedOut?: Map<string, S
       const list = spawnedOut.get(parentTab) ?? [];
       const t = paneById.get(agent.pane_id)?.tokens ?? {};
       const box = t[RUNNER_TOKEN] === 'cloud' ? t[BOX_TOKEN] : undefined;
+      const tabLabel = tabById.get(agent.tab_id)?.label ?? '';
+      const title = isDefaultLabel(tabLabel) ? '' : tabLabel.trim();
       list.push({
+        ...(title ? { title: title.slice(0, 120) } : {}),
+        ...(t[TODO_TOKEN] ? { todoId: t[TODO_TOKEN].slice(0, 64) } : {}),
         runner: box ? 'cloud' : 'local',
         ...(box ? { box } : {}),
         ...(t[RUNNER_NOTE_TOKEN] ? { note: t[RUNNER_NOTE_TOKEN].slice(0, 300) } : {}),
@@ -160,8 +166,21 @@ export function emptyUnattributedCount(): UnattributedCount {
 }
 
 /** What Unattributed agents are matched on: the repo, or the workspace itself when herdr has no repo info. */
-function unattributedKey(ws: HerdrWorkspace): string {
-  return ws.worktree?.repo_key ?? `workspace:${ws.workspace_id}`;
+function unattributedKey(ws: HerdrWorkspace, repoOf?: RepoRefs): string {
+  return repoOf?.get(ws.workspace_id)?.key ?? ws.worktree?.repo_key ?? `workspace:${ws.workspace_id}`;
+}
+
+/** herdr workspace id → the repo its panes are in (`workspaces/repo-identity.ts` `repoRef`), resolved by Fleet before building. */
+export type RepoRefs = ReadonlyMap<string, RepoRef>;
+
+/**
+ * `ws` as it stands for naming and rooting: a herdr workspace with no `worktree` info (its first pane is in a subfolder
+ * of a repo, so herdr sees no repo) gets the repo's main checkout from `repoOf`, as if herdr had reported it.
+ */
+function withRepoRoot(ws: HerdrWorkspace, repoOf?: RepoRefs): HerdrWorkspace {
+  const root = repoOf?.get(ws.workspace_id)?.root;
+  if (ws.worktree || !root) return ws;
+  return { ...ws, worktree: { checkout_path: root, is_linked_worktree: false, repo_key: `${root}/.git`, repo_name: basename(root), repo_root: root } };
 }
 
 /**
@@ -170,7 +189,7 @@ function unattributedKey(ws: HerdrWorkspace): string {
  * - `parentGone`: a stamped agent, in any workspace, whose `fleet_parent` pane no longer exists.
  * Neither kind is ever added to an Orchestrator's Spawn count. Tallies follow `spawnCountsByTab`.
  */
-export function unattributedByRepo(snap: HerdrSnapshot): Map<string, UnattributedCount> {
+export function unattributedByRepo(snap: HerdrSnapshot, repoOf?: RepoRefs): Map<string, UnattributedCount> {
   const paneById = new Map(snap.panes.map((p) => [p.pane_id, p]));
   const wsById = new Map(snap.workspaces.map((w) => [w.workspace_id, w]));
   const counts = new Map<string, UnattributedCount>();
@@ -189,7 +208,7 @@ export function unattributedByRepo(snap: HerdrSnapshot): Map<string, Unattribute
       if (paneById.has(stamp.parentPaneId)) continue;
       kind = 'parentGone';
     }
-    const key = unattributedKey(ws);
+    const key = unattributedKey(ws, repoOf);
     const count = counts.get(key) ?? emptyUnattributedCount();
     const tally = count[kind];
     tally.total++;
@@ -278,6 +297,8 @@ export const RUNNER_REASON_TOKEN = 'shephrd_runner_reason';
 export const RUNNER_BY_TOKEN = 'shephrd_runner_by';
 /** A Session's name in 2–4 words (`store/session-records.ts`). */
 export const SHORT_NAME_TOKEN = 'shephrd_short_name';
+/** The plan todo a Worker works on (`spawn_worker {todoId}`); read into `SpawnedAgent.todoId`. */
+export const TODO_TOKEN = 'shephrd_todo';
 
 /**
  * Ideas (server/src/ideas/): the hidden `Ideas` herdr workspace is marked by `shephrd_role=ideas` on its panes, and each
@@ -362,13 +383,14 @@ export function buildWorkspaces(
   snap: HerdrSnapshot,
   lastActivity: (agent: HerdrAgent) => number,
   hasTranscript: (agent: HerdrAgent) => boolean,
+  repoOf?: RepoRefs,
 ): Workspace[] {
   const paneById = new Map(snap.panes.map((p) => [p.pane_id, p]));
   const pos = panePositions(snap);
   const where = (paneId: string) => pos.get(paneId) ?? { x: Infinity, y: Infinity };
   const spawnedByTab = new Map<string, SpawnedAgent[]>();
   const spawnCounts = spawnCountsByTab(snap, spawnedByTab);
-  const unattributed = unattributedByRepo(snap);
+  const unattributed = unattributedByRepo(snap, repoOf);
 
   // Unstamped agents per tab, leftmost first. Panes missing from the layout sort last, in snapshot order.
   const agentsByTab = new Map<string, HerdrAgent[]>();
@@ -457,13 +479,14 @@ export function buildWorkspaces(
       if (wsAgentIdx > 0) orchestrators.unshift(...orchestrators.splice(wsAgentIdx, 1));
       const firstPane = snap.panes.find((p) => p.workspace_id === ws.workspace_id);
       const cwds = snap.panes.filter((p) => p.workspace_id === ws.workspace_id).map((p) => p.cwd);
+      const rooted = withRepoRoot(ws, repoOf);
       return {
         id: ws.workspace_id,
-        name: workspaceName(ws, cwds),
-        root: mainCheckout(ws) ?? firstPane?.cwd ?? null,
+        name: workspaceName(rooted, cwds),
+        root: mainCheckout(rooted) ?? firstPane?.cwd ?? null,
         orchestrators,
         workspaceAgentId: wsAgentIdx >= 0 ? orchestrators[0]!.id : null,
-        unattributed: unattributed.get(unattributedKey(ws)) ?? emptyUnattributedCount(),
+        unattributed: unattributed.get(unattributedKey(ws, repoOf)) ?? emptyUnattributedCount(),
         // Filled by Fleet from the server-run Workspace agent.
         workspaceAgent: { workspaceId: ws.workspace_id, harness: 'claude', sessionId: null, status: 'off', approval: null, queued: 0, queue: [], error: null, lastActivityAt: 0 },
         closedSessions: [],
@@ -493,7 +516,40 @@ export function buildWorkspaces(
       parent.orchestrators.push(o);
     }
   }
-  return out;
+  return repoOf ? mergeByRepo(out, snap, repoOf) : out;
+}
+
+/**
+ * One Workspace per repo: herdr workspaces whose panes are in the same repo (same `RepoRef.key`) become one Workspace,
+ * however herdr sees them (a pane in a subfolder, a linked worktree, the main checkout). The kept one is the one with
+ * the Workspace agent, else one with a pane at the repo's root, else the lowest herdr number; its id is the Workspace id.
+ * The others' Orchestrators move under it (after its own, ids and `workspaceId` rewritten), and a second Workspace agent
+ * tab becomes a Project.
+ */
+function mergeByRepo(workspaces: Workspace[], snap: HerdrSnapshot, repoOf: RepoRefs): Workspace[] {
+  const groups = new Map<string, Workspace[]>();
+  for (const w of workspaces) {
+    const key = repoOf.get(w.id)?.key;
+    if (key) groups.set(key, [...(groups.get(key) ?? []), w]);
+  }
+  const dropped = new Set<Workspace>();
+  for (const members of groups.values()) {
+    if (members.length < 2) continue;
+    const root = repoOf.get(members[0]!.id)?.root;
+    const atRoot = (w: Workspace) => !!root && snap.panes.some((p) => p.workspace_id === w.id && p.cwd === root);
+    const keep = members.find((w) => w.workspaceAgentId) ?? members.find(atRoot) ?? members[0]!;
+    for (const w of members) {
+      if (w === keep) continue;
+      for (const o of w.orchestrators) {
+        o.workspaceId = keep.id;
+        for (const a of o.agents) a.workspaceId = keep.id;
+        if (o.level === 'workspace') o.level = 'project';
+        keep.orchestrators.push(o);
+      }
+      dropped.add(w);
+    }
+  }
+  return workspaces.filter((w) => !dropped.has(w));
 }
 
 /** A Session's branch: Shephrd labels its workspace with the branch (`shephrd/<slug>`); else the checkout folder's name. */

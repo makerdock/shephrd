@@ -58,6 +58,56 @@ export async function repoIdentity(dir: string): Promise<RepoIdentity | null> {
   return { top: realTop, origin: origin ? normalizeOrigin(origin) : null };
 }
 
+/**
+ * A folder's repo for merging herdr workspaces: `key` is the repo's git common dir (the main checkout's `.git`, the same
+ * from a subfolder or any linked worktree), else its normalised origin when git gives no common dir. `root` is the main
+ * checkout (the common dir's parent) when the key is a git one. The merge rule: same `key`, so two clones of one origin
+ * merge only through the origin fallback.
+ */
+export interface RepoRef {
+  key: string;
+  root: string | null;
+}
+
+const realOrNull = (p: string): string | null => {
+  try { return fs.realpathSync(p); } catch { return null; }
+};
+
+/** The `RepoRef` of the repo `dir` is in (any subfolder, main checkout or linked worktree), or null outside git. */
+export async function repoRef(dir: string): Promise<RepoRef | null> {
+  const real = realOrNull(dir);
+  if (!real) return null;
+  try { if (!fs.statSync(real).isDirectory()) return null; } catch { return null; }
+  const common = await git(real, ['rev-parse', '--path-format=absolute', '--git-common-dir']);
+  const commonReal = common ? realOrNull(common) : null;
+  if (commonReal) {
+    // A bare repo has no main checkout: its common dir is the repo, so it has a key but no root.
+    const root = path.basename(commonReal) === '.git' ? path.dirname(commonReal) : null;
+    return { key: `git:${commonReal}`, root };
+  }
+  const origin = await git(real, ['remote', 'get-url', 'origin']);
+  return origin ? originRef(origin) : null;
+}
+
+/** The origin fallback key: ssh, https and `.git` forms of one remote are one repo. */
+export function originRef(url: string): RepoRef | null {
+  const norm = normalizeOrigin(url);
+  return norm ? { key: `origin:${norm}`, root: null } : null;
+}
+
+/** `repoRef` with a cache by real path (60 s, failures too) and one git run per folder at a time. */
+export function cachedRepoRef(ttlMs = 60_000, now: () => number = Date.now, resolve: (dir: string) => Promise<RepoRef | null> = repoRef) {
+  const cache = new Map<string, { at: number; ref: Promise<RepoRef | null> }>();
+  return (dir: string): Promise<RepoRef | null> => {
+    const k = realOrNull(dir) ?? dir;
+    const hit = cache.get(k);
+    if (hit && now() - hit.at < ttlMs) return hit.ref;
+    const ref = resolve(dir).catch(() => null);
+    cache.set(k, { at: now(), ref });
+    return ref;
+  };
+}
+
 export interface LiveWorkspace {
   id: string;
   name: string;

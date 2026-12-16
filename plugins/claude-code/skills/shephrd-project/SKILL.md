@@ -82,7 +82,8 @@ Done follows it, not whether you opened a PR:
 - **pr** — a code change. Done when your PR merges. Report `pr-opened` with the URL.
 - **plan** — write the plan, don't change code or open a PR. Publish it with `publish_artifact` (kind `plan`), then
   `report_to_workspace {status: "delivered", outcome: "plan", artifactId, summary}` (a markdown file works as `path`; in a
-  cloud box, where `publish_artifact` isn't available, send the plan itself as `content`); pass `suggestedActions` either
+  cloud box `publish_artifact` works too: give `path` to an HTML page, or a folder with `index.html` and its assets, and it is
+  uploaded to Shephrd; only a short plan goes inline as `content`, which a box caps at about 32 KB); pass `suggestedActions` either
   way (see "HTML artifacts"). Then wait. If the user asks
   for changes you get them as a message: revise, republish over the same id, deliver again.
 - **ops** — do the action and verify it for real. Deliver `{status: "delivered", outcome: "ops", summary, details, link}`
@@ -156,7 +157,8 @@ Attach the media with `media` on the same `report_to_workspace` call:
 In a cloud box (`SHEPHRD_CLOUD=1`: no herdr, no `herdr worktree` / `herdr pane`), fleet-dispatch's "one agent per
 worktree" step is `spawn_worker` instead. Call it once per issue in the wave, with `title` (the tab label, e.g. the
 ticket id and name), `brief` (the Worker's whole first message: the ticket, its Touches list, the base branch, the
-visual-proof rule above) and `branch` (the issue's branch). `base` defaults to your own branch when it is pushed, so push
+visual-proof rule above), `branch` (the issue's branch) and `todoId` (the todo's `id` in your plan: Shephrd then shows that
+todo running and owned by the Worker while it lives, so the Todos list stays true between your reports). `base` defaults to your own branch when it is pushed, so push
 your root branch first. Shephrd starts each Worker in its own **sibling** box, never inside yours, and lists it under you
 in `hierarchy` (`workers`); its result's `paneId` is the todo's `paneId`. It can take minutes: on `pending: true`, don't
 call it again, check `hierarchy`. Past the cloud caps it fails with the reason; run fewer at once, never retry in a loop.
@@ -168,7 +170,7 @@ why (the Session tab shows it). Pass `runner: "local"` only when the Worker need
 (`mac/`, `mobile/`: `swift build`, `swift test`, simulator screenshots) the brief says to use NoMac (`docs/nomac.md`);
 Shephrd adds that when it spots Apple work. The fleet skills' own herdr-worktree spawn steps bypass all this: use `spawn_worker`.
 
-When a Worker's PR is open and it is done, call `close_worker` with its pane id: it closes the pane and deletes its box (a box left running counts toward the cloud cap). It refuses while the Worker has unpushed work, unless you pass `discard: true`. To talk to a Worker, local or in a box, use `message_worker` (never `herdr pane send-text`).
+When a Worker's PR is open and it is done, call `close_worker` with its pane id: it closes the pane and deletes its box (a box left running counts toward the cloud cap). It refuses while the Worker has unpushed work, unless you pass `discard: true`. To talk to a Worker, local or in a box, use `message_worker` (never `herdr pane send-text`). To wait for a Worker, don't poll it: `watch_agent` with its pane id wakes you with one `[shephrd]` message when it finishes a turn, blocks on a prompt, or is gone (default timeout 60 min).
 
 ## Keep your todo list (required)
 
@@ -243,7 +245,7 @@ options, a UI mockup, a small dashboard. A short answer, a table or a checklist 
   `content` directly. Plain Markdown works too (`.md` or `format: markdown`): Shephrd renders it to a clean page.
 - Shephrd copies it into its own data dir, so it survives your worktree being removed. To revise, publish again with
   `id` (same id, new version).
-- Write the id (`art-…`) in your reply: the app turns it into a chip that opens the page. `list_artifacts` lists yours.
+- Write the id (`art-…`) in your reply: the app turns it into a chip that opens the page. `list_artifacts` lists yours (`scope: 'workspace'` the whole Workspace's); `read_artifact` reads one by id as text, which is how you open a plan the brief names, also from a cloud box.
 - **Fill in `suggestedActions`** (2–4 `{label, prompt}`): the viewer's bar shows them as buttons, and a tap sends the
   prompt back to you (or to the Workspace agent once your Session is closed), citing the artifact. Make them
   specific to this page, the next step its reader would want: a plan → "Ask to split T3", "Request a cheaper option"; a

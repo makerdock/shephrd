@@ -1,5 +1,6 @@
 import type { Anomaly, DataSource } from '@shephrd/shared';
 import { redactPersonal } from '../redact.ts';
+import { fenceData } from '../untrusted.ts';
 
 /**
  * What the server writes for an anomaly (docs/plans/prod-watch.md §4): the `[prodwatch]` brief the Workspace agent gets,
@@ -11,6 +12,9 @@ import { redactPersonal } from '../redact.ts';
  */
 
 export const MARKER = 'prodwatch:';
+// The fence is the shared untrusted-text helper's (`src/untrusted.ts`); re-exported for the prodwatch modules.
+export { fenceData };
+
 /** The anomaly id a request's text or a delivery names: `prodwatch:an-1a2b…`. */
 export const MARKER_RE = /prodwatch:([A-Za-z0-9_-]{3,64})/;
 export const anomalyIdIn = (text: string): string | null => text.match(MARKER_RE)?.[1] ?? null;
@@ -18,13 +22,6 @@ export const anomalyIdIn = (text: string): string | null => text.match(MARKER_RE
 const EVIDENCE_LINES = 5;
 const EVIDENCE_CHARS = 400;
 const SUMMARY_CHARS = 200;
-
-/** `text` as an untrusted-data block: a fence one backtick longer than the longest run inside it. */
-export function fenceData(text: string, info = 'text'): string {
-  const longest = Math.max(2, ...[...text.matchAll(/`+/g)].map((m) => m[0].length));
-  const fence = '`'.repeat(longest + 1);
-  return `${fence}${info}\n${text}\n${fence}`;
-}
 
 const oneLine = (s: string, max: number) => redactPersonal(s).replace(/\s+/g, ' ').trim().slice(0, max);
 

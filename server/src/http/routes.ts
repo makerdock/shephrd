@@ -2,7 +2,7 @@ import express, { type Request, type Response } from 'express';
 import os from 'node:os';
 import { TAB_AGENT_KINDS, type CloseResult, type KnownWorkspaces, type NewTabResult, type ServerEvent, type TabAgentKind, type VerdictName } from '@shephrd/shared';
 import type { Fleet } from '../fleet.ts';
-import { HerdrError, closeTab, createTab, focusAgent, getSnapshot, readPane, sendKeys, startAgent } from '../herdr/client.ts';
+import { HerdrError, closeTab, createTab, focusAgent, getSnapshot, onUndelivered, readPane, sendKeys, startAgent } from '../herdr/client.ts';
 import { promptPane } from '../cloud/prompt.ts';
 import { closingScratch } from '../scratch/live.ts';
 import { listPosts } from '../feed/store.ts';
@@ -169,6 +169,19 @@ export function apiRouter(fleet: Fleet, skills: Pick<SkillsRouterOptions, 'servi
     }
   });
 
+  /**
+   * Removes a Workspace from the list for good: recorded by repo, so it does not come back while herdr still has a
+   * workspace on that repo. Closes no herdr workspace or pane. 404 for an unknown Workspace. Not on the phone's allowlist.
+   */
+  r.delete('/workspaces/:id', async (req, res) => {
+    try {
+      if (!(await fleet.removeWorkspace(req.params.id))) return void res.status(404).json({ error: 'workspace not found' });
+      res.json({ ok: true });
+    } catch (err) {
+      fail(res, err);
+    }
+  });
+
   // A Workspace's logo and "Refetch logo" (`workspaces/logo-routes.ts`).
   r.use(logoRouter(fleet));
   // Where a Workspace's new Sessions run: auto / this machine / Instabox (`workspaces/runner-pin-routes.ts`).
@@ -236,14 +249,14 @@ export function apiRouter(fleet: Fleet, skills: Pick<SkillsRouterOptions, 'servi
     const scope = `pane:${req.params.paneId}`;
     if (!claimClientId(scope, clientId)) return void res.json({ ok: true, duplicate: true });
     try {
-      await promptPane(req.params.paneId, text);
+      const delivery = await promptPane(req.params.paneId, text);
       // A reply to a herdr Workspace agent or a Session can answer a decision it asked (chat-ask.ts).
       const lead = fleet.orchestratorOf(req.params.paneId);
       // Typed into a Session's own Lead (not a herdr Workspace agent tab, not a Worker): any reply answers its decision.
       if (lead) replyToDecision(fleet, lead.workspaceId, text, req.params.paneId, lead.level === 'project' && lead.leadPaneId === req.params.paneId);
       actedOn(req.params.paneId);
       cloudActed(req.params.paneId);
-      res.json({ ok: true });
+      res.json({ ok: true, delivery });
     } catch (err) {
       releaseClientId(scope, clientId);
       logSendFailure(`pane ${req.params.paneId}`, (err as Error).message);
@@ -523,7 +536,14 @@ export function apiRouter(fleet: Fleet, skills: Pick<SkillsRouterOptions, 'servi
   const workspaceAgents = workspaceAgentRouter(fleet, prompts);
   r.use(workspaceAgents);
   // A secret answered after its agent stopped waiting: tell the agent (secrets/notify.ts), and write into a cloud box when its call handler is gone.
-  secretRequests.notify = secretNotifier({ report: (ws, text) => workspaceAgents.agents.get(ws).report(text), prompt: (pane, text) => promptPane(pane, text) });
+  // A first Message (`deliverWhenReady`) that never got through, or wasn't seen picked up: the Workspace agent is told.
+  onUndelivered((paneId, reason) => {
+    const o = fleet.orchestratorOf(paneId);
+    if (!o) return console.error(`[deliver] ${paneId}: ${reason}`);
+    const who = o.leadPaneId === paneId ? o.name : `a Worker of ${o.name} (${paneId})`;
+    workspaceAgents.agents.get(o.workspaceId).report(`${who}: ${reason}.`);
+  });
+  secretRequests.notify = secretNotifier({ report: (ws, text) => workspaceAgents.agents.get(ws).report(text), prompt: async (pane, text) => void (await promptPane(pane, text)) });
   secretRequests.boxWriterFor = (boxId) => (name, value) => writeBoxEnv(cloud().boxes.provider, boxId, name, value);
   // The Supervisor (supervisor/): one headless agent above every Workspace agent; its own tables, never `workspace_agents`.
   const supervisor = supervisorRouter(fleet, { agents: workspaceAgents.agents });

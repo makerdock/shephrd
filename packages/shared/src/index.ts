@@ -31,6 +31,7 @@ export type * from './release.ts';
 export type * from './update.ts';
 export type * from './orchestrator-model.ts';
 export type * from './orchestrator-harness.ts';
+export * from './agent-config.ts';
 export type * from './capabilities.ts';
 export type * from './skills.ts';
 export type * from './agent-instructions.ts';
@@ -120,6 +121,13 @@ export interface SpawnedAgent {
   note?: string;
   /** Who chose its runner (`shephrd_runner_by` stamp); absent on Workers from before M7. */
   chosenBy?: RunnerChosenBy;
+  /** Its tab's label (the title it was spawned with), when herdr has a real one; absent for a default "1", "2" label. */
+  title?: string;
+  /**
+   * The plan todo it works on (`spawn_worker {todoId}`, stamped `shephrd_todo`). The server's live plan overlay
+   * (`server/src/store/plan-live.ts`) uses it to show the todo running and owned by this Worker.
+   */
+  todoId?: string;
 }
 
 export interface Orchestrator extends ListItemFields {
@@ -471,6 +479,22 @@ export interface ChatMessage {
    * server (transcripts/notice.ts), so the Mac and the iPhone fold the same turns the same way.
    */
   notice?: ChatNotice;
+  /**
+   * Set on a user turn another agent sent this one: the Workspace agent's `[from the Workspace agent] …` relay into a
+   * Session (send_to_session, message_project, a reopen), or a Project agent's `[shephrd] Message from your Project
+   * agent: …` to its Worker. Both apps draw it as a labeled message block, not your bubble. The agent still reads the
+   * tagged text; parsed once on the server (transcripts/notice.ts `relayOf`). Never set together with `notice`.
+   */
+  relay?: ChatRelay;
+}
+
+/**
+ * A message one agent sent another (`ChatMessage.relay`). `from` is who sent it; the receiver is the chat it sits in.
+ * `body` is the text without its tag: what the block shows and copies.
+ */
+export interface ChatRelay {
+  from: 'workspace-agent' | 'project-agent';
+  body: string;
 }
 
 /**

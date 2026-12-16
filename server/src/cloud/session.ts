@@ -18,13 +18,14 @@
  * Nothing listens for the box: delivery is a loopback request from this server to its own routes (with `X-Shephrd`
  * and the mirror pane as `X-Shephrd-Pane`), so `guard.ts` and `scope.ts` apply exactly as for a local Session.
  */
-import { isAppleWork } from './worker-runner.ts';
+import { appleWork } from './worker-runner.ts';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
+import { randomBytes } from 'node:crypto';
 import type { AgentStatus, CloudChatState, CloudLink, Orchestrator, RunnerChosenBy, SessionOutcome, WorkKind, Workspace } from '@shephrd/shared';
 import { config } from '../config.ts';
 import { clearPane, closeTab, createTab, getSnapshot, paneProcessInfo, readPane, reportAgent, sendKeys, sendText, stampPane } from '../herdr/client.ts';
-import { BOX_TOKEN, BRANCH_TOKEN, KIND_TOKEN, OUTCOME_TOKEN, PARENT_TOKEN, REQUEST_TOKEN, RUNNER_BY_TOKEN, RUNNER_REASON_TOKEN, RUNNER_TOKEN, SHORT_NAME_TOKEN } from '../herdr/model.ts';
+import { BOX_TOKEN, BRANCH_TOKEN, KIND_TOKEN, OUTCOME_TOKEN, PARENT_TOKEN, REQUEST_TOKEN, RUNNER_BY_TOKEN, RUNNER_REASON_TOKEN, RUNNER_TOKEN, SHORT_NAME_TOKEN, TODO_TOKEN } from '../herdr/model.ts';
 import type { HerdrSnapshot } from '../herdr/types.ts';
 import { CloudBridge, type PaneAgentState } from './bridge.ts';
 import { type Loopback, httpLoopback } from './calls.ts';
@@ -147,6 +148,14 @@ export interface CloudSpawnInput {
   repo: string;
   requestId: string;
   brief: string;
+  /**
+   * The task itself is Swift/Xcode work (judged from the title and the user's own request, never the composed `brief`, which
+   * carries memory and repo notes that mention Swift and `mac/` on any task). Unset: judged from the title alone. With no NoMac
+   * key a true value refuses the start; a false one starts the box without it.
+   */
+  needsMac?: boolean;
+  /** The words that made it Swift/Xcode work, quoted in a refusal (`AppleVerdict.evidence`). */
+  macEvidence?: string | null;
   /** Why it runs in a box and who chose it (`shephrd_runner_reason` / `shephrd_runner_by`). */
   runnerReason?: string;
   runnerBy?: RunnerChosenBy;
@@ -237,16 +246,25 @@ async function openMirror(rt: CloudRuntime, herdr: MirrorHerdr, box: string, ws:
   return tab;
 }
 
+/** `needsMac` and its evidence for a box: the caller's verdict, else the title alone (a composed brief mentions Swift on any task). */
+function macFields(needsMac: boolean | undefined, evidence: string | null | undefined, title: string, outcome?: SessionOutcome) {
+  if (needsMac !== undefined) return { needsMac, macEvidence: evidence ?? null };
+  const v = appleWork(title, '', outcome);
+  return { needsMac: v.apple, macEvidence: v.evidence };
+}
+
 /** Start a cloud Session's box and its mirror tab. On any failure nothing is left behind (box deleted, tab closed). */
 export async function spawnCloud(input: CloudSpawnInput, rt: CloudRuntime = cloud(), herdr: MirrorHerdr = realHerdr): Promise<CloudSpawned> {
+  // One key per Session, not per request: several Sessions can share a request, and the box name and label come from this.
   const { box, warning } = await rt.boxes.start({
-    sessionId: input.requestId,
+    sessionId: `${input.requestId}-${randomBytes(3).toString('hex')}`,
+    requestId: input.requestId,
     workspaceId: input.ws.id,
     repo: input.repo,
     branch: input.branch,
     base: input.base,
     brief: input.brief,
-    needsMac: isAppleWork(input.title, input.brief),
+    ...macFields(input.needsMac, input.macEvidence, input.title, input.outcome),
     // ~/.shephrd/context.json in the box: the SessionStart hook's level line (prework.ts contextJson).
     context: { level: 'project', workspace: input.ws.name, parent: input.ws.id, skill: 'shephrd-project' },
   });
@@ -291,6 +309,11 @@ export interface CloudWorkerInput {
   brief: string;
   /** Who chose the box (`shephrd_runner_by`). */
   chosenBy?: RunnerChosenBy;
+  /** The plan todo it works on (`shephrd_todo`). */
+  todoId?: string;
+  /** Judged by the caller from the Project's own brief (`hierarchy/workers.ts`); unset, from the title alone, never this composed brief. */
+  needsMac?: boolean;
+  macEvidence?: string | null;
 }
 
 /**
@@ -306,11 +329,11 @@ export async function startCloudWorker(input: CloudWorkerInput, rt: CloudRuntime
     base: input.base,
     brief: input.brief,
     parentPaneId: input.parentPaneId,
-    needsMac: isAppleWork(input.title, input.brief),
+    ...macFields(input.needsMac, input.macEvidence, input.title),
     // #191 adds `context` to the prework input: a Worker's is {level: 'worker', parent: input.parentPaneId, …}.
     context: { level: 'worker', workspace: input.ws.name, parent: input.parentPaneId, skill: 'shephrd-project' },
   });
-  const tab = await openMirror(rt, herdr, box.id, input.ws, input.title, { [FLEET_PARENT_TOKEN]: input.parentPaneId, [FLEET_ROLE_TOKEN]: 'task', [BRANCH_TOKEN]: input.branch, ...(input.chosenBy ? { [RUNNER_BY_TOKEN]: input.chosenBy } : {}) }, 'the cloud Worker');
+  const tab = await openMirror(rt, herdr, box.id, input.ws, input.title, { [FLEET_PARENT_TOKEN]: input.parentPaneId, [FLEET_ROLE_TOKEN]: 'task', [BRANCH_TOKEN]: input.branch, ...(input.chosenBy ? { [RUNNER_BY_TOKEN]: input.chosenBy } : {}), ...(input.todoId ? { [TODO_TOKEN]: input.todoId } : {}) }, 'the cloud Worker');
   rt.registry?.add({ paneId: tab.paneId, boxId: box.id, parentPaneId: input.parentPaneId, workspaceId: input.ws.id, repo: input.repo, branch: input.branch, startedAt: Date.now() });
   return { tabId: tab.tabId, paneId: tab.paneId, box: box.id, warning };
 }
@@ -533,7 +556,7 @@ async function reap(fleet: { orchestrators(): Orchestrator[] }, workerBoxes: str
   for (const b of await instance.boxes.ours()) {
     // Worker boxes go through `worker-boxes.ts` (the pushed-work check first).
     if (live.has(b.id) || isWorkerBox(b) || b.state === 'running' || b.state === 'creating') continue;
-    console.error(`[cloud] reaping orphaned box ${b.id} (${b.state}, session ${b.meta.shephrd_session ?? '?'})`);
+    console.error(`[cloud] reaping orphaned box ${b.id} (${b.state}, session ${b.meta.shephrd_session ?? '?'}, request ${b.meta.shephrd_request ?? b.meta.shephrd_session ?? '?'})`);
     await instance.boxes.removeBox(b.id).catch((err) => console.error(`[cloud] reap ${b.id}:`, redact((err as Error).message)));
     instance.bridge.untrack(b.id);
   }

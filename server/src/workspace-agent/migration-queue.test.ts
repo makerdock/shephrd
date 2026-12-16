@@ -64,3 +64,12 @@ test('failures remain visible and are not automatically retried', async () => {
   const restored = new MigrationQueue(f.fleet, { file: f.file, poll: false });
   assert.equal(restored.list()[0]?.state, 'failed');
 });
+
+test('a queued switch can be cancelled; one that is moving cannot', async () => {
+  const f = fixture();
+  const queue = new MigrationQueue(f.fleet, { file: f.file, poll: false, migrate: async () => ({ paneId: 'new' }) as MigrationRecord });
+  queue.enqueue(f.o.id, 'codex'); // the lead is working, so it stays queued
+  assert.equal(queue.cancel(f.o.id), true);
+  assert.deepEqual(queue.list(), []);
+  assert.equal(queue.cancel(f.o.id), false, 'nothing left to cancel');
+});

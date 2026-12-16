@@ -187,11 +187,7 @@ struct SessionChip: View {
         return obj[key] as? String
     }
 
-    static func input(_ call: ToolCall) -> [String: Any] {
-        guard case .mcp(_, _, let raw)? = call.detail, let raw, let data = raw.data(using: .utf8),
-              let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return [:] }
-        return obj
-    }
+    static func input(_ call: ToolCall) -> [String: Any] { SentRelay.input(call) }
 }
 
 /// One line of an expanded Session row: its label and value.

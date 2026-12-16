@@ -100,7 +100,7 @@ function setup(id: string, a: object[], b: object[] | null) {
   };
   const rebuild = async () => {
     attention.soon();
-    await new Promise((r) => setTimeout(r, 1800));
+    await attention.flush();
   };
   const card = (ws: string, id: string) => attention.list(ws).find((i: AttentionItem) => i.id === id);
   const recovering = (ws: string, id: string) => attention.listRecovering(ws).find((i: AttentionItem) => i.id === id);

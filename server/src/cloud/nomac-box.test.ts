@@ -72,6 +72,12 @@ describe('a started box', () => {
     assert.ok(!p.calls.some((c) => c.op === 'create'));
   });
 
+  it('the refusal quotes the words that made it Swift work', async () => {
+    const { boxes } = mk(async () => ({ secret: null, reason: 'the daily cap was reached' }));
+    await assert.rejects(boxes.start({ ...input, needsMac: true, macEvidence: 'swift build' }), (e) => e instanceof CloudError && e.status === 409 && /because it says "swift build"/.test(e.message) && /needsMac: false/.test(e.message));
+    await assert.rejects(boxes.start({ ...input, needsMac: true, macEvidence: 'needsMac: true' }), (e) => e instanceof CloudError && /because asked for with needsMac: true/.test(e.message));
+  });
+
   it('a Swift Session with a key starts, and records ok', async () => {
     const { p, boxes } = mk(async () => ({ secret: 'NOMAC_API_KEY', reason: null }));
     await boxes.start({ ...input, needsMac: true });

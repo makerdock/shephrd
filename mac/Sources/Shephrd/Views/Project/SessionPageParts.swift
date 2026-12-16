@@ -4,16 +4,18 @@ import SwiftUI
 // `.btn`, `.go`, `.alt`, `.tag`, `.det h3` and `.thin` rules in design/redesign/mock/app.css). They live here, not in
 // Theme or Components, because those files belong to other parts of the redesign.
 
-/// The mock's round check (`.ck`): an empty ring for something not started, a dashed ring while it runs, an ink disc
-/// with a check when done, and the aqua fill with an ink border for the one thing that waits on the user.
+/// The mock's round check (`.ck`): an empty ring for something not started, a dashed ring while it runs (`running`, or
+/// `working`: a spinning ink arc for something a live agent is doing right now, standing still under Reduce Motion),
+/// an ink disc with a check when done, and the aqua fill with an ink border for the one thing that waits on the user.
 /// State changes cross-fade and settle (`Motion.standard`).
 struct RoundCheck: View {
-    enum Mark: Equatable { case open, running, done, needsYou, declined, failed, blocked }
+    enum Mark: Equatable { case open, running, working, done, needsYou, declined, failed, blocked }
 
     var mark: Mark
     var size: CGFloat = 16
     /// Drawn on the aqua field (a checklist step that needs you): ink and muted come from the field's own tokens.
     var onField = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private var ink: Color { onField ? Theme.onField : Theme.ink }
     private var paper: Color { onField ? Theme.field : Theme.onInk }
@@ -34,6 +36,17 @@ struct RoundCheck: View {
                 Image(systemName: "checkmark").font(.system(size: size * 0.5, weight: .heavy)).foregroundStyle(paper)
             case .running:
                 Circle().strokeBorder(muted, style: StrokeStyle(lineWidth: 1.5, dash: [2.6, 2.6]))
+            case .working:
+                if reduceMotion {
+                    Circle().strokeBorder(ink.opacity(0.25), lineWidth: 1.5)
+                    Circle().trim(from: 0, to: 0.3)
+                        .stroke(ink, style: StrokeStyle(lineWidth: 1.5, lineCap: .round))
+                        .rotationEffect(.degrees(-90))
+                        .padding(0.75)
+                } else {
+                    // Ink, as the Workspace list's `TodoCheck.working`: aqua is kept for what waits on the user.
+                    Spinner(size: size, color: ink)
+                }
             case .needsYou:
                 // On the field itself the mark is a solid ink disc (`.check li.need .ck`).
                 Circle().fill(onField ? Theme.onField : Theme.field)

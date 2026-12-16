@@ -102,7 +102,7 @@ test('merged PR cards clear themselves into the history: one PR, several PRs, di
   };
   const rebuild = async () => {
     attention.soon();
-    await new Promise((r) => setTimeout(r, 1300));
+    await attention.flush();
   };
 
   // PR cards from the ledger, and a chat answer that names two PRs (it carries the first open one).

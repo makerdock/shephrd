@@ -45,7 +45,7 @@ function harness(mode: SupervisorMode = 'on') {
   const attention = new Attention(fleet as never, agents as never, {} as never, (ev) => events.push(ev));
   const tools = supervisorTools({ fleet: fleet as never, mode: () => mode });
   const call = async (name: string, args: Record<string, unknown>) => reply(await tools.find((t) => t.name === name)!.run(args));
-  const settle = () => new Promise((r) => setTimeout(r, 1300));
+  const settle = () => attention.flush();
   return { fleet, attention, events, call, settle };
 }
 
