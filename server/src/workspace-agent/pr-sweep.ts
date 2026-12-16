@@ -1,9 +1,10 @@
 import type { AttentionPr, PrSweepLine, SessionPr } from '@shephrd/shared';
 import { db } from '../store/db.ts';
-import type { PrRef } from '../github/pr-detail.ts';
+import type { PrRef, PrReviewSet } from '../github/pr-detail.ts';
 import { settled } from './merge-gate.ts';
 import { closeEligible, conflicted, markRerun, rerunDone } from './pr-ctas.ts';
 import { MAX_AUTO, type RecoveryRow } from './recovery.ts';
+import { classify, decisionCard, isHandled, markPendingFix, markSent, pendingReviews, reviewText, storedVerdict, type TriageVerdict } from './review-triage.ts';
 
 /**
  * The PR-ready routine: the built-in `pr-ready` reminder (reminders.ts, every 30 min per Workspace, pausable like the
@@ -25,7 +26,7 @@ import { MAX_AUTO, type RecoveryRow } from './recovery.ts';
  * agent, five GitHub writes. A failed fix goes to the Workspace agent first, not to Needs you (recovery.ts `escalate`).
  */
 
-export type SweepFixCode = 'conflicts' | 'checks-failing' | 'behind';
+export type SweepFixCode = 'conflicts' | 'checks-failing' | 'behind' | 'changes-requested';
 
 export type SweepAction =
   | { kind: 'none'; why: string }
@@ -61,6 +62,8 @@ export interface SweepMemory {
   updateFailedHead: string | null;
   /** The last thing the routine did about it, for the row's line. */
   last: { text: string; at: number; tone: PrSweepLine['tone'] } | null;
+  /** `reviewDecision|updatedAt` when its reviews were last read (review triage reads them again only when it changes). */
+  reviewKey?: string | null;
 }
 
 export const emptyMemory = (): SweepMemory => ({ nullReads: 0, updateFailedHead: null, last: null });
@@ -92,6 +95,9 @@ export interface Candidate {
   row: SessionPr;
   action: Exclude<SweepAction, { kind: 'none' } | { kind: 'wait' }>;
   owner: SweepOwner | null;
+  /** `changes-requested`: the reviews it answers (review-triage.ts), and their text for the Session. */
+  reviewIds?: number[];
+  detail?: string;
 }
 
 export const TICK_CAPS = { writes: 5, reopens: 1, gone: 1 } as const;
@@ -226,7 +232,16 @@ export interface PrSweepDeps {
   /** Fixes under way in the Workspace (`Recovery.activeCount`). */
   activeFixes: (workspaceId: string) => number;
   /** Claim and send one Session's batch (recovery.ts `begin({hold})` + `dispatchBatch`). Returns the rows. */
-  fix: (workspaceId: string, items: { pr: AttentionPr; code: SweepFixCode; row: SessionPr }[], reopen: boolean) => Promise<RecoveryRow[]>;
+  fix: (workspaceId: string, items: { pr: AttentionPr; code: SweepFixCode; row: SessionPr; detail?: string }[], reopen: boolean) => Promise<RecoveryRow[]>;
+  /** Review triage (review-triage.ts). Absent: reviews are left alone. */
+  triage?: {
+    /** `PrGithub.reviews`: the reviews and open threads only. */
+    reviews: (ref: PrRef) => Promise<PrReviewSet | null>;
+    /** One cheap-model turn (`askHaiku`). */
+    ask: (prompt: string) => Promise<string>;
+    /** A Needs-you decision card whose pick goes to the owning Session (or the Workspace agent without one). Its id. */
+    decision: (workspaceId: string, owner: SweepOwner, body: Record<string, unknown>) => Promise<string | null>;
+  };
   github: {
     updateBranch: (ref: PrRef, sha: string | null) => Promise<unknown>;
     rerunFailed: (ref: PrRef, sha: string) => Promise<number>;
@@ -291,11 +306,58 @@ export class PrSweep {
     return p;
   }
 
+  /**
+   * The PR's new reviews (review-triage.ts): a decision goes on a card now; the fixes come back as one candidate for the
+   * Session's batch. Null when the reviews couldn't be read (read again next tick).
+   */
+  private async triage(
+    workspaceId: string,
+    row: SessionPr,
+    pr: AttentionPr,
+    owner: SweepOwner,
+    decided: string[],
+  ): Promise<{ fix: { ids: number[]; detail: string } | null } | null> {
+    const t = this.deps.triage;
+    const ref = refOf(row.url);
+    if (!t || !ref) return null;
+    const set = await t.reviews(ref);
+    if (!set) return null;
+    const fixes: { id: number; text: string }[] = [];
+    for (const r of pendingReviews(set, isHandled)) {
+      const v: TriageVerdict = storedVerdict(r.id) ?? (await classify(pr.title, r, t.ask));
+      if (v.verdict === 'decision') {
+        const card = await t.decision(workspaceId, owner, decisionCard(row.url, pr.number, r, v)).catch((err) => {
+          console.error('[pr-sweep] decision card failed:', (err as Error).message);
+          return null;
+        });
+        if (!card) continue;
+        markSent([r.id], row.url, v, this.now());
+        saveMemory(workspaceId, row.url, { ...getMemory(row.url), last: { text: 'A review needs your decision', at: this.now(), tone: 'warning' } }, this.now());
+        if (owner.live) {
+          await this.deps
+            .toSession(
+              owner.live.id,
+              `[shephrd] A review on your PR ${row.url} asks for a product decision, so it went to the user as a Needs-you card ("${v.question}"). Don't change that part until their pick comes back to you; address the rest of the review as usual.`,
+            )
+            .catch(() => {});
+        }
+        decided.push(`a review on #${pr.number} needs the user's call: put it on a Needs-you card (${v.question})`);
+      } else {
+        markPendingFix(r.id, row.url, this.now());
+        fixes.push({ id: r.id, text: reviewText(r) });
+      }
+    }
+    if (!fixes.length) return { fix: null };
+    return { fix: { ids: fixes.map((f) => f.id), detail: fixes.map((f) => f.text).join('\n\n').slice(0, 1200) } };
+  }
+
   private async pass(workspaceId: string): Promise<SweepResult> {
     const now = this.now();
     const rows = (await this.deps.prs(workspaceId)).filter((r) => r.state === 'open' || r.state === 'draft');
     const cands: Candidate[] = [];
     const waits: string[] = [];
+    const decided: string[] = [];
+    let triaged = 0;
     for (const row of rows) {
       let pr = await this.deps.read(row.url, 60_000);
       if (!pr) continue;
@@ -313,6 +375,18 @@ export class PrSweep {
       const nullReads = action.kind === 'wait' ? mem.nullReads + 1 : 0;
       if (nullReads !== mem.nullReads) saveMemory(workspaceId, row.url, { ...mem, nullReads }, now);
       if (action.kind === 'wait') waits.push(`#${pr.number}`);
+      if (action.kind === 'none' && pr.state === 'open' && !fixing && !escalated && owner && (owner.live || owner.closedId) && triaged < TRIAGE_PER_TICK) {
+        const reviewKey = `${pr.reviewDecision ?? ''}|${pr.updatedAt ?? ''}`;
+        if (reviewKey !== (mem.reviewKey ?? null) || hasPendingFix(row.url)) {
+          triaged += 1;
+          const t = await this.triage(workspaceId, row, pr, owner, decided).catch((err) => {
+            console.error('[pr-sweep] review triage failed:', (err as Error).message);
+            return null;
+          });
+          if (t) saveMemory(workspaceId, row.url, { ...getMemory(row.url), reviewKey }, now);
+          if (t?.fix) cands.push({ url: row.url, pr, row, action: { kind: 'fix', code: 'changes-requested' }, owner, reviewIds: t.fix.ids, detail: t.fix.detail });
+        }
+      }
       if (action.kind === 'none' || action.kind === 'wait') continue;
       cands.push({ url: row.url, pr, row, action, owner });
     }
@@ -376,12 +450,14 @@ export class PrSweep {
       }
     }
     for (const g of plan.fixes) {
-      const items = g.items.map((c) => ({ pr: c.pr, code: (c.action as { code: SweepFixCode }).code, row: c.row }));
+      const items = g.items.map((c) => ({ pr: c.pr, code: (c.action as { code: SweepFixCode }).code, row: c.row, ...(c.detail ? { detail: c.detail } : {}) }));
       const out = await this.deps.fix(workspaceId, items, g.reopen);
       const sent = out.filter((r) => r.status === 'fixing' || r.status === 'waiting');
+      for (const c of g.items)
+        if (c.reviewIds?.length && sent.some((r) => r.prUrl === c.url)) markSent(c.reviewIds, c.url, { verdict: 'fix' }, this.now());
       const who = sent[0]?.sessionName ?? g.owner.live?.name ?? 'its Session';
       for (const r of sent)
-        note(r.prUrl, `Asked ${who} to fix ${r.code === 'conflicts' ? 'the conflicts' : r.code === 'behind' ? 'the stale branch' : 'the checks'}`, 'working');
+        note(r.prUrl, `Asked ${who} to ${r.code === 'conflicts' ? 'fix the conflicts' : r.code === 'behind' ? 'update the stale branch' : r.code === 'changes-requested' ? 'address the review' : 'fix the checks'}`, 'working');
       if (sent.length) done.push(`${g.reopen ? 'reopened' : 'asked'} ${who} to fix ${sent.map((r) => `#${r.prUrl.split('/').pop()} (${r.code})`).join(', ')}`);
     }
     for (const c of plan.gone) {
@@ -393,6 +469,7 @@ export class PrSweep {
         `#${c.pr.number} (${c.url}) has ${(c.action as { code: SweepFixCode }).code} and no Session here to fix it: start one fix Session on its branch ${c.pr.head ?? ''}`.trim(),
       );
     }
+    done.push(...decided);
     if (done.length) this.deps.changed();
     const deferred = plan.deferred.length ? ` ${plan.deferred.length} more wait for the next check (a Session is busy, or the caps).` : '';
     const message = done.length ? `${done.join('; ')}.${deferred} Merging stays the user's: don't merge_pr these; the Merge button is on each row.` : null;
@@ -401,6 +478,14 @@ export class PrSweep {
       : `${rows.length} open PR${rows.length === 1 ? '' : 's'} checked; nothing to do${waits.length ? ` (${waits.join(', ')} still being worked out by GitHub)` : ''}`;
     return { message, summary, done };
   }
+}
+
+/** Review reads (and their model calls) per tick, across the Workspace. */
+export const TRIAGE_PER_TICK = 3;
+
+/** A review triaged as a fix but not sent yet (the Session was busy, or the caps). */
+function hasPendingFix(url: string): boolean {
+  return !!db.prepare(`SELECT 1 FROM pr_review_triage WHERE pr_url = ? AND status = 'new' LIMIT 1`).get(url.toLowerCase());
 }
 
 /** A nudge after a PR event waits at least this long after the last run. */

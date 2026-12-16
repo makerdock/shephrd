@@ -1178,15 +1178,26 @@ export class Attention {
    * The PR-ready routine's fixes for one Session: each PR claimed through recovery.ts (`action: 'sweep'`, held), then one
    * message for all of them (`dispatchBatch`). `reopen` brings a closed Session back (the routine's one reopen a tick).
    */
-  async sweepFix(workspaceId: string, items: { pr: AttentionPr; code: Extract<AttentionFailureCode, 'conflicts' | 'checks-failing' | 'behind'>; row: SessionPr }[], reopen: boolean): Promise<RecoveryRow[]> {
+  async sweepFix(
+    workspaceId: string,
+    items: { pr: AttentionPr; code: Extract<AttentionFailureCode, 'conflicts' | 'checks-failing' | 'behind' | 'changes-requested'>; row: SessionPr; detail?: string }[],
+    reopen: boolean,
+  ): Promise<RecoveryRow[]> {
     const held: RecoveryRow[] = [];
     const prs = new Map<string, AttentionPr>();
-    for (const { pr, code, row } of items) {
+    for (const { pr, code, row, detail } of items) {
       const item: AttentionItem = this.find(`pr:${pr.url}`) ?? {
         id: `pr:${pr.url}`, workspaceId, kind: 'pr', title: `Review ${pr.title}`, summary: '', at: Date.now(), orchestratorId: row.session.orchestratorId, paneId: null, requestId: row.session.requestId, pr, options: [], actions: ['open', 'dismiss'],
       };
-      const message = code === 'conflicts' ? `It conflicts with ${pr.base || 'main'}.` : code === 'behind' ? `It's behind ${pr.base || 'main'}, and GitHub couldn't update it.` : 'Its checks are failing.';
-      const { row: rec, started } = this.recovery.begin({ item, workspaceId, pr, action: 'sweep', code, message, detail: null, ownRepo: true, cardOwner: null, reopen, hold: true });
+      const message =
+        code === 'conflicts'
+          ? `It conflicts with ${pr.base || 'main'}.`
+          : code === 'behind'
+            ? `It's behind ${pr.base || 'main'}, and GitHub couldn't update it.`
+            : code === 'changes-requested'
+              ? 'A review asks for changes (below): address each point, push, and reply on each thread.'
+              : 'Its checks are failing.';
+      const { row: rec, started } = this.recovery.begin({ item, workspaceId, pr, action: 'sweep', code, message, detail: detail ?? null, ownRepo: true, cardOwner: null, reopen, hold: true });
       if (started && rec.status === 'fixing' && !rec.dispatchedAt) {
         held.push(rec);
         prs.set(pr.url, pr);
