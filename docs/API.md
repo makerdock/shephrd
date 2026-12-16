@@ -89,7 +89,7 @@ back through the hook. Code: `server/src/prompts/pending.ts`, `routes.ts`; hook 
   can also return `{behavior: "deny", message, interrupt}`: No (`interrupt: false`), No with your words, and Cancel
   (`interrupt: true`).
 - **Waiting and falling back.** The hook waits `SHEPHRD_PROMPT_WAIT_S` (default 300, at most 540; its hooks.json `timeout`
-  is 600). If nobody answers in that time, the hook closes the prompt and prints nothing, and Claude Code shows its normal
+  is 600; a cloud Session's box sets 540, `BOX_PROMPT_WAIT_S` in `cloud/prework.ts`, so a card outlives a short mirror drop). If nobody answers in that time, the hook closes the prompt and prints nothing, and Claude Code shows its normal
   terminal prompt. It does the same outside herdr, with Shephrd down, and for a pane that no Orchestrator owns. In a
   cloud Session's box the hook reaches these same three routes through the return channel (calls `hook_prompt`,
   `hook_prompt_poll`, `hook_prompt_close`; "Cloud Sessions" below), so a box's AskUserQuestion and permission prompts get
@@ -1858,7 +1858,9 @@ CloudChatState { source: 'transcript' | 'screen' | 'none'; reason?: 'mirror-down
   `box_unconfirmed` (typed, never taken), `box_error`. A slash command is confirmed by leaving the composer. One Message
   at a time per box; a delivered one marks the box working so the bridge polls it.
 - **Prompts in the terminal.** A prompt no hook holds (a hook card that timed out after `SHEPHRD_PROMPT_WAIT_S`, folder
-  trust, a y/n) is read off the **box's** tmux, not the mirror tab (`server/src/cloud/box-terminal.ts`, routed by the
+  trust, a y/n) is read off the mirror tab while that is proven current (a box read showed the same screen within 60 s, link clear,
+  foreground the ssh to that box, checked before and after the read), else off the **box's** tmux, and always answered in
+  the box, never typed into the tab (`server/src/cloud/box-terminal.ts`, routed by the
   pane's `shephrd_runner`/`shephrd_box` stamps): the Needs-you screen card, the chat prompt card
   (`GET /agents/:paneId/prompt`), both answer routes and Session liveness use it. One exec reads the last 60 rows
   (`capture-pane -p -J`, ≤ 32 KB from the box), redacted and trimmed to 120 lines / 40 KB on the server. An answer is one

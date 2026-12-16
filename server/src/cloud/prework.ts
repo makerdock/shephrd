@@ -27,8 +27,13 @@ export class PreworkInputError extends Error {}
  */
 export const BOX_TMPDIR = '/data/tmp';
 export const BOX_NPM_CACHE = '/data/npm-cache';
+/**
+ * How long a hook-held prompt card waits in a box (`plugins/claude-code/hooks/prompt.mjs`): its ceiling, 60 s under the hook's
+ * own 600 s timeout. A mirror drop or a sleeping Mac of a few minutes no longer expires the card; local panes keep 300.
+ */
+export const BOX_PROMPT_WAIT_S = '540';
 /** The env every box shell, tmux session and Claude Code settings get. */
-export const BOX_ENV: Readonly<Record<string, string>> = { TMPDIR: BOX_TMPDIR, npm_config_cache: BOX_NPM_CACHE };
+export const BOX_ENV: Readonly<Record<string, string>> = { TMPDIR: BOX_TMPDIR, npm_config_cache: BOX_NPM_CACHE, SHEPHRD_PROMPT_WAIT_S: BOX_PROMPT_WAIT_S };
 /** Where the box's shell env file is written (sourced by `.bashrc` / `.profile`). */
 export const BOX_ENV_FILE = '$HOME/.shephrd/box-env.sh';
 

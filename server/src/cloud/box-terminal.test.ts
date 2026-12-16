@@ -8,7 +8,7 @@ import type { CloudLink } from '@shephrd/shared';
 import { PromptChanged, answerPrompt } from '../prompts/answer.ts';
 import { PromptParser } from '../prompts/parse.ts';
 import { ScreenPromptError, StuckPrompts } from '../prompts/stuck.ts';
-import { BOX_MAX_BYTES, MAX_READS_PER_MIN, READ_TTL_MS, TerminalUnavailable, boxSteps, boxTerminalScript, createPromptTerminal, type TerminalDeps } from './box-terminal.ts';
+import { BOX_MAX_BYTES, MAX_READS_PER_MIN, MIRROR_BOX_EVERY, MIRROR_FRESH_MS, MIRROR_UNTRUSTED_MS, READ_TTL_MS, TerminalUnavailable, boxSteps, boxTerminalScript, createPromptTerminal, type TerminalDeps } from './box-terminal.ts';
 import { onBox } from './box-shared.ts';
 import { FakeProvider, type ExecResult } from './provider.ts';
 
@@ -88,6 +88,8 @@ function world(opts: { link?: CloudLink | null; attached?: boolean; boxDown?: st
     execs,
     link: opts.link ?? null,
     attached: opts.attached ?? false,
+    /** Answers `mirrorAttached` gives first, one per call (a drop landing mid-read). */
+    attachedQueue: [] as boolean[],
     boxDown: opts.boxDown ?? null,
     now: 1_000_000,
     herdr: { reads: [] as string[], keys: [] as string[][], texts: [] as string[], screen: ZSH_YN },
@@ -103,7 +105,7 @@ function world(opts: { link?: CloudLink | null; attached?: boolean; boxDown?: st
     tokens: async (p): Promise<Record<string, string>> => (p === MIRROR || p === WORKER ? { shephrd_runner: 'cloud', shephrd_box: BOX } : {}),
     provider: () => provider,
     link: (p) => (p === MIRROR ? w.link : null),
-    mirrorAttached: async () => w.attached,
+    mirrorAttached: async () => (w.attachedQueue.length ? w.attachedQueue.shift()! : w.attached),
     herdr: {
       read: async (p) => {
         w.herdr.reads.push(p);
@@ -116,7 +118,7 @@ function world(opts: { link?: CloudLink | null; attached?: boolean; boxDown?: st
   };
   const terminal = createPromptTerminal(deps);
   const stuck = new StuckPrompts({
-    read: (p, o) => terminal.read(p, { lines: 60, maxAgeMs: o?.maxAgeMs }),
+    read: (p, o) => terminal.read(p, { lines: 60, maxAgeMs: o?.maxAgeMs, requireBox: o?.requireBox }),
     input: (p, steps, tail) => terminal.input(p, steps, tail),
     keys: () => Promise.reject(new Error('unused')),
     text: () => Promise.reject(new Error('unused')),
@@ -316,7 +318,143 @@ describe('prompt terminal: healthy paths', () => {
     assert.equal(fromBox.kind, 'menu');
     assert.equal(fromBox.question, fromTab.question);
     assert.deepEqual(fromBox.options, fromTab.options);
-    assert.deepEqual(w.herdr.reads, [], 'the box is primary');
+    assert.equal(w.execs.length > 0, true, 'the first read of a tab is the box');
+  });
+});
+
+describe('prompt terminal: mirror first, while it is proven', () => {
+  /** A proven mirror: the box read showed the tab's own tail. */
+  const proven = async (opts: Parameters<typeof world>[0] = { link: null, attached: true }) => {
+    const x = world(opts);
+    setBox({ screen: PERMISSION });
+    x.w.herdr.screen = PERMISSION;
+    const first = await x.terminal.read(MIRROR);
+    assert.equal(first.source, 'box', 'the first read is the box, which proves the tab');
+    assert.equal(x.w.execs.length, 1);
+    x.w.now += READ_TTL_MS + 1;
+    return x;
+  };
+
+  it('after the box proved the tab, reads come from the tab with no exec and are redacted', async () => {
+    const secret = 'ghp_abcdefghijklmnopqrstuvwxyz0123456789ab';
+    const shown = `${PERMISSION}\nnote: ${secret}\n`;
+    const w = world({ link: null, attached: true });
+    setBox({ screen: shown });
+    w.w.herdr.screen = shown;
+    assert.equal((await w.terminal.read(MIRROR)).source, 'box');
+    const execs0 = w.w.execs.length;
+    w.w.now += READ_TTL_MS + 1;
+    const m = await w.terminal.read(MIRROR);
+    assert.equal(m.source, 'mirror');
+    assert.ok(!m.text.includes(secret), 'a tab read is redacted like a box read');
+    assert.equal(w.w.execs.length, execs0, 'no exec, so nothing against the per-box cap');
+  });
+
+  it('the mirror is served without an exec once proven, and every MIRROR_BOX_EVERY-th read goes back to the box', async () => {
+    const { w, terminal } = await proven();
+    const execs0 = w.execs.length;
+    let mirror = 0;
+    for (let i = 0; i < MIRROR_BOX_EVERY * 2; i++) {
+      w.now += READ_TTL_MS + 1;
+      if ((await terminal.read(MIRROR)).source === 'mirror') mirror++;
+    }
+    assert.ok(mirror >= MIRROR_BOX_EVERY, `served ${mirror} from the tab`);
+    assert.ok(w.execs.length - execs0 >= 2 && w.execs.length - execs0 <= 3, 'box reads renew the proof');
+  });
+
+  it('only the tab is read: nothing is typed into it, and an answer reads and types in the box', async () => {
+    const { w, stuck, noHerdrInput } = await proven();
+    const sp = await stuck.observe(MIRROR, 'Session');
+    assert.equal(sp.kind, 'menu');
+    setBox({ screen: PERMISSION, after: IDLE });
+    const execsBefore = w.execs.length;
+    const out = await stuck.answer(sp.id, { option: 0 });
+    assert.deepEqual(out.keys, ['enter']);
+    assert.deepEqual(sent(), [['send-keys', '-t', '%0', 'Enter']]);
+    assert.ok(w.execs.length > execsBefore, 'the answer re-read the box, not the tab');
+    assert.equal(w.execs.filter((x) => argOf(x).mode === 'input').length, 1);
+    noHerdrInput();
+  });
+
+  it('requireBox never serves the tab', async () => {
+    const { w, terminal } = await proven();
+    const execs0 = w.execs.length;
+    const r = await terminal.read(MIRROR, { requireBox: true, maxAgeMs: 0 });
+    assert.equal(r.source, 'box');
+    assert.equal(w.execs.length, execs0 + 1);
+  });
+
+  it('not proven yet (no box read of this tab): the box is read', async () => {
+    const { w, terminal } = world({ link: null, attached: true });
+    setBox({ screen: PERMISSION });
+    w.herdr.screen = IDLE; // disagrees with the box: no proof
+    assert.equal((await terminal.read(MIRROR)).source, 'box');
+    w.now += READ_TTL_MS + 1;
+    assert.equal((await terminal.read(MIRROR)).source, 'box', 'a tab that disagreed is distrusted');
+    w.herdr.screen = PERMISSION;
+    w.now += MIRROR_UNTRUSTED_MS + 1;
+    await terminal.read(MIRROR);
+    w.now += READ_TTL_MS + 1;
+    assert.equal((await terminal.read(MIRROR)).source, 'mirror', 'trusted again once it agreed after the pause');
+  });
+
+  it('the proof goes stale after MIRROR_FRESH_MS', async () => {
+    const { w, terminal } = await proven();
+    w.now += MIRROR_FRESH_MS;
+    assert.equal((await terminal.read(MIRROR)).source, 'box');
+  });
+
+  for (const [name, change] of [
+    ['a link is set', (w: ReturnType<typeof world>['w']) => void (w.link = DETACHED)],
+    ['the foreground is not the ssh to this box', (w: ReturnType<typeof world>['w']) => void (w.attached = false)],
+  ] as const) {
+    it(`falls back to the box when ${name}, and the proof is dropped`, async () => {
+      const { w, terminal } = await proven();
+      change(w);
+      assert.equal((await terminal.read(MIRROR)).source, 'box');
+      w.link = null;
+      w.attached = true;
+      w.now += READ_TTL_MS + 1;
+      const execs0 = w.execs.length;
+      const back = await terminal.read(MIRROR);
+      assert.equal(back.source, 'box', 'it has to be proven again after the drop');
+      assert.equal(w.execs.length, execs0 + 1);
+    });
+  }
+
+  it('the link dropping between the check and the read: the tab text is discarded, the box answers', async () => {
+    const { w, terminal } = await proven();
+    w.attachedQueue = [true, false]; // before the read: attached; after it: gone
+    w.herdr.screen = 'zsh: command not found\nuser@mac ~ %\n\n';
+    const r = await terminal.read(MIRROR);
+    assert.equal(r.source, 'box');
+    assert.ok(!/zsh/.test(r.text), 'the Mac shell never reaches the caller');
+  });
+
+  it('an error reading the tab, or an empty tab, falls back to the box', async () => {
+    const x = await proven();
+    x.w.herdr.screen = '';
+    assert.equal((await x.terminal.read(MIRROR)).source, 'box');
+    const y = await proven();
+    y.w.now += 1;
+    (y.w.herdr as { screen: string }).screen = PERMISSION;
+    const terminal = createPromptTerminal({
+      tokens: async () => ({ shephrd_runner: 'cloud', shephrd_box: BOX }),
+      provider: () => y.w.provider,
+      link: async () => null,
+      mirrorAttached: async () => { throw new Error('process_info failed'); },
+      herdr: { read: async () => { throw new Error('boom'); }, keys: async () => {}, text: async () => {} },
+      now: () => y.w.now,
+    });
+    assert.equal((await terminal.read(MIRROR)).source, 'box');
+  });
+
+  it('a cut-off or changed prompt on the tab (the box saw a menu) goes back to the box', async () => {
+    const { w, terminal } = await proven();
+    await terminal.read(MIRROR, { requireBox: true, maxAgeMs: 0 }); // box read: remembers the menu
+    w.now += READ_TTL_MS + 1;
+    w.herdr.screen = PERMISSION.split('\n').filter((l) => !/^\s*[❯ ]*\s*[23]\./.test(l)).join('\n');
+    assert.equal((await terminal.read(MIRROR)).source, 'box');
   });
 });
 
