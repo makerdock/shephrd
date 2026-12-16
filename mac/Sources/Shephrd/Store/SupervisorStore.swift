@@ -7,11 +7,17 @@ import Foundation
 // (WorkspaceAgentStore.swift), routed to `/supervisor/...` by `APIClient.agentRoute`. What is its own is here: the
 // `GET /supervisor` read with its `state` and `settings`, and the SSE `supervisor` event.
 
-/// The Overview's subtabs. The Supervisor is the default.
+/// The Overview's subtabs, in the picker's order. Overview (Needs you across the Workspaces) is the default.
 enum OverviewTab: String, CaseIterable, Identifiable, Sendable {
-    case supervisor, standup
+    case overview, supervisor, standup
     var id: String { rawValue }
-    var title: String { self == .supervisor ? "Supervisor" : "Standup" }
+    var title: String {
+        switch self {
+        case .overview: "Overview"
+        case .supervisor: "Supervisor"
+        case .standup: "Standup"
+        }
+    }
 }
 
 extension APIClient {
@@ -77,6 +83,10 @@ extension AppStore {
 
     func showOverviewTab(_ tab: OverviewTab) {
         overviewTab = tab
-        if tab == .supervisor { Task { await loadSupervisor() } } else { Task { await loadStandups() } }
+        switch tab {
+        case .overview: break
+        case .supervisor: Task { await loadSupervisor() }
+        case .standup: Task { await loadStandups() }
+        }
     }
 }

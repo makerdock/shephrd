@@ -29,6 +29,7 @@ extension AppStore {
 
     func openOverview() {
         showOverview = true
+        overviewTab = .overview
         voice = nil
         Task { await loadStandups() }
         Task { await loadSupervisor() }

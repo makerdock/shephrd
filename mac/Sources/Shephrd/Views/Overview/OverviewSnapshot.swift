@@ -83,8 +83,9 @@ enum OverviewSnapshot {
         exit(ok ? 0 : 1)
     }
 
-    /// `--render-overview-tabs <dir>`: the Overview's two subtabs, each under the header's picker (`OverviewTabPicker`).
-    /// - `overview-supervisor.png`: the Supervisor chat (the default subtab) beside the Needs-you dock. Drawn in an
+    /// `--render-overview-tabs <dir>`: the Overview's three subtabs, each under the header's picker (`OverviewTabPicker`).
+    /// - `overview-overview.png`: the Overview subtab (the default): Needs you across the Workspaces.
+    /// - `overview-supervisor.png`: the Supervisor chat beside the Needs-you dock. Drawn in an
     ///   `NSHostingView` (`writeHosted`): `ImageRenderer` can't draw the chat's scroll view or composer.
     /// - `overview-supervisor-empty.png`: the Supervisor with no messages yet.
     /// - `overview-standup.png`: the Standup subtab: today's Overview, unchanged (`overview.png` is the same page without the picker).
@@ -103,6 +104,8 @@ enum OverviewSnapshot {
         store.attention[Supervisor.id] = [CardFixtures.supervisorDecision(ago(3))]
         let column = DetailColumn(width: .constant(0), hidden: .constant(false), narrowOpen: .constant(false))
         var ok = true
+        store.overviewTab = .overview
+        ok = writeHosted(tabbed(column, .overview), store: store, width: 1180, to: url, "overview-overview.png") && ok
         store.overviewTab = .supervisor
         ok = writeHosted(tabbed(column, .supervisor), store: store, width: 1180, to: url, "overview-supervisor.png") && ok
         let chat = store.transcripts[Supervisor.paneId]
@@ -119,8 +122,7 @@ enum OverviewSnapshot {
     @MainActor private static func tabbed(_ column: DetailColumn, _ tab: OverviewTab) -> some View {
         VStack(spacing: 0) {
             HStack(spacing: 8) {
-                Text("Overview").font(Theme.font(13, .semibold)).foregroundStyle(Theme.textStrong)
-                OverviewTabPicker().padding(.leading, 6)
+                OverviewTabPicker()
                 Spacer()
             }
             .padding(.leading, 16)

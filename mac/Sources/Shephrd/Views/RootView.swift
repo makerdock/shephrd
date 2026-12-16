@@ -230,8 +230,9 @@ struct OverviewHeader: View {
     var body: some View {
         // Aqua redesign: on paper like the tab strip (it was the canvas tint), everything centred on the row.
         HStack(spacing: 8) {
-            Text(title).font(Theme.font(13, .semibold)).foregroundStyle(Theme.textStrong)
-            OverviewTabPicker().padding(.leading, 6)
+            // The Overview page's name is the picker's first pill; only Machines (which shares the header) needs a title.
+            if title != "Overview" { Text(title).font(Theme.font(13, .semibold)).foregroundStyle(Theme.textStrong) }
+            OverviewTabPicker().padding(.leading, title == "Overview" ? 0 : 6)
             WindowDragArea().frame(maxWidth: .infinity, maxHeight: .infinity)
         }
         .padding(.leading, 24)
