@@ -10,6 +10,7 @@
  * close: unless discarding, read uncommitted / unpushed work over exec and refuse if there is any (or if the box can't
  *        be read). Then delete the box.
  */
+import { shipUploads } from './box-uploads.ts';
 import { readTelemetrySettings } from '../telemetry/settings.ts';
 import { inFlightFor, inFlightNote } from '../handoff/store.ts';
 import { randomUUID } from 'node:crypto';
@@ -253,7 +254,9 @@ export class CloudBoxes {
     // One line per box: whether the registry's skills (#328) went along with the setup script. Names only, no content.
     console.log(skills.length ? `[cloud] skills sync box=${box.id}: ${skills.length} skills (${skills.map((k) => k.name).join(', ')})` : `[cloud] skills sync box=${box.id}: skipped, no skills to sync`);
     try {
-      const out = await this.provider.exec(box.id, preworkScript({ ...input, nomacReason, skills, githubSecret }), { timeoutMs: 10 * 60_000 });
+      // Uploads the brief names (this server's paths) are copied into the box first, and their paths rewritten.
+      const brief = await shipUploads(this.provider, box.id, input.brief);
+      const out = await this.provider.exec(box.id, preworkScript({ ...input, brief, nomacReason, skills, githubSecret }), { timeoutMs: 10 * 60_000 });
       if (out.code !== 0 || !out.stdout.includes('SHEPHRD_PREWORK_OK')) {
         throw new CloudError(502, `Setting up the box failed (exit ${out.code}): ${(out.stderr || out.stdout).trim().split('\n').slice(-6).join(' | ')}`);
       }

@@ -83,6 +83,7 @@ const MCP = '/api/mcp';
 const PANE_RE = /^[A-Za-z0-9_-]{1,32}:[A-Za-z0-9_-]{1,32}$/;
 const MAC_RE = /^[A-Za-z0-9_-]{1,64}$/;
 const LEASE_KEY_RE = /^[A-Za-z0-9._-]{1,80}$/;
+const ARTIFACT_ID_RE = /^art-[0-9a-f]{12}$/;
 const REMINDER_RE = /^rm-[A-Za-z0-9-]{1,40}$/;
 const IDEA_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$/;
 
@@ -374,7 +375,20 @@ export const CLOUD_CALLS: Record<string, CallSpec> = {
     body: () => undefined,
   },
   publish_artifact: { method: 'POST', route: () => `${MCP}/artifacts`, handler: publishFromBox },
-  list_artifacts: get(`${MCP}/artifacts`),
+  list_artifacts: {
+    method: 'GET',
+    route: (a) => withQuery(`${MCP}/artifacts`, new URLSearchParams(a.scope === 'workspace' ? { scope: 'workspace' } : {})),
+    body: () => undefined,
+  },
+  read_artifact: {
+    method: 'GET',
+    route: (a) => {
+      const q = new URLSearchParams();
+      if (typeof a.file === 'string' && a.file) q.set('file', a.file.slice(0, 200));
+      return withQuery(`${MCP}/artifacts/${encodeURIComponent(str(a, 'id', ARTIFACT_ID_RE, 'artifact id (art-…)'))}`, q);
+    },
+    body: () => undefined,
+  },
 
   // File hand-off (handoff/): a file in the box streams to the server in chunks (resumable, sha256-checked); the server
   // then attaches it to a Release with its own gh login. Both slow, so detached handlers.

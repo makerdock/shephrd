@@ -295,6 +295,7 @@ const FIXTURES: Record<string, Fixture> = {
     note: 'In the box by `path` (pulled from the box); locally by `content`.',
   },
   list_artifacts: { caller: 'project', args: () => ({}), expect: 'ok', note: '' },
+  read_artifact: { caller: 'project', args: () => ({ id: 'art-000000000000' }), expect: { error: /no such artifact/ }, note: 'No such artifact: a 404 both ways (content and Workspace scope are in artifacts/artifacts.test.ts).' },
   upload_artifact: {
     caller: 'project',
     args: () => ({ path: boxFile('out/parity.zip', 'parity bytes'), purpose: 'Parity' }),

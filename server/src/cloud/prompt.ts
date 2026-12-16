@@ -18,6 +18,7 @@
 import { randomBytes } from 'node:crypto';
 import { HerdrError, getPane, launchPending, promptAgent } from '../herdr/client.ts';
 import { BOX_TOKEN, RUNNER_TOKEN } from '../herdr/model.ts';
+import { shipUploads } from './box-uploads.ts';
 import { TMUX_SESSION } from './prework.ts';
 import type { BoxProvider } from './provider.ts';
 import { CLAUDE_FOREGROUND_JS, onBox } from './box-shared.ts';
@@ -162,7 +163,9 @@ function verdictOf(stdout: string): Verdict | null {
 }
 
 /** Type `text` into the box's Claude Code and return once it is confirmed there; throws a `HerdrError` saying why not. */
-export function promptBox(provider: BoxProvider, boxId: string, text: string): Promise<void> {
+export async function promptBox(provider: BoxProvider, boxId: string, raw: string): Promise<void> {
+  // Uploads the Message names are this server's paths: copy them in and point the Message at the box's copies.
+  const text = await shipUploads(provider, boxId, raw);
   // One writer per box (box-shared.ts): a prompt answer's keys (box-terminal.ts) never interleave with this paste.
   return onBox(boxId, () => deliver(provider, boxId, text));
 }

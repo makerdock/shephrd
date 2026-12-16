@@ -82,7 +82,8 @@ Done follows it, not whether you opened a PR:
 - **pr** — a code change. Done when your PR merges. Report `pr-opened` with the URL.
 - **plan** — write the plan, don't change code or open a PR. Publish it with `publish_artifact` (kind `plan`), then
   `report_to_workspace {status: "delivered", outcome: "plan", artifactId, summary}` (a markdown file works as `path`; in a
-  cloud box, where `publish_artifact` isn't available, send the plan itself as `content`); pass `suggestedActions` either
+  cloud box `publish_artifact` works too: give `path` to an HTML page, or a folder with `index.html` and its assets, and it is
+  uploaded to Shephrd; only a short plan goes inline as `content`, which a box caps at about 32 KB); pass `suggestedActions` either
   way (see "HTML artifacts"). Then wait. If the user asks
   for changes you get them as a message: revise, republish over the same id, deliver again.
 - **ops** — do the action and verify it for real. Deliver `{status: "delivered", outcome: "ops", summary, details, link}`
@@ -244,7 +245,7 @@ options, a UI mockup, a small dashboard. A short answer, a table or a checklist 
   `content` directly. Plain Markdown works too (`.md` or `format: markdown`): Shephrd renders it to a clean page.
 - Shephrd copies it into its own data dir, so it survives your worktree being removed. To revise, publish again with
   `id` (same id, new version).
-- Write the id (`art-…`) in your reply: the app turns it into a chip that opens the page. `list_artifacts` lists yours.
+- Write the id (`art-…`) in your reply: the app turns it into a chip that opens the page. `list_artifacts` lists yours (`scope: 'workspace'` the whole Workspace's); `read_artifact` reads one by id as text, which is how you open a plan the brief names, also from a cloud box.
 - **Fill in `suggestedActions`** (2–4 `{label, prompt}`): the viewer's bar shows them as buttons, and a tap sends the
   prompt back to you (or to the Workspace agent once your Session is closed), citing the artifact. Make them
   specific to this page, the next step its reader would want: a plan → "Ask to split T3", "Request a cheaper option"; a

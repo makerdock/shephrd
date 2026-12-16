@@ -649,9 +649,23 @@ const TOOLS = [
   {
     name: 'list_artifacts',
     description:
-      "List the HTML artifacts you can see, newest first: a Project agent its own, the Workspace agent every one in its Workspace. Mention one by its id (art-…) and the app shows a chip that opens it.",
-    inputSchema: { type: 'object', properties: {} },
-    call: () => api('GET', '/artifacts'),
+      "List the HTML artifacts you can see, newest first: a Project agent its own, the Workspace agent every one in its Workspace. Pass scope 'workspace' to list the whole Workspace's (a plan the Workspace agent published is not in your Project's list). Mention one by its id (art-…) and the app shows a chip that opens it. Read one with read_artifact.",
+    inputSchema: { type: 'object', properties: { scope: { type: 'string', enum: ['project', 'workspace'], description: "'workspace' lists every artifact in your Workspace. Default: your own Project's." } } },
+    call: (a) => api('GET', `/artifacts${a && a.scope === 'workspace' ? '?scope=workspace' : ''}`),
+  },
+  {
+    name: 'read_artifact',
+    description:
+      "Read an artifact's content as text (a plan, a report) by its id (art-…): the Markdown source when it was published as Markdown, else its page. Works for any artifact in your Workspace, from a local pane or a cloud Session's box, where the artifact's files are not on disk. Long content is clipped (truncated: true).",
+    inputSchema: {
+      type: 'object',
+      properties: {
+        id: { type: 'string', description: 'The artifact id, art-… (12 hex).' },
+        file: { type: 'string', description: 'Another text file inside the artifact, e.g. a folder artifact\'s notes.md. Default: the main page.' },
+      },
+      required: ['id'],
+    },
+    call: (a) => api('GET', `/artifacts/${encodeURIComponent(String(a.id))}${a.file ? `?file=${encodeURIComponent(String(a.file))}` : ''}`),
   },
   {
     name: 'add_routine',

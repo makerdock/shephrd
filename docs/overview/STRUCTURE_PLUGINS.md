@@ -80,7 +80,8 @@ Sessions. The server decides the caller's level and scope from the herdr snapsho
 | `cancel_reminder` | POST `/mcp/reminders/:id/cancel` | Workspace agent (own Workspace's reminders; the built-in health check is paused) |
 | `snooze_reminder` | POST `/mcp/reminders/:id/snooze` | Workspace agent (own Workspace's reminders) |
 | `publish_artifact` | POST `/mcp/artifacts` | anyone: a self-contained HTML (or Markdown) page from its checkout or inline; sends its `cwd` |
-| `list_artifacts` | GET `/mcp/artifacts` | anyone: a Project agent its own, the Workspace agent its Workspace's |
+| `list_artifacts` | GET `/mcp/artifacts[?scope=workspace]` | anyone: a Project agent its own (or the Workspace's with `scope: 'workspace'`), the Workspace agent its Workspace's |
+| `read_artifact` | GET `/mcp/artifacts/:id[?file=]` | anyone, artifacts of their own Workspace only: the Markdown source or page as text (works from a cloud box) |
 | `list_open_cards` | GET `/mcp/cards` | anyone: the caller's Workspace's open "Needs you" cards and recently answered decisions, so `updates` / `supersedes` can be passed on purpose |
 | `pr_list` | GET `/mcp/prs` | anyone: every PR of the caller's Workspace repo (state, author, checks, mergeable, ready, draft, query, limit), from the server's cached `gh pr list`; a box's call is allowlisted in `cloud/calls.ts` |
 | `resolve_card` | POST `/mcp/cards/resolve` | Workspace agent: take an open card of its Workspace off "Needs you" with a reason (Cleared history, `resolved`); it stays gone until something new happens on it. The headless agent has the same tool |
@@ -147,7 +148,7 @@ outbox, the prompt round trip through the real bridge, late notes from UserPromp
 
 `report_to_workspace` takes `status: 'delivered'` for a plan/ops/answer Session's outcome, with `outcome`, `artifactId`,
 `path`, `content`, `link`, `details` and `command` (docs/API.md "Session outcomes"); locally it also sends `cwd` so a
-`path` resolves in the agent's checkout. From a box, where `publish_artifact` isn't available, a plan goes as `content`.
+`path` resolves in the agent's checkout. From a box, `publish_artifact` with a `path` uploads the HTML page and its assets to the server (published as the box's pane); inline `content` is capped at about 32 KB.
 With `path`/`content` it also takes `suggestedActions`, passed to the artifact the server publishes for it.
 `report_to_workspace` (with `delivered` or `choices`) and `ask_decision` take `headline`: the card headline, one or two
 short sentences a busy person can act on, no IDs, hashes or tool names unless needed to decide (≤ 140 chars; docs/API.md
