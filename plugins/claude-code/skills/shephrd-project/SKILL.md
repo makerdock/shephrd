@@ -82,7 +82,8 @@ Done follows it, not whether you opened a PR:
 - **pr** — a code change. Done when your PR merges. Report `pr-opened` with the URL.
 - **plan** — write the plan, don't change code or open a PR. Publish it with `publish_artifact` (kind `plan`), then
   `report_to_workspace {status: "delivered", outcome: "plan", artifactId, summary}` (a markdown file works as `path`; in a
-  cloud box, where `publish_artifact` isn't available, send the plan itself as `content`); pass `suggestedActions` either
+  cloud box `publish_artifact` works too: give `path` to an HTML page, or a folder with `index.html` and its assets, and it is
+  uploaded to Shephrd; only a short plan goes inline as `content`, which a box caps at about 32 KB); pass `suggestedActions` either
   way (see "HTML artifacts"). Then wait. If the user asks
   for changes you get them as a message: revise, republish over the same id, deliver again.
 - **ops** — do the action and verify it for real. Deliver `{status: "delivered", outcome: "ops", summary, details, link}`

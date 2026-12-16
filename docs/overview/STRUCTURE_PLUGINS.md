@@ -148,7 +148,7 @@ outbox, the prompt round trip through the real bridge, late notes from UserPromp
 
 `report_to_workspace` takes `status: 'delivered'` for a plan/ops/answer Session's outcome, with `outcome`, `artifactId`,
 `path`, `content`, `link`, `details` and `command` (docs/API.md "Session outcomes"); locally it also sends `cwd` so a
-`path` resolves in the agent's checkout. From a box, where `publish_artifact` isn't available, a plan goes as `content`.
+`path` resolves in the agent's checkout. From a box, `publish_artifact` with a `path` uploads the HTML page and its assets to the server (published as the box's pane); inline `content` is capped at about 32 KB.
 With `path`/`content` it also takes `suggestedActions`, passed to the artifact the server publishes for it.
 `report_to_workspace` (with `delivered` or `choices`) and `ask_decision` take `headline`: the card headline, one or two
 short sentences a busy person can act on, no IDs, hashes or tool names unless needed to decide (≤ 140 chars; docs/API.md

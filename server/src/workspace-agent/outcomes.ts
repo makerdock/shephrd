@@ -109,7 +109,7 @@ export function readDelivery(body: Record<string, unknown>, declared: SessionOut
   };
   if (d.artifactId && !/^art-[0-9a-f]{6,32}$/.test(d.artifactId)) throw new OutcomeError(400, `artifactId ${d.artifactId} is not an artifact id (art-…)`);
   if (d.link && !/^https?:\/\//i.test(d.link)) throw new OutcomeError(400, 'link must be an http(s) URL');
-  // `content` (the plan as Markdown) is published by the route and becomes `artifactId`: a cloud Session has no publish_artifact.
+  // `content` (the plan as Markdown or HTML) is published by the route and becomes `artifactId`; a cloud Session's long page goes through publish_artifact `path` instead.
   const content = typeof body.content === 'string' && body.content.trim().length > 0;
   if (outcome === 'plan' && !d.artifactId && !d.path && !content) throw new OutcomeError(400, 'A plan needs its document: publish it with publish_artifact and pass artifactId, or pass the markdown file as path, or the plan itself as content.');
   if (outcome === 'ops' && !d.link && !d.details && !d.command) throw new OutcomeError(400, 'An ops delivery needs its result: a link, details (version, build, what you verified), or the command the user must run.');

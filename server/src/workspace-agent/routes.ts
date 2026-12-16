@@ -1213,9 +1213,9 @@ export function workspaceAgentRouter(fleet: Fleet, prompts: PromptParser) {
           const a = getArtifact(d.artifactId);
           if (!a || a.workspaceId !== o.workspaceId) throw new OutcomeError(400, `No artifact ${d.artifactId} in this Workspace: publish it with publish_artifact first.`);
         } else if (d.path || (typeof body.content === 'string' && body.content.trim())) {
-          // A markdown file in the checkout, or the document itself (`content`, all a cloud box can send), is published
+          // A file in the checkout, or the document itself (`content`: Markdown or HTML, sniffed), is published
           // for it as an artifact, so the card opens it inline and it outlives the worktree.
-          const source = d.path ? { path: d.path, cwd: typeof body.cwd === 'string' ? body.cwd : undefined } : { content: body.content as string, format: 'markdown' };
+          const source = d.path ? { path: d.path, cwd: typeof body.cwd === 'string' ? body.cwd : undefined } : { content: body.content as string };
           const title = `${d.outcome === 'plan' ? 'Plan' : d.outcome === 'ops' ? 'Ops' : 'Answer'}: ${o.name}`;
           const out = publishAndAnnounce(fleet, { title, kind: d.outcome === 'plan' ? 'plan' : 'report', summary: d.summary.slice(0, 200), suggestedActions: body.suggestedActions, ...source }, publisherFor(fleet, caller));
           d.artifactId = out.artifact.id;

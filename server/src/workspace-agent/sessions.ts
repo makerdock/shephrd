@@ -492,8 +492,8 @@ async function spawnCloudSession(ws: Workspace, opts: { title: string; shortName
   return { orchestratorId: out.tabId, shortName: resolveShortName(opts.title, opts.shortName), paneId: out.paneId, herdrWorkspaceId: ws.id, branch, path: '', requestId: req.id, kind: opts.kind, outcome, worktree: false, runner: 'cloud', box: out.box, warning: out.warning };
 }
 
-/** A cloud box has no `publish_artifact`: its plan or long report goes inline in the delivery. */
-const CLOUD_DOC_NOTE = '\nIn a cloud box `publish_artifact` is not available: deliver the document itself as Markdown in `content` and Shephrd publishes it.';
+/** In a cloud box `publish_artifact` works with a `path`: the page (and its assets) is uploaded to Shephrd. Inline `content` is capped. */
+const CLOUD_DOC_NOTE = '\nIn a cloud box `publish_artifact` works: pass `path` to an HTML or Markdown file, or a folder with index.html and its assets (a plan-lens page), and it is uploaded to Shephrd; then deliver with its `artifactId`. Do not inline a long page as `content`: from a box an inline string is capped at about 32 KB.';
 
 /** Route a refined prompt to an existing Session (or any Project of the Workspace) and log it on the request. */
 export async function sendToSession(o: Orchestrator, prompt: string, request: { text: string; requestId?: string } | null): Promise<string | null> {
