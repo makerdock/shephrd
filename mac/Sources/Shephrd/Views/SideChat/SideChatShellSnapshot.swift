@@ -28,11 +28,12 @@ extension FloatingShellSnapshot {
             store.showOverview = false
             store.select(tab: .workspaceAgent)
             ok = write(store: store, layout: layout, peek: false, size: size, to: out.appendingPathComponent("default-\(w).png")) && ok
-            store.setSideChatMount(paneId: SideChatSnapshot.workerPane, workspaceId: "wA")
-            ok = write(store: store, layout: layout, peek: false, size: size, to: out.appendingPathComponent("saved-\(w).png")) && ok
             store.showOverview = true
             store.overviewTab = .supervisor
             ok = write(store: store, layout: layout, peek: false, size: size, to: out.appendingPathComponent("supervisor-page-\(w).png")) && ok
+            store.showOverview = false
+            store.setSideChatMount(paneId: SideChatSnapshot.workerPane, workspaceId: "wA")
+            ok = write(store: store, layout: layout, peek: false, size: size, to: out.appendingPathComponent("saved-\(w).png")) && ok
             defaults.removePersistentDomain(forName: suite)
             store.sideChat.mounts = [:]
         }
