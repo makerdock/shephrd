@@ -40,6 +40,7 @@ import { closingScratch } from '../scratch/live.ts';
 import { hasCommits, refuseWorkspaceRoot } from '../worktrees/primary-guard.ts';
 import { inFlightFor, inFlightNote } from '../handoff/store.ts';
 import { CLOUD_FOOTER, closeCloud, cloudActed, spawnCloud } from '../cloud/session.ts';
+import { isAppleWork } from '../cloud/worker-runner.ts';
 import { originDefault, originRepo } from '../cloud/repo.ts';
 import { type RunnerChoice, chooseRunner } from '../cloud/default-runner.ts';
 import { readRunnerPin } from '../workspaces/runner-pin.ts';
@@ -466,7 +467,7 @@ async function spawnCloudSession(ws: Workspace, opts: { title: string; shortName
   const memory = await sessionMemoryBlock(`${opts.request}\n${opts.prompt}`, ws.id, [req.id]).catch(() => '');
   const enriched = await enrichForSpawn(ws, root, opts, outcome, req);
   try {
-    out = await spawnCloud({ ws, title: opts.title, shortName: resolveShortName(opts.title, opts.shortName), kind: opts.kind, outcome, branch, base, repo, requestId: req.id, runnerReason: opts.runnerReason, runnerBy: opts.runnerBy, brief: `${briefFor(opts.kind, outcome)}\n\n${enriched}${memory}${CLOUD_FOOTER}${deliverNote(outcome)}${outcome === 'plan' || outcome === 'answer' ? CLOUD_DOC_NOTE : ''}` });
+    out = await spawnCloud({ ws, title: opts.title, shortName: resolveShortName(opts.title, opts.shortName), kind: opts.kind, outcome, branch, base, repo, requestId: req.id, needsMac: isAppleWork(opts.title, `${opts.request}\n${opts.prompt}`), runnerReason: opts.runnerReason, runnerBy: opts.runnerBy, brief: `${briefFor(opts.kind, outcome)}\n\n${enriched}${memory}${CLOUD_FOOTER}${deliverNote(outcome)}${outcome === 'plan' || outcome === 'answer' ? CLOUD_DOC_NOTE : ''}` });
   } catch (err) {
     if (!existing) {
       req.status = 'cancelled';
