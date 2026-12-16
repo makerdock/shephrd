@@ -211,6 +211,7 @@ struct ShephrdApp: App {
         if let i = args.firstIndex(of: "--render-sidebar-tabs"), i + 1 < args.count { SidebarTabsSnapshot.renderAndExit(to: args[i + 1]) }
         if let i = args.firstIndex(of: "--render-floating-shell"), i + 1 < args.count { FloatingShellSnapshot.renderAndExit(to: args[i + 1]) }
         if let i = args.firstIndex(of: "--render-shell-side-chat"), i + 1 < args.count { FloatingShellSnapshot.renderSideChatAndExit(to: args[i + 1]) }
+        if let i = args.firstIndex(of: "--render-side-chat-shell"), i + 1 < args.count { FloatingShellSnapshot.renderSideChatShellAndExit(to: args[i + 1]) }
         if let i = args.firstIndex(of: "--render-logo-sheet"), i + 2 < args.count {
             LogoSheetSnapshot.renderAndExit(sheet: args[i + 1], to: args[i + 2])
         }
