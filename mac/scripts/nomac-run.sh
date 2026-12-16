@@ -141,7 +141,9 @@ fi
 
 # `nomac status --json` as one line: `ready ID`, `starting ID`, `elsewhere ID` (running, started from another folder), `none`, `unknown`.
 mac_state() {
-  nomac status --json 2>/dev/null | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{try{const j=JSON.parse(s);if(j.session){const t=j.session.state;console.log((!t||t==="ready"?"ready ":"starting ")+j.session.id)}else if(j.running_elsewhere)console.log("elsewhere "+j.running_elsewhere);else console.log("none")}catch{console.log("unknown")}})' 2>/dev/null || echo unknown
+  # The CLI answers `{"session":null}` JSON when there is no Mac, but plain text ("Run nomac start to allocate or reconcile your
+  # Mac.") when the account has none to reconcile (a Mac stopped at its time limit, a deleted shared Mac). Both mean `none`.
+  nomac status --json 2>/dev/null | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{try{const j=JSON.parse(s);if(j.session){const t=j.session.state;console.log((!t||t==="ready"?"ready ":"starting ")+j.session.id)}else if(j.running_elsewhere)console.log("elsewhere "+j.running_elsewhere);else console.log("none")}catch{console.log(/run nomac start|allocate or reconcile/i.test(s)?"none":"unknown")}})' 2>/dev/null || echo unknown
 }
 
 # Get a Mac this folder can use and hold this Session's lease on it; sets $mac. Waits for one that is starting or that another
@@ -151,6 +153,7 @@ mac=""
 while :; do
   [ "$(date +%s)" -lt "$deadline" ] || { say "no Mac available after ${wait_secs}s"; exit 75; }
   read -r st id <<< "$(mac_state)"
+  [ "$st" = unknown ] || unknowns=0
   case "$st" in
     ready) ;;
     elsewhere) say "attaching to the running Mac $id"; nomac attach "$id" >/dev/null 2>&1 || { say "Mac $id is not ready yet, waiting"; sleep "$poll"; continue; } ;;
@@ -162,6 +165,8 @@ while :; do
         last_unknown=$(( $(date +%s) + 60 ))
         say "Mac state unknown; nomac status --json said: $(nomac status --json 2>&1 | head -c 400 | tr '\n' ' ')"
       fi
+      unknowns=$(( ${unknowns:-0} + 1 ))
+      [ "$unknowns" -le "${NOMAC_MAX_UNKNOWN:-30}" ] || { say "nomac status gave no usable answer ${unknowns} times in a row; giving up (exit 70)"; exit 70; }
       sleep "$poll"; continue ;;
   esac
   [ -n "$id" ] || read -r _ id <<< "$(mac_state)"

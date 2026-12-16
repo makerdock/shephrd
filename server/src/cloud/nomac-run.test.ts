@@ -31,7 +31,9 @@ echo "$f $*" >> "$FAKE/log"
 proj="$FAKE/machome/drive/src/$f"
 case "$1" in
   status)
-    if [ ! -e "$FAKE/mac" ]; then echo '{"session":null}'
+    if [ -e "$FAKE/statusgarbage" ]; then echo "502 bad gateway"
+    elif [ ! -e "$FAKE/mac" ] && [ -e "$FAKE/statustext" ]; then echo "Run nomac start to allocate or reconcile your Mac."; exit 1
+    elif [ ! -e "$FAKE/mac" ]; then echo '{"session":null}'
     elif [ -e "$FAKE/attached.$f" ]; then echo '{"session":{"id":"ses_fake","state":"ready"}}'
     else echo '{"session":null,"running_elsewhere":"ses_fake"}'; fi ;;
   start) [ -e "$FAKE/mac" ] && { echo "a Mac is running elsewhere" >&2; exit 1; }; touch "$FAKE/mac" "$FAKE/attached.$f" ;;
@@ -132,6 +134,24 @@ describe('nomac-run.sh: Sessions share one Mac by lease (fake NoMac account)', (
     // A is still holding its lease (no --done): the Mac is up, and B's --done did not stop it.
     assert.ok(w.running());
     assert.equal(w.count('stop'), 0);
+  });
+
+  it('plain-text "Run nomac start" (no Mac on the account) starts one instead of waiting forever', () => {
+    const w = world();
+    fs.writeFileSync(path.join(w.fake, 'statustext'), '');
+    const r = w.box('fix/a').run(['--done', 'echo ran > nomac-out/a.txt']);
+    assert.equal(r.status, 0, r.stderr);
+    assert.equal(w.count('start'), 1);
+    assert.match(r.stderr, /no Mac running, starting one/);
+  });
+
+  it('an unusable status answer is retried a bounded number of times, then fails loudly', () => {
+    const w = world();
+    fs.writeFileSync(path.join(w.fake, 'statusgarbage'), '');
+    const r = w.box('fix/a').run(['echo hi'], { NOMAC_MAX_UNKNOWN: '3' });
+    assert.equal(r.status, 70, r.stderr);
+    assert.match(r.stderr, /no usable answer 4 times in a row/);
+    assert.equal(w.count('start'), 0);
   });
 
   it('a Mac that is still starting is waited for, not duplicated', () => {
