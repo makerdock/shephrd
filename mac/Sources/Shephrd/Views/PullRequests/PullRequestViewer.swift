@@ -202,7 +202,16 @@ struct PullRequestViewer: View {
         }
     }
 
-    private var mergeButton: some View {
+    /// Merge steps back to an outline capsule while a review is being written, so Submit review is the one ink button.
+    @ViewBuilder private var mergeButton: some View {
+        if model.reviewInProgress {
+            mergeMenu.buttonStyle(OutlineCapsuleButtonStyle())
+        } else {
+            mergeMenu.buttonStyle(InkCapsuleButtonStyle())
+        }
+    }
+
+    private var mergeMenu: some View {
         Menu {
             Button("Squash and merge") { confirmMerge = "squash" }
             Button("Create a merge commit") { confirmMerge = "merge" }
@@ -213,7 +222,6 @@ struct PullRequestViewer: View {
             confirmMerge = "squash"
         }
         .menuStyle(.button)
-        .buttonStyle(InkCapsuleButtonStyle())
         .disabled(!model.canMerge)
         .help(mergeHelp)
     }
@@ -367,12 +375,12 @@ struct PRReviewBar: View {
             .padding(.horizontal, 14).padding(.top, 12).padding(.bottom, 8)
             .frame(minHeight: 52, alignment: .topLeading)
             .disabled(model.submittingReview)
-            // One row when it fits; narrower, the verdict and chip on one row and the switch and Submit under it.
+            // One row when it fits; narrower, the verdict and chip on one row, the switch under it and Submit at the trailing edge.
             ViewThatFits(in: .horizontal) {
                 HStack(spacing: 10) { verdict; chip; Spacer(minLength: 8); sendTo; divider; submit }
                 VStack(alignment: .leading, spacing: 8) {
                     HStack(spacing: 10) { verdict; chip; Spacer(minLength: 0) }
-                    HStack(spacing: 10) { sendTo; divider; submit }
+                    HStack(spacing: 10) { sendTo; Spacer(minLength: 8); submit }
                 }
             }
             .padding(.horizontal, 12).padding(.bottom, 10)
@@ -397,12 +405,15 @@ struct PRReviewBar: View {
         HStack(spacing: 6) {
             Toggle("Send to Session", isOn: $model.sendToSession)
                 .labelsHidden()
-                .toggleStyle(.switch)
-                .controlSize(.mini)
+                .toggleStyle(MiniSwitchToggleStyle())
             Text("Send to").foregroundStyle(Theme.textFaint).fixedSize()
-            Text(model.sessionName ?? "Session").foregroundStyle(Theme.textStrong)
-                .lineLimit(1).truncationMode(.middle)
-                .frame(maxWidth: 220, alignment: .leading)
+            // Capped, not framed: a `.frame(maxWidth:)` still reports the whole name as its ideal width, which made
+            // `ViewThatFits` fall back to two rows for a long name and left a gap after a short one.
+            CappedWidth(max: 220) {
+                Text(model.sessionName ?? "Session").foregroundStyle(Theme.textStrong)
+                    .lineLimit(1).truncationMode(.middle)
+            }
+            .help(model.sessionName ?? "Session")
         }
         .font(Theme.font(12))
         .help("Also send what you write here to the Session that raised this PR, so it can make the changes")
@@ -430,7 +441,9 @@ struct PRReviewBar: View {
     private var pendingChip: some View {
         let older = model.pendingOnOlderHead
         let color = older ? Theme.warning : Theme.accent
-        return Text(older ? "\(model.pending.count) pending · older commit" : "\(model.pending.count) pending")
+        let n = model.pending.count
+        let count = n == 1 ? "1 line comment" : "\(n) line comments"
+        return Text(older ? "\(count) · older commit" : count)
             .font(Theme.font(12, .semibold)).foregroundStyle(color)
             .lineLimit(1)
             .padding(.horizontal, 8).frame(height: 22)
@@ -449,6 +462,41 @@ struct PRReviewBar: View {
     }
 }
 
+/// A width cap that also caps the ideal width: it proposes at most `max` to its content and takes the content's size.
+struct CappedWidth: Layout {
+    var max: CGFloat
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        guard let child = subviews.first else { return .zero }
+        return child.sizeThatFits(ProposedViewSize(width: min(proposal.width ?? max, max), height: proposal.height))
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        subviews.first?.place(at: bounds.origin, proposal: ProposedViewSize(width: bounds.width, height: bounds.height))
+    }
+}
+
+/// A mini switch drawn in SwiftUI: the accent track when on, and it draws off screen (an AppKit switch renders off there).
+struct MiniSwitchToggleStyle: ToggleStyle {
+    @Environment(\.isEnabled) private var enabled
+
+    func makeBody(configuration: Configuration) -> some View {
+        let on = configuration.isOn
+        Button { configuration.isOn.toggle() } label: {
+            Capsule().fill(on ? Theme.accent : Theme.ink4)
+                .frame(width: 26, height: 15)
+                .overlay(alignment: on ? .trailing : .leading) {
+                    Circle().fill(.white).shadow(color: .black.opacity(0.25), radius: 0.5, y: 0.5).padding(2)
+                }
+                .contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
+        .opacity(enabled ? 1 : 0.5)
+        .motion(Motion.quick, value: on)
+        .accessibilityRepresentation { Toggle(isOn: configuration.$isOn) { configuration.label } }
+    }
+}
+
 /// The small verdict control: a quiet 24 pt track, the chosen verdict raised on it.
 struct PRVerdictControl: View {
     @Binding var selection: PRViewerModel.ReviewEvent
@@ -461,8 +509,10 @@ struct PRVerdictControl: View {
                 let iconColor: Color = (on && e == .approve) ? Theme.ok : Theme.textFaint
                 Button { selection = e } label: {
                     HStack(spacing: 5) {
-                        Image(systemName: e.symbol).font(.system(size: 10.5, weight: .semibold))
-                            .foregroundStyle(iconColor)
+                        if let symbol = e.symbol {
+                            Image(systemName: symbol).font(.system(size: 10.5, weight: .semibold))
+                                .foregroundStyle(iconColor)
+                        }
                         Text(e.title).font(Theme.font(12, on ? .semibold : .medium))
                     }
                     .foregroundStyle(on ? Theme.textStrong : Theme.text)

@@ -40,11 +40,12 @@ final class PRViewerModel {
     enum ReviewEvent: String, CaseIterable, Identifiable {
         case comment = "COMMENT", approve = "APPROVE", requestChanges = "REQUEST_CHANGES"
         var id: String { rawValue }
-        var symbol: String {
+        /// Only Comment and Approve carry a glyph, as in the design still.
+        var symbol: String? {
             switch self {
             case .comment: return "bubble.left"
             case .approve: return "checkmark"
-            case .requestChanges: return "arrow.uturn.backward"
+            case .requestChanges: return nil
             }
         }
         var title: String {
@@ -308,6 +309,11 @@ final class PRViewerModel {
     }
 
     /// Whether Submit review can go: Approve always; Comment and Request changes need a summary or a pending comment.
+    /// A summary typed or a line comment waiting: the header's Merge steps back while this is true.
+    var reviewInProgress: Bool {
+        !reviewBody.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !pending.isEmpty
+    }
+
     var canSubmitReview: Bool {
         guard !submittingReview else { return false }
         if reviewEvent == .approve { return true }
