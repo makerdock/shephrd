@@ -51,6 +51,7 @@ import { supervisorRouter } from '../supervisor/routes.ts';
 import { prodwatchRouter } from '../prodwatch/routes.ts';
 import { anomalyRouter } from '../prodwatch/anomaly-routes.ts';
 import { livePipeline } from '../prodwatch/pipeline-wire.ts';
+import { supervisorLink } from '../workspace-agent/card-reply.ts';
 import { supervisorReplyReport } from '../supervisor/reply.ts';
 import { playbookRouter } from '../playbook/routes.ts';
 import { logoRouter } from '../workspaces/logo-routes.ts';
@@ -528,6 +529,9 @@ export function apiRouter(fleet: Fleet, skills: Pick<SkillsRouterOptions, 'servi
   const supervisor = supervisorRouter(fleet, { agents: workspaceAgents.agents });
   // A Workspace agent's reply to a Supervisor instruction goes back as `[report] <Workspace> replied: …` (workspace-agent/agent.ts `instruct`).
   workspaceAgents.agents.onSupervisorReply = (reply) => supervisor.agent.replied(reply, supervisorReplyReport(fleet, reply));
+  // Typed replies on a Needs-you card land in its chat; button picks are reported to it (workspace-agent/card-reply.ts).
+  supervisorLink.deliver = (message) => supervisor.agent.send(message);
+  supervisorLink.report = (message) => supervisor.agent.report(message);
   r.use(supervisor);
   // Prod watch's settings write (prodwatch/settings-route.ts): Mac only, like the Supervisor's.
   r.use(prodwatchSettingsRouter({ emit: (ev) => fleet.emit('event', ev) }));

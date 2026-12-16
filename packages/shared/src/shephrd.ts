@@ -791,6 +791,8 @@ export interface WorkspaceAgentMessageRequest {
 export interface MessageSendResult {
   ok: true;
   duplicate?: boolean;
+  /** `supervisor`: a typed reply on a Needs-you card went to the Supervisor's chat instead of the card's agent (T6). */
+  via?: 'supervisor';
 }
 
 // ---- Chat cards: questions answered, and decisions asked, in the Workspace agent's chat -----

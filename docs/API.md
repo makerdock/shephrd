@@ -1061,6 +1061,16 @@ decision-card matcher reads it). When the transcript is read back, either header
 `text` and returned as `replyTo: ReplyRef` `{id, quote}`, so `text` is what you typed and the apps draw the quote above
 the bubble (tap it to scroll to `id` when that message is loaded). Code: `server/src/transcripts/reply.ts`.
 
+### Replies on a Needs-you card go to the Supervisor
+
+`POST /workspaces/:id/agent/messages` with a card reply (`Re: <title> (<kind> <card id>) — <text>`) for an open card of that
+Workspace: when the text is not one of the card's own choices (a typed reply or question) and the Supervisor is `on`, it is
+delivered to the Supervisor chat (the `Re:` line, then the card's title, kind, Workspace, summary, request/PR/Session refs and a
+card-scoped instruction id `card-<hash>`), not to the Workspace agent: `MessageSendResult.via: "supervisor"`. A repeat of the same
+`clientId` (or the same words within 60 s) answers `duplicate: true`. Off or Read-only, or a Supervisor that refuses the turn
+(daily cap): it goes to the card's agent as before. A button pick, `POST /attention/dismiss` and `POST /attention/outcome`
+resolve the card as before and the Supervisor gets a short `[report]` line afterwards (nothing while it is Off).
+
 ### Shephrd's own turns (`ChatMessage.notice`)
 
 A `user` message Shephrd wrote, not you, carries `notice` (`ChatNotice`). `kind` is the tag set where Shephrd sent it

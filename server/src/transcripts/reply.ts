@@ -15,7 +15,8 @@ import type { ChatMessage, ReplyRef } from '@shephrd/shared';
  */
 
 const HEADER = /^\[reply to ([^\s\]]+)\] "(.*)"[ \t]*\r?\n/;
-const RE_CARD = /^Re: (.+?) \(([a-z][\w-]*) ([^\s)]+)\) [—-] ([\s\S]+)$/;
+/** `Re: <title> (<kind> <card id>) — <text>`: a reply on a Needs-you card (groups: title, kind, id, text). */
+export const RE_CARD = /^Re: (.+?) \(([a-z][\w-]*) ([^\s)]+)\) [—-] ([\s\S]+)$/;
 
 /** Longest quote the header carries; the apps cut theirs to this too. */
 export const QUOTE_MAX = 140;
