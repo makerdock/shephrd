@@ -181,7 +181,7 @@ report_to_workspace {status: delivered, …} ──▶ POST /mcp/report ──�
 Claude Code hooks (plugin activity.mjs) ──▶ POST /hooks/claude ──▶ activity.ts: refreshNow + rolling log + notable facts
 routines.ts (30 s tick) ──▶ gh pr view | one Haiku true/false ──true──▶ WorkspaceAgent.report
      └─ same tick ──▶ reminders.ts ReminderScheduler.tick ──due──▶ fire() (saved first) ──▶ WorkspaceAgent.report(text,
-        'reminder') + ledger · built-in `health` ──▶ setBuiltinHandler fn (none: silent) ──▶ fleet.publishStateSoon
+        'reminder') + ledger · built-in ` (auto-close reads only the Session's own PRs, `ownPrs`: its branch or its own plan/"Opened PR" records, never the request's shared list; a delivery closes only the Session that delivered it)health` ──▶ setBuiltinHandler fn (none: silent) ──▶ fleet.publishStateSoon
         built-in `health` (every 2h) ──▶ health.ts runHealthCheck: per Session gatherFacts (attention.shipFacts, activity,
         lastMessage) ──▶ fingerprint unchanged? reuse : one Haiku classification (fallback heuristic) ──▶ decide()
         ──changes only──▶ `[reminder] Session health check: …` · summary ──▶ lastResult
