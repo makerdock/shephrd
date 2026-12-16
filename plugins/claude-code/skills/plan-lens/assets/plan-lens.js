@@ -1,5 +1,5 @@
 /* plan-lens runtime: lens diagrams, themed Mermaid, the Needs-you field, table labels. No dependencies
-   except Mermaid 11.4.1 from jsDelivr, loaded only when the page has a pre.mermaid. */
+   except Mermaid 11.4.1, which build.py inlines (window.mermaid) when the page has a pre.mermaid. Never loads from the network. */
 {
   const $ = (s, r = document) => r.querySelector(s);
   const $$ = (s, r = document) => [...r.querySelectorAll(s)];
@@ -409,11 +409,8 @@
       } catch (e) { console.error('mermaid', e); }
       busy = false;
     };
-    const s = document.createElement('script');
-    s.src = 'https://cdn.jsdelivr.net/npm/mermaid@11.4.1/dist/mermaid.min.js';
-    s.onload = render;
-    s.onerror = () => mm.forEach((p) => { p.insertAdjacentHTML('beforebegin', '<p class="note">Chart library did not load; source shown.</p>'); });
-    document.body.appendChild(s);
+    if (window.mermaid) render();
+    else mm.forEach((p) => { p.insertAdjacentHTML('beforebegin', '<p class="note">Chart library missing; rebuild the page with scripts/build.py. Source shown.</p>'); });
     new MutationObserver(render).observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] });
     matchMedia('(prefers-color-scheme: dark)').addEventListener('change', render);
   }
