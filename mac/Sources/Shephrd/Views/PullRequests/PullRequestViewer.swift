@@ -367,37 +367,13 @@ struct PRReviewBar: View {
             .padding(.horizontal, 14).padding(.top, 12).padding(.bottom, 8)
             .frame(minHeight: 52, alignment: .topLeading)
             .disabled(model.submittingReview)
-            HStack(spacing: 10) {
-                PRVerdictControl(selection: $model.reviewEvent)
-                    .disabled(model.submittingReview)
-                if !model.pending.isEmpty { pendingChip }
-                Spacer(minLength: 8)
-                Toggle(isOn: $model.sendToSession) {
-                    HStack(spacing: 5) {
-                        Text("Send to").foregroundStyle(Theme.textFaint).fixedSize()
-                        Text(model.sessionName ?? "Session").foregroundStyle(Theme.textStrong)
-                            .lineLimit(1).truncationMode(.middle)
-                    }
-                    .font(Theme.font(12))
+            // One row when it fits; narrower, the verdict and chip on one row and the switch and Submit under it.
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 10) { verdict; chip; Spacer(minLength: 8); sendTo; divider; submit }
+                VStack(alignment: .leading, spacing: 8) {
+                    HStack(spacing: 10) { verdict; chip; Spacer(minLength: 0) }
+                    HStack(spacing: 10) { sendTo; divider; submit }
                 }
-                .toggleStyle(.switch)
-                .controlSize(.mini)
-                .help("Also send what you write here to the Session that raised this PR, so it can make the changes")
-                .layoutPriority(-1)
-                Rectangle().fill(Theme.line).frame(width: 1, height: 16)
-                Button {
-                    Task { await model.submitReview() }
-                } label: {
-                    HStack(spacing: 6) {
-                        if model.submittingReview { Spinner(size: 10, color: Theme.onInk) }
-                        Text(model.submittingReview ? "Submitting…" : "Submit review")
-                    }
-                }
-                .buttonStyle(InkCapsuleButtonStyle())
-                .disabled(!model.canSubmitReview)
-                .keyboardShortcut(.return, modifiers: [.command, .shift])
-                .fixedSize()
-                .help(model.canSubmitReview ? "Submit the review (⇧⌘↩)" : "Write a summary or add a line comment first")
             }
             .padding(.horizontal, 12).padding(.bottom, 10)
         }
@@ -407,6 +383,48 @@ struct PRReviewBar: View {
         .motion(Motion.quick, value: focused)
         .padding(.horizontal, 16).padding(.vertical, 10)
         .background(Theme.surface)
+    }
+
+    private var verdict: some View {
+        PRVerdictControl(selection: $model.reviewEvent).disabled(model.submittingReview)
+    }
+
+    @ViewBuilder private var chip: some View {
+        if !model.pending.isEmpty { pendingChip }
+    }
+
+    private var sendTo: some View {
+        HStack(spacing: 6) {
+            Toggle("Send to Session", isOn: $model.sendToSession)
+                .labelsHidden()
+                .toggleStyle(.switch)
+                .controlSize(.mini)
+            Text("Send to").foregroundStyle(Theme.textFaint).fixedSize()
+            Text(model.sessionName ?? "Session").foregroundStyle(Theme.textStrong)
+                .lineLimit(1).truncationMode(.middle)
+                .frame(maxWidth: 220, alignment: .leading)
+        }
+        .font(Theme.font(12))
+        .help("Also send what you write here to the Session that raised this PR, so it can make the changes")
+        .layoutPriority(-1)
+    }
+
+    private var divider: some View { Rectangle().fill(Theme.line).frame(width: 1, height: 16) }
+
+    private var submit: some View {
+        Button {
+            Task { await model.submitReview() }
+        } label: {
+            HStack(spacing: 6) {
+                if model.submittingReview { Spinner(size: 10, color: Theme.onInk) }
+                Text(model.submittingReview ? "Submitting…" : "Submit review")
+            }
+        }
+        .buttonStyle(InkCapsuleButtonStyle())
+        .disabled(!model.canSubmitReview)
+        .keyboardShortcut(.return, modifiers: [.command, .shift])
+        .fixedSize()
+        .help(model.canSubmitReview ? "Submit the review (⇧⌘↩)" : "Write a summary or add a line comment first")
     }
 
     private var pendingChip: some View {
