@@ -27,7 +27,7 @@ plugins/
     skills/shephrd-workspace/SKILL.md   the Workspace agent's role (intake triage, planner-first, approval policy)
     skills/shephrd-project/SKILL.md     the Project agent's reporting and message protocol, and delivering its outcome
     skills/plan-lens/     plan-lens: plan → one interactive HTML page (SKILL.md, assets/, examples/, scripts/build.py, which is
-                          executable and stdlib-only, no network). The one source; `.claude/skills/plan-lens` is a symlink to it
+                          executable and stdlib-only, no network; assets/vendor/ holds Mermaid 11.4.1 (MIT), which build.py inlines only into pages with a chart, and build.py fails on any external script/style/font; scripts/test_build.py loads a built page in headless Chromium from file://). The one source; `.claude/skills/plan-lens` is a symlink to it
   opencode/
     shephrd.js            OpenCode plugin: reports the pane's session id to herdr
     install.sh            MCP into opencode.json (backed up), skills, plugin; --uninstall
