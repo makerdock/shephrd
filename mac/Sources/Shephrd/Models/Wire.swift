@@ -1150,6 +1150,8 @@ struct WorkspaceAgentState: Codable, Hashable, Sendable {
     /// What `queued` counts, in the order the server expects them to run (a best guess; capped at the first 50, so `queued`
     /// may be larger and the ones left out are the newest). Read-only: the inbox can't take one back.
     var queue: [QueuedInput]?
+    /// Where it is on a changed agent config (Settings → General → Agents); absent on older servers.
+    var config: AgentConfigState?
 
     static func off(_ workspaceId: String) -> WorkspaceAgentState {
         WorkspaceAgentState(workspaceId: workspaceId, sessionId: nil, status: .off, approval: nil, queued: 0, error: nil, lastActivityAt: nil)

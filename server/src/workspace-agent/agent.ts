@@ -24,6 +24,7 @@ import { getPolicy, resolve as resolvePolicy, type ResolvedCapabilities } from '
 import { setAgentCapabilities } from '../capabilities/status.ts';
 import type { Fleet } from '../fleet.ts';
 import { agentSession, saveAgentSession } from './ledger.ts';
+import { differsFromGood, hasGood, hasPrevious, recordGood, restoreGood } from './last-good.ts';
 import { findSession, headlessEnv } from './scope.ts';
 import { orchestratorModelEnv } from './model.ts';
 import { describeImages, supportsImages } from './describe.ts';
@@ -404,9 +405,42 @@ export class WorkspaceAgent {
   private configurationWait: Promise<void> | null = null;
   private releaseConfiguration: (() => void) | null = null;
 
+  /** When the pending reconfigure began (for the drain timeout), and the timer that marks it stalled. */
+  private switchingSince: number | null = null;
+  private stallTimer: NodeJS.Timeout | null = null;
+  /** The last switch that did not start: shown until the next reconfigure or a good turn. */
+  private configFailure: { error: string; since: number } | null = null;
+  /** This start runs on a config no turn has finished on yet: a failure restores the last good one (`last-good.ts`). */
+  private unprovenConfig = false;
+
+  /** How long a switch may wait for a turn or an approval before the app is told it is stalled. It is never forced. */
+  static readonly DRAIN_STALL_MS = 10 * 60_000;
+
+  /** The `config` the app sees (`AgentConfigState`): switching while a reconfigure waits, failed after a fallback. */
+  private configState(): WorkspaceAgentState['config'] {
+    if (this.reconfigurePending && this.switchingSince !== null) {
+      const stalled = Date.now() - this.switchingSince >= WorkspaceAgent.DRAIN_STALL_MS;
+      return { phase: 'switching', waitingOn: this.pending.size ? 'approval' : 'turn', ...(stalled ? { stalled: true } : {}), since: this.switchingSince };
+    }
+    // `revertable`: an earlier good config exists, so a config that worked and then fails can be undone in one click.
+    const revertable = hasPrevious() ? { revertable: true as const } : {};
+    if (this.configFailure) return { phase: 'failed', error: this.configFailure.error, ...revertable, since: this.configFailure.since };
+    return { phase: 'current', ...revertable, since: this.state.lastActivityAt };
+  }
+
   /** Apply settings at the next safe turn boundary, preserving queued inputs and pending approvals. */
   reconfigure() {
+    if (!this.reconfigurePending) {
+      this.switchingSince = Date.now();
+      this.configFailure = null;
+      if (this.stallTimer) clearTimeout(this.stallTimer);
+      // Tell the app it has waited too long; never force the switch (a turn mid-tool-call must finish).
+      this.stallTimer = setTimeout(() => this.set({}), WorkspaceAgent.DRAIN_STALL_MS + 1000);
+      this.stallTimer.unref();
+    }
+    const first = !this.reconfigurePending;
     this.reconfigurePending = true;
+    if (first) this.set({}); // the app sees "switching" at once
     if (this.backend?.kind === 'sdk') {
       // The SDK may batch several inputs into one result, so its queued counter isn't a drain signal.
       // Close the input stream cooperatively and hold new inputs until processEnded confirms the old stream drained.
@@ -430,6 +464,8 @@ export class WorkspaceAgent {
   private applyConfiguration() {
     if (!this.reconfigurePending) return;
     this.reconfigurePending = false;
+    this.switchingSince = null;
+    if (this.stallTimer) clearTimeout(this.stallTimer);
     const previous = this.backend;
     this.backendGeneration++;
     this.backend = null;
@@ -540,6 +576,7 @@ export class WorkspaceAgent {
 
   private set(patch: Partial<WorkspaceAgentState>) {
     Object.assign(this.state, patch, { lastActivityAt: Date.now() });
+    this.state.config = this.configState();
     this.emit({ type: 'workspace-agent', agent: { ...this.state } });
   }
 
@@ -549,7 +586,26 @@ export class WorkspaceAgent {
 
   // ---- Lifecycle --------------------------------------------------------------------
 
+  /** `startOnce`, and when a newly saved config does not start, back onto the last good one (`last-good.ts`). */
   private start() {
+    try {
+      this.startOnce();
+    } catch (err) {
+      if (!this.fallBack(err as Error)) throw err;
+      this.startOnce();
+    }
+  }
+
+  /** Restore the last good config after a failed start or first turn. False when this config was not the new one. */
+  private fallBack(err: Error): boolean {
+    if (!this.unprovenConfig || !hasGood() || !restoreGood()) return false;
+    this.unprovenConfig = false;
+    this.configFailure = { error: `The new config didn't start (${err.message}). Back on the previous one.`, since: Date.now() };
+    console.error(`[workspace-agent] ${this.workspaceId}: new config failed, restored the last good one: ${err.message}`);
+    return true;
+  }
+
+  private startOnce() {
     if (this.backend) return;
     const ws = this.ws();
     if (!ws.root) throw new Error(`${ws.name} has no folder`);
@@ -561,6 +617,8 @@ export class WorkspaceAgent {
     const harness = orchestratorHarnessStatus();
     const endpoint = orchestratorModelEnv();
     this.driver = backendSessionKey(harness, harness.model, {});
+    // No turn has finished on a config that differs from the last good one yet: if this start fails, go back to it.
+    this.unprovenConfig = differsFromGood();
     const saved = agentSession(this.workspaceId);
     // Sessions don't port across drivers: a saved id resumes only on the driver that wrote it; a switch starts fresh.
     const resume = saved && saved.root === ws.root && saved.driver === this.driver ? saved.sessionId : undefined;
@@ -686,6 +744,16 @@ export class WorkspaceAgent {
       this.state.queued = Math.max(0, this.state.queued - 1);
       this.publishQueue();
       if (origin) void this.forwardReply(origin, errorDetail, input?.reply);
+      if (this.unprovenConfig) {
+        if (!errorDetail) { this.unprovenConfig = false; this.configFailure = null; recordGood(); }
+        else if (this.fallBack(new Error(errorDetail))) {
+          // The next input starts on the restored config, with the conversation handed over as for any other switch.
+          this.backendGeneration++;
+          const failed = this.backend;
+          this.backend = null;
+          failed?.close();
+        }
+      }
       this.armIdle();
       // Inputs left: still working, on the turn this one shared or on the next. Only where each input is settled by name:
       // the SDK's count can stay too high (one result for several inputs), and its next turn says 'working' by itself.

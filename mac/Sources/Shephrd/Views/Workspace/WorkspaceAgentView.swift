@@ -21,11 +21,22 @@ struct WorkspaceAgentView: View {
     @State private var composerClearance: CGFloat = 96
     /// The side drawer (WorkspaceDrawer.swift): Automations, Prod watch, Standup, Requests, Playbook. The header's chip opens it.
     @State private var drawerOpen = false
+    @State private var reverting = false
     /// One Prod watch read for the chip (its mode) and the drawer's section.
     @State private var prodWatch = ProdWatchModel()
     @AppStorage(DrawerSection.storageKey) private var drawerSections = DrawerSection.defaultOpen
 
     init(workspace: Workspace) { self.workspace = workspace }
+
+    /// "Revert to previous": the earlier good orchestrator config comes back (`POST /api/orchestrator/revert`). Never automatic.
+    private func revertConfig() {
+        reverting = true
+        Task {
+            defer { reverting = false }
+            do { _ = try await store.api.send(OrchestratorHarnessStatus.self, "POST", "orchestrator/revert") }
+            catch { store.toast = "Revert: \(error.localizedDescription)" }
+        }
+    }
 
     var body: some View {
         let _ = RenderProbe.hit("workspacePage")
@@ -49,6 +60,11 @@ struct WorkspaceAgentView: View {
                     VStack(alignment: .leading, spacing: 0) {
                         // No column toggle in the header: the bar's own collapse button and pill replace it.
                         WorkspaceHeader(workspace: workspace, inVoice: false, drawerOpen: $drawerOpen, prodWatch: prodWatch)
+                        if let agent = store.workspaceAgents[workspace.id] {
+                            WorkspaceAgentConfigStrip(state: agent, reverting: reverting, onRevert: revertConfig)
+                                .padding(.horizontal, 24)
+                                .padding(.top, 10)
+                        }
                         ChatView(
                             paneId: pane,
                             orchestrator: nil,

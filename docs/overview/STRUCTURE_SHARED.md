@@ -415,3 +415,5 @@ route's 413). The writes: `PrCommentRequest`, `PrInlineCommentRequest` and `PrLi
 `PrReviewRequest` (`PrReviewEvent`), `PrMergeRequest` (`PrMergeMethod`) → `PrWriteResult<T>` `{posted, delivered}` with
 `PrDelivery` (`session` / `workspace-agent` / null, `reopened`, `error`), `PrThreadState`, `PrMergeResult`. Swift mirrors with
 the same names in `mac/…/Models/Wire.swift` (so the iPhone compiles them too); string unions are `String` there.
+
+`agent-config.ts`: `AgentConfigReport` / `SessionConfigRow` (`GET /api/agent-config`, the Outdated banner's data) and `AgentConfigApply`; the Workspace agent's side is `AgentConfigState` in `shephrd.ts` (`WorkspaceAgentState.config`). Swift mirrors in `mac/.../Models/AgentConfig.swift`, same commit.
