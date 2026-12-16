@@ -221,8 +221,6 @@ struct OverviewNeedsYouToggle: View {
 struct OverviewNeedsYouSidebar: View {
     @Environment(AppStore.self) private var store
     @Environment(\.renderingSnapshot) private var snapshot
-    /// False on the Overview subtab, where the column is the page and has no dock to collapse.
-    var collapsible = true
     /// The Workspace whose card is the current one; nil (or one with nothing left) means the newest group's.
     @State private var focus: String?
 
@@ -277,7 +275,7 @@ struct OverviewNeedsYouSidebar: View {
             // Open over the updates in a narrow window: the Updates header's button is under this column.
             // (#177: the collapse button in the title row closes it, wide or narrow.)
             // (Aqua redesign: the title row is the huge total, `OverviewNeedsYouTotal`, in place of `NeedsYouBarHeader`.)
-            OverviewNeedsYouTotal(count: waiting, collapsible: collapsible)
+            OverviewNeedsYouTotal(count: waiting)
                 .padding(.horizontal, 16)
                 .padding(.top, OverviewNeedsYouTotal.topInset(waiting))
                 .padding(.bottom, OverviewNeedsYouTotal.bottomInset(waiting))
@@ -295,7 +293,6 @@ struct OverviewNeedsYouSidebar: View {
 struct OverviewNeedsYouTotal: View {
     @Environment(LayoutPrefs.self) private var layout: LayoutPrefs?
     var count: Int
-    var collapsible = true
 
     /// The column's insets around the title. The digit sits in a box pulled in at the bottom only, so it gets a
     /// shorter top inset and a longer bottom one than the plain "Inbox".
@@ -326,7 +323,6 @@ struct OverviewNeedsYouTotal: View {
                 Text("Inbox").font(Theme.font(20, .bold)).tracking(-0.6).foregroundStyle(Theme.textStrong)
             }
             Spacer(minLength: 0)
-            if collapsible {
             Button { layout?.toggleNeedsYou() } label: {
                 Image(systemName: "sidebar.right").font(.system(size: 12, weight: .medium))
                     .foregroundStyle(count > 0 ? Theme.onFieldMuted : Theme.icon)
@@ -337,7 +333,6 @@ struct OverviewNeedsYouTotal: View {
             .help("Collapse Inbox (⌥⌘N)")
             .accessibilityLabel("Collapse Inbox")
             .frame(maxHeight: .infinity, alignment: .top)
-            }
         }
         .fixedSize(horizontal: false, vertical: true)
     }

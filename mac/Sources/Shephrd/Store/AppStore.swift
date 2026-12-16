@@ -254,7 +254,7 @@ final class AppStore {
     /// The Overview's Slack card (`GET /slack-summary`, then `slack-summary` events; `SlackSummaryStore.swift`).
     var slackSummary: SlackSummary?
     /// The Overview's subtab (`OverviewPage`); the Supervisor opens first.
-    var overviewTab: OverviewTab = .overview
+    var overviewTab: OverviewTab = .supervisor
     /// The Supervisor's turn counters and settings (`GET /supervisor`, the SSE `supervisor` event; `SupervisorStore.swift`).
     var supervisorState: SupervisorState?
     var supervisorSettings: SupervisorSettings = .defaults
@@ -501,13 +501,12 @@ final class AppStore {
 
     /// Screenshot helpers: `--workspace <name>` selects a Workspace, `--tab <n>` opens its n-th project tab, `--voice`
     /// enters voice mode on a live interview, `--palette` opens ⌘K. Applied once, after the first state.
-    /// Launch and reconnect land on the Overview page, on its Overview subtab, unless an idea page is open.
+    /// Launch and reconnect land on the Overview page (the sidebar's "Supervisor" entry), unless an idea page is open.
     /// Runs before `applyLaunchArgumentsOnce` and the held `pendingURL`, which navigate away from it on purpose.
     func openOnOverviewOnce() {
         guard !openedOnOverview, state != nil else { return }
         openedOnOverview = true
         guard selectedIdeaId == nil else { return }
-        overviewTab = .overview
         showOverview = true
     }
 

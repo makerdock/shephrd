@@ -1,8 +1,8 @@
 import SwiftUI
 
-/// The Overview page: three subtabs, picked in the page's header (`OverviewTabPicker`, `OverviewHeader`). **Overview**
-/// (the default, `OverviewSummaryView`) is Needs you across the Workspaces; **Supervisor** is its chat (`SupervisorView`); **Standup** is the Updates grid the Overview has always
-/// been (`OverviewView`, unchanged). The Needs-you dock shows on Supervisor and Standup. `renderColumn` and `tab` are for the off-screen
+/// The Overview page: two subtabs, picked in the page's header (`OverviewTabPicker`, `OverviewHeader`). **Supervisor**
+/// (the default) is the Supervisor's chat (`SupervisorView`); **Standup** is the Updates grid the Overview has always
+/// been (`OverviewView`, unchanged). The Needs-you dock shows in both. `renderColumn` and `tab` are for the off-screen
 /// renders (`OverviewSnapshot`): a fixed sidebar, and the subtab in place of the store's.
 /// Aqua redesign: switching subtabs swaps the page inside the page (`Motion.pageSwap`).
 struct OverviewPage: View {
@@ -19,7 +19,6 @@ struct OverviewPage: View {
         let current = tab ?? store.overviewTab
         ZStack {
             switch current {
-            case .overview: OverviewSummaryView(renderColumn: renderColumn).motionTransition(Motion.pageSwap)
             case .supervisor: SupervisorView(renderColumn: renderColumn).motionTransition(Motion.pageSwap)
             case .standup: OverviewView(renderColumn: renderColumn).motionTransition(Motion.pageSwap)
             }
@@ -57,29 +56,6 @@ struct OverviewTabPicker: View {
             }
         }
         .motion(Motion.standard, value: store.overviewTab)
-    }
-}
-
-/// The Overview subtab (the default): Needs you across every Workspace, as one centred column. It is the dock's content
-/// (`OverviewNeedsYouSidebar`: the total, the current card, each Workspace's queue) given the page instead of a side bar,
-/// so there is no second Needs-you UI to keep in step. No dock here: the page is the inbox.
-struct OverviewSummaryView: View {
-    @Environment(AppStore.self) private var store
-    var renderColumn: DetailColumn?
-
-    init(renderColumn: DetailColumn? = nil) { self.renderColumn = renderColumn }
-
-    /// The column's widest: a card reads like the right panel's, not stretched across a wide window.
-    static let columnWidth: CGFloat = 640
-
-    var body: some View {
-        // The column is given the page's height outright (as the dock does), so its own scroll view has a bound.
-        GeometryReader { geo in
-            OverviewNeedsYouSidebar(collapsible: false)
-                .frame(width: min(Self.columnWidth, geo.size.width), height: geo.size.height, alignment: .top)
-                .frame(maxWidth: .infinity, alignment: .top)
-        }
-        .background(Theme.surface)
     }
 }
 
