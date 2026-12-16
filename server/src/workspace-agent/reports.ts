@@ -135,7 +135,9 @@ export function wireReports(fleet: Fleet, agents: WorkspaceAgents): Note {
       o.id,
       e.kind === 'deleted'
         ? `The cloud box of ${label(o)} [${o.id}] was deleted (closed, or its 24-hour limit passed). Its work is on its pushed branch or PR: close the Session.`
-        : `The mirror tab of ${label(o)} [${o.id}] has not reattached to its running cloud box. ${e.detail} The box and agent keep running; look into why the reattach fails.`,
+        : e.kind === 'cpu'
+          ? `The mirror tab of ${label(o)} [${o.id}] is burning CPU on this machine. ${e.detail}`
+          : `The mirror tab of ${label(o)} [${o.id}] has not reattached to its running cloud box. ${e.detail} The box and agent keep running; look into why the reattach fails.`,
     );
   });
 
