@@ -9,8 +9,9 @@ import { screenIsStale } from './link-card.ts';
 import { ATTACH_COMMAND } from './prework.ts';
 import { FakeProvider } from './provider.ts';
 import { parseCpuTime } from './cpu.ts';
-import { DEFAULT_BACKOFF_MS, type MirrorEscalation, MirrorReattach, ReattachError, foreground, readDrop } from './reattach.ts';
-import { attachLine, mirrorPanes } from './session.ts';
+import { spawnSync } from 'node:child_process';
+import { DEFAULT_BACKOFF_MS, type MirrorEscalation, MirrorReattach, RESET_AFTER, ReattachError, foreground, readDrop, screenLines } from './reattach.ts';
+import { RESET_TERMINAL_MODES, attachLine, mirrorPanes } from './session.ts';
 
 // A dropped mirror tab, against a fake terminal and FakeProvider: no herdr, no box. The shapes (process info, the
 // screen after a drop, the prompt's glyphs) are the ones read off real panes on 2026-12-02.
@@ -731,4 +732,196 @@ test('parseCpuTime reads macOS and Linux ps formats', () => {
   assert.equal(parseCpuTime('00:00:05'), 5);
   assert.equal(parseCpuTime(''), null);
   assert.equal(parseCpuTime('abc'), null);
+});
+
+// ---- What a dropped tmux leaves on the screen (2026-12-15, wC:pX / wC:pT / wC:pW) ------------------------------------
+// Screens read off the live panes. pX's mirror dropped with the remote tmux's scroll region and mouse tracking still
+// on: its status row stayed pinned under every prompt, so Ctrl+C never left two identical prompts as the last lines and
+// every attempt typed nothing (11+ in a row, Reconnect included). Its earlier attach line had mouse junk appended before
+// Enter and opened tmux session `agent65`; the junk's leftovers ran as commands after the drop.
+
+const STATUS_RIGHT = '"instabox-shephrd-req-" 00:41 16-Dec-26';
+const STATUS_ROW = `[agent65] 0:bash*                                                               ${STATUS_RIGHT}`;
+const PX_SCREEN = [
+  'user@instabox-shephrd-req-5d352967:~$ Connection to ssh.instabox.sh closed by remote host.',
+  'Connection to ssh.instabox.sh closed.',
+  '60: command not found',
+  '20M65: command not found',
+  '60: command not found',
+  '20M: command not found',
+  `${PROMPT_FAILED} ^C`,
+  `${PROMPT_FAILED} ^C`,
+  PROMPT_FAILED,
+];
+/** herdr's two views of pX: `recent_unwrapped` has the status row as the last line; `visible` glues its right part onto the row above. */
+const pinned = (screen: string[], layout: 'recent' | 'visible') =>
+  layout === 'recent' ? [...screen, STATUS_ROW].join('\n') : [...screen.slice(0, -2), `${screen.at(-2)}                                   ${STATUS_RIGHT}`, screen.at(-1)].join('\n');
+
+for (const layout of ['recent', 'visible'] as const) {
+  test(`a tab with tmux's status row pinned under its prompt (${layout}) is reattached: the row is read past, the attach line typed once`, async () => {
+    const h = harness();
+    h.term.screen = [...PX_SCREEN];
+    h.w['deps'].herdr.readScreen = async () => pinned(h.term.screen, layout);
+    await h.w.tick();
+    // The junk the drop ran is no command of the user's, but it reads as one: detached, retried after the grace.
+    await h.pass(61_000);
+    assert.equal(h.w.link(PANE)?.state, 'detached');
+    assert.deepEqual(h.typed, []);
+    await h.pass(61_000);
+    assert.deepEqual(h.typed, [h.line]);
+    assert.deepEqual(h.keys, [['ctrl+c'], ['ctrl+c'], ['enter']]);
+    await h.pass();
+    assert.equal(h.w.link(PANE), null);
+  });
+}
+
+test('the status row is read past, but text left on the prompt above it still blocks typing', async () => {
+  // A shell that ignores Ctrl+C with a command on its line: the row is gone from the reading, the difference is not.
+  const h = harness({ stuck: true });
+  h.term.screen = [...PX_SCREEN.slice(0, -1), `${PROMPT_FAILED} rm -rf build`];
+  h.term.input = 'rm -rf build';
+  h.w['deps'].herdr.readScreen = async () => pinned(h.term.screen, 'recent');
+  await h.w.tick();
+  await h.pass(61_000);
+  await h.pass(61_000);
+  assert.deepEqual(h.typed, []);
+  assert.ok(!h.keys.some((k) => k.includes('enter')));
+  assert.equal(h.term.input, 'rm -rf build');
+  // Only the default tmux status shape is left out: a line of the user's that merely has a time in it is kept.
+  assert.deepEqual(screenLines(`${PROMPT} echo "x" 00:41 16-Dec-26`), [`${PROMPT} echo "x" 00:41 16-Dec-26`]);
+  assert.deepEqual(screenLines([PROMPT, STATUS_ROW].join('\n')), [PROMPT]);
+});
+
+/** Run a typed line in a real bash with the provider's ssh stubbed: what argv would ssh have got? No network. */
+function sshArgvRun(ran: string): string {
+  const out = spawnSync('bash', ['--norc', '--noprofile', '-c', `fake-ssh() { printf 'ARGV:%s\\n' "$*"; }\n${ran}`], { encoding: 'utf8' });
+  return /ARGV:(.*)/.exec(out.stdout)?.[1] ?? '';
+}
+
+test('mouse junk that lands between the echo and Enter can no longer rename the tmux session', async () => {
+  const h = harness();
+  // Before: the old line ended with the session name, so `65;60;20M…` made it `agent65` (and ran `60`, `20M` after).
+  const before = h.line.slice(0, h.line.lastIndexOf(`; ${RESET_TERMINAL_MODES}`));
+  assert.match(sshArgvRun(`${before}65;60;20M65;60;20M`), /new-session -A -s agent65$/);
+  // After: the line ends with the terminal reset, so the junk lands on printf and the session stays `agent`.
+  let ran = '';
+  const keys = h.w['deps'].herdr.sendKeys;
+  h.w['deps'].herdr.sendKeys = async (pane, k) => {
+    if (k.includes('enter')) {
+      h.term.input += '65;60;20M65;60;20M';
+      ran = h.term.input;
+    }
+    await keys(pane, k);
+  };
+  await h.w.tick();
+  await h.pass();
+  assert.ok(ran.startsWith(h.line));
+  assert.match(sshArgvRun(ran), /new-session -A -s agent$/);
+  // And the reset runs after ssh too: the scroll region and mouse modes are put back the moment a drop happens.
+  assert.ok(h.line.endsWith(`; ${RESET_TERMINAL_MODES}`));
+  for (const mode of ['?1000l', '?1006l', '[r', '?1049l']) assert.ok(RESET_TERMINAL_MODES.includes(mode), mode);
+});
+
+test('a mirror on another tmux session than the agent\'s is stray: never typed into, and Reconnect says what to do', async () => {
+  const strayInfo = (): PaneProcessInfo => ({ ...sshInfo(), foreground_processes: [{ ...sshInfo().foreground_processes![0]!, cmdline: sshInfo().foreground_processes![0]!.cmdline!.replace('-s agent', '-s agent65') }] });
+  assert.equal(foreground(strayInfo(), BOX), 'stray');
+  assert.equal(foreground(sshInfo(), BOX), 'attached');
+  // A command line that names no session is read as before.
+  assert.equal(foreground({ ...sshInfo(), foreground_processes: [{ pid: 85407, name: 'ssh', argv0: 'ssh', cmdline: `ssh ${BOX}@ssh.instabox.sh` }] }, BOX), 'attached');
+  const h = harness();
+  h.term.info = strayInfo();
+  await h.w.tick();
+  for (let i = 0; i < 5; i++) await h.pass(61_000);
+  assert.equal(h.w.link(PANE)?.state, 'detached');
+  assert.match(h.w.link(PANE)!.detail, /tmux session other than the agent's.*Type exit/);
+  assert.deepEqual(h.typed, []);
+  assert.deepEqual(h.keys, []);
+  await assert.rejects(h.w.reconnect(PANE), (e: ReattachError) => e.status === 409 && /Type exit/.test(e.message));
+  assert.deepEqual(h.keys, []);
+});
+
+test('a drop under the new attach line leaves a screen the reading takes as safe', () => {
+  const p = new FakeProvider();
+  const line = attachLine(p, BOX);
+  // ssh's goodbye printed after our line ran, then the prompt (the trailing reset prints nothing).
+  assert.equal(readDrop([`${PROMPT} ${line}`, 'Connection to ssh.instabox.sh closed by remote host.', 'Connection to ssh.instabox.sh closed.', PROMPT].join('\n'), line).safe, true);
+  // Leaving tmux's alternate screen took ssh's goodbye with it: our line, then the prompt it was typed at.
+  assert.equal(readDrop([`${PROMPT} ${line}`, PROMPT].join('\n'), line).safe, true);
+});
+
+test('mouse reports a narrow screen wrapped across rows are read as junk, not as lines someone typed', async () => {
+  // pT / pW: herdr's `visible` view (recent_unwrapped was blank), reports split mid-way at the screen's edge.
+  const wrapped = [`${PROMPT_FAILED} 65;60;20M65;60;20M64;6`, '0;20M64;60;20M65', ';60;20M65;60;20M'];
+  assert.deepEqual(screenLines(wrapped.join('\n')), [PROMPT_FAILED]);
+  const h = harness();
+  h.term.screen = [...DROP_SCREEN.slice(0, 4), ...wrapped];
+  h.term.input = '65;60;20M';
+  await h.w.tick();
+  assert.equal(h.w.link(PANE)?.state, 'reconnecting');
+  await h.pass();
+  assert.deepEqual(h.typed, [h.line]);
+});
+
+test('Reconnect tells the truth: a 409 when nothing could be typed, and the link is not set to reconnecting', async () => {
+  const h = harness({ stuck: true });
+  h.term.screen = [...DROP_SCREEN.slice(0, 4), `${PROMPT_FAILED} rm -rf build`];
+  h.term.input = 'rm -rf build';
+  await h.w.tick();
+  const before = h.w.link(PANE)?.state;
+  await assert.rejects(h.w.reconnect(PANE), (e: ReattachError) => e.status === 409 && /can't read the tab's prompt/.test(e.message));
+  assert.deepEqual(h.typed, []);
+  assert.equal(h.w.link(PANE)?.state, before);
+  // A line that never echoes is refused as well, and cleared.
+  const g = harness();
+  g.w['deps'].herdr.sendText = async () => {};
+  await assert.rejects(g.w.reconnect(PANE), (e: ReattachError) => e.status === 409 && /didn't come out/.test(e.message));
+  assert.deepEqual(g.keys.at(-1), ['ctrl+u']);
+});
+
+test(`Reset tab is offered after ${RESET_AFTER} attempts in a row that typed nothing, and clears the screen before reconnecting`, async () => {
+  const h = harness({ backoffMs: [5000] });
+  h.term.screen = [...PX_SCREEN];
+  // A pinned row of a shape the reading doesn't know: every attempt types nothing.
+  const odd = '>> remote status 00:41 <<';
+  let cleared = 0;
+  h.w['deps'].herdr.readScreen = async () => [...h.term.screen, ...(cleared ? [] : [odd])].join('\n');
+  h.w['deps'].herdr.clear = async () => {
+    cleared++;
+    h.term.screen = [PROMPT_FAILED];
+  };
+  await h.w.tick();
+  await h.pass(61_000);
+  await h.pass(61_000);
+  for (let i = 1; i < RESET_AFTER; i++) {
+    assert.equal(h.w.attempts(PANE), i);
+    assert.notEqual(h.w.link(PANE)?.canReset, true, `not after ${i}`);
+    // A detached tab's screen settles for the grace again after every attempt.
+    await h.pass(61_000);
+    await h.pass(61_000);
+  }
+  assert.equal(h.w.attempts(PANE), RESET_AFTER);
+  assert.deepEqual(h.typed, []);
+  assert.equal(h.w.link(PANE)?.canReset, true);
+  assert.match(h.w.link(PANE)!.detail, /Reset tab/);
+  // Reset tab refuses a tab running something, like Reconnect.
+  h.term.info = vimInfo();
+  await assert.rejects(h.w.reconnect(PANE, { fresh: true }), (e: ReattachError) => e.status === 409);
+  assert.equal(cleared, 0);
+  h.term.info = shellInfo();
+  h.advance(11_000);
+  assert.deepEqual(await h.w.reconnect(PANE, { fresh: true }), { ok: true, already: false });
+  assert.equal(cleared, 1);
+  assert.deepEqual(h.typed, [h.line]);
+  await h.pass();
+  assert.equal(h.w.link(PANE), null);
+});
+
+test('the next attempt is never due in the past right after one: the backoff runs from when it ended', async () => {
+  const h = harness({ backoffMs: [5000] });
+  // The echo never comes: `echoed` spends its tries (on the fake clock too) before the line is cleared.
+  h.w['deps'].herdr.sendText = async () => void h.advance(3000);
+  await h.w.tick();
+  await h.pass();
+  const link = h.w.link(PANE);
+  assert.ok(link?.nextAt !== undefined && link.nextAt > 1_000_000 + 5000 + 3000, 'nextAt counts from the end of the attempt');
 });

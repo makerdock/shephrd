@@ -253,11 +253,13 @@ export function apiRouter(fleet: Fleet, skills: Pick<SkillsRouterOptions, 'servi
   /**
    * Reattach a cloud Session's mirror tab whose connection to its box dropped (`cloud/reattach.ts` `reconnect`): the
    * card's Reconnect. Types only the fixed attach line for the pane's own box, only into the pane's bare shell, and only
-   * when the box is running. → `{ok, already}`; 404 not a mirror tab, 409 with what to do instead, 502 Instabox unreachable.
+   * when the box is running. `?fresh=1` is Reset tab: the pane's screen is cleared first (`link.canReset`). → `{ok,
+   * already}` only once the line ran; 404 not a mirror tab, 409 with what to do instead (also when nothing could be
+   * typed), 502 Instabox unreachable.
    */
-  const reconnect = async (paneId: string, res: Response) => {
+  const reconnect = async (paneId: string, res: Response, fresh = false) => {
     try {
-      const out = await reconnectMirror(paneId);
+      const out = await reconnectMirror(paneId, { fresh });
       actedOn(paneId);
       fleet.refreshNow?.();
       res.json(out);
@@ -266,7 +268,7 @@ export function apiRouter(fleet: Fleet, skills: Pick<SkillsRouterOptions, 'servi
       fail(res, err);
     }
   };
-  r.post('/agents/:paneId/reconnect', (req, res) => void reconnect(req.params.paneId, res));
+  r.post('/agents/:paneId/reconnect', (req, res) => void reconnect(req.params.paneId, res, req.query.fresh === '1'));
 
   /**
    * Answer a blocked agent's prompt: `{optionIndex}` or `{text}`, with `expect` = the question the app showed.

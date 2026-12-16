@@ -23,7 +23,7 @@ import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import type { AgentStatus, CloudChatState, CloudLink, Orchestrator, RunnerChosenBy, SessionOutcome, WorkKind, Workspace } from '@shephrd/shared';
 import { config } from '../config.ts';
-import { closeTab, createTab, getSnapshot, paneProcessInfo, readPane, reportAgent, sendKeys, sendText, stampPane } from '../herdr/client.ts';
+import { clearPane, closeTab, createTab, getSnapshot, paneProcessInfo, readPane, reportAgent, sendKeys, sendText, stampPane } from '../herdr/client.ts';
 import { BOX_TOKEN, BRANCH_TOKEN, KIND_TOKEN, OUTCOME_TOKEN, PARENT_TOKEN, REQUEST_TOKEN, RUNNER_BY_TOKEN, RUNNER_REASON_TOKEN, RUNNER_TOKEN, SHORT_NAME_TOKEN } from '../herdr/model.ts';
 import type { HerdrSnapshot } from '../herdr/types.ts';
 import { CloudBridge, type PaneAgentState } from './bridge.ts';
@@ -345,15 +345,23 @@ export function mirrorPanes(snap: Pick<HerdrSnapshot, 'panes'> | null): MirrorPa
 }
 
 /**
- * Turns off the mouse and bracketed-paste modes (X10, button, any-motion, SGR, paste) that a remote tmux enabled and a
- * dropped ssh left on in the pane's terminal: otherwise every mouse move types a report at the prompt.
+ * Puts back what a remote tmux changed in the pane's terminal and a dropped ssh never undid: the mouse and
+ * bracketed-paste modes (X10, button, any-motion, SGR, paste), which make every mouse move or wheel scroll type a
+ * report at the prompt; the scroll region, which pins tmux's status row to the bottom of the screen; and the alternate
+ * screen, which holds tmux's last frame. Prints nothing.
  */
-export const RESET_TERMINAL_MODES = String.raw`printf '\033[?1000l\033[?1002l\033[?1003l\033[?1006l\033[?2004l'`;
+export const RESET_TERMINAL_MODES = String.raw`printf '\033[?1000l\033[?1002l\033[?1003l\033[?1006l\033[?2004l\033[r\033[?1049l'`;
 /**
- * The attach line a mirror pane runs: reset the terminal's modes, then the provider's argv for `ATTACH_COMMAND`,
- * shell-quoted (through `instabox ssh`, which also renews an expired SSH cert). Only the box id varies.
+ * The attach line a mirror pane runs: reset the terminal's modes, the provider's argv for `ATTACH_COMMAND`
+ * shell-quoted (through `instabox ssh`, which also renews an expired SSH cert), then the same reset again. Only the box
+ * id varies.
+ *
+ * The reset after ssh is what a drop runs next, so the tab is back at a plain prompt with mouse tracking off before
+ * anyone scrolls it. It also keeps `ATTACH_COMMAND` from being the end of the line: mouse reports that land between the
+ * echo check and Enter (`65;60;20M…`) are appended to the reset's `printf`, never to `-s agent`. On 2026-12-15 they
+ * were, and `tmux new-session -A -s agent65` opened an empty session instead of the agent's.
  */
-export const attachLine = (provider: Pick<BoxProvider, 'attachArgv'>, boxId: string) => `${RESET_TERMINAL_MODES}; ${shellLine(provider.attachArgv(boxId, ATTACH_COMMAND))}`;
+export const attachLine = (provider: Pick<BoxProvider, 'attachArgv'>, boxId: string) => `${RESET_TERMINAL_MODES}; ${shellLine(provider.attachArgv(boxId, ATTACH_COMMAND))}; ${RESET_TERMINAL_MODES}`;
 
 let watch: MirrorReattach | null = null;
 /** The last attached screen of every mirror pane, by box (`last-screen.ts`). */
@@ -383,7 +391,7 @@ export interface MirrorFleet {
 export function mirrorWatch(fleet: MirrorFleet, provider: BoxProvider = instance?.boxes.provider ?? new InstaboxProvider()): MirrorReattach {
   if (watch) return watch;
   watch = new MirrorReattach({
-    herdr: { processInfo: paneProcessInfo, readScreen: (p) => readPane(p, 80), sendText, sendKeys },
+    herdr: { processInfo: paneProcessInfo, readScreen: (p) => readPane(p, 80), sendText, sendKeys, clear: clearPane },
     provider,
     cpuSeconds: processCpuSeconds,
     // No snapshot yet (herdr is down or starting): unknown, not "no mirror panes".
@@ -424,10 +432,13 @@ export async function reconnectBeforeInput(paneId: string, waitMs = 0, w: Pick<M
   return !w.link(paneId);
 }
 
-/** The Reconnect action (`POST /agents/:paneId/reconnect`): reattach a dropped mirror pane now. Throws `ReattachError`. */
-export async function reconnectMirror(paneId: string): Promise<{ ok: true; already: boolean }> {
+/**
+ * The Reconnect action (`POST /agents/:paneId/reconnect`): reattach a dropped mirror pane now. `fresh` is Reset tab
+ * (`?fresh=1`): clear the pane's screen first. Throws `ReattachError`, also when nothing could be typed.
+ */
+export async function reconnectMirror(paneId: string, opts: { fresh?: boolean } = {}): Promise<{ ok: true; already: boolean }> {
   if (!watch) throw new ReattachError(404, 'That is not a cloud Session tab.');
-  return watch.reconnect(paneId);
+  return watch.reconnect(paneId, opts);
 }
 
 /** Close a cloud Session's box before its tab goes (`sessions.ts closeSession`). */

@@ -281,7 +281,7 @@ and filled by `Fleet`'s `scheduled` hook, like `closedSessions`. All four, `Rout
 
 Cloud Sessions: `SessionInfo.cloud?: CloudSessionInfo` (`{box, provider: 'instabox'}`, set from the `shephrd_runner=cloud` /
 `shephrd_box` pane stamps) and `SessionRunner` (`local` | `cloud`, the Workspace agent's `spawn_session` `runner`).
-`CloudSessionInfo.link?: CloudLink` (`{state: CloudLinkState, detail, canReconnect, since}`; states `reconnecting`,
+`CloudSessionInfo.link?: CloudLink` (`{state: CloudLinkState, detail, canReconnect, since, attempt?, nextAt?, canReset?}`, `canReset`: offer Reset tab, `reconnect?fresh=1`; states `reconnecting`,
 `paused`, `deleted`, `detached`) is set while the tab is not attached to its box (server `cloud/reattach.ts`).
 Swift mirrors: `CloudSessionInfo` and `CloudLink` in `mac/Sources/Shephrd/Models/Wire.swift`.
 

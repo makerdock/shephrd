@@ -663,7 +663,8 @@ export interface CloudChatState {
  * - `deleted`: the box is gone (closed, or its 24-hour limit passed).
  * - `detached`: the connection dropped and Shephrd won't type into the tab (you typed or ran something there, or
  *   something in it is burning CPU). Reconnecting never gives up by itself while the box runs (backoff, no cap).
- *   `POST /agents/:paneId/reconnect` reattaches it.
+ *   `POST /agents/:paneId/reconnect` reattaches it. A tab connected to its box but to another tmux session than the
+ *   agent's is `detached` too, and is never typed into.
  */
 export type CloudLinkState = 'reconnecting' | 'paused' | 'deleted' | 'detached';
 
@@ -679,6 +680,12 @@ export interface CloudLink {
   attempt?: number;
   /** When the next reattach attempt is due (epoch ms), while one is scheduled. */
   nextAt?: number;
+  /**
+   * True once several attempts in a row typed nothing because the tab's prompt can't be read (what the dropped
+   * connection left on the screen): offer Reset tab, `POST /agents/:paneId/reconnect?fresh=1`, which clears the screen
+   * and reconnects.
+   */
+  canReset?: boolean;
 }
 
 // ---- Media: QA screenshots and recordings on cards and in chat ------------------------------
