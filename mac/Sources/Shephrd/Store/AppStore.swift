@@ -180,6 +180,8 @@ final class AppStore {
     // MARK: Headless Workspace agent, Needs you, ledger
     /// Per Workspace: the headless agent's state (from `state`, then `workspace-agent` events).
     var workspaceAgents: [String: WorkspaceAgentState] = [:]
+    /// Sessions on an older agent config and the actions on them (Views/Sheets/AgentConfigViews.swift).
+    let agentConfig = AgentConfigModel()
     /// Per Workspace: the Needs-you items, server-sorted (`GET /attention`, then `attention` events).
     var attention: [String: [AttentionItem]] = [:]
     /// Per Workspace: the snoozed Needs-you cards (SSE `attention` `snoozed`, `GET /attention/snoozed`), soonest first.

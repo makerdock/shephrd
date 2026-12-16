@@ -43,6 +43,7 @@ import SwiftUI
 /// `--render-takeover <dir>` renders the Take over view (view only, in control, held by another window, worst-case screens, closed, failed) from fixtures, then exits.
 /// `--render-dev <dir>` renders the Developer Tools tabs (App logs, Requests, Server logs, a worst-case burst) and a failed-then-retried send (fixtures), then exits.
 /// `--render-settings <dir>` renders the whole Settings window (sidebar, title bar, page) for General, Supervisor, Prod watch (worst case: many Workspaces with long names), Artifact host, the Workspace agent model block, Memory and Updates (fixtures), then exits.
+/// `--render-agent-config <dir>` renders the Outdated banner (every state, narrow, worst case), the Apply to all sheet, the Settings rows and the Workspace agent's switching and Revert strips from fixtures, then exits.
 /// `--render-supervisor-settings <dir>` renders Settings → Supervisor (mode, caps, the phone's write switch) in two states (fixtures), then exits.
 /// `--render-prodwatch-settings <dir>` renders Settings → Prod watch (detect-only, empty, on) from fixtures, then exits.
 /// `--render-workspace-drawer <dir>` renders the Workspace right column before and after, the drawer chip and the side drawer (all sections, worst case, empty) from fixtures, then exits.
@@ -167,6 +168,7 @@ struct ShephrdApp: App {
         if let i = args.firstIndex(of: "--render-setup"), i + 1 < args.count { SetupSnapshot.renderAndExit(to: args[i + 1], live: args.contains("--live")) }
         if let i = args.firstIndex(of: "--render-machine-move"), i + 1 < args.count { MachineMoveSnapshot.renderAndExit(to: args[i + 1]) }
         if let i = args.firstIndex(of: "--render-settings"), i + 1 < args.count { SettingsShellSnapshot.renderAndExit(to: args[i + 1]) }
+        if let i = args.firstIndex(of: "--render-agent-config"), i + 1 < args.count { AgentConfigSnapshot.renderAndExit(to: args[i + 1]) }
         if let i = args.firstIndex(of: "--render-supervisor-settings"), i + 1 < args.count { SupervisorSettingsSnapshot.renderAndExit(to: args[i + 1]) }
         if let i = args.firstIndex(of: "--render-prodwatch-settings"), i + 1 < args.count { ProdWatchSettingsSnapshot.renderAndExit(to: args[i + 1]) }
         if let i = args.firstIndex(of: "--render-prodwatch-connect"), i + 1 < args.count { ProdWatchConnectSnapshot.renderAndExit(to: args[i + 1]) }
@@ -457,7 +459,7 @@ struct GeneralSettingsView: View {
 
             MacModeSettings()
 
-            SettingsSection(title: "Agents", footer: harness == nil ? nil : "The primary agent runs new sessions and Workspace chats. Changing it migrates open local Claude, Codex and Devin sessions when idle, preserving context and worktrees. eve runs Workspace chats only, on an OpenAI-compatible model (Workspace agent model below), and stays when the primary agent changes. Workers keep their own setting. Cloud sessions currently use Claude.") {
+            SettingsSection(title: "Agents", footer: harness == nil ? nil : "The primary agent runs new sessions and Workspace chats. Changing it switches Workspace chats at the end of their turn. Open local Sessions get an Outdated banner and move when you choose, keeping their plan, worktree and recent conversation. eve runs Workspace chats only, on an OpenAI-compatible model (Workspace agent model below), and stays when the primary agent changes. Workers keep their own setting. Cloud sessions currently use Claude.") {
                 if let harness {
                     SettingsRow(icon: "person.crop.circle", title: "Primary agent", subtitle: onEve ? "Runs new sessions" : "Runs new sessions and Workspace chats") {
                         SettingsSegmented("Primary agent", selection: Binding(
@@ -479,6 +481,7 @@ struct GeneralSettingsView: View {
                             set: { kind in saveHarness { $0.worker = kind } }
                         ), options: TabAgentKind.allCases.map { ($0, $0.displayName) })
                     }
+                    AgentConfigSettingsRows(model: store.agentConfig)
                 } else if store.demo {
                     SettingsRow(icon: "person.crop.circle", title: "Primary agent", subtitle: "Not available in demo mode")
                 } else {

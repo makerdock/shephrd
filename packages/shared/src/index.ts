@@ -31,6 +31,7 @@ export type * from './release.ts';
 export type * from './update.ts';
 export type * from './orchestrator-model.ts';
 export type * from './orchestrator-harness.ts';
+export * from './agent-config.ts';
 export type * from './capabilities.ts';
 export type * from './skills.ts';
 export type * from './agent-instructions.ts';
