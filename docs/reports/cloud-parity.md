@@ -35,7 +35,7 @@ A tool is ✓ when, called from a cloud box (plugin with `SHEPHRD_CLOUD=1` → o
 | `request_secret` | `POST /api/mcp/secret, POST /api/mcp/secret/:id/poll` | handler (open → poll → close) | ✓ | No local twin: for a cloud caller the value only goes into the box. Answered through the SecretRequests API; documented shape `{saved, name, path}`. |
 | `host_cli` | `POST /api/mcp/host-cli` | handler (detached) | ✓ | A refused command, so nothing runs on either side (a local Session is told to run the CLI itself; the allowlist, approval and runner are in hostcli/hostcli.test.ts). |
 | `publish_artifact` | `POST /api/mcp/artifacts` | handler | ✓ | In the box by `path` (pulled from the box); locally by `content`. |
-| `upload_artifact` | `POST /api/mcp/uploads, POST /api/mcp/uploads/up-b07133771f9c2175/complete` | handler (hash, open, read in chunks, complete) | ✓ | In the box the server pulls the file out in chunks; locally the plugin streams it over HTTP. Same `{id, path, sha256, size}`. |
+| `upload_artifact` | `POST /api/mcp/uploads, POST /api/mcp/uploads/up-618f0967c1357ae1/complete` | handler (hash, open, read in chunks, complete) | ✓ | In the box the server pulls the file out in chunks; locally the plugin streams it over HTTP. Same `{id, path, sha256, size}`. |
 | `attach_release_asset` | `POST /api/mcp/release-assets` | handler (detached) | ✓ | Same refusal both ways (the real attach, the repo scope and gh are in handoff/handoff.test.ts). |
 | `list_artifacts` | `GET /api/mcp/artifacts` | request/response | ✓ |  |
 | `read_artifact` | `GET /api/mcp/artifacts/art-000000000000` | request/response | ✓ | No such artifact: a 404 both ways (content and Workspace scope are in artifacts/artifacts.test.ts). |
