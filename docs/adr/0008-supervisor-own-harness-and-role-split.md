@@ -1,7 +1,6 @@
-# 0007 — The Supervisor has its own harness; Workspace agents become managers
+# 0008 — The Supervisor has its own harness; Workspace agents become managers
 
-Amends [0006](0006-supervisor-agent.md). (`0007-prod-watch.md` has the same number; this file keeps the name the run was
-given.)
+Amends [0006](0006-supervisor-agent.md).
 
 ## Context
 

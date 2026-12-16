@@ -11,7 +11,7 @@ feature/bug the user is working on, and then there are workers."
 **Supervisor** (server level):
 The one agent per Shephrd server, above the Workspace agents: Supervisor → Workspace agent → Project → Worker. It sees
 every Workspace, opens or clones existing repos (never creates one) and sends **Supervisor instructions** to Workspace
-agents (docs/adr/0006-supervisor-agent.md, 0007-supervisor-own-harness-and-role-split.md). It runs on its own harness
+agents (docs/adr/0006-supervisor-agent.md, 0008-supervisor-own-harness-and-role-split.md). It runs on its own harness
 (default `claude-fable-5-2`, not eve), shapes the user's asks and asks a **planner Session** when it lacks context. It is not the old **PA**: the PA is Fleet HQ's retired assistant outside herdr.
 _Avoid_: PA, HQ agent, master agent
 
