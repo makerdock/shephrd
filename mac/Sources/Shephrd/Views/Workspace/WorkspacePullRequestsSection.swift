@@ -47,6 +47,9 @@ struct WorkspacePullRequestsSection: View {
     var showsHead = true
     /// Snapshots only: leave the repo sub-section out, so one drawn open can follow the list.
     var hidesRepoGroup = false
+    /// Snapshots only: rows drawn expanded, and the confirm drawn open under them.
+    var snapshotOpen: Set<String> = []
+    var snapshotConfirm: PrCtaId? = nil
     static let collapsedCount = 5
 
     var body: some View {
@@ -70,6 +73,7 @@ struct WorkspacePullRequestsSection: View {
                         Text("\(ready) ready").font(Theme.font(12, .medium)).foregroundStyle(Theme.ok).monospacedDigit()
                             .contentTransition(.numericText())
                     }
+                    if orchestratorId == nil { PrsRefreshButton(workspaceId: workspaceId) }
                 }
                 .padding(.bottom, 12) }
                 if list.isEmpty {
@@ -79,7 +83,8 @@ struct WorkspacePullRequestsSection: View {
                 } else {
                     ForEach(shown) { pr in
                         VStack(spacing: 0) {
-                            SessionPrRow(pr: pr, showSession: orchestratorId == nil, workspaceId: workspaceId)
+                            SessionPrRow(pr: pr, showSession: orchestratorId == nil, workspaceId: workspaceId,
+                                         startsOpen: snapshotOpen.contains(pr.url), showsConfirmFor: snapshotOpen.contains(pr.url) ? snapshotConfirm : nil)
                         }
                         .motionTransition(Motion.item)
                     }
@@ -225,10 +230,21 @@ struct RepoPrsGroup: View {
 struct RepoPrRow: View {
     var pr: RepoPr
     var workspaceId: String? = nil
+    var showsConfirmFor: PrCtaId? = nil
     @Environment(AppStore.self) private var store
     @State private var hover = false
+    @State private var open: Bool
 
-    private var url: URL? { URL(string: pr.url) }
+    init(pr: RepoPr, workspaceId: String? = nil, startsOpen: Bool = false, showsConfirmFor: PrCtaId? = nil) {
+        self.pr = pr
+        self.workspaceId = workspaceId
+        self.showsConfirmFor = showsConfirmFor
+        _open = State(initialValue: startsOpen)
+    }
+
+    /// A row with buttons expands on a click; an older server sends none, and the click opens the PR as before.
+    private var expandable: Bool { workspaceId != nil && !(pr.ctas ?? []).isEmpty }
+
     private var session: SessionPr { pr.asSessionPr }
     /// "@ann · Checks passing · Approved · 3h ago": who, then what GitHub says, then how old (opened).
     private var detail: String {
@@ -249,7 +265,28 @@ struct RepoPrRow: View {
     }
 
     var body: some View {
-        Button { store.showPR(url: pr.url, workspaceId: workspaceId, orchestratorId: nil) } label: {
+        VStack(alignment: .leading, spacing: 0) {
+            Button { if expandable { open.toggle() } else { store.showPR(url: pr.url, workspaceId: workspaceId, orchestratorId: nil) } } label: {
+                label
+            }
+            .buttonStyle(PrRowStyle(hover: hover))
+            .onHover { hover = $0 }
+            .simultaneousGesture(TapGesture(count: 2).onEnded { if expandable { store.showPR(url: pr.url, workspaceId: workspaceId, orchestratorId: nil) } })
+            .contextMenu { PrRowMenu(url: pr.url) }
+            .help("\(session.displayTitle)\n\(pr.repo ?? "")#\(pr.number) · \(status)")
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel("\(session.displayTitle), number \(pr.number), \(status), \(detail)")
+            .accessibilityValue(expandable ? (open ? "expanded" : "collapsed") : "")
+            .accessibilityHint(expandable ? (open ? "Hides its actions" : "Shows its actions") : "Opens the pull request")
+            if open, expandable, let ws = workspaceId {
+                PrActionBar(url: pr.url, number: pr.number, repo: pr.repo, headSha: pr.headSha, ctas: pr.ctas ?? [], workspaceId: ws, orchestratorId: nil, showsConfirmFor: showsConfirmFor)
+                    .padding(.leading, 32).padding(.trailing, 6).padding(.bottom, 12)
+                    .transition(.opacity)
+            }
+        }
+    }
+
+    private var label: some View {
             HStack(alignment: .top, spacing: 10) {
                 Image(systemName: SessionPrStyle.symbol(session))
                     .font(.system(size: 13, weight: .medium)).foregroundStyle(SessionPrStyle.color(session))
@@ -266,40 +303,63 @@ struct RepoPrRow: View {
                     if !detail.isEmpty {
                         Text(detail).font(Theme.font(12)).foregroundStyle(Theme.text).lineLimit(1).truncationMode(.tail)
                     }
+                    if let line = pr.sweep { PrSweepLineView(line: line) }
                 }
                 Spacer(minLength: 0)
+                if expandable { PrRowChevron(open: open) }
             }
             .padding(.vertical, 11)
             .padding(.horizontal, 6)
             .contentShape(Rectangle())
-        }
-        .buttonStyle(PrRowStyle(hover: hover))
-        .onHover { hover = $0 }
-        .contextMenu {
-            Button { if let url { NSWorkspace.shared.open(url) } } label: { Label("Open on GitHub", systemImage: "arrow.up.right.square") }
-            Button { NSPasteboard.general.clearContents(); NSPasteboard.general.setString(pr.url, forType: .string); store.toast = "Copied PR link" } label: {
-                Label("Copy link", systemImage: "link")
-            }
-        }
-        .help("\(session.displayTitle)\n\(pr.repo ?? "")#\(pr.number) · \(status)")
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel("\(session.displayTitle), number \(pr.number), \(status), \(detail)")
-        .accessibilityHint("Opens the pull request")
     }
 }
 
 struct SessionPrRow: View {
     var pr: SessionPr
     var showSession = true
-    /// The Workspace whose list it is in, for `store.showPR`.
+    /// The Workspace whose list it is in, for `store.showPR` and the row's actions.
     var workspaceId: String? = nil
+    var showsConfirmFor: PrCtaId? = nil
     @Environment(AppStore.self) private var store
     @State private var hover = false
+    @State private var open: Bool
 
-    private var url: URL? { URL(string: pr.url) }
+    init(pr: SessionPr, showSession: Bool = true, workspaceId: String? = nil, startsOpen: Bool = false, showsConfirmFor: PrCtaId? = nil) {
+        self.pr = pr
+        self.showSession = showSession
+        self.workspaceId = workspaceId
+        self.showsConfirmFor = showsConfirmFor
+        _open = State(initialValue: startsOpen)
+    }
+
+    /// A row with buttons expands on a click (the server sends them; an older one sends none, and the click opens the PR).
+    private var expandable: Bool { workspaceId != nil && !(pr.ctas ?? []).isEmpty }
+    private func openPR() { store.showPR(url: pr.url, workspaceId: workspaceId, orchestratorId: pr.session.orchestratorId) }
 
     var body: some View {
-        Button { store.showPR(url: pr.url, workspaceId: workspaceId, orchestratorId: pr.session.orchestratorId) } label: {
+        VStack(alignment: .leading, spacing: 0) {
+            Button { if expandable { open.toggle() } else { openPR() } } label: { label }
+                // Hover and press are a plain background change, instant: this list is looked at all day, so no motion on it.
+                .buttonStyle(PrRowStyle(hover: hover))
+                .onHover { hover = $0 }
+                // A double click still opens the viewer (the two single clicks leave the row as it was).
+                .simultaneousGesture(TapGesture(count: 2).onEnded { if expandable { openPR() } })
+                .contextMenu { PrRowMenu(url: pr.url) }
+                .help("\(pr.displayTitle)\n\(pr.repo ?? "")\(pr.number.map { "#\($0)" } ?? "") · \(status)")
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel("\(pr.displayTitle), \(pr.number.map { "number \($0), " } ?? "")\(status)\(pr.sweep.map { ", \($0.text)" } ?? "")")
+                .accessibilityValue(expandable ? (open ? "expanded" : "collapsed") : "")
+                .accessibilityHint(expandable ? (open ? "Hides its actions" : "Shows its actions") : "Opens the pull request")
+            if open, expandable, let ws = workspaceId {
+                PrActionBar(url: pr.url, number: pr.number, repo: pr.repo, headSha: pr.headSha, ctas: pr.ctas ?? [], workspaceId: ws,
+                            orchestratorId: pr.session.orchestratorId, showsConfirmFor: showsConfirmFor)
+                    .padding(.leading, 32).padding(.trailing, 6).padding(.bottom, 12)
+                    .transition(.opacity)
+            }
+        }
+    }
+
+    private var label: some View {
             HStack(alignment: .top, spacing: 10) {
                 Image(systemName: SessionPrStyle.symbol(pr))
                     .font(.system(size: 13, weight: .medium)).foregroundStyle(SessionPrStyle.color(pr))
@@ -317,26 +377,14 @@ struct SessionPrRow: View {
                         }
                     }
                     .font(Theme.font(12)).lineLimit(1)
+                    if let line = pr.sweep { PrSweepLineView(line: line) }
                 }
                 Spacer(minLength: 0)
+                if expandable { PrRowChevron(open: open) }
             }
             .padding(.vertical, 11)
             .padding(.horizontal, 6)
             .contentShape(Rectangle())
-        }
-        // Hover and press are a plain background change, instant: this list is looked at all day, so no motion on it.
-        .buttonStyle(PrRowStyle(hover: hover))
-        .onHover { hover = $0 }
-        .contextMenu {
-            Button { if let url { NSWorkspace.shared.open(url) } } label: { Label("Open on GitHub", systemImage: "arrow.up.right.square") }
-            Button { NSPasteboard.general.clearContents(); NSPasteboard.general.setString(pr.url, forType: .string); store.toast = "Copied PR link" } label: {
-                Label("Copy link", systemImage: "link")
-            }
-        }
-        .help("\(pr.displayTitle)\n\(pr.repo ?? "")\(pr.number.map { "#\($0)" } ?? "") · \(status)")
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel("\(pr.displayTitle), \(pr.number.map { "number \($0), " } ?? "")\(status)")
-        .accessibilityHint("Opens the pull request")
     }
 
     /// "Ready to merge", "Checks failing", "Merged 2h ago".
@@ -347,6 +395,30 @@ struct SessionPrRow: View {
 
     /// The Session's name, with the Worker that raised it when it was one.
     private var origin: String { pr.worker.map { "\(pr.session.name) › \($0)" } ?? pr.session.name }
+}
+
+/// A PR row's right-click menu: Open on GitHub, Copy link.
+struct PrRowMenu: View {
+    @Environment(AppStore.self) private var store
+    var url: String
+
+    var body: some View {
+        Button { if let u = URL(string: url) { NSWorkspace.shared.open(u) } } label: { Label("Open on GitHub", systemImage: "arrow.up.right.square") }
+        Button { NSPasteboard.general.clearContents(); NSPasteboard.general.setString(url, forType: .string); store.toast = "Copied PR link" } label: {
+            Label("Copy link", systemImage: "link")
+        }
+    }
+}
+
+/// The disclosure chevron on an expandable PR row: right when closed, down when open. No motion beyond the turn.
+struct PrRowChevron: View {
+    var open: Bool
+
+    var body: some View {
+        Image(systemName: "chevron.right").font(.system(size: 10, weight: .semibold)).foregroundStyle(Theme.textFaint)
+            .rotationEffect(.degrees(open ? 90 : 0)).padding(.top, 4)
+            .accessibilityHidden(true)
+    }
 }
 
 /// `--render-workspace-prs <dir>`: the section off screen from fixtures (mixed states, none, ten, worst-case text, one
@@ -405,6 +477,58 @@ enum WorkspacePullRequestsSnapshot {
             repoPr(902, "Averyveryveryverylongunbrokenwordwithoutanyspacesatallinthetitleofapullrequest_" + String(repeating: "x", count: 60), author: nil, checks: "failing", blocker: "checks failing", ago: 5000),
             repoPr(903, "日本語のタイトル：価格アラートの修正 🚀", author: "日本語", checks: nil, ago: 60 * 24 * 400),
         ]
+        // In-place actions (docs/API.md "PR actions"): one row per state, collapsed, then all open, the confirms, the header.
+        func c(_ id: PrCtaId, _ label: String, primary: Bool = false, confirm: String? = nil, disabled: String? = nil) -> PrCta {
+            PrCta(id: id, label: label, primary: primary ? true : nil, confirm: confirm, disabled: disabled)
+        }
+        let gh = c(.openGithub, "Open on GitHub")
+        func with(_ p: SessionPr, _ ctas: [PrCta], sweep: PrSweepLine? = nil) -> SessionPr { var p = p; p.ctas = ctas; p.sweep = sweep; p.headSha = "abc123"; return p }
+        let states = [
+            with(pr(412, "feat: price alerts for signals", ready: true, ago: 12),
+                 [c(.merge, "Merge", primary: true, confirm: "Merge #412 into main?"), c(.review, "Review"), c(.open, "Open"), gh]),
+            with(pr(409, "fix: retry the webhook when the queue is full", checks: "failing", blocker: "checks failing", session: "Webhook retries", ago: 50),
+                 [c(.fixChecks, "Fix checks", primary: true), c(.rerun, "Re-run"), c(.open, "Open"), gh]),
+            with(pr(407, "refactor: split the store", checks: "passing", blocker: "conflicts", session: "Store split", ago: 70),
+                 [c(.fixConflicts, "Fix conflicts", primary: true), c(.open, "Open"), gh],
+                 sweep: PrSweepLine(text: "Fixing: Store split asked 12m ago", tone: "working", at: now - 12 * 60_000)),
+            with(pr(406, "feat: Terminal tab", checks: "passing", blocker: "behind main", session: "Terminal", ago: 80),
+                 [c(.updateBranch, "Update branch", primary: true), c(.open, "Open"), gh],
+                 sweep: PrSweepLine(text: "Updated with main 5m ago", tone: "info", at: now - 5 * 60_000)),
+            with(pr(380, "feat: old experiment", "draft", checks: nil, session: "Spike", ago: 60 * 24 * 21),
+                 [c(.open, "Open"), c(.close, "Close (draft, inactive 21d)", confirm: "Close #380? It's a draft, inactive 21d. The branch is kept."), gh]),
+            with(pr(402, "fix: answer cards on the phone", checks: "failing", blocker: "checks failing", session: "Phone cards", ago: 30),
+                 [c(.merge, "Merge", disabled: "Checks are failing"), c(.fixChecks, "Fix checks", primary: true), c(.open, "Open"), gh],
+                 sweep: PrSweepLine(text: "A fix failed twice: it went to the Workspace agent", tone: "warning", at: now - 40 * 60_000)),
+        ]
+        store.workspaceRepoPrs[ws.id] = nil
+        store.workspacePrs[ws.id] = states
+        shoot("20-ctas-collapsed", WorkspacePullRequestsSection(workspaceId: ws.id, hidesRepoGroup: true).padding(14), out, store)
+        store.prsRefreshing.insert(ws.id)
+        shoot("21-header-refreshing", WorkspacePullRequestsSection(workspaceId: ws.id, hidesRepoGroup: true).padding(14), out, store)
+        drawAccordion("21-accordion-prs-refreshing", ws, states, .prs, store, out)
+        store.prsRefreshing.remove(ws.id)
+        drawAccordion("21-accordion-prs-idle", ws, states, .prs, store, out)
+        for (i, p) in states.enumerated() {
+            let name = ["ready", "failing", "conflicts", "behind", "draft-stale", "pinned-disabled"][i]
+            shoot("22-ctas-open-\(name)", WorkspacePullRequestsSection(workspaceId: ws.id, hidesRepoGroup: true, snapshotOpen: [p.url]).padding(14), out, store)
+        }
+        shoot("23-ctas-merge-confirm", WorkspacePullRequestsSection(workspaceId: ws.id, hidesRepoGroup: true, snapshotOpen: [states[0].url], snapshotConfirm: .merge).padding(14), out, store)
+        shoot("23-ctas-close-confirm", WorkspacePullRequestsSection(workspaceId: ws.id, hidesRepoGroup: true, snapshotOpen: [states[4].url], snapshotConfirm: .close).padding(14), out, store)
+        store.prActionsRunning[states[1].url] = .rerun
+        shoot("24-ctas-running", WorkspacePullRequestsSection(workspaceId: ws.id, hidesRepoGroup: true, snapshotOpen: [states[1].url]).padding(14), out, store)
+        store.prActionsRunning = [:]
+        // Worst case: every button at once, long labels, a narrow column; and the repo's other PR row expanded.
+        let all = with(pr(777, "feat: " + String(repeating: "a really very quite long pull request title ", count: 3), checks: "failing", blocker: "checks failing",
+                          session: "A Session whose name is far too long"),
+                       [c(.fixConflicts, "Fix conflicts", primary: true), c(.fixChecks, "Fix checks"), c(.rerun, "Re-run"), c(.updateBranch, "Update branch"),
+                        c(.addressReview, "Address review"), c(.markReady, "Mark ready"), c(.review, "Review"), c(.merge, "Merge", disabled: "It conflicts with main"),
+                        c(.close, "Close (inactive 400d)", confirm: "Close #777?"), c(.open, "Open"), gh],
+                       sweep: PrSweepLine(text: "Fixing: " + String(repeating: "a very long Session name ", count: 4) + "asked 3h ago", tone: "working", at: now))
+        store.workspacePrs[ws.id] = [all]
+        shoot("25-ctas-worst", WorkspacePullRequestsSection(workspaceId: ws.id, hidesRepoGroup: true, snapshotOpen: [all.url]).padding(14), out, store, width: 280)
+        var other = repoPr(431, "feat: dark mode for the settings sheet", author: "ann", ready: true, review: "APPROVED", ago: 25)
+        other.ctas = [c(.merge, "Merge", primary: true, confirm: "Merge #431 into main?"), c(.open, "Open"), gh]
+        shoot("26-repo-row-open", RepoPrRow(pr: other, workspaceId: ws.id, startsOpen: true).padding(14), out, store)
         drawRepo("10-repo-collapsed", ws, mixed, others, open: false, store, out)
         drawRepo("11-repo-open", ws, mixed, others, open: true, store, out)
         drawRepo("12-repo-many", ws, mixed, manyOthers, open: true, store, out)
