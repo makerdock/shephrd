@@ -1,0 +1,50 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Shephrd canvas — Figma clipboard probe</title>
+<style>
+  body{font:14px/1.5 system-ui;max-width:760px;margin:32px auto;padding:0 16px;color:#0a1112}
+  #drop{border:2px dashed #85CED1;border-radius:14px;padding:36px;text-align:center;outline:none}
+  #drop:focus{background:#eefafa}
+  pre{background:#f0f3f3;padding:12px;border-radius:8px;overflow:auto;max-height:260px}
+  button{border:1px solid #1B7B80;background:#fff;border-radius:99px;padding:6px 14px;margin:4px 4px 4px 0;cursor:pointer}
+  .ok{color:#0F8A5F}.bad{color:#D1343A}
+</style>
+<h1>Figma clipboard probe</h1>
+<p>1. In Figma, select a frame and press ⌘C. 2. Click the box below and press ⌘V. 3. Read the result, press <b>Save sample</b>.</p>
+<div id="drop" tabindex="0" contenteditable="false">Click here, then press ⌘V</div>
+<p id="verdict"></p>
+<h3>Clipboard types seen by the page</h3><pre id="types">(nothing pasted yet)</pre>
+<h3>Figma markers in text/html</h3><pre id="marks">(nothing pasted yet)</pre>
+<button id="save" disabled>Save sample (downloads figma-sample-N.json)</button>
+<button id="copyback" disabled>Copy back as text/html (then ⌘V into Figma)</button>
+<script>
+let sample=null,n=0;
+const $=id=>document.getElementById(id);
+$('drop').addEventListener('paste',async e=>{
+  e.preventDefault();
+  const dt=e.clipboardData, types=[...dt.types];
+  const data={};
+  for(const t of types){ if(t.startsWith('text/')||t==='application/json') data[t]=dt.getData(t); }
+  const files=[...dt.files].map(f=>({name:f.name,type:f.type,size:f.size}));
+  const html=data['text/html']||'';
+  const meta=/data-metadata="<!--\(figmeta\)([^"]*)-->"/.exec(html);
+  const buf=/data-buffer="<!--\(figma\)([^"]*)-->"/.exec(html);
+  let metaJson=null; try{ if(meta) metaJson=JSON.parse(atob(meta[1])); }catch{}
+  sample={capturedAt:new Date().toISOString(),userAgent:navigator.userAgent,types,files,data,
+    figmeta:!!meta,figmaBuffer:!!buf,bufferBase64Length:buf?buf[1].length:0,meta:metaJson};
+  $('types').textContent=types.map(t=>`${t}  (${(data[t]||'').length} chars)`).join('\n')+(files.length?'\nfiles: '+JSON.stringify(files):'');
+  $('marks').textContent=`figmeta marker: ${!!meta}\nfigma buffer marker: ${!!buf} (${sample.bufferBase64Length} base64 chars)\nmeta: ${JSON.stringify(metaJson)}`;
+  $('verdict').innerHTML=(meta&&buf)?'<b class="ok">Figma data reached the page.</b>':'<b class="bad">No Figma data in the page paste (WebKit may have stripped it). Run the pasteboard script too — see README.</b>';
+  $('save').disabled=false; $('copyback').disabled=!html;
+});
+$('save').onclick=()=>{
+  const a=document.createElement('a');
+  a.href=URL.createObjectURL(new Blob([JSON.stringify(sample,null,1)],{type:'application/json'}));
+  a.download=`figma-sample-${++n}.json`;a.click();
+};
+$('copyback').onclick=async()=>{
+  const html=sample.data['text/html'];
+  await navigator.clipboard.write([new ClipboardItem({'text/html':new Blob([html],{type:'text/html'}),'text/plain':new Blob([sample.data['text/plain']||''],{type:'text/plain'})})]);
+  $('verdict').textContent='Copied. Now paste into Figma (desktop, then web) and note what appears.';
+};
+</script>
