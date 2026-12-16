@@ -278,6 +278,11 @@ export interface Workspace {
   workspaceAgentId: string | null;
   /** Where new Sessions run (`auto` when unset): the Workspace's pin, set from the Mac. */
   runnerDefault?: RunnerPin;
+  /**
+   * ms: the newest sign of life in the Workspace (an agent turn, a Session started or ended, a message to its agent,
+   * a PR merged). The Mac archives a Workspace only 3 days after it (`server/src/workspace-agent/last-activity.ts`).
+   */
+  lastActivityAt?: number;
   /** The headless Workspace agent (Claude Agent SDK) for this Workspace. */
   workspaceAgent: WorkspaceAgentState;
   /** Recently closed Projects and Sessions you can reopen, newest first. */
