@@ -33,9 +33,9 @@ private struct PrRowStyle: ButtonStyle {
     }
 }
 
-/// "Pull requests" in the right column, above Artifacts: every PR the Workspace's Sessions (and their Workers) raised, open
-/// ones first with whether each is ready to merge, then merged and closed, each tagged with its Session; under them the rest
-/// of the repo: "Other open PRs", then "Merged or closed" in the last 14 days. A row opens the PR through `store.showPR`.
+/// "Pull requests" in the right column, above Artifacts: the open PRs (drafts too) the Workspace's Sessions (and their Workers)
+/// raised, each with whether it is ready to merge and tagged with its Session ("No open PRs" when there are none); under them
+/// the repo's "Other open PRs", then one collapsed "Merged or closed" group of the last 14 days: the Sessions' own and the repo's. A row opens the PR through `store.showPR`.
 /// With `orchestratorId` it is one Session's PRs only (a Session page's column) and hides when there are none.
 /// It only draws `store.workspacePrs`; the column it sits in reads the list with `.loadsWorkspacePullRequests(_:)`.
 struct WorkspacePullRequestsSection: View {
@@ -50,13 +50,20 @@ struct WorkspacePullRequestsSection: View {
     /// Snapshots only: rows drawn expanded, and the confirm drawn open under them.
     var snapshotOpen: Set<String> = []
     var snapshotConfirm: PrCtaId? = nil
+    /// Snapshots only: the "Merged or closed" group drawn open.
+    var snapshotGroupOpen = false
     static let collapsedCount = 5
+    static let noOpenText = "No open PRs"
 
     var body: some View {
         let all = store.workspacePrs[workspaceId]
         let list = (all ?? []).filter { orchestratorId == nil || $0.session.orchestratorId == orchestratorId }
-        let shown = expanded ? list : Array(list.prefix(Self.collapsedCount))
-        let ready = list.filter { $0.ready }.count
+        // The main list is the open ones only; merged and closed ones go in the collapsed "Merged or closed" group below it.
+        let split = SessionPrSplit.split(list)
+        let shown = expanded ? split.open : Array(split.open.prefix(Self.collapsedCount))
+        let ready = split.open.filter { $0.ready }.count
+        let repoSplit = (orchestratorId == nil && !hidesRepoGroup) ? RepoPrsGroup.split(store.workspaceRepoPrs[workspaceId] ?? []) : (open: [], settled: [])
+        let settledCount = split.settled.count + repoSplit.settled.count
         // A Session's column stays quiet until it has a PR; the Workspace's says what lands here once the first read is in.
         // The list is read by `loadsWorkspacePullRequests` on the column this sits in, not here: see `WorkspacePullRequestsLoader`.
         if Self.shows(loaded: all != nil, sessionColumn: orchestratorId != nil, count: list.count) {
@@ -64,8 +71,8 @@ struct WorkspacePullRequestsSection: View {
                 if showsHead { HStack(alignment: .firstTextBaseline, spacing: 8) {
                     // Aqua: the section head of the mock (20 pt bold, the count beside it), hairline rows under it.
                     Text("Pull requests").font(Theme.font(20, .bold)).tracking(-0.6).foregroundStyle(Theme.textStrong)
-                    if !list.isEmpty {
-                        Text("\(list.count)").font(Theme.font(13, .medium)).foregroundStyle(Theme.text).monospacedDigit()
+                    if !split.open.isEmpty {
+                        Text("\(split.open.count)").font(Theme.font(13, .medium)).foregroundStyle(Theme.text).monospacedDigit()
                             .contentTransition(.numericText())
                     }
                     Spacer()
@@ -76,11 +83,15 @@ struct WorkspacePullRequestsSection: View {
                     if orchestratorId == nil { PrsRefreshButton(workspaceId: workspaceId) }
                 }
                 .padding(.bottom, 12) }
-                if list.isEmpty {
+                if list.isEmpty && settledCount == 0 {
                     Text(orchestratorId == nil ? "No Session PRs yet. PRs your Sessions open, and their state, land here." : "No pull requests yet. PRs your Sessions open, and their state, land here.")
                         .font(Theme.font(12.5)).foregroundStyle(Theme.textFaint)
                         .fixedSize(horizontal: false, vertical: true).padding(.vertical, 14)
                 } else {
+                    if split.open.isEmpty && repoSplit.open.isEmpty {
+                        Text(Self.noOpenText).font(Theme.font(12.5)).foregroundStyle(Theme.textFaint)
+                            .fixedSize(horizontal: false, vertical: true).padding(.vertical, 14)
+                    }
                     ForEach(shown) { pr in
                         VStack(spacing: 0) {
                             SessionPrRow(pr: pr, showSession: orchestratorId == nil, workspaceId: workspaceId,
@@ -88,25 +99,23 @@ struct WorkspacePullRequestsSection: View {
                         }
                         .motionTransition(Motion.item)
                     }
-                    if list.count > Self.collapsedCount {
+                    if split.open.count > Self.collapsedCount {
                         Button { withAnimation(Motion.standard) { expanded.toggle() } } label: {
-                            Text(expanded ? "Show fewer" : "Show all \(list.count)")
+                            Text(expanded ? "Show fewer" : "Show all \(split.open.count)")
                                 .font(Theme.font(12.5, .medium)).foregroundStyle(Theme.accent)
                                 .frame(maxWidth: .infinity, alignment: .leading).padding(.vertical, 10).contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
                     }
                 }
-                // The rest of the repo, after the Session PRs: other open PRs (open), then the ones merged or closed in the last
-                // 14 days (collapsed). A Session's column shows only its own.
-                if orchestratorId == nil, !hidesRepoGroup, let others = store.workspaceRepoPrs[workspaceId], !others.isEmpty {
-                    let split = RepoPrsGroup.split(others)
-                    if !split.open.isEmpty {
-                        RepoPrsGroup(prs: split.open, title: "Other open PRs", note: "in this repo", workspaceId: workspaceId, startsOpen: true)
-                    }
-                    if !split.settled.isEmpty {
-                        RepoPrsGroup(prs: split.settled, title: "Merged or closed", note: "last 14 days", workspaceId: workspaceId)
-                    }
+                // After the open Session PRs: the repo's other open PRs (open), then every PR merged or closed in the last 14 days,
+                // the Sessions' own and the repo's (collapsed). A Session's column shows only its own.
+                if !repoSplit.open.isEmpty {
+                    RepoPrsGroup(prs: repoSplit.open, title: "Other open PRs", note: "in this repo", workspaceId: workspaceId, startsOpen: true)
+                }
+                if settledCount > 0 {
+                    RepoPrsGroup(prs: repoSplit.settled, sessionPrs: split.settled, showSession: orchestratorId == nil,
+                                 title: "Merged or closed", note: "last 14 days", workspaceId: workspaceId, startsOpen: snapshotGroupOpen)
                 }
             }
             // Rows entering and leaving (a PR opened, merged away) and the section itself arriving after the first read.
@@ -163,11 +172,28 @@ extension View {
     }
 }
 
+/// The Session PRs split for the list: the open ones (drafts too: anything that is not merged or closed) stay in the main list,
+/// the merged and closed ones of the last 14 days go to the "Merged or closed" group, older ones are dropped. Pure: tested
+/// (`SessionPrSplitTests`).
+enum SessionPrSplit {
+    static let windowDays = 14.0
+
+    /// `now` in ms, like the PRs' own times. A settled PR with no time at all is kept.
+    static func split(_ prs: [SessionPr], now: Double = Date().timeIntervalSince1970 * 1000) -> (open: [SessionPr], settled: [SessionPr]) {
+        let since = now - windowDays * 86_400_000
+        return (prs.filter { !$0.isSettled },
+                prs.filter { $0.isSettled && ($0.mergedAt ?? $0.updatedAt).map { $0 >= since } ?? true })
+    }
+}
+
 /// A group of the repo's PRs that none of this Workspace's Sessions raised (`WorkspacePrs.repoPrs`, from the same read as the
 /// list above, so it refreshes with it): "Other open PRs" (starts open) or "Merged or closed" in the last 14 days (starts
 /// collapsed, so a busy repo never pushes the rest of the column down). Open, it shows the first `collapsedCount` and "Show all".
 struct RepoPrsGroup: View {
     var prs: [RepoPr]
+    /// Session PRs listed ahead of `prs` (the "Merged or closed" group takes the Sessions' own settled ones), tagged with their Session when `showSession`.
+    var sessionPrs: [SessionPr] = []
+    var showSession = true
     var title = "Other open PRs"
     var note = "in this repo"
     var workspaceId: String? = nil
@@ -176,8 +202,10 @@ struct RepoPrsGroup: View {
     @State private var hover = false
     static let collapsedCount = 8
 
-    init(prs: [RepoPr], title: String = "Other open PRs", note: String = "in this repo", workspaceId: String? = nil, startsOpen: Bool = false) {
+    init(prs: [RepoPr], sessionPrs: [SessionPr] = [], showSession: Bool = true, title: String = "Other open PRs", note: String = "in this repo", workspaceId: String? = nil, startsOpen: Bool = false) {
         self.prs = prs
+        self.sessionPrs = sessionPrs
+        self.showSession = showSession
         self.title = title
         self.note = note
         self.workspaceId = workspaceId
@@ -189,15 +217,23 @@ struct RepoPrsGroup: View {
         (prs.filter { !$0.isSettled }, prs.filter { $0.isSettled })
     }
 
+    private var rows: [Row] { sessionPrs.map(Row.session) + prs.map(Row.repo) }
+    private enum Row: Identifiable {
+        case session(SessionPr), repo(RepoPr)
+        var id: String { switch self { case .session(let p): return p.id; case .repo(let p): return p.id } }
+    }
+
     var body: some View {
-        let shown = all ? prs : Array(prs.prefix(Self.collapsedCount))
+        let rows = rows
+        let total = rows.count
+        let shown = all ? rows : Array(rows.prefix(Self.collapsedCount))
         VStack(alignment: .leading, spacing: 0) {
             Button { withAnimation(Motion.standard) { open.toggle() } } label: {
                 HStack(spacing: 8) {
                     Image(systemName: "chevron.right").font(.system(size: 10, weight: .semibold)).foregroundStyle(Theme.textFaint)
                         .rotationEffect(.degrees(open ? 90 : 0))
                     Text(title).font(Theme.font(13.5, .semibold)).foregroundStyle(Theme.textStrong)
-                    Text("\(prs.count)").font(Theme.font(12.5, .medium)).foregroundStyle(Theme.text).monospacedDigit()
+                    Text("\(total)").font(Theme.font(12.5, .medium)).foregroundStyle(Theme.text).monospacedDigit()
                     Text(note).font(Theme.font(12)).foregroundStyle(Theme.textFaint)
                     Spacer(minLength: 0)
                 }
@@ -205,15 +241,21 @@ struct RepoPrsGroup: View {
             }
             .buttonStyle(PrRowStyle(hover: hover))
             .onHover { hover = $0 }
-            .accessibilityLabel("\(title), \(prs.count) pull request\(prs.count == 1 ? "" : "s")")
+            .accessibilityLabel("\(title), \(total) pull request\(total == 1 ? "" : "s")")
             .accessibilityHint(open ? "Collapses the list" : "Shows the list")
             if open {
-                ForEach(shown) { pr in
-                    RepoPrRow(pr: pr, workspaceId: workspaceId).motionTransition(Motion.item)
+                ForEach(shown) { row in
+                    Group {
+                        switch row {
+                        case .session(let pr): SessionPrRow(pr: pr, showSession: showSession, workspaceId: workspaceId)
+                        case .repo(let pr): RepoPrRow(pr: pr, workspaceId: workspaceId)
+                        }
+                    }
+                    .motionTransition(Motion.item)
                 }
-                if prs.count > Self.collapsedCount {
+                if total > Self.collapsedCount {
                     Button { withAnimation(Motion.standard) { all.toggle() } } label: {
-                        Text(all ? "Show fewer" : "Show all \(prs.count)")
+                        Text(all ? "Show fewer" : "Show all \(total)")
                             .font(Theme.font(12.5, .medium)).foregroundStyle(Theme.accent)
                             .frame(maxWidth: .infinity, alignment: .leading).padding(.vertical, 10).contentShape(Rectangle())
                     }
@@ -542,6 +584,24 @@ enum WorkspacePullRequestsSnapshot {
         recent[1].closedAt = now - 60 * 50 * 60_000
         drawRepo("15-repo-recent", ws, mixed, others + recent, open: false, store, out)
         shoot("16-repo-recent-open", RepoPrsGroup(prs: recent, title: "Merged or closed", note: "last 14 days", startsOpen: true).padding(14), out, store)
+        // The main list is open PRs only: merged and closed ones sit in the collapsed "Merged or closed" group (Sessions' own with the repo's).
+        // 0 open (the empty line over the group, collapsed and open), 1 open, many of each, a very long title, and a Session's column.
+        func shootOpenOnly(_ name: String, _ own: [SessionPr], _ repo: [RepoPr] = [], groupOpen: Bool = false, orchestratorId: String? = nil, width: CGFloat? = nil) {
+            store.workspacePrs[ws.id] = own
+            store.workspaceRepoPrs[ws.id] = repo
+            let section = WorkspacePullRequestsSection(workspaceId: ws.id, orchestratorId: orchestratorId, snapshotGroupOpen: groupOpen).padding(14)
+            if let width { shoot(name, section, out, store, width: width) } else { shoot(name, section, out, store) }
+        }
+        let settledOwn = [pr(391, "fix: Mac Artifacts call over the LAN", "merged", ago: 60 * 5), pr(380, "feat: old experiment", "closed", session: "Spike", ago: 60 * 24 * 6),
+                          pr(300, "chore: too old to show", "merged", ago: 60 * 24 * 20)]
+        shootOpenOnly("30-open-none-collapsed", settledOwn, recent)
+        shootOpenOnly("31-open-none-open", settledOwn, recent, groupOpen: true)
+        shootOpenOnly("32-open-one", [mixed[0]] + settledOwn, recent)
+        shootOpenOnly("33-open-many", ten + settledOwn, recent, groupOpen: true)
+        shootOpenOnly("34-open-worst", long + settledOwn, recent + worstOthers, groupOpen: true, width: 300)
+        shootOpenOnly("35-session-column-none-open", settledOwn, [], groupOpen: true, orchestratorId: "wA:t1")
+        shootOpenOnly("36-no-prs-at-all", [], [])
+        shootOpenOnly("37-repo-open-no-session-open", settledOwn, others + recent, groupOpen: true)
         store.workspaceRepoPrs[ws.id] = nil
         draw("1-mixed", ws, mixed, nil, store, out)
         draw("2-empty", ws, [], nil, store, out)
