@@ -341,51 +341,85 @@ struct PRNotice: View {
     }
 }
 
-/// The bottom bar: the review being written (verdict, summary, pending line comments, Submit) and Send to Session.
+/// The bottom bar as a composer card: the summary field on top, then a footer with the quiet verdict control, the
+/// pending line-comment chip, the "Send to" switch and Submit review, the one ink capsule.
 struct PRReviewBar: View {
     @Bindable var model: PRViewerModel
+    @Environment(\.renderingSnapshot) private var snapshot
+    @FocusState private var focused: Bool
 
     var body: some View {
-        HStack(alignment: .center, spacing: 10) {
-            Picker("", selection: $model.reviewEvent) {
-                ForEach(PRViewerModel.ReviewEvent.allCases) { Text($0.title).tag($0) }
+        VStack(alignment: .leading, spacing: 0) {
+            // An AppKit-backed field doesn't draw off screen: the snapshot shows the draft as text.
+            Group {
+                if snapshot {
+                    Text(model.reviewBody.isEmpty ? placeholder : model.reviewBody)
+                        .foregroundStyle(model.reviewBody.isEmpty ? Theme.textFaint : Theme.textStrong)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                } else {
+                    TextField(placeholder, text: $model.reviewBody, axis: .vertical)
+                        .textFieldStyle(.plain)
+                        .lineLimit(2...6)
+                        .focused($focused)
+                }
             }
-            .pickerStyle(.segmented)
-            .labelsHidden()
-            .fixedSize()
-            TextField(placeholder, text: $model.reviewBody, axis: .vertical)
-                .textFieldStyle(.plain)
-                .font(Theme.font(13))
-                .lineLimit(1...4)
-                .padding(.horizontal, 10).padding(.vertical, 6)
-                .background(RoundedRectangle(cornerRadius: Theme.radiusMd).fill(Theme.ink1))
-                .overlay(RoundedRectangle(cornerRadius: Theme.radiusMd).strokeBorder(Theme.line))
-            if !model.pending.isEmpty {
-                Text(model.pendingOnOlderHead ? "\(model.pending.count) pending · older commit" : "\(model.pending.count) pending")
-                    .font(Theme.font(12, .semibold)).foregroundStyle(model.pendingOnOlderHead ? Theme.warning : Theme.accent)
-                    .padding(.horizontal, 8).frame(height: 22)
-                    .background(Capsule().fill((model.pendingOnOlderHead ? Theme.warning : Theme.accent).opacity(0.14)))
-                    .help(model.pendingOnOlderHead
-                          ? "Written before the branch moved on: the review goes to the commit they were written against, so they land on the lines you saw"
-                          : "Line comments added to this review; they are sent with it")
-                    .fixedSize()
-            }
-            Button(model.submittingReview ? "Submitting…" : "Submit review") { Task { await model.submitReview() } }
+            .font(Theme.font(13))
+            .padding(.horizontal, 14).padding(.top, 12).padding(.bottom, 8)
+            .frame(minHeight: 52, alignment: .topLeading)
+            .disabled(model.submittingReview)
+            HStack(spacing: 10) {
+                PRVerdictControl(selection: $model.reviewEvent)
+                    .disabled(model.submittingReview)
+                if !model.pending.isEmpty { pendingChip }
+                Spacer(minLength: 8)
+                Toggle(isOn: $model.sendToSession) {
+                    HStack(spacing: 5) {
+                        Text("Send to").foregroundStyle(Theme.textFaint).fixedSize()
+                        Text(model.sessionName ?? "Session").foregroundStyle(Theme.textStrong)
+                            .lineLimit(1).truncationMode(.middle)
+                    }
+                    .font(Theme.font(12))
+                }
+                .toggleStyle(.switch)
+                .controlSize(.mini)
+                .help("Also send what you write here to the Session that raised this PR, so it can make the changes")
+                .layoutPriority(-1)
+                Rectangle().fill(Theme.line).frame(width: 1, height: 16)
+                Button {
+                    Task { await model.submitReview() }
+                } label: {
+                    HStack(spacing: 6) {
+                        if model.submittingReview { Spinner(size: 10, color: Theme.onInk) }
+                        Text(model.submittingReview ? "Submitting…" : "Submit review")
+                    }
+                }
                 .buttonStyle(InkCapsuleButtonStyle())
                 .disabled(!model.canSubmitReview)
                 .keyboardShortcut(.return, modifiers: [.command, .shift])
                 .fixedSize()
-            Toggle(isOn: $model.sendToSession) {
-                Text(sendLabel).font(Theme.font(12)).foregroundStyle(Theme.text).lineLimit(1)
+                .help(model.canSubmitReview ? "Submit the review (⇧⌘↩)" : "Write a summary or add a line comment first")
             }
-            .toggleStyle(.switch)
-            .controlSize(.mini)
-            .help("Also send what you write here to the Session that raised this PR, so it can make the changes")
-            .fixedSize()
+            .padding(.horizontal, 12).padding(.bottom, 10)
         }
-        .padding(.horizontal, 16)
-        .padding(.vertical, 10)
+        .background(RoundedRectangle(cornerRadius: Theme.radiusCard, style: .continuous).fill(Theme.ink2))
+        .overlay(RoundedRectangle(cornerRadius: Theme.radiusCard, style: .continuous)
+            .strokeBorder(focused ? Theme.accent : Theme.line, lineWidth: focused ? 1.5 : 1))
+        .motion(Motion.quick, value: focused)
+        .padding(.horizontal, 16).padding(.vertical, 10)
         .background(Theme.surface)
+    }
+
+    private var pendingChip: some View {
+        let older = model.pendingOnOlderHead
+        let color = older ? Theme.warning : Theme.accent
+        return Text(older ? "\(model.pending.count) pending · older commit" : "\(model.pending.count) pending")
+            .font(Theme.font(12, .semibold)).foregroundStyle(color)
+            .lineLimit(1)
+            .padding(.horizontal, 8).frame(height: 22)
+            .background(Capsule().fill(color.opacity(0.14)))
+            .help(older
+                  ? "Written before the branch moved on: the review goes to the commit they were written against, so they land on the lines you saw"
+                  : "Line comments added to this review; they are sent with it")
     }
 
     private var placeholder: String {
@@ -395,10 +429,38 @@ struct PRReviewBar: View {
         case .comment: return model.pending.isEmpty ? "Review summary" : "Review summary (optional)"
         }
     }
+}
 
-    private var sendLabel: String {
-        if let n = model.sessionName { return "Send to \(n.count > 22 ? String(n.prefix(21)) + "…" : n)" }
-        return "Send to Session"
+/// The small verdict control: a quiet 24 pt track, the chosen verdict raised on it.
+struct PRVerdictControl: View {
+    @Binding var selection: PRViewerModel.ReviewEvent
+    @Environment(\.isEnabled) private var enabled
+
+    var body: some View {
+        HStack(spacing: 2) {
+            ForEach(PRViewerModel.ReviewEvent.allCases) { e in
+                let on = selection == e
+                Button { selection = e } label: {
+                    HStack(spacing: 5) {
+                        Image(systemName: e.symbol).font(.system(size: 10.5, weight: .semibold))
+                            .foregroundStyle(on && e == .approve ? Theme.ok : Theme.textFaint)
+                        Text(e.title).font(Theme.font(12, on ? .semibold : .medium))
+                    }
+                    .foregroundStyle(on ? Theme.textStrong : Theme.text)
+                    .lineLimit(1)
+                    .padding(.horizontal, 10).frame(height: 20)
+                    .background(RoundedRectangle(cornerRadius: Theme.radiusSm, style: .continuous).fill(on ? Theme.ink3 : .clear))
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityAddTraits(on ? .isSelected : [])
+            }
+        }
+        .padding(2).frame(height: 24)
+        .background(RoundedRectangle(cornerRadius: Theme.radiusMd, style: .continuous).fill(Theme.ink1))
+        .opacity(enabled ? 1 : 0.5)
+        .motion(Motion.quick, value: selection)
+        .fixedSize()
     }
 }
 

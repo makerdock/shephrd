@@ -186,7 +186,7 @@ enum PRViewerSnapshot {
         return nil
     }
 
-    private static func shoot<V: View>(_ view: V, dark: Bool, size: NSSize, to file: URL, needsWeb: Bool) -> Bool {
+    static func shoot<V: View>(_ view: V, dark: Bool, size: NSSize, to file: URL, needsWeb: Bool) -> Bool {
         let root = view.environment(\.colorScheme, dark ? .dark : .light).environment(\.renderingSnapshot, true).frame(width: size.width, height: size.height)
         let host = NSHostingView(rootView: root)
         let window = NSWindow(contentRect: NSRect(origin: NSPoint(x: -30000, y: -30000), size: size), styleMask: [.borderless], backing: .buffered, defer: false)
