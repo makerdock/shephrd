@@ -24,7 +24,7 @@ plugins/
                           hooks/late-notes.mjs
                           activity.mjs's body also carries `transcript_path` (the box-side path of the session's JSONL, which the
                           Mac reads over exec) and `last_message` (the last 2000 characters of the agent's reply).
-    skills/shephrd-workspace/SKILL.md   the Workspace agent's role (intake triage, planner-first, approval policy)
+    skills/shephrd-workspace/SKILL.md   the Workspace agent's manager role (runs Sessions, handles failures, approvals, outcomes; the Supervisor shapes requests)
     skills/shephrd-project/SKILL.md     the Project agent's reporting and message protocol, and delivering its outcome
   opencode/
     shephrd.js            OpenCode plugin: reports the pane's session id to herdr

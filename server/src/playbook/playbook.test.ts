@@ -28,8 +28,8 @@ function fresh() {
 const SEEDED_RULES = [
   'Done or delivered work never needs the user',
   'name exactly what, where, and whether closing actually deletes it',
-  'Every new ask gets classified as a feature or a bug and gets its own Session',
-  'give each task its own worker agent (fleet-dispatch)',
+  'You manage; the work happens in Sessions',
+  'straight from the user) still works',
   "Don't re-send the same blocker over and over",
 ];
 
@@ -233,4 +233,53 @@ test('7. the hard rules still apply even if the playbook says otherwise', () => 
   assert.deepEqual(guardDecision('Bash', { command: 'npm test' }), { decision: 'allow', reason: 'read-only command' }); // test/build runs are allowlisted (shell-rules.ts)
   assert.deepEqual(guardDecision('Bash', { command: 'npm install' }), { decision: 'allow', reason: 'yolo mode' });
   assert.equal(guardDecision('Read', { file_path: '/x' }), null);
+});
+
+// ---- Migration of an earlier shipped default -------------------------------------------------------------------------
+
+test('M1. an untouched earlier default is upgraded once, backed up, recorded, and Undo sticks', () => {
+  fresh();
+  const old = '# Workspace agent playbook\nold text\n';
+  fs.mkdirSync(pbDir, { recursive: true });
+  // Pretend this text is a shipped default by listing its fingerprint.
+  (store.EARLIER_DEFAULT_FINGERPRINTS as string[]).push(store.fingerprintOf(old));
+  fs.writeFileSync(globalFile, old);
+  const view = store.readPlaybookView(null);
+  assert.equal(view.global, DEFAULT_PLAYBOOK);
+  assert.equal(fs.readFileSync(`${globalFile}.bak-${store.fingerprintOf(old)}`, 'utf8'), old);
+  assert.equal(view.history.length, 1);
+  assert.equal(view.history[0]!.reason, store.UPGRADE_REASON);
+  const undone = store.undoPlaybookChange(view.history[0]!.id);
+  assert.equal(undone.view.global, old);
+  assert.equal(store.readPlaybookView(null).global, old, 'an Undo is not re-upgraded');
+});
+
+test('M2. every earlier shipped default is on the list, and the current one is not', () => {
+  assert.ok(!store.EARLIER_DEFAULT_FINGERPRINTS.includes(store.fingerprintOf(DEFAULT_PLAYBOOK)));
+  assert.ok(store.EARLIER_DEFAULT_FINGERPRINTS.includes('0cfba765800c'));
+});
+
+test('M3. the current default is untouched: no history, no backup, no card owed', () => {
+  fresh();
+  store.readPlaybookView(null);
+  assert.equal(store.readPlaybookView(null).history.length, 0);
+  assert.deepEqual(fs.readdirSync(pbDir).filter((f) => f.includes('.bak-')), []);
+  assert.equal(store.pendingPlaybookUpdate(), null);
+});
+
+test('M4. an edited playbook is left alone and owes ONE update card with the diff', () => {
+  fresh();
+  store.readPlaybookView(null);
+  const edited = `${DEFAULT_PLAYBOOK}- My own rule.\n`;
+  fs.writeFileSync(globalFile, edited);
+  assert.equal(store.readPlaybookView(null).global, edited);
+  assert.equal(store.readPlaybookView(null).history.length, 0);
+  const p = store.pendingPlaybookUpdate();
+  assert.ok(p && p.diff.includes('- - My own rule.'));
+  store.markPlaybookUpdateNotified(p.version);
+  assert.equal(store.pendingPlaybookUpdate(), null, 'not raised again for the same default version');
+});
+
+test('M5. lineDiff marks removed and added lines only', () => {
+  assert.equal(store.lineDiff('a\nb\nc', 'a\nc\nd'), '- b\n+ d');
 });
