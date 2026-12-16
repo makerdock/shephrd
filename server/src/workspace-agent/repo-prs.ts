@@ -27,7 +27,7 @@ export const RECENT_DAYS = 14;
 /** Most recently merged or closed PRs the list carries. */
 export const MAX_RECENT_PRS = 100;
 
-const FIELDS = 'number,title,author,isDraft,state,reviewDecision,mergeable,mergeStateStatus,statusCheckRollup,additions,deletions,headRefName,baseRefName,createdAt,updatedAt,url';
+const FIELDS = 'number,title,author,isDraft,state,reviewDecision,mergeable,mergeStateStatus,statusCheckRollup,additions,deletions,headRefName,headRefOid,baseRefName,createdAt,updatedAt,url';
 /** A settled PR's read leaves out the checks and mergeability: they no longer matter, and the rollup is the heavy part. */
 const SETTLED_FIELDS = 'number,title,author,isDraft,state,reviewDecision,additions,deletions,headRefName,baseRefName,createdAt,updatedAt,mergedAt,closedAt,url';
 
@@ -84,6 +84,7 @@ interface GhPr {
   additions?: number;
   deletions?: number;
   headRefName?: string;
+  headRefOid?: string;
   baseRefName?: string;
   createdAt?: string;
   updatedAt?: string;
@@ -125,6 +126,9 @@ export function toRepoPr(j: GhPr, asked: string): RepoPr | null {
     createdAt: ms(j.createdAt), updatedAt: ms(j.updatedAt),
     mergedAt: state === 'merged' ? ms(j.mergedAt ?? undefined) : null,
     closedAt: state === 'merged' || state === 'closed' ? ms(j.closedAt ?? undefined) : null,
+    mergeState: gate.mergeState ?? null,
+    base: gate.base ?? null,
+    headSha: j.headRefOid ?? null,
   };
 }
 
@@ -173,6 +177,15 @@ export function readRepoPrs(repo: string, state: PrListState = 'open'): Promise<
   if (e?.inflight) return e.inflight;
   if (!due(e)) return Promise.resolve(e!.prs ?? []);
   return refresh(repo, state);
+}
+
+/**
+ * The PRs section's refresh button (`POST /workspaces/:id/pull-requests/refresh`): read the Workspace's open and recent
+ * PRs again now, past the 60 s cache (joining a read under way). A failed read keeps the last good list, as always.
+ */
+export async function forceWorkspaceRepoPrs(root: string | null | undefined): Promise<void> {
+  const repos = await listedRepos(root);
+  await Promise.all(repos.flatMap((r) => (['open', 'recent'] as const).map((state) => refresh(r, state))));
 }
 
 /**
