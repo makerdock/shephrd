@@ -143,9 +143,7 @@ struct Composer: View {
         .onAppear {
             loadDraft()
             takePastes()
-            takeQueued()
         }
-        .onChange(of: draftKey.flatMap { store.sideChat.pending[$0]?.count } ?? 0) { takeQueued() }
         .onChange(of: text) { saveDraft(for: draftKey) }
         .onChange(of: attachments) { saveDraft(for: draftKey) }
         .onChange(of: pasteChat) { old, _ in
@@ -153,7 +151,6 @@ struct Composer: View {
             saveDraft(for: draftKey(old))
             loadDraft()
             takePastes()
-            takeQueued()
         }
         .onChange(of: readyPastes) { takePastes() }
         .onChange(of: pasteChat.map { pastes.orphans(of: $0) } ?? []) { takePastes() }
@@ -169,8 +166,19 @@ struct Composer: View {
         .onChange(of: text) { uploadLocalFiles() }
     }
 
-    var body: some View {
+    /// How many queued images wait for this box (`AppStore.queueSideChatImage`).
+    private var queuedCount: Int { draftKey.flatMap { store.sideChat.pending[$0]?.count } ?? 0 }
+
+    /// `pasteAware` that takes queued images (a separate step: `pasteAware`'s chain is as long as the compiler takes).
+    private var queueAware: some View {
         pasteAware
+            .onAppear { takeQueued() }
+            .onChange(of: pasteChat) { takeQueued() }
+            .onChange(of: queuedCount) { takeQueued() }
+    }
+
+    var body: some View {
+        queueAware
         .onAppear {
             usePrefill()
             if focusRequest == nil { takeFocus() } else { takeRequestedFocus() }
