@@ -1652,7 +1652,8 @@ export type ReminderSchedule =
 
 /**
  * A time-triggered check-in. When due, the Workspace agent gets `[reminder] <title>: <task>` through the same path as
- * `[report]`. `builtin: 'health'` is the Session health check, one per Workspace.
+ * `[report]`. `builtin: 'health'` is the Session health check, `'pr-ready'` the PR-ready check (server pr-sweep.ts), one
+ * each per Workspace.
  */
 export interface Reminder {
   /** "rm-xxxxxxxx" */
@@ -1669,7 +1670,7 @@ export interface Reminder {
   /** IANA timezone the schedule is read in. */
   timezone: string;
   /** `health`: the built-in Session health check (one per Workspace). null for agent/user reminders. */
-  builtin: 'health' | null;
+  builtin: 'health' | 'pr-ready' | null;
   /** false = paused (only the built-in can be paused; cancelling it pauses it). */
   enabled: boolean;
   status: 'active' | 'done' | 'cancelled';

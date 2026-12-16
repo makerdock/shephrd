@@ -2201,7 +2201,10 @@ enum ReminderStatus: String, LenientEnum {
 /// Which built-in a reminder is (`Reminder.builtin`); nil for agent/user reminders.
 enum ReminderBuiltin: String, LenientEnum {
     /// The Session health check, one per Workspace.
-    case health, unknown
+    case health
+    /// The PR-ready check (server pr-sweep.ts), one per Workspace: keeps Session PRs ready to merge; never merges.
+    case prReady = "pr-ready"
+    case unknown
     static let unknownCase = ReminderBuiltin.unknown
 }
 
@@ -2237,6 +2240,9 @@ struct Reminder: Codable, Hashable, Identifiable, Sendable {
 
     var isRecurring: Bool { schedule.isRecurring }
     var isHealthCheck: Bool { builtin == .health }
+    var isPrReadyCheck: Bool { builtin == .prReady }
+    /// One of Shephrd's own checks: paused rather than cancelled, with its interval menu.
+    var isBuiltinCheck: Bool { builtin == .health || builtin == .prReady }
     var nextDate: Date? { nextAt.map { Date(timeIntervalSince1970: $0 / 1000) } }
     var lastDate: Date? { lastAt.map { Date(timeIntervalSince1970: $0 / 1000) } }
 }

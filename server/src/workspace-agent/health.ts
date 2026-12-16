@@ -86,6 +86,8 @@ export interface SessionFacts {
   /** Its plan/ops/answer delivery and the user's decision on it, when there is one. */
   delivery: Pick<OutcomeDelivery, 'outcome' | 'command' | 'deliveredAt'> | null;
   decision: Pick<OutcomeDecision, 'kind' | 'note'> | null;
+  /** The Workspace's PR-ready routine (pr-sweep.ts) is on: it sends this Session its PR conflicts and failing checks itself. */
+  prRoutine?: boolean;
 }
 
 export interface Classification {
@@ -139,6 +141,8 @@ export interface FactSources {
   repos: ReadonlySet<string>;
   /** Its outcome, delivery and decision (from its ledger request). Absent: the pane stamp, else `pr`. */
   outcome?: (o: Orchestrator) => { outcome: SessionOutcome; delivery: OutcomeDelivery | null; decision: OutcomeDecision | null };
+  /** The PR-ready routine is active in this Workspace (its built-in reminder is on). */
+  prRoutine?: boolean;
 }
 
 const PR_URL = /https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/pull\/\d+/g;
@@ -196,6 +200,7 @@ export async function gatherFacts(o: Orchestrator, since: number | null, src: Fa
     outcome: out.outcome,
     delivery: out.delivery ? { outcome: out.delivery.outcome, command: out.delivery.command ?? null, deliveredAt: out.delivery.deliveredAt } : null,
     decision: out.decision ? { kind: out.decision.kind, note: out.decision.note } : null,
+    prRoutine: !!src.prRoutine,
   };
 }
 
@@ -237,6 +242,7 @@ function describeFactsRaw(f: SessionFacts): string {
     `Outcome: ${f.outcome}${f.outcome === 'pr' ? ' (done = its PR merged)' : ` (no PR expected; done = ${OUTCOME_DONE[f.outcome]})`}`,
     f.outcome !== 'pr' ? `Delivered: ${describeDelivery(f)}` : null,
     f.prompt ? `Prompt it shows: ${f.prompt}` : null,
+    f.prRoutine ? 'PR-ready routine: on. It sends this Session its PR conflicts, failing checks and stale branches itself, so those alone are not "stuck".' : null,
     `Still running: ${f.stillRunning ?? 'no'}`,
     `Plan: ${f.plan ?? 'none reported'}`,
     `Workers: ${f.workers || 'none'}`,
@@ -300,9 +306,11 @@ export function heuristic(f: SessionFacts): Classification {
     const p = open[0]!;
     const pr = `PR #${p.number ?? p.url}`;
     if (p.state === 'draft') return c('stuck', `draft:${p.url}`, `${pr} is a draft`, 'send_to_session: finish it and mark it ready');
+    // The PR-ready routine (pr-sweep.ts) sends these itself: nudging too would message the Session twice.
+    if (f.prRoutine && (p.checks === 'failing' || p.mergeable === false)) return c('moving', `pr-routine:${p.url}`, `${pr} ${p.checks === 'failing' ? 'has failing checks' : 'has conflicts'}; the PR-ready routine has it`, 'none');
     if (p.checks === 'failing') return c('stuck', `failing:${p.url}`, `${pr} has failing checks`, 'send_to_session: fix the checks and push');
     if (p.mergeable === false) return c('stuck', `conflict:${p.url}`, `${pr} conflicts with ${p.base ?? 'main'}`, 'send_to_session: rebase and push');
-    if (p.checks !== 'pending' && p.mergeable === true) return c('stuck', `green:${p.url}`, `${pr} is green and mergeable`, 'merge_pr it unless something in the session says to wait');
+    if (p.checks !== 'pending' && p.mergeable === true) return c('stuck', `green:${p.url}`, `${pr} is green and mergeable`, "tell the user it's ready to merge (the Merge button is on its row); merge_pr only on their explicit go-ahead for it");
     return c('moving', `pr:${p.url}`, `${pr} checks are ${p.checks ?? 'pending'}`, 'none');
   }
   if (f.outcome !== 'pr') {
@@ -366,7 +374,7 @@ export const classifyWithHaiku: Classifier = async (facts, prev) => {
         `You check on one coding agent for its supervisor. Classify it and answer ONLY with JSON: ` +
         `{"state": "moving"|"stuck"|"waiting"|"done", "reason": "<one short sentence citing the evidence>", "question": "<the exact question it asks the user, or null>", "sameAsBefore": true|false, "action": "<what the supervisor should do, one line>"}.\n` +
         `- moving: making real progress (commits, pushes, passing work, a plan advancing, a Worker running).\n` +
-        `- stuck: not progressing — looping on a failing test, no activity, a crashed or missing pane, unsaved work with no PR, a PR with failing checks/conflicts/draft, or a green PR nobody merged. The action is a specific instruction to send it (send_to_session: ...) or merge_pr.\n` +
+        `- stuck: not progressing — looping on a failing test, no activity, a crashed or missing pane, unsaved work with no PR, a PR with failing checks/conflicts/draft (unless the PR-ready routine line says it has them), or a green PR nobody merged. The action is a specific instruction to send it (send_to_session: ...); for a green PR it is to tell the user it is ready to merge, never to merge it yourself (merge_pr only on the user's explicit go-ahead for that PR).\n` +
         `- The Outcome line decides what finished means. For plan, ops and answer, no PR is expected: never call one stuck for having no PR or unsaved notes, never call it done because a supporting PR merged; nudge it to deliver (send_to_session: deliver it with report_to_workspace status delivered). Delivered and waiting on the user's call is waiting.\n` +
         `- waiting: it asked the user something or shows a permission/input prompt. Put the exact question in "question".\n` +
         `- done: its outcome is delivered (pr: PRs merged; plan: approved; ops: done and verified; answer: delivered) and it should be closed (action: close_session).\n` +
