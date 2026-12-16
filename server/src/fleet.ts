@@ -54,6 +54,8 @@ import { closeCheck } from './tabs/close-check.ts';
 import { WorkspaceProfiler, profilable } from './workspaces/profile.ts';
 import { LogoFetcher } from './workspaces/logos.ts';
 import { readRunnerPin } from './workspaces/runner-pin.ts';
+import { cachedRepoRef, type RepoRef } from './workspaces/repo-identity.ts';
+import { removeRepo, removedRepoKeys, restoreRepo } from './workspaces/removed-repos.ts';
 import { RootError, checkDuplicateRepo, checkRoot, knownRoots } from './workspaces/open.ts';
 import { db } from './store/db.ts';
 import { typedByUser } from './transcripts/notice.ts';
@@ -350,6 +352,39 @@ export class Fleet extends EventEmitter implements CheckSource {
     return this.state.workspaces.find((ws) => ws.id === o.workspaceId);
   }
 
+  private repoRefOf = cachedRepoRef();
+  /** herdr workspace id → its repo, from the last snapshot (merging, and `removeWorkspace`). */
+  private repoRefs = new Map<string, RepoRef>();
+
+  /**
+   * The repo each herdr workspace's panes are in (`repoRef`: git common dir, then origin), so Workspaces merge by repo
+   * however herdr saw the first pane. A workspace whose panes are in several repos takes the most common one.
+   */
+  private async resolveRepos(snap: HerdrSnapshot): Promise<Map<string, RepoRef>> {
+    const out = new Map<string, RepoRef>();
+    await Promise.all(snap.workspaces.map(async (ws) => {
+      const cwds = [...new Set(snap.panes.filter((p) => p.workspace_id === ws.workspace_id).map((p) => p.cwd).filter(Boolean))];
+      const refs = (await Promise.all(cwds.map((c) => this.repoRefOf(c)))).filter((r): r is RepoRef => !!r);
+      const tally = new Map<string, { ref: RepoRef; n: number }>();
+      for (const r of refs) tally.set(r.key, { ref: r, n: (tally.get(r.key)?.n ?? 0) + 1 });
+      const best = [...tally.values()].sort((a, b) => b.n - a.n)[0];
+      if (best) out.set(ws.workspace_id, best.ref);
+    }));
+    return out;
+  }
+
+  /**
+   * `DELETE /workspaces/:id`: the Workspace leaves `state` and stays gone (recorded by repo key, so a herdr workspace
+   * that comes back, or a second one on the same repo, does not bring it back). Never closes a herdr workspace or pane.
+   * Opening the repo again (`openWorkspace`) clears it. False for an unknown Workspace.
+   */
+  async removeWorkspace(id: string): Promise<boolean> {
+    if (!this.workspace(id)) return false;
+    removeRepo(this.repoRefs.get(id)?.key ?? `workspace:${id}`);
+    await this.sync();
+    return true;
+  }
+
   private async refresh() {
     const snap = await getSnapshot();
     this.state.herdrConnected = true;
@@ -362,6 +397,7 @@ export class Fleet extends EventEmitter implements CheckSource {
     });
 
     const now = Date.now();
+    this.repoRefs = await this.resolveRepos(snap);
     const built = buildWorkspaces(
       snap,
       (a) => {
@@ -376,11 +412,13 @@ export class Fleet extends EventEmitter implements CheckSource {
         return Math.max(t, tracker ? transcriptWrittenAt(tracker) : 0);
       },
       (a) => !!this.trackerFor({ agent: a.agent, sessionId: a.agent_session?.value ?? null, cwd: a.cwd, paneId: a.pane_id }),
+      this.repoRefs,
     );
     // The hidden `Ideas` herdr workspace (ideas/agent.ts) is not a Workspace: it is left out of `state`, so no list,
     // Status check, feed post or Workspace agent ever sees it. Its agents stay readable by pane id (`channel`, chats).
     const hidden = ideasWorkspaceIds(snap);
-    const workspaces = built.filter((ws) => !hidden.has(ws.id));
+    const removed = removedRepoKeys();
+    const workspaces = built.filter((ws) => !hidden.has(ws.id) && !removed.has(this.repoRefs.get(ws.id)?.key ?? `workspace:${ws.id}`));
     this.ideaAgents = built.filter((ws) => hidden.has(ws.id)).flatMap((ws) => ws.orchestrators.flatMap((o) => o.agents));
     this.ideasWorkspaceIds = hidden;
     // Each Orchestrator carries the latest plan its Lead agent reported (report_plan).
@@ -598,6 +636,10 @@ export class Fleet extends EventEmitter implements CheckSource {
     this.opening.add(root);
     try {
       const { workspaceId } = await createWorkspace(root, path.basename(root));
+      // A repo the user removed comes back when they open it again.
+      const ref = await this.repoRefOf(root);
+      if (ref) restoreRepo(ref.key);
+      restoreRepo(`workspace:${workspaceId}`);
       await this.sync();
       return { workspaceId, root };
     } finally {
