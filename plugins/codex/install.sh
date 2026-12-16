@@ -2,7 +2,7 @@
 # Installs Shephrd into the Codex CLI:
 #   1. the `shephrd` MCP server (supervisor tools) as [mcp_servers.shephrd] in ~/.codex/config.toml, passing the
 #      pane's HERDR_PANE_ID through (Codex gives MCP servers a minimal environment, and the tools need it);
-#   2. the shephrd-workspace / shephrd-project skills, linked into ~/.codex/skills/;
+#   2. the shephrd-workspace / shephrd-project / plan-lens skills, linked into ~/.codex/skills/;
 #   3. a short Shephrd section in ~/.codex/AGENTS.md (Codex's global instructions), between shephrd markers.
 # Each file is first copied to <file>.bak (kept if one exists, so it stays the pre-Shephrd copy), and only the shephrd entries are touched.
 # Re-running it is safe. `--uninstall` removes all three.
@@ -58,7 +58,7 @@ edit_agents() {
 if [ "${1:-}" = "--uninstall" ]; then
   edit_config ""
   edit_agents ""
-  for s in shephrd-workspace shephrd-project; do rm -rf "$CODEX_DIR/skills/$s"; done
+  for s in shephrd-workspace shephrd-project plan-lens; do rm -rf "$CODEX_DIR/skills/$s"; done
   echo "Shephrd removed from Codex (backups: $CFG.bak, $AGENTS.bak)"
   exit 0
 fi
@@ -70,7 +70,7 @@ When \`\$HERDR_PANE_ID\` is set and the \`shephrd\` MCP tools are available, you
 Call the shephrd tool \`hierarchy\` to learn your level. As a Project agent (a Session), use the shephrd-project skill:
 report with \`report_to_workspace\` when you start, are blocked, open a PR and finish, and keep \`report_plan\` current.
 As the Workspace agent, use the shephrd-workspace skill."
-for s in shephrd-workspace shephrd-project; do
+for s in shephrd-workspace shephrd-project plan-lens; do
   rm -rf "$CODEX_DIR/skills/$s"; ln -s "$REPO/plugins/claude-code/skills/$s" "$CODEX_DIR/skills/$s"
 done
-echo "Shephrd installed into Codex: MCP server ($MCP), 2 skills, AGENTS.md section (backups: $CFG.bak, $AGENTS.bak)"
+echo "Shephrd installed into Codex: MCP server ($MCP), 3 skills, AGENTS.md section (backups: $CFG.bak, $AGENTS.bak)"

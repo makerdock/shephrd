@@ -17,7 +17,7 @@ import { randomUUID } from 'node:crypto';
 import { type CapDecision, CapGate, type CloudCaps, checkCaps, readCaps } from './caps.ts';
 import { type BoxPlan, readInstaboxPrefs } from './prefs.ts';
 import { enabledCloudSkills } from '../skills/cloud-spec.ts';
-import { type BoxSkillSpec, type PreworkInput, builtinSkillSpecs, describeUnpushed, parseUnpushed, preworkScript, unpushedScript } from './prework.ts';
+import { type BoxSkillSpec, type PreworkInput, PLUGIN_SKILLS, builtinSkillSpecs, describeUnpushed, parseUnpushed, preworkScript, unpushedScript } from './prework.ts';
 import { type Box, type BoxProvider, BoxNameConflictError } from './provider.ts';
 import { nomacForBox, type NomacVerdict } from './nomac.ts';
 import { spendWatch } from './spend.ts';
@@ -91,6 +91,12 @@ export interface Started {
 
 export type CloseBoxOutcome = { closed: true; deleted: boolean } | { closed: false; reason: string; /** The branch whose work would be lost, when the box could be read. */ branch?: string | null };
 
+/** The built-in pinned skills plus the registry's; a registry skill never replaces a built-in pinned one or a `PLUGIN_SKILLS` one. */
+export function mergeBoxSkills(registry: readonly BoxSkillSpec[]): BoxSkillSpec[] {
+  const builtins = builtinSkillSpecs();
+  return [...builtins, ...registry.filter((x) => !PLUGIN_SKILLS.includes(x.name) && !builtins.some((b) => b.name === x.name))];
+}
+
 export class CloudBoxes {
   readonly provider: BoxProvider;
   private readonly caps: () => CloudCaps;
@@ -115,7 +121,7 @@ export class CloudBoxes {
     this.settings = opts.settings ?? (() => readSettings(process.env, readInstaboxPrefs().plan));
     this.secrets = opts.secrets ?? (() => secretNames());
     // Default: the built-ins plus every enabled, reviewed, cloud skill in the registry (Sessions and Workers alike).
-    this.skills = opts.skills ?? (() => [...builtinSkillSpecs(), ...enabledCloudSkills().filter((x) => !builtinSkillSpecs().some((b) => b.name === x.name))]);
+    this.skills = opts.skills ?? (() => mergeBoxSkills(enabledCloudSkills()));
     // Default: save NoMac's key as an Instabox Secret when this machine has one. Tests pass their own (or `async () => null`).
     // Over NoMac's daily cap, a new box doesn't get the key (the Machines page shows why).
     this.nomac = opts.nomac ?? ((name) => nomacForBox(provider, name));

@@ -4,7 +4,7 @@
 #   2. permission to call its tools without asking (`mcp__shephrd__*` in permissions.allow of ~/.config/devin/config.json,
 #      what Devin's own "always allow calling tools on the shephrd MCP server" writes): otherwise a Session stops on a
 #      permission prompt at its first report_to_workspace;
-#   3. the shephrd-workspace / shephrd-project skills, linked into ~/.config/devin/skills/.
+#   3. the shephrd-workspace / shephrd-project / plan-lens skills, linked into ~/.config/devin/skills/.
 # Devin has no user-level instructions file (its rules are per project, `.windsurf/rules`), so a Devin Session learns
 # its Shephrd role from its first message instead (server/src/hierarchy/harness.ts `rolePreamble`).
 # Each config file is first copied to <file>.bak (kept if one exists), and only the shephrd entries are touched.
@@ -48,13 +48,13 @@ edit_config() {
 
 if [ "${1:-}" = "--uninstall" ]; then
   edit_config ""
-  for s in shephrd-workspace shephrd-project; do rm -rf "$DEVIN_DIR/skills/$s"; done
+  for s in shephrd-workspace shephrd-project plan-lens; do rm -rf "$DEVIN_DIR/skills/$s"; done
   echo "Shephrd removed from Devin (backups: $MCP_CFG.bak, $CFG.bak)"
   exit 0
 fi
 
 edit_config "$MCP"
-for s in shephrd-workspace shephrd-project; do
+for s in shephrd-workspace shephrd-project plan-lens; do
   rm -rf "$DEVIN_DIR/skills/$s"; ln -s "$REPO/plugins/claude-code/skills/$s" "$DEVIN_DIR/skills/$s"
 done
-echo "Shephrd installed into Devin: MCP server ($MCP), tool permission, 2 skills (backups: $MCP_CFG.bak, $CFG.bak)"
+echo "Shephrd installed into Devin: MCP server ($MCP), tool permission, 3 skills (backups: $MCP_CFG.bak, $CFG.bak)"

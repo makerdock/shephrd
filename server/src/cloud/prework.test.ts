@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import { chmodSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -141,6 +141,7 @@ test('no box script ever rm -rf an empty variable, $HOME, ~ or /', async () => {
     inboxWriteScript: [[{ id: 'a-1', json: '{}' }]],
     unpushedScript: ['makerdock/shephrd'],
     pluginRefreshScript: ['main'],
+    pluginSkillsInstallScript: [['plan-lens']],
     skillsInstallScript: [],
     ensureToolsScript: [],
     ensureNomacScript: [],
@@ -177,7 +178,7 @@ test('no box script ever rm -rf an empty variable, $HOME, ~ or /', async () => {
  * Runs `ensureToolsScript` in a real bash with a PATH of fakes only, so the real tmux/claude on this Mac can't leak in:
  * `apt-get install` "installs" tmux by writing a fake binary, `sudo -n` just runs its command, and every call is logged.
  */
-function runEnsure(fakes: { tmux?: boolean; claude?: boolean; aptGet?: boolean }) {
+function runEnsure(fakes: { tmux?: boolean; claude?: boolean; aptGet?: boolean; noPython?: boolean }) {
   const dir = mkdtempSync(path.join(tmpdir(), 'shephrd-ensure-'));
   const bin = path.join(dir, 'bin');
   mkdirSync(bin);
@@ -189,18 +190,13 @@ function runEnsure(fakes: { tmux?: boolean; claude?: boolean; aptGet?: boolean }
   script('id', 'echo 1000');
   script('env', 'while [[ "$1" == *=* ]]; do export "$1"; shift; done; exec "$@"');
   script('sudo', `echo "sudo $*" >> '${log}'; [ "$1" = -n ] && shift; exec "$@"`);
+  if (!fakes.noPython) script('python3', 'exit 0');
   if (fakes.tmux) script('tmux', 'exit 0');
   if (fakes.claude) script('claude', 'exit 0');
-  if (fakes.aptGet) script('apt-get', `echo "apt-get $*" >> '${log}'; if [ "$1" = install ]; then printf '#!/bin/bash\\nexit 0\\n' > '${bin}/tmux'; /bin/chmod +x '${bin}/tmux'; fi`);
-  let code = 0;
-  let stderr = '';
-  try {
-    execFileSync('/bin/bash', ['-c', `set -euo pipefail\n${ensureToolsScript()}echo TOOLS_OK`], { env: { PATH: bin, HOME: dir }, stdio: ['ignore', 'pipe', 'pipe'] });
-  } catch (err) {
-    const e = err as { status: number; stderr: Buffer };
-    code = e.status;
-    stderr = e.stderr.toString();
-  }
+  if (fakes.aptGet) script('apt-get', `echo "apt-get $*" >> '${log}'; if [ "$1" = install ]; then printf '#!/bin/bash\\nexit 0\\n' > "${bin}/\${!#}"; /bin/chmod +x "${bin}/\${!#}"; fi`);
+  const run = spawnSync('/bin/bash', ['-c', `set -euo pipefail\n${ensureToolsScript()}echo TOOLS_OK`], { env: { PATH: bin, HOME: dir }, encoding: 'utf8' });
+  const code = run.status ?? 1;
+  const stderr = run.stderr;
   let calls = '';
   try {
     calls = readFileSync(log, 'utf8');
@@ -220,6 +216,15 @@ test('prework leaves tmux alone when the box already has it (the snapshot case)'
   const r = runEnsure({ tmux: true, claude: true, aptGet: true });
   assert.equal(r.code, 0, r.stderr);
   assert.equal(r.calls, '');
+});
+
+test('prework installs python3 (plan-lens needs it) when the box has none, and only warns when it cannot', () => {
+  const r = runEnsure({ tmux: true, claude: true, aptGet: true, noPython: true });
+  assert.equal(r.code, 0, r.stderr);
+  assert.match(r.calls, /apt-get install -y -qq python3/);
+  const bare = runEnsure({ tmux: true, claude: true, noPython: true });
+  assert.equal(bare.code, 0, 'a missing python3 never fails prework');
+  assert.match(bare.stderr, /warning: python3 is missing/);
 });
 
 test('prework fails clearly (exit 4) when tmux is missing and nothing can install it', () => {

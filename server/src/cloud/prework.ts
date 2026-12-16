@@ -187,6 +187,14 @@ export const CLOUD_SKILLS: readonly PinnedSkill[] = [
 ];
 
 /**
+ * Skills that live in this repo's plugin folder (`plugins/claude-code/skills/<name>`), the single source. The plugin
+ * refresh already ships them as `shephrd:<name>`; `pluginSkillsInstallScript` also makes the bare `<name>` resolve in a
+ * box (the playbook and briefs say "plan-lens"), as a symlink to the same files. Local Sessions get the same link from
+ * `skills/builtin-link.ts`.
+ */
+export const PLUGIN_SKILLS: readonly string[] = ['plan-lens'];
+
+/**
  * Never in a box, whatever the allowlist says: they need the Mac (simulators, the screen, App Store Connect), an LSP the
  * box doesn't run, or an account the box must not hold.
  */
@@ -283,6 +291,28 @@ export function skillsInstallScript(skills: readonly BoxSkillSpec[] = builtinSki
 }
 
 /**
+ * Bash that links each `PLUGIN_SKILLS` skill from the freshly refreshed plugin folder into `~/.claude/skills/<name>` and
+ * `~/.agents/skills/<name>` (Codex, Devin, OpenCode). A symlink, not a copy: one set of files, the exec bit of
+ * `scripts/build.py` kept, and it follows the plugin at every spawn. Runs after `pluginRefreshScript`; a skill whose
+ * folder is not there (the refresh failed and the snapshot has none) warns and is skipped. Never fails prework.
+ */
+export function pluginSkillsInstallScript(names: readonly string[] = PLUGIN_SKILLS): string {
+  const lines = [
+    'link_plugin_skill() {',
+    `  local name="$1" src='${PLUGIN_DIR}/plugins/claude-code/skills'/"$1"`,
+    '  [ -f "$src/SKILL.md" ] || return 1',
+    '  mkdir -p "$HOME/.claude/skills" "$HOME/.agents/skills" || return 1',
+    '  rm -rf "$HOME/.claude/skills/${name:?}" "$HOME/.agents/skills/${name:?}" && ln -s "$src" "$HOME/.claude/skills/$name" && ln -s "$src" "$HOME/.agents/skills/$name"',
+    '}',
+  ];
+  for (const name of names) {
+    if (!SKILL_NAME_RE.test(name)) { lines.push("echo 'warning: plugin skill (bad name) not linked' >&2"); continue; }
+    lines.push(`link_plugin_skill '${name}' && echo 'skill: ${name} (plugin)' >&2 || echo 'warning: plugin skill ${name} not linked' >&2`);
+  }
+  return `${lines.join('\n')}\n`;
+}
+
+/**
  * Bash that makes sure the tools prework and the mirror pane need are on the box, installing what's missing: tmux
  * (apt-get, dnf, apk or brew, with sudo when not root) and Claude Code (npm). A box made from the snapshot has both and
  * this is two `command -v` checks; a box made from a bare template (no `SHEPHRD_CLOUD_SNAPSHOT`) gets them here instead
@@ -312,8 +342,25 @@ ensure_claude() {
   hash -r
   command -v claude >/dev/null 2>&1
 }
+ensure_python() {
+  command -v python3 >/dev/null 2>&1 && return 0
+  echo 'prework: python3 is missing; installing it (plan-lens needs it)' >&2
+  local sudo=''
+  if [ "$(id -u)" != 0 ] && command -v sudo >/dev/null 2>&1; then sudo='sudo -n'; fi
+  if command -v apt-get >/dev/null 2>&1; then
+    $sudo env DEBIAN_FRONTEND=noninteractive apt-get update -qq >/dev/null && $sudo env DEBIAN_FRONTEND=noninteractive apt-get install -y -qq python3 >/dev/null
+  elif command -v dnf >/dev/null 2>&1; then
+    $sudo dnf install -y -q python3 >/dev/null
+  elif command -v apk >/dev/null 2>&1; then
+    $sudo apk add --quiet python3 >/dev/null
+  elif command -v brew >/dev/null 2>&1; then
+    brew install --quiet python3 >/dev/null
+  fi
+  command -v python3 >/dev/null 2>&1
+}
 ensure_tmux || { echo 'prework: tmux is not installed and could not be installed (no apt-get, dnf, apk or brew that worked); build the box from the Shephrd snapshot (npm run cloud:snapshot)' >&2; exit 4; }
 ensure_claude || { echo 'prework: Claude Code is not installed and npm could not install it; build the box from the Shephrd snapshot (npm run cloud:snapshot)' >&2; exit 4; }
+ensure_python || echo 'warning: python3 is missing and could not be installed; plan-lens build.py will not run' >&2
 `;
 }
 
@@ -400,7 +447,7 @@ export function nomacStatusScript(reason: string | null | undefined): string {
  * Prepare the box for a Session and start Claude Code: make sure tmux and Claude Code are there (`ensureToolsScript`),
  * clone the repo if the snapshot didn't, fetch, create the branch
  * from `origin/<base>`, write the brief and `context.json`, reinstall the shephrd plugin from the base branch and check
- * the pinned skills (`pluginRefreshScript`, `skillsInstallScript`), trust the folder for Claude Code, and start Claude
+ * the pinned skills (`pluginRefreshScript`, `pluginSkillsInstallScript`, `skillsInstallScript`), trust the folder for Claude Code, and start Claude
  * Code in tmux with the brief as its first message. Idempotent enough to re-run after a failed step: an existing branch is checked out, an existing
  * tmux session is left alone.
  */
@@ -431,7 +478,7 @@ ${npmCiScript()}echo '${b64(input.brief)}' | base64 -d > "$HOME/.shephrd/brief.m
 echo '${b64(contextJson(input.context))}' | base64 -d > "$HOME/.shephrd/context.json"
 : > "$HOME/.shephrd/outbox.jsonl"
 rm -rf "$HOME/.shephrd/inbox" "$HOME/.shephrd/pending" && mkdir -p "$HOME/.shephrd/inbox"
-${pluginRefreshScript(input.base)}${skillsInstallScript(input.skills)}node -e '
+${pluginRefreshScript(input.base)}${pluginSkillsInstallScript()}${skillsInstallScript(input.skills)}node -e '
 const fs = require("fs"), p = require("os").homedir() + "/.claude.json";
 let j = {}; try { j = JSON.parse(fs.readFileSync(p, "utf8")); } catch {}
 j.hasCompletedOnboarding = true;
