@@ -47,7 +47,7 @@ import { AcpxBackend, type AcpxBackendOptions } from './acpx-backend.ts';
 import { EveBackend } from './eve-backend.ts';
 import { eveRuntime } from '../eve/runtime.ts';
 import { peekEveTracker } from '../transcripts/eve.ts';
-import { backendSessionKey, orchestratorHarnessStatus } from './orchestrator-harness.ts';
+import { backendSessionKey, eveFallbackNotice, orchestratorHarnessFor } from './orchestrator-harness.ts';
 import type { AgentBackend, BackendEvents, LiveInit, LiveMcp } from './backend.ts';
 import type { LiveTextUpdate } from './live-text.ts';
 import { markStreamed, streamMessageId } from '../transcripts/streamed.ts';
@@ -456,7 +456,7 @@ export class WorkspaceAgent {
     this.fleet = fleet;
     this.emit = emit;
     const saved = agentSession(workspaceId);
-    this.state = { workspaceId, harness: orchestratorHarnessStatus().harness, sessionId: saved?.sessionId ?? null, status: 'off', approval: null, queued: 0, queue: [], error: null, lastActivityAt: 0 };
+    this.state = { workspaceId, harness: orchestratorHarnessFor(saved?.driver).harness, sessionId: saved?.sessionId ?? null, status: 'off', approval: null, queued: 0, queue: [], error: null, lastActivityAt: 0 };
   }
 
   /** The working directory its transcript lives under (Claude Code keys transcripts by cwd). */
@@ -566,13 +566,17 @@ export class WorkspaceAgent {
     this.dropHanded('The Workspace agent restarted before it answered.');
     // The harness setting (orchestrator-harness.ts): sdk for Claude, acpx for Codex and Devin. Read at each start, so a
     // switch lands on the next (re)start, like the endpoint setting.
-    const harness = orchestratorHarnessStatus();
+    const saved = agentSession(this.workspaceId);
+    // An agent with a recorded session keeps its driver while the setting is only the default (orchestrator-harness.ts).
+    const harness = orchestratorHarnessFor(saved?.driver);
     const endpoint = orchestratorModelEnv();
     this.driver = backendSessionKey(harness, harness.model, {});
-    const saved = agentSession(this.workspaceId);
     // Sessions don't port across drivers: a saved id resumes only on the driver that wrote it; a switch starts fresh.
     const resume = saved && saved.root === ws.root && saved.driver === this.driver ? saved.sessionId : undefined;
-    this.set({ status: 'starting', error: null, harness: harness.harness });
+    // A new agent whose default (eve) can't run starts on Claude; say so rather than leave it unexplained.
+    const notice = saved ? null : eveFallbackNotice();
+    if (notice) console.warn(`[shephrd] ${notice}`);
+    this.set({ status: 'starting', error: notice, harness: harness.harness });
     const playbook = effectivePlaybook(this.workspaceId);
     this.playbookSeen = fingerprintOf(playbook);
     // Agent tools policy (capabilities/policy.ts), read once per start: a change reaches the agent on its next (re)start.
