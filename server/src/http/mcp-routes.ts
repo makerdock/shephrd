@@ -28,6 +28,7 @@ import { handoffRouter } from '../handoff/routes.ts';
 import { runTelemetryOp, telemetryScope } from '../telemetry/api.ts';
 import { TelemetryQueryError } from '../telemetry/query.ts';
 import { READ_BYTES, untrustedBlock } from '../untrusted.ts';
+import { watchRouter } from '../workspace-agent/watch-routes.ts';
 
 /**
  * The supervisor tools, called by the `shephrd` MCP server (plugins/claude-code/mcp/server.ts, also loaded by OpenCode)
@@ -55,6 +56,8 @@ export function mcpRouter(fleet: Fleet, interviews: Interviews, scheduler: Sched
   const r = express.Router();
   // File hand-off (handoff/): upload_artifact's chunk route and attach_release_asset.
   r.use(handoffRouter(fleet));
+  // watch_agent (workspace-agent/watches.ts): persisted watches on an agent, the caller woken when it finishes, blocks or goes.
+  r.use(watchRouter(fleet));
 
   r.get('/hierarchy', (req, res) => {
     try {
