@@ -84,6 +84,27 @@ enum SettingsShellSnapshot {
         drawTall("supervisor-offline", height: 1900, sup(supDefault, readError: "The network connection was lost."))
         drawTall("supervisor-offline-never-loaded", height: 1900, sup(nil, .loading, readError: "Could not connect to the server."))
         drawTall("supervisor-old-server", height: 1900, sup(nil, .unsupported))
+        /// The Supervisor block alone in a narrow column (the Settings window itself is one fixed width): worst-case width stress.
+        func drawNarrow(_ name: String, width: CGFloat = 440, _ view: SupervisorHarnessSection) {
+            let root = VStack(spacing: 0) { view }.frame(width: width, alignment: .top).fixedSize(horizontal: false, vertical: true)
+                .padding(.vertical, 16).background(Theme.sheet)
+                .environment(store).environment(registry)
+                .environment(\.renderingSnapshot, true).environment(\.colorScheme, SnapshotLook.scheme)
+            let host = NSHostingView(rootView: root)
+            host.appearance = SnapshotLook.appearance
+            host.frame = NSRect(x: 0, y: 0, width: width, height: 420)
+            let window = NSWindow(contentRect: host.frame, styleMask: [.borderless], backing: .buffered, defer: false)
+            window.isReleasedWhenClosed = false
+            window.contentView = host
+            defer { window.contentView = nil; window.close() }
+            host.layoutSubtreeIfNeeded()
+            guard let rep = host.bitmapImageRepForCachingDisplay(in: host.bounds) else { exit(1) }
+            host.cacheDisplay(in: host.bounds, to: rep)
+            try? rep.representation(using: .png, properties: [:])?.write(to: out.appendingPathComponent("\(name).png"))
+            print(name)
+        }
+        drawNarrow("supervisor-narrow-default", SupervisorHarnessSection(harness: SupervisorHarnessStore(status: supDefault), previewModels: claudeModels))
+        drawNarrow("supervisor-narrow-worst", SupervisorHarnessSection(harness: SupervisorHarnessStore(status: SupervisorHarnessStatus(driver: "sdk", harness: "claude", model: "claude-opus-5-5-20261201-extremely-long-preview-build-" + String(repeating: "x", count: 60), defaultModel: "claude-fable-5-2")), previewModels: [], previewTyped: "claude-opus-5-5-20261201-extremely-long-preview-build-" + String(repeating: "x", count: 60)))
         draw("2-supervisor", .supervisor, SupervisorSettingsView(initial: SupervisorSettings(mode: .readOnly, caps: SupervisorCaps(perTurn: 3, perWorkspacePerHour: 4, unansweredPerWorkspace: 1, turnsPerDay: 40), phoneWrites: false)))
         draw("3-prodwatch", .prodwatch, ProdWatchSettingsView(initial: ProdWatchFixtures.withAnomalies(), workspaces: ProdWatchSettingsSnapshot.workspaces))
         // Worst case: many Workspaces, one with a name that cannot fit on a line.
