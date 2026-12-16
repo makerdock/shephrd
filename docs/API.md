@@ -498,7 +498,17 @@ agent (once a day per PR), five GitHub writes; the rest waits for the next tick.
 something the Workspace agent gets one `[reminder] PR-ready check: …` (ending "Merging stays the user's"); otherwise
 it is silent and the reminder's `lastResult` says what it checked. A fix it started that fails goes to the Workspace
 agent, not to Needs you (recovery.ts `escalate` for `action: 'sweep'`), unless the Session raised a decision card. Each
-row's `sweep` line says what is under way or what was done (6 h). While the routine is on, the health check leaves PR
+row's `sweep` line says what is under way or what was done (6 h).
+
+**Reviews** (`review-triage.ts`): on a PR with nothing else to do whose `reviewDecision` or `updatedAt` changed (at
+most 3 a tick), the routine reads its reviews and open threads (`PrGithub.reviews`, one small GraphQL query) and takes
+each new changes request, or comment-only review with an open thread. It skips the author's own, approvals and
+dismissed ones, and reviews posted from the in-app viewer (that path delivers them itself). One Haiku verdict per
+review: **fix** (anything unreadable is a fix) goes to the owning Session in its one message as recovery code
+`changes-requested` with the threads quoted (done when the Session pushed past the head it started from, or the
+reviewer cleared it); **decision** (a product or scope call) becomes a Needs-you decision card (`recordDecision`) whose
+pick goes to the Session's chat, and the Session is told to leave that part until it comes. Each review is handled once
+(`pr_review_triage`, by review id); a fix deferred by a busy Session is sent later without a second model call. While the routine is on, the health check leaves PR
 conflicts and failing checks to it (`SessionFacts.prRoutine`), and neither suggests merging a green PR without the
 user's go-ahead.
 

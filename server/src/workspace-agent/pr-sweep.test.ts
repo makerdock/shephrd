@@ -77,7 +77,7 @@ describe('decidePr: the routine decision table', () => {
     ['checks failing: re-run first', { checks: 'failing' }, {}, 'rerun'],
     ['behind, clean: update the branch on GitHub', { mergeState: 'BEHIND' }, {}, 'update-branch'],
     ['checks running: nothing', { checks: 'pending' }, {}, 'none'],
-    ['changes requested: not this routine (T4)', { reviewDecision: 'CHANGES_REQUESTED', mergeState: 'BLOCKED' }, {}, 'none'],
+    ['changes requested: review triage handles it, not decidePr', { reviewDecision: 'CHANGES_REQUESTED', mergeState: 'BLOCKED' }, {}, 'none'],
     ['a human’s PR is never touched', { mergeable: false }, { owned: false }, 'none'],
     ['a fix under way: nothing again', { mergeable: false }, { fixing: true }, 'none'],
     ['a failed fix went on: not again by itself', { checks: 'failing' }, { escalated: true }, 'none'],

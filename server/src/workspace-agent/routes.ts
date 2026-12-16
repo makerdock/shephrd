@@ -584,6 +584,15 @@ export function workspaceAgentRouter(fleet: Fleet, prompts: PromptParser) {
     },
     record: (workspaceId, url, text) => remember({ kind: 'pr', ref: url, workspaceId, text }),
     changed: () => attention.soon(),
+    triage: {
+      reviews: (ref) => prGithub.reviews(ref),
+      ask: (prompt) => askHaiku(prompt),
+      // The pick goes to the owning Session's chat; without a live one, to the Workspace agent.
+      decision: async (workspaceId, owner, body) => {
+        const pane = owner.live ? leadOf(owner.live.id)?.leadPaneId : null;
+        return (await recordDecision(fleet, workspaceId, body, pane ?? `agent:${workspaceId}`)).card;
+      },
+    },
   });
   setBuiltinHandler('pr-ready', async (rm) => {
     const out = await prSweep.run(rm.workspaceId);

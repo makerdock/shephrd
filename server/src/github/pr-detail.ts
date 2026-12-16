@@ -70,6 +70,20 @@ const QUERY = `query($owner:String!,$name:String!,$number:Int!){
   }
 }`;
 
+/** Reviews and open threads only (review triage, `PrGithub.reviews`): none of the files, checks or comments `QUERY` reads. */
+const REVIEWS_QUERY = `query($owner: String!, $name: String!, $number: Int!) {
+  repository(owner: $owner, name: $name) {
+    pullRequest(number: $number) {
+      author{login} headRefOid reviewDecision
+      reviews(last:30){nodes{id databaseId author{login} state body submittedAt url commit{oid}}}
+      reviewThreads(last:100){nodes{
+        id path line originalLine isResolved isOutdated
+        comments(first:1){nodes{author{login} body pullRequestReview{databaseId}}}
+      }}
+    }
+  }
+}`;
+
 const PR_NODE_ID = `query($owner: String!, $name: String!, $number: Int!) { repository(owner: $owner, name: $name) { pullRequest(number: $number) { id } } }`;
 const MARK_READY = `mutation($id: ID!) { markPullRequestReadyForReview(input: { pullRequestId: $id }) { pullRequest { id isDraft } } }`;
 const RESOLVE = `mutation($id:ID!){resolveReviewThread(input:{threadId:$id}){thread{id isResolved}}}`;
@@ -257,6 +271,42 @@ export function restIssueComment(raw: unknown): PrIssueComment {
   return { id: str(c.node_id) ?? String(num(c.id) ?? ''), databaseId: num(c.id), author: str(obj(c.user).login), avatarUrl: str(obj(c.user).avatar_url), body: str(c.body) ?? '', createdAt: time(c.created_at), url: str(c.html_url) };
 }
 
+/** A PR's reviews and its open review threads, as review triage reads them (`PrGithub.reviews`). */
+export interface PrReviewSet {
+  author: string | null;
+  headSha: string | null;
+  reviewDecision: string | null;
+  reviews: (PrReview & { commit: string | null })[];
+  /** Unresolved threads, each with its first comment and the review it was written in. */
+  threads: { id: string; path: string; line: number | null; outdated: boolean; author: string | null; body: string; reviewId: number | null }[];
+}
+
+/** The `REVIEWS_QUERY` answer → `PrReviewSet`. Null when there is no such PR. */
+export function toReviewSet(data: unknown): PrReviewSet | null {
+  const pr = obj(obj(obj(data).repository).pullRequest);
+  if (!Object.keys(pr).length) return null;
+  return {
+    author: login(pr.author),
+    headSha: str(pr.headRefOid),
+    reviewDecision: str(pr.reviewDecision),
+    reviews: nodes(pr.reviews).map((r) => ({ ...toPrReview(r), commit: str(obj(r.commit).oid) })),
+    threads: nodes(pr.reviewThreads)
+      .filter((t) => t.isResolved !== true)
+      .map((t) => {
+        const c = nodes(t.comments)[0] ?? {};
+        return {
+          id: str(t.id) ?? '',
+          path: str(t.path) ?? '',
+          line: num(t.line) ?? num(t.originalLine),
+          outdated: t.isOutdated === true,
+          author: login(c.author),
+          body: str(c.body) ?? '',
+          reviewId: num(obj(c.pullRequestReview).databaseId),
+        };
+      }),
+  };
+}
+
 /** A REST review → `PrReview`. */
 export function restReview(raw: unknown): PrReview {
   const r = obj(raw);
@@ -381,6 +431,12 @@ export class PrGithub {
   }
 
   /** The PR in full, at most `DETAIL_TTL_MS` old unless `fresh`. */
+  /** Reviews and open threads only: one small GraphQL read, no files (review triage). Null when there is no such PR. */
+  async reviews(ref: PrRef): Promise<PrReviewSet | null> {
+    const data = await this.graphql({ query: REVIEWS_QUERY, variables: { owner: ref.owner, name: ref.name, number: ref.number } }, 'Couldn’t read the reviews', false);
+    return toReviewSet(data);
+  }
+
   async detail(ref: PrRef, fresh = false): Promise<PullRequestDetail> {
     const k = key(ref);
     const hit = this.details.get(k);

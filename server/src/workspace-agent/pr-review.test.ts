@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { isHandled } from './review-triage.ts';
 import fs from 'node:fs';
 import type { AddressInfo } from 'node:net';
 import { describe, it } from 'node:test';
@@ -335,6 +336,8 @@ describe('PR viewer: writes call gh with the right arguments', () => {
       ],
     });
     assert.equal(out.posted.state, 'COMMENTED');
+    // Written here: the PR-ready routine's review triage leaves it (review-triage.ts).
+    assert.equal(out.posted.databaseId !== null && isHandled(out.posted.databaseId), true);
     await assert.rejects(svc.review(t, { event: 'COMMENT' }), /needs a body/);
     await assert.rejects(svc.review(t, { event: 'LGTM' }), /event must be/);
   });

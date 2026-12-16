@@ -226,7 +226,7 @@ export function recoveryPrompt(row: RecoveryRow, pr: AttentionPr): string {
 export type Verdict = 'ok' | 'bad' | 'pending' | 'unknown' | 'superseded';
 
 /** Whether the check that failed passes now. `pending`: GitHub doesn't know yet. `unknown`: no check can tell. */
-export function verdict(row: Pick<RecoveryRow, 'code'>, pr: AttentionPr | null): Verdict {
+export function verdict(row: Pick<RecoveryRow, 'code'> & { headSha?: string | null }, pr: AttentionPr | null): Verdict {
   if (!pr) return 'pending';
   const unknownState = !pr.mergeState || pr.mergeState === 'UNKNOWN';
   switch (row.code) {
@@ -248,7 +248,10 @@ export function verdict(row: Pick<RecoveryRow, 'code'>, pr: AttentionPr | null):
       if (pr.mergeState === 'BLOCKED') return pr.checks === 'pending' ? 'pending' : 'bad';
       return unknownState ? 'pending' : 'ok';
     case 'changes-requested':
-      return pr.reviewDecision === 'CHANGES_REQUESTED' ? 'bad' : 'ok';
+      // GitHub keeps CHANGES_REQUESTED until the reviewer looks again, which is theirs to do: new commits on the head
+      // the fix started from are the Session's part done.
+      if (pr.reviewDecision !== 'CHANGES_REQUESTED') return 'ok';
+      return row.headSha && pr.headSha && pr.headSha !== row.headSha ? 'ok' : 'bad';
     case 'auth':
       // Reading a PR proves nothing about merging it: only a merge that gets further ends this (`begin`).
       return 'bad';
