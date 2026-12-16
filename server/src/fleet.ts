@@ -44,6 +44,7 @@ import { codexPanes, dropCodexTracker, getCodexTracker, type CodexTracker } from
 import { devinPanes, dropDevinTracker, getDevinTracker, type DevinTracker } from './transcripts/devin.ts';
 import { syncProjectItem } from './store/list-items.ts';
 import { allPlans } from './store/plans.ts';
+import { livePlan } from './store/plan-live.ts';
 import { todosFor } from './store/session-todos.ts';
 import type { TranscriptState } from './audit.ts';
 import type { HerdrAgent } from './herdr/types.ts';
@@ -385,7 +386,13 @@ export class Fleet extends EventEmitter implements CheckSource {
     this.ideasWorkspaceIds = hidden;
     // Each Orchestrator carries the latest plan its Lead agent reported (report_plan).
     const plans = allPlans();
-    for (const ws of workspaces) for (const o of ws.orchestrators) o.plan = plans.get(o.id) ?? null;
+    // …with its live Workers joined in (store/plan-live.ts): a todo a Worker is on shows running, owned by it.
+    for (const ws of workspaces) {
+      for (const o of ws.orchestrators) {
+        const plan = plans.get(o.id) ?? null;
+        o.plan = plan && o.spawned.length ? livePlan(plan, o.spawned) : plan;
+      }
+    }
     // …and its living todo list (the todo_* tools); left off until the first item.
     const todos = todosFor(workspaces.flatMap((ws) => ws.orchestrators.map((o) => o.id)));
     for (const ws of workspaces) for (const o of ws.orchestrators) if (todos.has(o.id)) o.todos = todos.get(o.id);

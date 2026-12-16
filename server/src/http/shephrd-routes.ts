@@ -7,6 +7,7 @@ import type { Scheduler } from '../calendar/scheduler.ts';
 import { startWorkspaceAgent } from '../hierarchy/workspace-agent.ts';
 import { autoStartWorkspaceAgent } from '../hierarchy/auto-start.ts';
 import { getPlan } from '../store/plans.ts';
+import { livePlan } from '../store/plan-live.ts';
 import { audit } from '../audit.ts';
 import { AlignmentError, getAlignment, latestAlignment } from '../store/alignments.ts';
 import { MeetingError, createMeeting, dayRange, deleteMeeting, listMeetings, readMeeting, updateMeeting } from '../store/meetings.ts';
@@ -78,7 +79,8 @@ export function shephrdRouter(fleet: Fleet, interviews: Interviews, scheduler: S
   r.get('/orchestrators/:id/plan', (req, res) => {
     const plan = getPlan(req.params.id);
     if (!plan) return void res.status(404).json({ error: 'no plan reported yet' });
-    res.json(plan);
+    const o = fleet.orchestrators().find((x) => x.id === req.params.id);
+    res.json(o ? livePlan(plan, o.spawned) : plan);
   });
 
   /** Every Worker of a Project with what it has said: the "Subagents" sheet. */

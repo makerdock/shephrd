@@ -252,10 +252,11 @@ const TOOLS = [
         branch: { type: 'string', description: 'Branch name to create. Default `feat/<title>-<id>`.' },
         base: { type: 'string', description: 'Branch to cut from (and open its PR against). Default your own branch when it is on origin, else the default branch.' },
         runner: { type: 'string', enum: ['local', 'cloud'], description: "Where it runs. Default: an Instabox box when Instabox allows, else this machine. `local` forces this machine; `cloud` forces a box (an error, not a fallback, when it can't)." },
+        todoId: { type: 'string', description: "The id of the plan todo this Worker works on (its `id` in report_plan, e.g. T2). Shephrd then shows that todo running and owned by this Worker while it is alive, without another report_plan." },
       },
       required: ['title', 'brief'],
     },
-    call: (a) => api('POST', '/workers', { title: a.title, brief: a.brief, ...(a.branch ? { branch: a.branch } : {}), ...(a.base ? { base: a.base } : {}), ...(a.runner ? { runner: a.runner } : {}) }),
+    call: (a) => api('POST', '/workers', { title: a.title, brief: a.brief, ...(a.branch ? { branch: a.branch } : {}), ...(a.base ? { base: a.base } : {}), ...(a.runner ? { runner: a.runner } : {}), ...(a.todoId ? { todoId: a.todoId } : {}) }),
   },
   {
     name: 'close_worker',
