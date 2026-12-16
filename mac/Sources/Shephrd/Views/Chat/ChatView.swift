@@ -497,11 +497,10 @@ private struct ChatTranscriptRows: View, Equatable {
             .onChange(of: scroll.resting) { _, now in if now { scroll.send(.rested) } }
             .onChange(of: scroll.following) { _, now in
                 readUpTo = now ? nil : ChatUnread.mark(messages)
-                // Going back to the end does not `release` the window: dropping the rows at its top while the chat lands, or
-                // sits, at the end made the lazy stack forget what it had measured (its estimate went from 10,000 to 40,000
-                // pt, the offset and the end moved against each other, and the main thread never left the layout pass,
-                // ChatScrollHangTests). The window starts afresh the next time the chat opens.
-                if !now { window.hold(in: messages) }
+                // Back at the end by hand: the window is the newest rows again (`release`), as before. Not while the chat is
+                // jumping there by itself: dropping the rows at its top under a landing jump made the lazy stack forget what it
+                // had measured (ChatScrollHangTests); the jump cut the window (`goToNewest`) before it started.
+                if !now { window.hold(in: messages) } else if !scroll.state.landing { window.release() }
                 heldOpen = now ? [] : Set([openWork].compactMap { $0 })
                 settleTail(items, following: now)
             }

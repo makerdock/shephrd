@@ -116,4 +116,34 @@ final class ChatScrollHangTests: XCTestCase {
         XCTAssertLessThan(elapsed, .seconds(10))
         XCTAssertLessThan(distanceFromEnd(scroll), 40, "a send lands at the end")
     }
+
+    /// Back at the end by hand, the window is the newest rows again: it does not keep growing by a row per message.
+    func testScrollingBackToTheEndByHandTrimsTheWindowAgain() throws {
+        let store = AppStore(demo: true)
+        DemoData.load(into: store)
+        let base = Date().timeIntervalSince1970 * 1000 - 1e7
+        func msg(_ n: Int) -> ChatMessage {
+            ChatMessage(id: "m\(n)", role: n % 3 == 0 ? .user : .assistant, text: "Message \(n): " + String(repeating: "Lorem ipsum dolor sit amet. ", count: 3), ts: base + Double(n))
+        }
+        store.transcripts[Self.pane] = (0..<400).map(msg)
+        let size = NSSize(width: 900, height: 700)
+        let host = NSHostingView(rootView: ChatView(paneId: Self.pane, orchestrator: nil, placeholder: "Message", hint: "").environment(store).frame(width: size.width, height: size.height))
+        _ = TestWindow.make(host: host, size: size)
+        func settle(_ s: Double) { RunLoop.main.run(until: Date().addingTimeInterval(s)); host.layoutSubtreeIfNeeded() }
+        settle(1.2)
+        let scroll = try XCTUnwrap(allSubviews(host).compactMap { $0 as? NSScrollView }.max { $0.frame.height < $1.frame.height })
+        func go(_ y: CGFloat) { scroll.contentView.scroll(to: NSPoint(x: 0, y: y)); scroll.reflectScrolledClipView(scroll.contentView); settle(0.6) }
+        let atEnd = { (scroll.documentView?.frame.height ?? 0) - scroll.contentView.bounds.height }
+        let windowed = scroll.documentView?.frame.height ?? 0
+        go(atEnd() - 1500)
+        // 150 messages arrive while you read: the held window keeps its first row, so it grows by all of them.
+        store.transcripts[Self.pane] = (0..<550).map(msg)
+        settle(0.8)
+        let held = scroll.documentView?.frame.height ?? 0
+        XCTAssertGreaterThan(held, windowed * 1.2, "held while reading up: the rows stay")
+        go(atEnd())
+        settle(1)
+        let back = scroll.documentView?.frame.height ?? 0
+        XCTAssertLessThan(back, held * 0.9, "back at the end by hand: the window is the newest rows again (\(Int(held)) → \(Int(back)))")
+    }
 }

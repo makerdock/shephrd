@@ -49,6 +49,10 @@ final class ChatWindowTests: XCTestCase {
         XCTAssertEqual(w.slice(before).first?.id, "m280")
         XCTAssertEqual(w.slice(all).first?.id, "m280", "the first row stays")
         XCTAssertEqual(w.slice(all).last?.id, "m409")
+        var c = w
+        w.release()
+        XCTAssertEqual(w.slice(all).count, ChatWindow.initialSize, "back at the end by hand: the newest ones only")
+        w = c
         w.collapse()
         XCTAssertEqual(w.slice(all).count, ChatWindow.tailRows, "a jump to the newest: the rows the end is made of, nothing above")
         XCTAssertEqual(w.slice(all).last?.id, "m409")
