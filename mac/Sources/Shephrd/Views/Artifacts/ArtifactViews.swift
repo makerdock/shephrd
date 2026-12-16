@@ -231,23 +231,21 @@ struct ArtifactViewer: View {
     private var toolbar: some View {
         let a = browser.artifact
         return HStack(spacing: 6) {
-            VStack(alignment: .leading, spacing: 1) {
-                Text(a.title).font(Theme.font(15, .bold)).tracking(-0.3).foregroundStyle(Theme.textStrong).lineLimit(1)
-                Text([a.kindLabel, a.ownerName, a.version > 1 ? "v\(a.version)" : nil].compactMap { $0 }.joined(separator: " · "))
-                    .font(Theme.font(11.5)).foregroundStyle(Theme.text).lineLimit(1)
+            // Back shares the title's baseline, so it reads as part of the title row, not the two-line block.
+            HStack(alignment: .firstTextBaseline, spacing: 10) {
+                ViewerBackButton { onClose() }
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(a.title).font(Theme.font(15, .bold)).tracking(-0.3).foregroundStyle(Theme.textStrong).lineLimit(1)
+                    Text([a.kindLabel, a.ownerName, a.version > 1 ? "v\(a.version)" : nil].compactMap { $0 }.joined(separator: " · "))
+                        .font(Theme.font(11.5)).foregroundStyle(Theme.text).lineLimit(1)
+                }
+                .frame(minWidth: 170, alignment: .leading)
             }
-            .frame(minWidth: 170, alignment: .leading)
-            .padding(.leading, 4)
             Spacer(minLength: 12)
             // What the AI suggests for this artifact (as many as fit; all of them in the ⋯ menu), then the menu with
             // the generic browser controls.
             ArtifactActionBar(artifact: a, quick: quick).layoutPriority(1)
             moreMenu.fixedSize()
-            Button("Done") { onClose() }
-                .buttonStyle(OutlineCapsuleButtonStyle())
-                .help("Back to the page (Esc)")
-                .padding(.leading, 6)
-                .fixedSize()
         }
         .task(id: "\(a.id)@\(a.version)") { await quick.load(a, store: store) }
         .padding(.horizontal, 16)
@@ -265,9 +263,9 @@ struct ArtifactViewer: View {
                     }
                 }
             }
-            Button { browser.webView.goBack() } label: { Label("Back", systemImage: "chevron.left") }
+            Button { browser.webView.goBack() } label: { Label("Page Back", systemImage: "chevron.left") }
                 .disabled(!browser.canGoBack)
-            Button { browser.webView.goForward() } label: { Label("Forward", systemImage: "chevron.right") }
+            Button { browser.webView.goForward() } label: { Label("Page Forward", systemImage: "chevron.right") }
                 .disabled(!browser.canGoForward)
             Button { reloadOrStop() } label: {
                 Label(browser.loading ? "Stop" : "Reload", systemImage: browser.loading ? "xmark" : "arrow.clockwise")
@@ -285,13 +283,14 @@ struct ArtifactViewer: View {
         .buttonStyle(.plain)
         .menuIndicator(.hidden)
         .fixedSize()
-        .help("More: every suggested action, back, forward, reload, find, save, open in Safari")
+        .help("More: every suggested action, page back, page forward, reload, find, save, open in Safari")
     }
 
     /// The menu's keyboard shortcuts (⌘[ ⌘] ⌘R ⌘F ⌘S), which a closed menu doesn't handle: zero-size buttons behind the bar.
     private var shortcuts: some View {
         ZStack {
-            Button("") { browser.webView.goBack() }.keyboardShortcut("[", modifiers: .command).disabled(!browser.canGoBack)
+            // ⌘[: back through the page's history, then (at its first page) out of the reader.
+            Button("") { commandBracket() }.keyboardShortcut("[", modifiers: .command).disabled(store.showPalette)
             Button("") { browser.webView.goForward() }.keyboardShortcut("]", modifiers: .command).disabled(!browser.canGoForward)
             Button("") { reloadOrStop() }.keyboardShortcut("r", modifiers: .command)
             Button("") { toggleFind() }.keyboardShortcut("f", modifiers: .command)
@@ -307,6 +306,13 @@ struct ArtifactViewer: View {
 
     private func reloadOrStop() {
         if browser.loading { browser.webView.stopLoading() } else { browser.reload() }
+    }
+
+    private func commandBracket() {
+        switch ViewerBackAction.forCommandBracket(canGoBack: browser.canGoBack) {
+        case .pageBack: browser.webView.goBack()
+        case .close: escape()
+        }
     }
 
     private func escape() {
@@ -473,7 +479,7 @@ struct ArtifactActionBar: View {
 
     var body: some View {
         if let actions = quick.actions {
-            // The longest prefix that fits, so the title and Done never get squeezed out.
+            // The longest prefix that fits, so the title and Back never get squeezed out.
             ViewThatFits(in: .horizontal) {
                 ForEach((0...actions.count).reversed(), id: \.self) { n in
                     HStack(spacing: 6) {
