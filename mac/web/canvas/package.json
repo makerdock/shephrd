@@ -1,0 +1,17 @@
+{
+  "name": "shephrd-canvas",
+  "private": true,
+  "version": "1.0.0",
+  "description": "Builds the Mac design canvas page (Sources/Shephrd/Resources/Canvas): a small Canvas2D engine in one offline bundle (not a workspace; run build.sh).",
+  "type": "module",
+  "scripts": {
+    "build": "node build.mjs",
+    "dev": "node dev.mjs",
+    "test": "node --test test/*.test.js",
+    "e2e": "node e2e/run.mjs"
+  },
+  "devDependencies": {
+    "esbuild": "0.25.12",
+    "playwright-core": "1.57.0"
+  }
+}
