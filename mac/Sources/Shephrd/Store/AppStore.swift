@@ -326,6 +326,8 @@ final class AppStore {
     var showBooking = false
     /// The Playbook sheet (Workspace header button, ⇧⌘P, `--playbook [workspace]`); `playbookOpenScope` is its first tab.
     var showPlaybook = false
+    /// Help ▸ Keyboard Shortcuts (⌘/): `ShortcutsHelpSheet`.
+    var showShortcuts = false
     var playbookOpenScope: PlaybookScope = .global
     /// `GET /playbook` results by Workspace id ("" is the global playbook alone).
     var playbooks: [String: PlaybookView] = [:]
@@ -1545,6 +1547,7 @@ extension AppStore {
         showPalette = false
         showBooking = false
         showPlaybook = false
+        showShortcuts = false
         playbooks = [:]
         subagentsFor = nil
         subagentSelection = nil
