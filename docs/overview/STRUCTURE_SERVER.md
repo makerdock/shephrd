@@ -590,6 +590,18 @@ POST body is an index, never text); `lan.test.ts` covers it. The headless Worksp
 has `publish_artifact` / `list_artifacts` in its in-process MCP (`workspace-agent/agent.ts`; roots: the Workspace root, every
 Session checkout, the temp dir) and a line about them in `role()`.
 
+## Design canvases (canvases/)
+
+Per-Workspace versioned design scenes (docs/API.md "Canvases"). Server + shared + Swift mirror only; no page or viewer yet.
+
+| File | Purpose |
+|---|---|
+| `src/canvases/store.ts` | Tables `canvases` (`id`, `workspace_id`, `name`, `version`, `updated_at`, JSON summary) and `canvas_versions` (`canvas_id`, `version`, `created_at`, `author`, `bytes`), both inline `CREATE TABLE IF NOT EXISTS`. `validateScene` (canonical form; unknown fields, bad shapes, cycles, `LIMITS` nodes/bytes from `SHEPHRD_CANVAS_MAX_*`), `createCanvas` / `saveCanvas` (CAS on `baseVersion`: `CanvasError(409)` carries `currentVersion`; the row update is `WHERE version = ?` inside a transaction) / `restoreCanvas` / `deleteCanvas`, `getSummary`/`getCanvas`/`listCanvases`/`listVersions` (all take the Workspace id: another Workspace's canvas is null), `prune` (keeps 50), staged writes (`v<N>` built in a hidden folder, then renamed), `canvasFile` (refuses `..`, dotfiles, backslashes, and any real path outside the canvas folder or the canvases root), assets (`putAsset` sniffs png/jpeg/gif/webp, checks the sha256, never writes through a symlink; `assetFile`). Never interprets node text. |
+| `src/canvases/routes.ts` | `canvasRouter(fleet)` (mounted in `http/routes.ts` after `artifactRouter`; `CANVAS_JSON_LIMIT` is applied to `/workspaces/:id/canvases` before the global 256 kb parser): the routes under `/workspaces/:id/canvases`, the Workspace check, `X-Shephrd-Pane` callers must belong to the Workspace (403), author from the caller, 409 body, body-too-large → JSON 413, `CANVAS_ASSET_HEADERS`. |
+| `src/canvases/canvases.test.ts` | Validation, versions/409, prune at 50, caps, assets, path confinement incl. symlinks, cross-Workspace denial, routes with a stand-in Fleet. |
+
+`lan/app.ts` allows only the four canvas reads (`GET` list, one canvas, versions, an asset); `lan.test.ts` checks the writes are refused.
+
 ## Ideas (ideas/)
 
 Product ideas that are not repos yet (docs/API.md "Ideas"): each is a direct child folder of the ideas folder
