@@ -1,0 +1,125 @@
+Analysis of sampling xctest (pid 38415) every 1 millisecond
+Process:         xctest [38415]
+Path:            /Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/Library/Xcode/Agents/xctest
+Load Address:    0x10241c000
+Identifier:      xctest
+Version:         27.2 (25435)
+Build Info:      IDEApplication-25400063005000000~2 (27B52)
+Code Type:       ARM64
+Platform:        macOS
+Parent Process:  swift-package [38383]
+Target Type:     live task
+
+Date/Time:       2026-12-16 22:01:09.587 +0000
+Launch Time:     2026-12-16 22:01:07.801 +0000
+OS Version:      macOS 26.6.2 (25G83)
+Report Version:  7
+Analysis Tool:   /usr/bin/sample
+
+Physical footprint:         71.7M
+Physical footprint (peak):  71.7M
+Idle exit:                  untracked
+----
+
+975 Thread_122784   DispatchQueue_1: com.apple.main-thread  (serial)
+973 start  (in dyld) + 6992  [0x187c7c4e4]
+973 main  (in xctest) + 12  [0x10241df64]
+973 static xctest.main()  (in xctest) + 368  [0x10241dee8]
+973 @objc ChatScrollHangTests.testSendingWhileReadingUpDuringAStreamDoesNotHang()  (in ShephrdTests) + 56  [0x111717be0]  /<compiler-generated>:0
+897 ChatScrollHangTests.testSendingWhileReadingUpDuringAStreamDoesNotHang()  (in ShephrdTests) + 9364  [0x111716290]  ChatScrollHangTests.swift:105
+897 -[NSRunLoop(NSRunLoop) runUntilDate:]  (in Foundation) + 100  [0x1899c3cdc]
+897 -[NSRunLoop(NSRunLoop) runMode:beforeDate:]  (in Foundation) + 212  [0x18994fc34]
+467 mach_msg  (in libsystem_kernel.dylib) + 24  [0x188003fc0]
+467 mach_msg_overwrite  (in libsystem_kernel.dylib) + 480  [0x18800c9c0]
+467 mach_msg2_internal  (in libsystem_kernel.dylib) + 76  [0x1880165a4]
+467 mach_msg2_trap  (in libsystem_kernel.dylib) + 8  [0x188003c34]
+391 __CFRUNLOOP_IS_CALLING_OUT_TO_AN_OBSERVER_CALLBACK_FUNCTION__  (in CoreFoundation) + 36  [0x188104344]
+278 CA::Transaction::flush_as_runloop_observer(bool)  (in QuartzCore) + 140  [0x1923372bc]
+171 CA::Transaction::commit()  (in QuartzCore) + 324  [0x1921393d8]
+171 CA::Transaction::run_commit_handlers(CATransactionPhase)  (in QuartzCore) + 120  [0x19213ad9c]
+171 NSDisplayCycleFlush  (in AppKit) + 656  [0x18c5dcfe0]
+169 NSDisplayCycleObserverInvoke  (in AppKit) + 168  [0x18c5dd364]
+147 __NSWindowGetDisplayCycleObserverForLayout_block_invoke  (in AppKit) + 364  [0x18c5dde60]
+147 -[NSWindow(NSConstraintBasedLayoutInternal) layoutIfNeeded]  (in AppKit) + 240  [0x18d542b70]
+147 -[NSWindow(NSConstraintBasedLayoutInternal) _layoutViewTree]  (in AppKit) + 120  [0x18d542958]
+147 -[NSView layoutSubtreeIfNeeded]  (in AppKit) + 96  [0x18c57f710]
+147 NSPerformVisuallyAtomicChange  (in AppKit) + 128  [0x18c57b2d8]
+147 -[NSView _layoutSubtreeIfNeededAndAllowTemporaryEngine:]  (in AppKit) + 100  [0x18c57f780]
+147 NSPerformVisuallyAtomicChange  (in AppKit) + 128  [0x18c57b2d8]
+141 __56-[NSView _layoutSubtreeIfNeededAndAllowTemporaryEngine:]_block_invoke  (in AppKit) + 908  [0x18d26493c]
+141 -[NSView _layoutSubtreeWithOldSize:]  (in AppKit) + 100  [0x18c57fba4]
+141 NSPerformVisuallyAtomicChange  (in AppKit) + 128  [0x18c57b2d8]
+140 __36-[NSView _layoutSubtreeWithOldSize:]_block_invoke  (in AppKit) + 684  [0x18d263ea4]
+140 -[NSView _layoutSubtreeWithOldSize:]  (in AppKit) + 100  [0x18c57fba4]
+140 NSPerformVisuallyAtomicChange  (in AppKit) + 128  [0x18c57b2d8]
+140 __36-[NSView _layoutSubtreeWithOldSize:]_block_invoke  (in AppKit) + 372  [0x18d263d6c]
+140 _NSViewLayout  (in AppKit) + 96  [0x18c57fc10]
+140 NSPerformVisuallyAtomicChange  (in AppKit) + 128  [0x18c57b2d8]
+140 ___NSViewLayout_block_invoke  (in AppKit) + 624  [0x18d26e078]
+140 ???  (in AppKit)  load address 0x18c501000 + 0x529dec  [0x18ca2adec]
+139 ???  (in AppKit)  load address 0x18c501000 + 0x5297a0  [0x18ca2a7a0]
+139 ???  (in AppKit)  load address 0x18c501000 + 0x564534  [0x18ca65534]
+139 ???  (in AppKit)  load address 0x18c501000 + 0x56450c  [0x18ca6550c]
+139 @objc NSHostingView.layout()  (in SwiftUI) + 28  [0x1bdd09060]
+139 NSHostingView.layout()  (in SwiftUI) + 480  [0x1bdd08ae4]
+137 +[NSAnimationContext runAnimationGroup:]  (in AppKit) + 56  [0x18c550f58]
+137 <deduplicated_symbol>  (in SwiftUI) + 44  [0x1bdd03084]
+137 <deduplicated_symbol>  (in SwiftUI) + 28  [0x1bdd23fcc]
+136 closure #1 in NSHostingView.layout()  (in SwiftUI) + 484  [0x1bdd08d6c]
+136 ViewGraphRootValueUpdater.render(interval:updateDisplayList:targetTimestamp:)  (in SwiftUICore) + 584  [0x2361e0f7c]
+59 closure #1 in ViewGraphRootValueUpdater.render(interval:updateDisplayList:targetTimestamp:)  (in SwiftUICore) + 872  [0x2361e2d7c]
+48 ViewGraph.updateOutputs(at:)  (in SwiftUICore) + 160  [0x2361e99ec]
+48 specialized GraphHost.runTransaction(_:do:id:)  (in SwiftUICore) + 340  [0x235c7ceec]
+48 AG::Subgraph::update(unsigned int)  (in AttributeGraph) + 972  [0x1bebfac58]
+46 AG::Graph::UpdateStack::update()  (in AttributeGraph) + 496  [0x1bebeb384]
+48 closure #1 in ViewGraphRootValueUpdater.render(interval:updateDisplayList:targetTimestamp:)  (in SwiftUICore) + 2648  [0x2361e346c]
+48 protocol witness for ViewGraphRenderHost.renderDisplayList(_:asynchronously:time:nextTime:targetTimestamp:version:maxVersion:) in conformance ViewGraph  (in SwiftUICore) + 24  [0x235b077cc]
+47 ViewGraph.renderDisplayList(_:asynchronously:time:nextTime:targetTimestamp:version:maxVersion:)  (in SwiftUICore) + 1768  [0x235b0715c]
+47 ViewGraphRenderDelegate.withMainThreadRender(wasAsync:_:)  (in SwiftUICore) + 28  [0x235b069e8]
+47 closure #1 in renderOnMainThread #1 () in ViewGraph.renderDisplayList(_:asynchronously:time:nextTime:targetTimestamp:version:maxVersion:)  (in SwiftUICore) + 256  [0x235b07448]
+45 DisplayList.ViewUpdater.render(rootView:from:time:version:maxVersion:environment:)  (in SwiftUICore) + 2244  [0x235bdc6c8]
+45 DisplayList.ViewUpdater.updateInheritedView(container:from:parentState:)  (in SwiftUICore) + 1844  [0x235be466c]
+44 DisplayList.ViewUpdater.update(container:from:parentState:)  (in SwiftUICore) + 332  [0x235bdd004]
+105 CA::Transaction::commit()  (in QuartzCore) + 652  [0x192139520]
+71 CA::Context::commit_transaction(CA::Transaction*, double, double*)  (in QuartzCore) + 620  [0x192305d38]
+69 CA::Layer::display_if_needed(CA::Transaction*)  (in QuartzCore) + 784  [0x1921587e4]
+112 @objc closure #1 in static NSRunLoop.addObserver(_:)  (in SwiftUICore) + 28  [0x23617740c]
+112 specialized static NSRunLoop.flushObservers()  (in SwiftUICore) + 396  [0x236177910]
+112 <deduplicated_symbol>  (in SwiftUICore) + 28  [0x235906884]
+112 partial apply for closure #1 in closure #1 in NSHostingView.beginTransaction()  (in SwiftUI) + 80  [0x1bdd27e64]
+112 static Update.ensure<A>(_:)  (in SwiftUICore) + 100  [0x2359f79f0]
+112 closure #1 in static Update.ensure<A>(_:)  (in SwiftUICore) + 56  [0x2359f9108]
+112 partial apply for closure #1 in closure #1 in closure #1 in NSHostingView.beginTransaction()  (in SwiftUI) + 24  [0x1bdd27e8c]
+112 closure #1 in closure #1 in closure #1 in NSHostingView.beginTransaction()  (in SwiftUI) + 172  [0x1bdd1a6d8]
+112 ViewGraphRootValueUpdater.updateGraph<A>(body:)  (in SwiftUICore) + 180  [0x2361e1ff0]
+112 ViewGraphRootValueUpdater._updateViewGraph<A>(body:)  (in SwiftUICore) + 232  [0x2361e3ac8]
+112 partial apply for closure #1 in ViewGraphRootValueUpdater.updateGraph<A>(body:)  (in SwiftUICore) + 28  [0x2361e73e0]
+112 closure #1 in closure #1 in closure #1 in closure #1 in NSHostingView.beginTransaction()  (in SwiftUI) + 24  [0x1bdd1a710]
+111 GraphHost.flushTransactions()  (in SwiftUICore) + 180  [0x235c76760]
+110 specialized GraphHost.runTransaction(_:do:id:)  (in SwiftUICore) + 368  [0x235c937a0]
+110 AG::Subgraph::update(unsigned int)  (in AttributeGraph) + 972  [0x1bebfac58]
+108 AG::Graph::UpdateStack::update()  (in AttributeGraph) + 496  [0x1bebeb384]
+64 partial apply for implicit closure #1 in closure #1 in closure #1 in Attribute.init<A>(_:)  (in SwiftUICore) + 32  [0x2356fead8]
+70 ChatScrollHangTests.testSendingWhileReadingUpDuringAStreamDoesNotHang()  (in ShephrdTests) + 3952  [0x111714d6c]  ChatScrollHangTests.swift:80
+70 -[NSRunLoop(NSRunLoop) runUntilDate:]  (in Foundation) + 100  [0x1899c3cdc]
+70 -[NSRunLoop(NSRunLoop) runMode:beforeDate:]  (in Foundation) + 212  [0x18994fc34]
+70 mach_msg  (in libsystem_kernel.dylib) + 24  [0x188003fc0]
+70 mach_msg_overwrite  (in libsystem_kernel.dylib) + 480  [0x18800c9c0]
+70 mach_msg2_internal  (in libsystem_kernel.dylib) + 76  [0x1880165a4]
+70 mach_msg2_trap  (in libsystem_kernel.dylib) + 8  [0x188003c34]
+Sort by top of stack, same collapsed (when >= 5):
+        __workq_kernreturn  (in libsystem_kernel.dylib)        3838
+        mach_msg2_trap  (in libsystem_kernel.dylib)        1535
+        start_wqthread  (in libsystem_pthread.dylib)        28
+        kevent_id  (in libsystem_kernel.dylib)        20
+        objc_msgSend  (in libobjc.A.dylib)        16
+        AG::Graph::UpdateStack::update()  (in AttributeGraph)        10
+        __psynch_cvwait  (in libsystem_kernel.dylib)        10
+        DYLD-STUB$$protocol witness for OptionSet.init(rawValue:) in conformance DisplayList.Properties  (in SwiftUICore)        9
+        _platform_memmove  (in libsystem_platform.dylib)        9
+        _xzm_free  (in libsystem_malloc.dylib)        9
+        iokit_user_client_trap  (in IOKit)        9
+        <deduplicated_symbol>  (in SwiftUICore)        8
+        swift_bridgeObjectRelease  (in libswiftCore.dylib)        8
+        AGGraphSetOutputValue  (in AttributeGraph)        7
+        AG::Graph::propagate_dirty(AG::AttributeID)  (in AttributeGraph)        5
