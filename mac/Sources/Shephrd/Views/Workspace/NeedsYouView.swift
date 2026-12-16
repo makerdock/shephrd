@@ -201,7 +201,7 @@ struct NeedsYouCard: View {
                 if let pr = item.pr { PRMiniCard(pr: pr, workspaceId: item.workspaceId, orchestratorId: item.orchestratorId) }
                 // What an agent did about this card's failed action, and what is left for you (RecoveryViews.swift).
                 if let r = item.recovery { RecoveryBlock(recovery: r) }
-                if let media = item.media, !media.isEmpty { CardMediaView(media: media) }
+                if let media = item.media, !media.isEmpty { CardMediaView(media: media).environment(\.viewerContext, viewerContext) }
                 if let d = item.delivery { OutcomeDetail(delivery: d) }
                 if showsShortText {
                     CardDetailsDisclosure(item: item, open: detailsOpen)
@@ -243,6 +243,21 @@ struct NeedsYouCard: View {
     }
 
     private var focused: Bool { store.needsYouFocus?.cardId == item.id }
+
+    /// What the maximised image viewer shows of this card in its one bar: the title, the headline as the subtitle, and the
+    /// actions that are safe from there (Open, Open the PR). Merge and Dismiss stay on the card, where their confirm is.
+    private var viewerContext: ChatMediaViewerContext {
+        var actions: [ViewerBarAction] = []
+        if store.canOpenSession(item) {
+            actions.append(ViewerBarAction(id: "open", title: store.openLabel(item), symbol: "arrow.up.forward.square") { [store, item] in store.openAttention(item) })
+        }
+        if let pr = item.pr {
+            actions.append(ViewerBarAction(id: "pr", title: pr.number.map { "PR #\($0)" } ?? "Open PR", symbol: "arrow.triangle.pull") { [store, item] in
+                store.showPR(url: pr.url, workspaceId: item.workspaceId, orchestratorId: item.orchestratorId)
+            })
+        }
+        return ChatMediaViewerContext(title: displayTitle, subtitle: headline, actions: actions)
+    }
 
     /// A `blocked` item's title is "<tab name>: <question>": show the question, the tab goes in the header.
     /// An outcome card's title is "<Review plan|Needs you to act|…>: <Session>": the badge says the first half.
