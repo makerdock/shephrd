@@ -91,6 +91,12 @@ targets:
       # Shephrd's own turns (reports, reminders, compaction) as chat chips, and the compact quick reply (Foundation only).
       - path: ../mac/Sources/Shephrd/Models/SystemChips.swift
         group: Shared
+      # Another agent's message as its own block: sender labels, the sent message read from a tool call, the fold (Foundation only).
+      - path: ../mac/Sources/Shephrd/Models/Relay.swift
+        group: Shared
+      # Made-up chats with messages between agents, for the `-relayFixture` screen (Foundation only).
+      - path: ../mac/Sources/Shephrd/Models/RelayFixtures.swift
+        group: Shared
       # Images and videos in chat text: the same parser as the Mac's chat (Foundation only).
       - path: ../mac/Sources/Shephrd/Models/ChatMedia.swift
         group: Shared

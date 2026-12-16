@@ -251,6 +251,8 @@ extension ChatItem {
             case .work(let block): return block.id == finished && items.last?.id != block.id ? nil : block.id
             case .text(let m) where m.role == .user && !m.isLocal: return nil
             case .chip: return nil
+            // Another agent's message starts a turn, as yours does.
+            case .relay: return nil
             default: continue
             }
         }

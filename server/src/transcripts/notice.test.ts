@@ -7,7 +7,7 @@ import { randomUUID } from 'node:crypto';
 import type { ChatMessage } from '@shephrd/shared';
 import { config } from '../config.ts';
 import { getTracker } from './claude.ts';
-import { COMPACTION_PREFIX, noticeOf, systemTurn, withNotice } from './notice.ts';
+import { COMPACTION_PREFIX, noticeOf, relayOf, systemTurn, typedByUser, withNotice } from './notice.ts';
 import { isOwnMessage } from './ack.ts';
 
 // Regression: the iPhone showed every `[reminder]` turn as a full user bubble (the Session health check runs to a
@@ -163,4 +163,32 @@ test('the tracker tags a compaction summary from Claude Code’s isCompactSummar
   } finally {
     (config as { claudeProjectsDir: string }).claudeProjectsDir = prev;
   }
+});
+
+// Agent-to-agent messages: the Workspace agent's relay into a Session, a Project agent's message to its Worker. They
+// read as a message block in both apps (`ChatMessage.relay`), not your bubble and not a folded chip. The agent still
+// reads the tagged text.
+
+test('a Workspace agent relay is a relay, without its tag, and no notice', () => {
+  const m = withNotice<ChatMessage>({ id: 'r', role: 'user', text: systemTurn('from the Workspace agent', 'Rebase on main.\n\nThen rerun the tests.'), ts: 1 });
+  assert.deepEqual(m.relay, { from: 'workspace-agent', body: 'Rebase on main.\n\nThen rerun the tests.' });
+  assert.equal(m.notice, undefined);
+  assert.equal(m.text, '[from the Workspace agent] Rebase on main.\n\nThen rerun the tests.');
+});
+
+test('a Project agent message to its Worker is a relay, not a [shephrd] chip', () => {
+  const m = withNotice<ChatMessage>({ id: 'w', role: 'user', text: systemTurn('shephrd', 'Message from your Project agent: rebase on main'), ts: 1 });
+  assert.deepEqual(m.relay, { from: 'project-agent', body: 'rebase on main' });
+  assert.equal(m.notice, undefined);
+  // Any other [shephrd] prompt stays a notice.
+  assert.equal(withNotice<ChatMessage>({ id: 's', role: 'user', text: '[shephrd] Scheduled run “QA”: go', ts: 1 }).relay, undefined);
+});
+
+test('relays: only at the start, only on user turns, and never typed by the user', () => {
+  assert.equal(relayOf('please say [from the Workspace agent] hi'), undefined);
+  assert.equal(withNotice<ChatMessage>({ id: 'a', role: 'assistant', text: '[from the Workspace agent] x', ts: 1 }).relay, undefined);
+  assert.equal(typedByUser('[from the Workspace agent] x'), false);
+  assert.equal(typedByUser('[shephrd] Message from your Project agent: x'), false);
+  assert.equal(typedByUser('ship it'), true);
+  assert.equal(isOwnMessage({ id: 'r', role: 'user', text: '[from the Workspace agent] x', ts: 1 }), false);
 });
