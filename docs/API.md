@@ -716,6 +716,34 @@ Worker in its Workspace; a Project agent can reach its own Workers.
 | POST | `/mcp/reminders/:id/cancel` | Workspace agent only: cancels it (the built-in is paused). The compact reminder; 404 when it isn't one of its Workspace's. |
 | POST | `/mcp/reminders/:id/snooze` `{for}` | Workspace agent only: pushes the next run (a duration or a moment). The compact reminder; 400 like `/reminders/:id/snooze`; 404 when it isn't one of its Workspace's. |
 
+## Canvases (design canvas scenes)
+
+A lightweight, versioned design canvas per Workspace: a scene of nodes (`FRAME`, `TEXT`, `IMAGE`, `RECT`, `VECTOR`, `GROUP`) plus
+content-addressed images. Types: `packages/shared/src/canvases.ts` (`Canvas`, `CanvasSummary`, `CanvasScene`, `CanvasNode`,
+`CreateCanvasRequest`, `SaveCanvasRequest`, `RestoreCanvasRequest`, `CanvasConflict`, `CanvasVersion`, `CanvasAsset`; the Mac's
+mirror calls `Canvas` `DesignCanvas`). Code: `server/src/canvases/`. Files: `<dataDir>/canvases/<workspaceId, ':' → '_'>/<id>/v<N>/scene.json`
+and `assets/<sha256>.<ext>`. Ids are `cnv-` + 12 hex. Every route is under one Workspace: another Workspace's canvas id is a 404 (an agent
+request with `X-Shephrd-Pane` from another Workspace is a 403). Node `name` and `props` are untrusted data (agents read them later): stored
+verbatim, never interpreted.
+
+| Method | Path | Does |
+|---|---|---|
+| GET | `/workspaces/:id/canvases` | `CanvasSummary[]`, newest first. 404 for an unknown Workspace. Also on the LAN. |
+| POST | `/workspaces/:id/canvases` `{name, scene?}` | 201 `Canvas` at version 1 (empty scene by default). 400 for a bad name or scene, 413 over the caps. |
+| GET | `/workspaces/:id/canvases/:cid[?version=N]` | `Canvas` with its scene (current, or a kept version). 404 when unknown or pruned. Also on the LAN. |
+| PUT | `/workspaces/:id/canvases/:cid` `{baseVersion, scene, name?}` | Compare-and-swap save: `baseVersion` must be the current version, else **409** `{error, currentVersion}` and nothing changes. Returns the new `Canvas` (version + 1). |
+| DELETE | `/workspaces/:id/canvases/:cid` | 204; removes the rows and the folder. |
+| GET | `/workspaces/:id/canvases/:cid/versions` | `CanvasVersion[]`, newest first (the last 50 are kept; older ones are pruned on save). Also on the LAN. |
+| POST | `/workspaces/:id/canvases/:cid/restore` `{version, baseVersion}` | Saves that version's scene as a new version (409 like a save, 404 if pruned). |
+| PUT | `/workspaces/:id/canvases/:cid/assets/:hash` | The body is the image (`image/*`); `:hash` is its sha256 (hex) and must match. png, jpeg, gif, webp by magic bytes (415 otherwise, SVG included). 200 `CanvasAsset`; storing it twice is a no-op. |
+| GET | `/workspaces/:id/canvases/:cid/assets/:hash` | The image, with `nosniff`, `default-src 'none'; sandbox` and an immutable cache. 404 otherwise. Also on the LAN. |
+
+A scene is `{schemaVersion: 1, nodes: [{id, type, name, x, y, w, h, parentId, props}]}`; unknown fields at the top level or on a node are 400,
+as are duplicate ids, a `parentId` that is missing or makes a cycle, non-finite or out-of-range numbers (±1e7, `w`/`h` ≥ 0) and non-JSON `props`.
+Limits (env, read at start): `SHEPHRD_CANVAS_MAX_SCENE_BYTES` (5 MB), `SHEPHRD_CANVAS_MAX_ASSET_BYTES` (10 MB), `SHEPHRD_CANVAS_MAX_NODES` (5000) → 413.
+Assets belong to the canvas and are not pruned with versions. Only the reads are on the LAN allowlist (the phone will need to show canvases;
+artifacts allow only their quick-action and decision writes, and canvases have none yet); every write is localhost only.
+
 ## Artifacts (HTML pages agents publish)
 
 Self-contained pages an agent publishes for you to open in the in-app browser (Mac and iPhone): a rich report, a visual

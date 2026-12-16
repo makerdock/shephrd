@@ -116,6 +116,12 @@ export const LAN_ALLOWLIST: readonly AllowedRoute[] = [
   // and decided exactly as `/api/attention/outcome` would; only those two choices, only while the plan is a draft.
   route('GET', '/api/artifacts/:id/decision'),
   route('POST', '/api/artifacts/:id/decision'),
+  // Design canvases, read-only: the list, a canvas, its versions and its images. Saving, restoring, deleting and uploading
+  // stay on localhost until the phone edits canvases (artifacts allow its quick-action and decision writes; canvases need none yet).
+  route('GET', '/api/workspaces/:id/canvases'),
+  route('GET', '/api/workspaces/:id/canvases/:cid'),
+  route('GET', '/api/workspaces/:id/canvases/:cid/versions'),
+  route('GET', '/api/workspaces/:id/canvases/:cid/assets/:hash'),
   // Skills, read-only: the registry overview and a Workspace's project skills. Every write stays on localhost.
   route('GET', '/api/skills'),
   route('GET', '/api/workspaces/:id/skills'),

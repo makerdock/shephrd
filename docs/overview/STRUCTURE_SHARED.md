@@ -339,6 +339,13 @@ Add a Workspace from GitHub (`/api/github/*`, docs/API.md "GitHub"): `GithubOwne
 (`status` signed-in | signed-out | no-gh), `GithubRepoWorkspace`, `GithubRepo`, `GithubRepoPage`, `GithubCloneRequest`,
 `GithubCloneJob` (cloning | opening | done | failed). Swift mirrors in `mac/Sources/Shephrd/Models/Wire.swift`.
 
+## canvases.ts
+
+Design canvases (docs/API.md "Canvases"), re-exported from `index.ts` (values too): `CANVAS_SCHEMA_VERSION` (1), `CANVAS_NODE_TYPES` / `CanvasNodeType`
+(`FRAME`, `TEXT`, `IMAGE`, `RECT`, `VECTOR`, `GROUP`), `CANVAS_ID_PATTERN` (`cnv-` + 12 hex), `CANVAS_LIMITS`, `CanvasNode`, `CanvasScene`,
+`CanvasSummary`, `Canvas` (summary + scene), `CreateCanvasRequest`, `SaveCanvasRequest` (`baseVersion` CAS), `RestoreCanvasRequest`, `CanvasConflict`
+(the 409 body), `CanvasVersion`, `CanvasAsset`. Swift mirrors in `Models/Wire.swift` (`Canvas` is `DesignCanvas` there: SwiftUI has a `Canvas` view).
+
 ## artifacts.ts
 
 Plan-page decisions (docs/API.md "Artifact bridge"): `ARTIFACT_DECISION_LIMITS` (the one value export: note 4000, 40 answers, text 2000), `ArtifactDecisionChoice` (`approve` | `request-changes`), `ArtifactDecisionAnswer`, `ArtifactDecisionRequest` (with the `planId` and `deliveredAt` of the state the user confirmed), `ArtifactDecisionState`, `ArtifactDecisionResult`. Swift mirrors in `Models/Wire.swift`.
