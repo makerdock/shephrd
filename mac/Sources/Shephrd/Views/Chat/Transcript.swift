@@ -24,11 +24,10 @@ enum ChatItem: Hashable, Identifiable {
     case chip(SystemChip)
     /// One of the Workspace agent's own Session tools (`mcp__shephrd__spawn_session`, …), shown as a chip.
     case session(id: String, call: ToolCall, ts: Double)
-    /// A message another agent sent into this chat (`ChatMessage.relayed`): a `RelayMessageRow`, not your bubble.
-    case relay(ChatMessage)
-    /// A message this chat's agent sent another (`send_to_session`, `message_project`): a `SentRelayRow` with the
-    /// message, the same block the receiver shows.
-    case sentRelay(id: String, call: ToolCall, sent: SentRelay, ts: Double)
+    /// Messages between agents, in a row (Models/Relay.swift): another agent's message to this chat's agent
+    /// (`ChatMessage.relayed`), or one this chat's agent sent (`send_to_session`, `message_project`). Each is one quiet
+    /// centered line, collapsed (`RelayGroupView`), never your bubble; relays in a row share the item and stack tight.
+    case relays(id: String, entries: [RelayEntry])
     /// Images a tool returned (a Read of a .png, a screenshot tool), drawn inline right after the block of steps that
     /// produced them: a closed block would hide them.
     case toolMedia(id: String, media: [ChatMedia], ts: Double)
@@ -40,8 +39,7 @@ enum ChatItem: Hashable, Identifiable {
         case .work(let b): return b.id
         case .session(let id, _, _): return id
         case .toolMedia(let id, _, _): return id
-        case .relay(let m): return m.id
-        case .sentRelay(let id, _, _, _): return id
+        case .relays(let id, _): return id
         }
     }
 
@@ -67,12 +65,20 @@ enum ChatItem: Hashable, Identifiable {
             }
             block = nil
         }
+        /// A relay joins the relays right before it, else starts a group of its own.
+        func relay(_ e: RelayEntry) {
+            if case .relays(let id, let entries)? = items.last {
+                items[items.count - 1] = .relays(id: id, entries: entries + [e])
+            } else {
+                items.append(.relays(id: e.id, entries: [e]))
+            }
+        }
         func add(_ tools: [ToolCall], from m: ChatMessage) {
             for (i, t) in tools.enumerated() {
                 if let sent = SentRelay.of(t) {
-                    // The message it sent, as its own block (RelayBlock.swift), between the blocks around it.
+                    // The message it sent, as a notice line (RelayViews.swift), between the blocks around it.
                     flush(next: m)
-                    items.append(.sentRelay(id: "relay-\(m.id)-\(i)", call: t, sent: sent, ts: m.ts))
+                    relay(.sent(id: "relay-\(m.id)-\(i)", call: t, sent: sent, ts: m.ts))
                     continue
                 }
                 if let name = shephrdTool(t), sessionTools.contains(name) {
@@ -109,7 +115,7 @@ enum ChatItem: Hashable, Identifiable {
             // Another agent's message (the server's `relay`, or its tag): its own block, never your bubble.
             case .user where m.relayed != nil:
                 flush(next: m)
-                items.append(.relay(m))
+                if let r = m.relayed { relay(.received(m, r)) }
             // Shephrd's own turns, by the server's `notice` (or their tag, `ChatMessage.folded`): a chip, and a report
             // right after a reports chip joins it ("📥 3 updates read").
             case .user where m.folded != nil:
@@ -190,10 +196,8 @@ struct TranscriptRow: View {
             SystemChipView(chip: c)
         case .session(_, let call, _):
             SessionChip(call: call)
-        case .relay(let m):
-            if let relay = m.relayed { RelayMessageRow(message: m, relay: relay, orchestratorId: orchestratorId) }
-        case .sentRelay(_, let call, let sent, let ts):
-            SentRelayRow(call: call, sent: sent, ts: ts)
+        case .relays(_, let entries):
+            RelayGroupView(entries: entries)
         case .toolMedia(_, let media, _):
             MediaGroupView(items: media, siblings: media)
         }

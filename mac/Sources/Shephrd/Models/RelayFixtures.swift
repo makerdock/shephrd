@@ -2,11 +2,12 @@ import Foundation
 
 /// Made-up chats for the relay block's screenshots, the worst cases included (Foundation only: the iPhone's
 /// `-relayFixture` screen reads them too). The Mac renders them with `--render-relays` (RelaySnapshot.swift).
-/// - `session`: a Session's chat with the Workspace agent's messages in it: a short one, a long plan addition (folded),
-///   one with a code block, two back to back, one long unbroken log URL, and its own reply around them.
+/// - `session`: a Session's chat with the Workspace agent's messages in it: a short one, a long plan addition, one with
+///   a code block (the two back to back), one long unbroken log URL, a 60-line log, and its own reply around them.
 /// - `worker`: a Worker's chat with its Project agent's message.
-/// - `workspace`: the Workspace agent's chat with what it sent: a short message, a long one beside other tool calls, one
-///   still sending, a refusal, and a `message_project` to a Project with a very long name.
+/// - `workspace`: the Workspace agent's chat with what it sent: a short message, a long one beside other tool calls, a
+///   refusal and a `message_project` to a Project with a very long name in one turn, one still sending, and a burst of
+///   six sends in a row.
 /// The turns carry no `relay`: as history does, they are known by their tag (`ChatRelay.of`).
 enum RelayFixtures {
     static let session = "Mirror reattach"
@@ -34,6 +35,8 @@ enum RelayFixtures {
 
     static let logURL = "Logs from the failing run: https://ci.example.com/runs/8812/artifacts/" + String(repeating: "f3a9c01e", count: 24) + "/stderr.txt"
 
+    static let longLog = "Full output of the failing run:\n```\n" + (1...60).map { "[\($0 < 10 ? "0" : "")\($0)] reattach: pane w1:t65 probe \($0 % 7 == 0 ? "FAILED: socket closed by peer" : "ok") after \($0 * 13) ms" }.joined(separator: "\n") + "\n```"
+
     static func sessionChat(now: Double) -> [ChatMessage] {
         let min = 60_000.0
         func relay(_ id: String, _ body: String, _ ago: Double) -> ChatMessage {
@@ -47,6 +50,7 @@ enum RelayFixtures {
             ChatMessage(id: "a2", role: .assistant, text: "Added both to the plan. Running the checks now.", ts: now - 28 * min),
             ChatMessage(id: "u1", role: .user, text: "Also keep the toast short.", ts: now - 20 * min),
             relay("r4", logURL, 12),
+            relay("r5", longLog, 12),
             ChatMessage(id: "a3", role: .assistant, text: "The run failed on a stale lockfile; fixed and pushed.", ts: now - 11 * min),
         ]
     }
@@ -88,6 +92,10 @@ enum RelayFixtures {
             ChatMessage(id: "t4", role: .tool, text: "", ts: now - 1 * min, tools: [
                 send(sessionId, commands, state: .pending, result: nil),
             ]),
+            ChatMessage(id: "a2", role: .assistant, text: "Asking every open Session for its status.", ts: now - 0.5 * min),
+            ChatMessage(id: "t5", role: .tool, text: "", ts: now - 0.4 * min, tools: (1...6).map { n in
+                send(n == 3 ? longName : "Session \(n)", "Status? Reply with one line: done, blocked (on what), or working (on what).", result: #"{"sent":"w9:t9\#(n)"}"#)
+            }),
         ]
     }
 }

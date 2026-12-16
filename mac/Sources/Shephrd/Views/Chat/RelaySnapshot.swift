@@ -3,11 +3,10 @@ import SwiftUI
 
 /// `--render-relays <dir>`: messages between agents (`RelayFixtures`) off screen with `ImageRenderer`, then exits. No
 /// window, no server. `SHEPHRD_RENDER_APPEARANCE=light` renders the light theme. Renders:
-/// - `relays-session.png`: a Session's chat as the app shows it, the Workspace agent's messages as blocks (a long one
-///   folded, one with a code block, two back to back, an unbroken URL), and a Worker's chat with its Project agent's.
-/// - `relays-workspace.png`: the Workspace agent's chat, what it sent as the same block (sent, beside another tool
-///   call, refused, to a very long Project name, still sending).
-/// - `relays-open.png`: every block opened ("Show more").
+/// - `relays-session.png`, `relays-workspace.png`: each chat as the app opens it, every relay a collapsed line (a
+///   Session's and a Worker's chat; the Workspace agent's, with a burst of six sends in a row).
+/// - `relays-session-open.png`, `relays-workspace-open.png`: the same chats with every line opened (a 60-line log, a
+///   code block, an unbroken URL, a refusal, a send still running).
 /// - `relays-before-session.png`, `relays-before-workspace.png`: the same turns drawn the way they were before, your
 ///   bubble with the raw tag and the one-line "Sent to" row, for the PR's before/after.
 @MainActor
@@ -26,6 +25,18 @@ enum RelaySnapshot {
         let workspace = RelayFixtures.workspaceChat(now: now, sessionId: tab.id)
 
         func label(_ s: String) -> some View { Text(s).font(Theme.mono(11)).foregroundStyle(Theme.textFaint) }
+        /// A chat's items with every relay line opened.
+        func opened(_ messages: [ChatMessage]) -> some View {
+            VStack(alignment: .leading, spacing: 22) {
+                ForEach(ChatItem.build(messages)) { item in
+                    if case .relays(_, let entries) = item {
+                        RelayGroupView(entries: entries, expanded: true)
+                    } else {
+                        TranscriptRow(item: item, orchestratorId: tab.id, workspaceId: tab.workspaceId)
+                    }
+                }
+            }
+        }
         var ok = write(Column {
             label("Session chat")
             TranscriptView(messages: session, orchestrator: tab)
@@ -37,13 +48,13 @@ enum RelaySnapshot {
             TranscriptView(messages: workspace)
         }, store: store, to: url.appendingPathComponent("relays-workspace.png")) && ok
         ok = write(Column {
-            ForEach(session.filter { $0.relayed != nil }) { m in
-                RelayMessageRow(message: m, relay: m.relayed!, orchestratorId: tab.id, expanded: true)
-            }
-            ForEach(ChatItem.build(workspace)) { item in
-                if case .sentRelay(_, let call, let sent, let ts) = item { SentRelayRow(call: call, sent: sent, ts: ts, expanded: true) }
-            }
-        }, store: store, to: url.appendingPathComponent("relays-open.png")) && ok
+            label("Session chat, every message opened")
+            opened(session)
+        }, store: store, to: url.appendingPathComponent("relays-session-open.png")) && ok
+        ok = write(Column {
+            label("Workspace agent chat, every message opened")
+            opened(workspace)
+        }, store: store, to: url.appendingPathComponent("relays-workspace-open.png")) && ok
         // Before: a relay was your bubble (`MessageView` draws a user turn that way), a send a one-line Session row.
         ok = write(Column {
             label("Session chat (before)")
@@ -51,7 +62,7 @@ enum RelaySnapshot {
         }, store: store, to: url.appendingPathComponent("relays-before-session.png")) && ok
         ok = write(Column {
             label("Workspace agent chat (before)")
-            ForEach(workspace.flatMap { $0.tools ?? [] }.filter { SentRelay.of($0) != nil }, id: \.self) { call in SessionChip(call: call) }
+            ForEach(Array(workspace.flatMap { $0.tools ?? [] }.filter { SentRelay.of($0) != nil }.enumerated()), id: \.offset) { _, call in SessionChip(call: call) }
         }, store: store, to: url.appendingPathComponent("relays-before-workspace.png")) && ok
         exit(ok ? 0 : 1)
     }

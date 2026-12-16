@@ -826,7 +826,7 @@ struct ChatMessage: Decodable, Hashable, Identifiable, Sendable {
     /// (`ChatNotice`): both apps draw it as a chip (SystemChips.swift).
     var notice: ChatNotice?
     /// A message another agent sent this one (the Workspace agent's relay, a Project agent's message to its Worker),
-    /// parsed on the server (`ChatRelay`): both apps draw it as a labeled block (`RelayBlock`), not your bubble.
+    /// parsed on the server (`ChatRelay`): both apps draw it as a collapsed notice line (RelayViews.swift), not your bubble.
     var relay: ChatRelay?
 
     private enum Keys: String, CodingKey { case id, role, text, ts, tools, prUrl, rich, streaming, reasoning, ack, decision, replyTo, notice, relay }

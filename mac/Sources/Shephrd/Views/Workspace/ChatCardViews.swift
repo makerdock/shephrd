@@ -48,8 +48,7 @@ extension ChatItem {
         case .work(let b): return b.start
         case .session(_, _, let ts): return ts
         case .toolMedia(_, _, let ts): return ts
-        case .relay(let m): return m.ts
-        case .sentRelay(_, _, _, let ts): return ts
+        case .relays(_, let entries): return entries.first?.ts ?? 0
         }
     }
 

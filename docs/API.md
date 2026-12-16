@@ -1093,8 +1093,9 @@ first lines with "Show more", selectable and copyable), not your bubble and not 
 
 `body` is the text without its tag. Parsed once on the server (`relayOf`, `withNotice` in
 `server/src/transcripts/notice.ts`) on the same routes as `notice`; the tag stays in `text` and in what the agent
-receives (the skills and `typedByUser` key on it). The Workspace agent's own chat draws its `send_to_session` /
-`message_project` calls as the same block, from the call's input. Older apps ignore `relay`; a newer app reading an
+receives (the skills and `typedByUser` key on it). Both apps draw a relay as one quiet, collapsed notice line
+("Received a message from Workspace agent"), the body one click away; the sender's chat draws its `send_to_session` /
+`message_project` calls as the same line ("Sent a message to …"), from the call's input. Older apps ignore `relay`; a newer app reading an
 older server falls back to the tag.
 
 ### Message acks (`ChatMessage.ack`, Workspace agent chat only)

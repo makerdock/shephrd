@@ -2,8 +2,8 @@ import XCTest
 @testable import Shephrd
 
 /// Messages one agent sends another (`ChatMessage.relay`, Models/Relay.swift): the wire decodes with and without the
-/// field, a relay is its own chat item (never your bubble, never a chip), the Workspace agent's `send_to_session` shows
-/// the message it sent, and a long body folds to a preview that still renders.
+/// field, a relay is its own chat item (never your bubble, never a chip) and relays in a row share one, the Workspace
+/// agent's `send_to_session` carries the message it sent, and the notice line says who and which way.
 final class RelayTests: XCTestCase {
     private func decode(_ json: String) throws -> ChatMessage {
         try JSONDecoder().decode(ChatMessage.self, from: Data(json.utf8))
@@ -58,10 +58,24 @@ final class RelayTests: XCTestCase {
             ChatMessage(id: "a", role: .assistant, text: "On it.", ts: 3),
         ])
         XCTAssertEqual(items.map(\.id), ["work-t-0", "r", "a"])
-        guard case .relay(let m) = items[1] else { return XCTFail("expected a relay, got \(items[1])") }
-        XCTAssertEqual(m.relayed?.body, "Also rerun the tests.")
+        guard case .relays(_, let entries) = items[1], case .received(_, let relay)? = entries.first else { return XCTFail("expected a relay, got \(items[1])") }
+        XCTAssertEqual(relay.body, "Also rerun the tests.")
         // It starts a turn, as yours does: the block before it is not the live one.
         XCTAssertNil(ChatItem.openWork(Array(items.prefix(2)), working: true))
+    }
+
+    func testRelaysInARowAreOneGroup() {
+        let items = ChatItem.build([
+            ChatMessage(id: "r1", role: .user, text: "[from the Workspace agent] one", ts: 1),
+            ChatMessage(id: "r2", role: .user, text: "[from the Workspace agent] two", ts: 2),
+            ChatMessage(id: "r3", role: .user, text: "[from the Workspace agent] three", ts: 3),
+            ChatMessage(id: "u", role: .user, text: "ship it", ts: 4),
+            ChatMessage(id: "r4", role: .user, text: "[from the Workspace agent] four", ts: 5),
+        ])
+        XCTAssertEqual(items.map(\.id), ["r1", "u", "r4"])
+        guard case .relays(_, let entries) = items[0] else { return XCTFail("expected a group") }
+        XCTAssertEqual(entries.map(\.id), ["r1", "r2", "r3"])
+        XCTAssertEqual(entries.map(\.body), ["one", "two", "three"])
     }
 
     func testSendToSessionIsASentRelayWithItsMessage() {
@@ -70,11 +84,14 @@ final class RelayTests: XCTestCase {
                             detail: .mcp(server: "shephrd", tool: "send_to_session", input: input), result: #"{"sent":"w1:t65"}"#)
         let spawn = ToolCall(name: "mcp__shephrd__spawn_session", hint: nil, state: .ok,
                              detail: .mcp(server: "shephrd", tool: "spawn_session", input: #"{"title":"X","prompt":"go"}"#))
-        let items = ChatItem.build([ChatMessage(id: "a", role: .assistant, text: "", ts: 5, tools: [send, spawn])])
-        XCTAssertEqual(items.map(\.id), ["relay-a-0", "session-a-1"])
-        guard case .sentRelay(_, _, let sent, let ts) = items[0] else { return XCTFail("expected a sent relay") }
+        let items = ChatItem.build([ChatMessage(id: "a", role: .assistant, text: "", ts: 5, tools: [send, send, spawn])])
+        XCTAssertEqual(items.map(\.id), ["relay-a-0", "session-a-2"])
+        guard case .relays(_, let entries) = items[0], case .sent(_, _, let sent, let ts)? = entries.first else { return XCTFail("expected a sent relay") }
+        XCTAssertEqual(entries.count, 2, "two sends in a row share the group")
         XCTAssertEqual(sent, SentRelay(tool: "send_to_session", to: "w1:t65", body: "The user added: show the error under the row."))
         XCTAssertEqual(ts, 5)
+        // A send is part of the agent's own turn: it doesn't end the live work block.
+        XCTAssertEqual(ChatItem.openWork([.work(WorkBlock(id: "w", steps: [], start: 0, end: 0)), items[0]], working: true), "w")
     }
 
     func testMessageProjectIsASentRelayAndAnEmptyMessageIsNot() {
@@ -88,38 +105,42 @@ final class RelayTests: XCTestCase {
         XCTAssertNil(SentRelay.of(ToolCall(name: "mcp__other__send_to_session", hint: nil)))
     }
 
-    // MARK: The fold
+    // MARK: The line
 
-    func testAShortBodyIsNotFolded() {
-        XCTAssertNil(RelayClamp.preview("Rebase on main, then rerun the tests."))
-        XCTAssertNil(RelayClamp.preview("one\ntwo\nthree\nfour"))
+    func testTheLineSaysWhoAndWhichWay() {
+        XCTAssertEqual(RelayLine.received(from: .workspaceAgent).text, "Received a message from Workspace agent")
+        XCTAssertEqual(RelayLine.received(from: .projectAgent).text, "Received a message from Project agent")
+        XCTAssertEqual(RelayLine.sent(to: "Mirror reattach", pending: false, failed: false).text, "Sent a message to Mirror reattach")
+        XCTAssertEqual(RelayLine.sent(to: "Mirror", pending: true, failed: false).text, "Sending a message to Mirror")
+        XCTAssertEqual(RelayLine.sent(to: "Mirror", pending: false, failed: true).text, "Couldn't send a message to Mirror")
     }
 
-    func testALongBodyFoldsToFourLines() {
-        let p = RelayClamp.preview("one\ntwo\nthree\nfour\nfive")
-        XCTAssertEqual(p, "one\ntwo\nthree\nfour…")
+    func testASendsFailureIsReadFromItsResult() {
+        func call(_ state: ToolState, _ result: String?) -> ToolCall {
+            ToolCall(name: "mcp__shephrd__send_to_session", hint: nil, state: state, result: result)
+        }
+        XCTAssertNil(SentRelay.failure(call(.ok, #"{"sent":"w1:t65"}"#)))
+        XCTAssertNil(SentRelay.failure(call(.pending, nil)))
+        XCTAssertEqual(SentRelay.failure(call(.ok, "No Session \"mirror\". Call list_sessions.")), "No Session \"mirror\". Call list_sessions.")
+        XCTAssertEqual(SentRelay.failure(call(.ok, #"{"error":"closed"}"#)), "closed")
+        XCTAssertEqual(SentRelay.failure(call(.error, nil)), "The message was not sent.")
     }
 
-    func testALongParagraphIsCutAtAWord() throws {
-        let body = String(repeating: "word ", count: 120)
-        let p = try XCTUnwrap(RelayClamp.preview(body))
-        XCTAssertLessThanOrEqual(p.count, RelayClamp.characters + 1)
-        XCTAssertTrue(p.hasSuffix("word…"), p)
+    // MARK: The opened body
+
+    func testALogFenceKeepsItsLinesAndAShellFenceStaysProse() {
+        let text = "Output:\n```\n[01] ok\n[02] FAILED\n```\nRun:\n```sh\nnpm run lint\n```\nThanks."
+        let parts = RelayPart.split(text)
+        XCTAssertEqual(parts.first, .prose("Output:"))
+        XCTAssertEqual(parts[1], .code("[01] ok\n[02] FAILED"))
+        guard case .prose(let rest) = parts[2] else { return XCTFail("expected prose, got \(parts[2])") }
+        XCTAssertTrue(rest.contains("```sh\nnpm run lint\n```"), "a shell fence is left for the command block")
+        XCTAssertTrue(rest.hasSuffix("Thanks."))
+        XCTAssertEqual(parts.count, 3)
     }
 
-    func testAnUnbrokenStringIsCutWhereItIs() throws {
-        let url = "https://example.com/" + String(repeating: "a", count: 600)
-        let p = try XCTUnwrap(RelayClamp.preview(url))
-        XCTAssertEqual(p.count, RelayClamp.characters + 1)
-    }
-
-    func testACodeFenceTheCutOpensIsClosed() throws {
-        let body = "Run this:\n```sh\nnpm ci\nnpm test\nnpm run lint\n```"
-        let p = try XCTUnwrap(RelayClamp.preview(body))
-        XCTAssertEqual(p, "Run this:\n```sh\nnpm ci\nnpm test\n…\n```")
-    }
-
-    func testTrailingBlankLinesAreDropped() {
-        XCTAssertEqual(RelayClamp.preview("one\n\n\n\nfive"), "one…")
+    func testPlainTextAndAnUnclosedFence() {
+        XCTAssertEqual(RelayPart.split("No code here."), [.prose("No code here.")])
+        XCTAssertEqual(RelayPart.split("Tail:\n```\nline 1\nline 2"), [.prose("Tail:"), .code("line 1\nline 2")])
     }
 }

@@ -1,28 +1,19 @@
 import Foundation
 
-// A message one agent sent another, drawn as its own block in both apps (Foundation only: the iPhone compiles this file
+// A message one agent sent another, as a quiet notice line in both apps (Foundation only: the iPhone compiles this file
 // too, mobile/project.yml). Two directions, one element:
-// - in the receiver's chat, the turn the server marked `ChatMessage.relay` ("Workspace agent → Mirror reattach");
-// - in the sender's chat, the tool call that sent it (`send_to_session`, `message_project`), with the message itself.
-// The block shows the body folded to a preview (`RelayClamp`); "Show more" opens it all, and the whole text is what is
-// selected and copied.
+// - in the receiver's chat, the turn the server marked `ChatMessage.relay`: "Received a message from Workspace agent";
+// - in the sender's chat, the tool call that sent it (`send_to_session`, `message_project`): "Sent a message to Mirror".
+// The line is collapsed by default; its chevron opens the whole message in place, selectable and copyable. Relays in a
+// row stack as one group (`RelayEntry.group`), so ten of them read as a short list, not ten spaced-out rows.
 
 extension ChatRelay.From {
-    /// The sender's name in the block's header.
+    /// The sender's name on the line.
     var label: String {
         switch self {
         case .workspaceAgent: return "Workspace agent"
         case .projectAgent: return "Project agent"
-        case .unknown: return "Another agent"
-        }
-    }
-
-    /// The SF Symbol before it.
-    var symbol: String {
-        switch self {
-        case .workspaceAgent: return "square.stack.3d.up"
-        case .projectAgent: return "point.3.connected.trianglepath.dotted"
-        case .unknown: return "person.2"
+        case .unknown: return "another agent"
         }
     }
 }
@@ -64,57 +55,112 @@ struct SentRelay: Hashable, Sendable {
               let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return [:] }
         return obj
     }
+
+    /// Why the send failed: the tool's error, a refusal it answered in plain text ("No Session …"), or a JSON `error`.
+    /// Nil while it runs and when it went through.
+    static func failure(_ call: ToolCall) -> String? {
+        let text = call.result?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        if call.state == .error { return text.isEmpty ? "The message was not sent." : text }
+        guard call.state != .pending, !text.isEmpty else { return nil }
+        guard let obj = text.data(using: .utf8).flatMap({ try? JSONSerialization.jsonObject(with: $0) as? [String: Any] }) else { return text }
+        return obj["error"] as? String
+    }
 }
 
-/// How long a relay shows folded. A Workspace agent's message can run to a page (a whole plan addition, a pasted log):
-/// the block shows its first lines and "Show more"; selecting or copying always takes the whole text.
-enum RelayClamp {
-    /// Lines shown folded, blank ones included.
-    static let lines = 4
-    /// Characters shown folded: about four lines at the block's width.
-    static let characters = 320
+/// One relay in a chat, either direction.
+enum RelayEntry: Hashable, Identifiable {
+    /// Another agent's message to this chat's agent.
+    case received(ChatMessage, ChatRelay)
+    /// This chat's agent's message to another: the call that sent it, at `ts`.
+    case sent(id: String, call: ToolCall, sent: SentRelay, ts: Double)
 
-    /// The folded text: at most `lines` lines and `characters` characters, cut at a word where there is one, with "…".
-    /// A code fence the cut leaves open is closed, so the preview still renders as code. Nil when the whole body fits.
-    static func preview(_ body: String) -> String? {
-        let all = body.split(separator: "\n", omittingEmptySubsequences: false)
-        var kept: [String] = []
-        var used = 0
-        var cut = false
-        for line in all {
-            if kept.count == lines { cut = true; break }
-            let room = characters - used
-            if line.count > room {
-                let part = wordPrefix(line, room)
-                if !part.isEmpty { kept.append(part) }
-                cut = true
-                break
-            }
-            kept.append(String(line))
-            used += line.count + 1
+    var id: String {
+        switch self {
+        case .received(let m, _): return m.id
+        case .sent(let id, _, _, _): return id
         }
-        guard cut else { return nil }
-        while let last = kept.last, last.trimmingCharacters(in: .whitespaces).isEmpty { kept.removeLast() }
-        guard !kept.isEmpty else { return "…" }
-        let fences = kept.filter { $0.trimmingCharacters(in: .whitespaces).hasPrefix("```") }.count
-        if fences % 2 == 1 {
-            // Inside a code block: the ellipsis goes on its own line, then the fence closes.
-            return kept.joined(separator: "\n") + "\n…\n```"
-        }
-        // "…to rebase." + "…" reads as four dots: a sentence end before the cut gives way to the ellipsis.
-        var out = kept.joined(separator: "\n").trimmingCharacters(in: .whitespaces)
-        while let last = out.last, ".,;:".contains(last) { out.removeLast() }
-        return out + "…"
     }
 
-    /// The first `n` characters of `line`, cut back to the last space when that leaves most of it (a long URL or hash
-    /// with no space is cut where it is).
-    static func wordPrefix(_ line: Substring, _ n: Int) -> String {
-        guard n > 0 else { return "" }
-        let head = line.prefix(n)
-        if let space = head.lastIndex(of: " "), head.distance(from: head.startIndex, to: space) > n / 2 {
-            return String(head[..<space]).trimmingCharacters(in: .whitespaces)
+    var ts: Double {
+        switch self {
+        case .received(let m, _): return m.ts
+        case .sent(_, _, _, let ts): return ts
         }
-        return String(head)
+    }
+
+    /// The whole message: what opens under the line, and what Copy takes.
+    var body: String {
+        switch self {
+        case .received(_, let r): return r.body
+        case .sent(_, _, let s, _): return s.body
+        }
+    }
+}
+
+/// The notice line's words: a lead ("Received a message from") and the other agent's name, drawn in a stronger ink.
+struct RelayLine: Equatable, Sendable {
+    var lead: String
+    var name: String
+
+    static func received(from: ChatRelay.From) -> RelayLine {
+        RelayLine(lead: "Received a message from", name: from.label)
+    }
+
+    /// `pending`: the call is still running. `failed`: it was refused or failed (the reason opens under the line).
+    static func sent(to name: String, pending: Bool, failed: Bool) -> RelayLine {
+        let lead = failed ? "Couldn't send a message to" : pending ? "Sending a message to" : "Sent a message to"
+        return RelayLine(lead: lead, name: name)
+    }
+
+    /// The whole line as one string (VoiceOver, help).
+    var text: String { "\(lead) \(name)" }
+}
+
+/// An opened message, cut at its code fences. A message often carries a whole log; the chat's markdown keeps a shell
+/// fence as a command block (`ReplyCommands`) but folds any other fence into one wrapped paragraph, so a log lost its
+/// lines. `.code` is such a fence (no shell command in it), drawn as-is in a monospace panel; the rest is `.prose`,
+/// shell fences included, for the chat's own reply renderer.
+enum RelayPart: Hashable, Sendable {
+    case prose(String)
+    case code(String)
+
+    static func split(_ text: String) -> [RelayPart] {
+        guard text.contains("```") else { return [.prose(text)] }
+        var out: [RelayPart] = []
+        var prose: [String] = []
+        var fence: [String]? = nil
+        var opener = ""
+        func flushProse() {
+            let s = prose.joined(separator: "\n").trimmingCharacters(in: .newlines)
+            if !s.isEmpty { out.append(.prose(s)) }
+            prose = []
+        }
+        for line in text.components(separatedBy: "\n") {
+            let bare = line.trimmingCharacters(in: .whitespaces)
+            if var body = fence {
+                if bare.hasPrefix("```") {
+                    let block = ([opener] + body + [line]).joined(separator: "\n")
+                    if ReplyCommands.split(block).contains(where: { if case .command = $0 { return true } else { return false } }) {
+                        prose.append(block)
+                    } else {
+                        flushProse()
+                        out.append(.code(body.joined(separator: "\n")))
+                    }
+                    fence = nil
+                } else {
+                    body.append(line)
+                    fence = body
+                }
+            } else if bare.hasPrefix("```") {
+                opener = line
+                fence = []
+            } else {
+                prose.append(line)
+            }
+        }
+        // A fence never closed: keep what it held as code, so nothing is lost.
+        if let body = fence { flushProse(); out.append(.code(body.joined(separator: "\n"))) }
+        flushProse()
+        return out
     }
 }
