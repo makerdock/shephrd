@@ -1371,6 +1371,9 @@ struct CloudLink: Codable, Hashable, Sendable {
     /// Reattach attempts made so far (0: none yet) and when the next is due (epoch ms).
     var attempt: Int?
     var nextAt: Double?
+    /// The tab's prompt can't be read after several attempts: Reset tab (`POST /agents/:paneId/reconnect?fresh=1`)
+    /// clears its screen and reconnects.
+    var canReset: Bool?
 
     /// The tab strip's short word for the state, after the ☁︎.
     var word: String {

@@ -7,7 +7,8 @@
  * `shephrd_runner=cloud` + `shephrd_box`:
  *
  * 1. **Foreground** (`herdr/client.ts` `paneProcessInfo`, classified by `foreground`): `attached` (ssh / instabox in
- *    the foreground), `shell` (the foreground process group is the pane's login shell alone: the mirror dropped),
+ *    the foreground), `stray` (that ssh, but to another tmux session than `TMUX_SESSION`: `detached`, never typed
+ *    into, and "type exit" said), `shell` (the foreground process group is the pane's login shell alone: the mirror dropped),
  *    `busy` (anything else: you ran something in the tab) or `unknown` (herdr gave nothing to go on; wait).
  * 2. **Box** (dropped panes only): one provider `list` per `boxCheckMs` (30 s), which never wakes a box. Running → go on.
  *    Paused or stopped → `paused`, deleted → `deleted`: nothing is typed, and the Session's card says so.
@@ -29,6 +30,16 @@
  * the same Attach step on the same backoff, which clears the line first; its link says when and which attempt.
  * Every pass that makes no attempt says why (`skip`), and a pane herdr can't classify is escalated too.
  *
+ * **What a drop leaves on the screen** (`screenLines`): the remote tmux's terminal modes outlive a dropped ssh. Mouse
+ * tracking makes every wheel scroll type a report (`65;60;20M`) at the prompt, wrapped across rows on a narrow screen;
+ * its scroll region pins its status row (`[agent] 0:bash* … "title" 00:41 16-Dec-26`) under every prompt drawn after.
+ * Every read leaves both out. The attach line resets those modes after ssh as well as before (`session.ts`
+ * `attachLine`), so a drop under it leaves a clean prompt; the reading is for tabs that dropped before that.
+ *
+ * **Reset tab**: after `RESET_AFTER` (5) attempts in a row that typed nothing, the link says so with `canReset`, and
+ * Reconnect with `fresh` (`?fresh=1`) clears the pane's screen (herdr `pane.clear`) before the same Attach step.
+ * Reconnect resolves only when the attach line ran; anything else is a `ReattachError` saying why.
+ *
  * Backoff, no cap: after attempt n the next waits `backoffMs[n-1]` (5 s, 15 s, 30 s, 1 min, 2 min, the last repeating), for as long as
  * the box runs, so every outage heals without a click and nothing asks the user to act. A box seen paused or stopped
  * starts the attempts over for when it runs again. The count starts over once a pane has stayed attached for `resetMs`
@@ -45,6 +56,7 @@
  */
 import type { CloudLink, CloudLinkState } from '@shephrd/shared';
 import type { PaneProcessInfo } from '../herdr/client.ts';
+import { TMUX_SESSION } from './prework.ts';
 import type { Box, BoxProvider } from './provider.ts';
 import { redact } from './secrets.ts';
 
@@ -54,12 +66,19 @@ export interface MirrorPane {
   boxId: string;
 }
 
-/** What a pane's terminal is running, as far as reattaching goes. */
-export type Foreground = 'attached' | 'shell' | 'busy' | 'unknown';
+/**
+ * What a pane's terminal is running, as far as reattaching goes. `stray`: an ssh to this pane's box, but to a tmux
+ * session other than the agent's (`TMUX_SESSION`), such as one an attach line corrupted by mouse junk opened.
+ */
+export type Foreground = 'attached' | 'stray' | 'shell' | 'busy' | 'unknown';
 
 const base = (s: string | null | undefined) => (s ?? '').split('/').pop() ?? '';
 /** Login and interactive shells a herdr pane starts (`-zsh`, `zsh`, `/bin/bash`). */
 const SHELL_RE = /^-?(zsh|bash|fish|sh|dash|ksh|tcsh|csh)$/;
+
+const cmdOf = (p: { cmdline?: string | null; argv?: string[] | null }) => p.cmdline ?? (p.argv ?? []).join(' ');
+/** The session a `tmux new-session … -s <name>` on an ssh command line names; null when it names none. */
+export const tmuxSession = (cmd: string): string | null => /\btmux\s+new-session\b.*?\s-s\s+'?([^\s']+)/.exec(cmd)?.[1] ?? null;
 
 /**
  * Classify `pane.process_info`. `shell` needs every signal to agree: the foreground process group is the pane's own
@@ -77,12 +96,15 @@ export function foreground(info: PaneProcessInfo | null | undefined, boxId: stri
   }
   // `instabox ssh` execs the system ssh (`… <box>@ssh.instabox.sh …`); either one in the foreground, naming this box,
   // is the mirror. An ssh to anywhere else, another box included, is something you ran.
-  const mirror = others.some((p) => {
+  const mirrors = others.filter((p) => {
     const name = base(p.argv0) || p.name;
-    const cmd = p.cmdline ?? (p.argv ?? []).join(' ');
-    return (name === 'ssh' || name === 'instabox') && cmd.includes(boxId);
+    return (name === 'ssh' || name === 'instabox') && cmdOf(p).includes(boxId);
   });
-  return mirror ? 'attached' : 'busy';
+  if (!mirrors.length) return 'busy';
+  // The mirror runs `tmux new-session -A -s agent`. One naming another session is attached to the box but not to the
+  // agent: `-A` made that session up. A command line that names no session is read as before, attached.
+  const sessions = mirrors.map((p) => tmuxSession(cmdOf(p)));
+  return sessions.every((n) => n !== null && n !== TMUX_SESSION) ? 'stray' : 'attached';
 }
 
 /** What ssh (or the network) prints when a session is cut, anywhere on a line: the old TUI's text may sit beside it. */
@@ -102,6 +124,33 @@ const isPrompt = (line: string, prompt: string) => skeleton(line) === skeleton(p
  * typed, so reading the screen leaves them out; `attachLine` resets the mode before ssh starts.
  */
 export const stripMouseReports = (s: string) => s.replace(/(?:\x1b?\[<)?\d{1,4};\d{1,4};\d{1,4}[Mm]/g, '');
+const MOUSE_REPORT = /\d{1,4};\d{1,4};\d{1,4}[Mm]/;
+
+/**
+ * tmux's default status row (`[agent] 0:bash*  "title" 00:41 16-Dec-26`). A dropped ssh leaves it pinned under the
+ * prompt (tmux's scroll region is never reset), whole on a line of its own or as its right-hand part beside a prompt
+ * drawn over it. It is the remote's last frame, never something typed, so reading the screen leaves it out.
+ */
+const TMUX_STATUS_RIGHT = /\s{2,}"[^"]*" \d{2}:\d{2} \d{2}-[A-Z][a-z]{2}-\d{2}\s*$/;
+const TMUX_STATUS_LEFT = /^\[[^\]\s]+\](?: +\d+:\S+)+\s*$/;
+export const stripTmuxStatus = (line: string) => {
+  const rest = line.replace(TMUX_STATUS_RIGHT, '');
+  return TMUX_STATUS_LEFT.test(rest) ? '' : rest;
+};
+
+/**
+ * A screen as the lines the checks read: mouse reports a narrow screen wrapped onto the next row joined back first,
+ * then reports, the tmux status row and a trailing `^C` left out, blank lines dropped.
+ */
+export function screenLines(screen: string): string[] {
+  const rows: string[] = [];
+  for (const row of screen.split('\n')) {
+    const prev = rows.at(-1);
+    if (prev !== undefined && MOUSE_REPORT.test(prev) && /[\d;]$/.test(prev) && /^[\d;]*[Mm]/.test(row)) rows[rows.length - 1] = prev + row;
+    else rows.push(row);
+  }
+  return rows.map((l) => stripTmuxStatus(stripMouseReports(l).trimEnd()).replace(/\^C\s*$/, '').trimEnd()).filter((l) => l.trim());
+}
 
 export interface DropReading {
   /** The pane sits at the bare prompt a drop (or our own failed attach) left: typing the attach line is safe. */
@@ -125,10 +174,7 @@ const YOURS = 'Something was typed or run in this tab after the connection dropp
  * `type` clears the line and reads the prompt fresh before it types anything.
  */
 export function readDrop(screen: string, attachLine: string): DropReading {
-  const lines = screen
-    .split('\n')
-    .map((l) => stripMouseReports(l).replace(/\^C\s*$/, '').trimEnd())
-    .filter((l) => l.trim());
+  const lines = screenLines(screen);
   // Our own Ctrl+C / Ctrl+U clean-ups (`freshPrompt`, a refused line) leave the same bare prompt drawn again and again:
   // those repeats are one prompt, not commands you ran, or a failed attempt would hand the tab over for good.
   while (lines.length > 1 && skeleton(lines.at(-1)!) && !DROP_RE.test(lines.at(-1)!) && isPrompt(lines.at(-2)!, lines.at(-1)!)) lines.splice(-2, 1);
@@ -168,7 +214,7 @@ export function readDrop(screen: string, attachLine: string): DropReading {
  * `❯`, a clock's `]`), never a word that someone typed. */
 export async function echoed(readScreen: () => Promise<string>, typed: string, prompt: string, tries = 20, gapMs = 150): Promise<boolean> {
   for (let i = 0; i < tries; i++) {
-    const last = stripMouseReports(await readScreen().catch(() => '')).split('\n').map((l) => l.trimEnd()).findLast((l) => l.trim());
+    const last = screenLines(await readScreen().catch(() => '')).at(-1);
     if (last?.endsWith(typed)) {
       const bare = last.slice(0, last.length - typed.length).trimEnd();
       if (isPrompt(bare, prompt) || (bare && !/[A-Za-z0-9]$/.test(bare))) return true;
@@ -185,6 +231,8 @@ export interface ReattachHerdr {
   readScreen(paneId: string): Promise<string>;
   sendText(paneId: string, text: string): Promise<void>;
   sendKeys(paneId: string, keys: string[]): Promise<void>;
+  /** herdr `pane.clear`: wipe the pane's screen and scrollback (the Reset tab action). The shell keeps running. */
+  clear?(paneId: string): Promise<void>;
 }
 
 export interface ReattachDeps {
@@ -279,6 +327,8 @@ interface Watch {
   screenAt: number;
   /** When the attach line was last typed. */
   typedAt: number;
+  /** Attempts in a row that typed nothing (the prompt line couldn't be shown empty, or the line never echoed). */
+  blank: number;
   /** When this episode began (down with its box running); null while attached or while the box is down. */
   downSince: number | null;
   /** This episode, or the deletion, was already reported. */
@@ -299,9 +349,16 @@ export const DEFAULT_BACKOFF_MS = [5_000, 15_000, 30_000, 60_000, 120_000];
 const ESCALATE_AFTER_MS = 900_000;
 /** The least time between an attach line and a Reconnect typing another. */
 const RECONNECT_GAP_MS = 10_000;
+/** After this many attempts in a row that typed nothing, the link offers Reset tab (`canReset`). */
+export const RESET_AFTER = 5;
+
+/** What one attach attempt did (`type`). */
+export type AttemptResult = 'typed' | 'not-empty' | 'not-echoed' | 'not-shell' | 'hot';
 
 const HOT = 'Something in this tab has been using a lot of CPU for several minutes (a retry loop, perhaps), so Shephrd will not type into it. Stop it (Ctrl+C) and the tab reconnects by itself.';
 const PAUSED = 'Its cloud box is paused, so the tab is disconnected. Nothing is lost: send it a message to wake the box, and the tab reconnects by itself.';
+const STRAY = "The tab is connected to its cloud box, but to a tmux session other than the agent's, so it shows an empty shell. Type exit in the tab and Shephrd reconnects it to the agent.";
+const UNREADABLE = "Shephrd can't read the tab's prompt line (the screen holds what the dropped connection left), so nothing was typed. Reset tab clears the tab's screen and reconnects.";
 const DELETED = 'Its cloud box was deleted (closed, or its 24-hour limit passed), so the tab has nothing to connect to. Work that was pushed is on GitHub; close the Session.';
 
 export class MirrorReattach {
@@ -336,7 +393,8 @@ export class MirrorReattach {
     const w = this.watches.get(paneId);
     if (!w?.link) return null;
     // Progress is read live, not stored in the link: it changes with every attempt, and the apps show it as it is.
-    return { ...w.link, attempt: w.attempts, ...(w.nextAt > this.now() ? { nextAt: w.nextAt } : {}) };
+    const canReset = w.blank >= RESET_AFTER && (w.link.state === 'detached' || w.link.state === 'reconnecting');
+    return { ...w.link, attempt: w.attempts, ...(w.nextAt > this.now() ? { nextAt: w.nextAt } : {}), ...(canReset ? { canReset, detail: `${w.link.detail} ${UNREADABLE}` } : {}) };
   }
 
   /** How many attach lines were typed into a pane since it last recovered. For tests and logs. */
@@ -347,7 +405,7 @@ export class MirrorReattach {
   private watch(p: MirrorPane): Watch {
     let w = this.watches.get(p.paneId);
     if (!w || w.boxId !== p.boxId) {
-      w = { boxId: p.boxId, link: null, attempts: 0, nextAt: 0, tail: null, tailAt: 0, attachedSince: null, firstSeenAt: this.now(), everAttached: false, typedAt: Number.NEGATIVE_INFINITY, downSince: null, escalated: false, skipped: '', unknownSince: null, screenAt: Number.NEGATIVE_INFINITY, cpu: null, hotSince: null, hot: false };
+      w = { boxId: p.boxId, link: null, attempts: 0, nextAt: 0, tail: null, tailAt: 0, attachedSince: null, firstSeenAt: this.now(), everAttached: false, typedAt: Number.NEGATIVE_INFINITY, blank: 0, downSince: null, escalated: false, skipped: '', unknownSince: null, screenAt: Number.NEGATIVE_INFINITY, cpu: null, hotSince: null, hot: false };
       this.watches.set(p.paneId, w);
     }
     return w;
@@ -483,6 +541,7 @@ export class MirrorReattach {
       w.skipped = '';
       w.attachedSince ??= now;
       w.everAttached = true;
+      w.blank = 0;
       w.tail = null;
       w.downSince = null;
       w.escalated = false;
@@ -500,6 +559,11 @@ export class MirrorReattach {
       return;
     }
     w.attachedSince = null;
+    if (fg === 'stray') {
+      w.tail = null;
+      this.skip(p, w, "the tab is connected to the box but not to the agent's tmux session (never typed into)");
+      return this.down(p, w, 'detached', STRAY);
+    }
     if (fg === 'busy') {
       w.tail = null;
       this.skip(p, w, 'something else is running in the tab (never typed into)');
@@ -574,7 +638,8 @@ export class MirrorReattach {
     if (w.escalated || now - w.downSince < (this.deps.escalateAfterMs ?? ESCALATE_AFTER_MS)) return;
     w.escalated = true;
     const mins = Math.round((now - w.downSince) / 60_000);
-    this.deps.onEscalate?.({ paneId: p.paneId, boxId: p.boxId, kind: 'stuck', detail: `${detail} Down for ${mins} min, ${w.attempts} reattach attempts.${w.attempts === 0 && w.skipped ? ` No attempt yet: ${w.skipped}.` : ''}`, attempts: w.attempts });
+    const reset = w.blank >= RESET_AFTER ? ` The last ${w.blank} attempts typed nothing because the prompt can't be read: POST /api/agents/${p.paneId}/reconnect?fresh=1 clears the tab and reconnects.` : '';
+    this.deps.onEscalate?.({ paneId: p.paneId, boxId: p.boxId, kind: 'stuck', detail: `${detail} Down for ${mins} min, ${w.attempts} reattach attempts.${w.attempts === 0 && w.skipped ? ` No attempt yet: ${w.skipped}.` : ''}${reset}`, attempts: w.attempts });
   }
 
   /**
@@ -588,10 +653,7 @@ export class MirrorReattach {
       await this.deps.herdr.sendKeys(paneId, ['ctrl+c']);
       await new Promise((r) => setTimeout(r, gap));
     }
-    const lines = stripMouseReports(await this.deps.herdr.readScreen(paneId).catch(() => ''))
-      .split('\n')
-      .map((l) => l.replace(/\^C\s*$/, '').trimEnd())
-      .filter((l) => l.trim());
+    const lines = screenLines(await this.deps.herdr.readScreen(paneId).catch(() => ''));
     const [prev, last] = lines.slice(-2);
     if (!prev || !last || !skeleton(last) || DROP_RE.test(last) || !isPrompt(last, prev)) return null;
     return last;
@@ -600,22 +662,30 @@ export class MirrorReattach {
   /**
    * Type the attach line, after one more look at the foreground. Counts as an attempt whether or not it attaches. The
    * prompt line is cleared and read fresh first (`freshPrompt`), and Enter is pressed only when the line then reads
-   * exactly "<that prompt> <the attach line>": anything else is cleared with Ctrl+U and nothing runs.
+   * exactly "<that prompt> <the attach line>": anything else is cleared with Ctrl+U and nothing runs. Says what it did:
+   * only `typed` pressed Enter. The backoff runs from when the attempt ended, not when it began.
    */
-  private async type(p: MirrorPane, w: Watch) {
-    if (w.hot) return false;
-    if (foreground(await this.deps.herdr.processInfo(p.paneId).catch(() => null), p.boxId) !== 'shell') return false;
+  private async type(p: MirrorPane, w: Watch): Promise<AttemptResult> {
+    if (w.hot) return 'hot';
+    if (foreground(await this.deps.herdr.processInfo(p.paneId).catch(() => null), p.boxId) !== 'shell') return 'not-shell';
     const backoff = this.deps.backoffMs ?? DEFAULT_BACKOFF_MS;
     w.attempts++;
-    w.nextAt = this.now() + backoff[Math.min(w.attempts, backoff.length) - 1]!;
+    const wait = backoff[Math.min(w.attempts, backoff.length) - 1]!;
+    const done = (r: AttemptResult): AttemptResult => {
+      w.nextAt = this.now() + wait;
+      if (r === 'not-empty' || r === 'not-echoed') w.blank++;
+      if (r === 'typed') w.blank = 0;
+      return r;
+    };
+    w.nextAt = this.now() + wait;
     w.tail = null;
     w.typedAt = this.now();
     const prompt = await this.freshPrompt(p.paneId);
     if (prompt === null) {
-      console.error(`[cloud] reattach ${p.paneId}: couldn't show the prompt line empty; typed nothing (attempt ${w.attempts})`);
-      return true;
+      console.error(`[cloud] reattach ${p.paneId}: couldn't show the prompt line empty; typed nothing (attempt ${w.attempts}, ${w.blank + 1} in a row)`);
+      return done('not-empty');
     }
-    if (foreground(await this.deps.herdr.processInfo(p.paneId).catch(() => null), p.boxId) !== 'shell') return true;
+    if (foreground(await this.deps.herdr.processInfo(p.paneId).catch(() => null), p.boxId) !== 'shell') return done('not-shell');
     const line = this.deps.attachLine(p.boxId);
     await this.deps.herdr.sendText(p.paneId, line);
     // The line was empty (`freshPrompt`), so whatever precedes the echoed attach line is the shell's prompt, however it
@@ -623,37 +693,40 @@ export class MirrorReattach {
     // last line after a prompt; a slow echo gets about three seconds.
     if (!(await echoed(() => this.deps.herdr.readScreen(p.paneId), line, prompt))) {
       await this.deps.herdr.sendKeys(p.paneId, ['ctrl+u']);
-      console.error(`[cloud] reattach ${p.paneId}: the attach line never showed on the prompt; cleared it, retrying in ${Math.round((w.nextAt - this.now()) / 1000)}s (attempt ${w.attempts})`);
-      return true;
+      console.error(`[cloud] reattach ${p.paneId}: the attach line never showed on the prompt; cleared it, retrying in ${Math.round(wait / 1000)}s (attempt ${w.attempts})`);
+      return done('not-echoed');
     }
     await this.deps.herdr.sendKeys(p.paneId, ['enter']);
     console.error(`[cloud] reattach ${p.paneId}: typed the attach line for ${p.boxId} (attempt ${w.attempts})`);
-    return true;
+    return done('typed');
   }
 
   /**
-   * The Reconnect action: you asked, so the screen check and the attempt cap don't apply, but the rest does. The
-   * pane must be a mirror pane at its shell (never typed into anything else) and its box must be running.
+   * The Reconnect action: you asked, so the screen check and the backoff don't apply, but the rest does. The pane must
+   * be a mirror pane at its shell (never typed into anything else) and its box must be running. With `fresh` (Reset
+   * tab) the pane's screen is cleared first (herdr `pane.clear`), so what a dropped connection left on it (tmux's status
+   * row, mouse junk) can't stop the prompt from being read. Resolves only when the attach line was typed and run.
    */
-  async reconnect(paneId: string): Promise<{ ok: true; already: boolean }> {
+  async reconnect(paneId: string, opts: { fresh?: boolean } = {}): Promise<{ ok: true; already: boolean }> {
     // Never beside a pass: both would see the shell and type the line twice.
     for (let i = 0; this.busy && i < 200; i++) await new Promise((r) => setTimeout(r, 50));
     if (this.busy) throw new ReattachError(409, 'Shephrd is checking this tab right now. Try again in a moment.');
     this.busy = true;
     try {
-      return await this.reconnectNow(paneId);
+      return await this.reconnectNow(paneId, opts.fresh ?? false);
     } finally {
       this.busy = false;
     }
   }
 
-  private async reconnectNow(paneId: string): Promise<{ ok: true; already: boolean }> {
+  private async reconnectNow(paneId: string, fresh: boolean): Promise<{ ok: true; already: boolean }> {
     const p = (await this.deps.panes())?.find((x) => x.paneId === paneId);
     if (!p) throw new ReattachError(404, 'That is not a cloud Session tab.');
     const w = this.watch(p);
     const fg = foreground(await this.deps.herdr.processInfo(paneId).catch(() => null), p.boxId);
     if (fg === 'attached') return { ok: true, already: true };
     if (w.hot) throw new ReattachError(409, 'Something in this tab is using a lot of CPU. Stop it (Ctrl+C) first, then reconnect.');
+    if (fg === 'stray') throw new ReattachError(409, STRAY);
     if (fg === 'busy') throw new ReattachError(409, 'Something is running in this tab. Stop it (Ctrl+C) so the tab is back at its shell prompt, then reconnect.');
     if (fg === 'unknown') throw new ReattachError(409, "herdr can't say what this tab is running right now. Try again in a moment.");
     const boxes = await this.listBoxes(true);
@@ -664,8 +737,17 @@ export class MirrorReattach {
     if (box.state !== 'running') throw new ReattachError(409, 'The cloud box is not running yet. The tab reconnects by itself when it is.');
     // Pressed again while the last attach line is still connecting: don't type a second one over it.
     if (this.now() - w.typedAt < RECONNECT_GAP_MS) throw new ReattachError(409, 'The tab is already reconnecting. Give it a few seconds.');
+    if (fresh) {
+      if (!this.deps.herdr.clear) throw new ReattachError(409, "This server can't clear a tab's screen.");
+      await this.deps.herdr.clear(paneId);
+      await new Promise((r) => setTimeout(r, this.deps.cancelGapMs ?? 250));
+      console.error(`[cloud] reattach ${paneId}: cleared the tab's screen (Reset tab)`);
+    }
     w.attempts = 0;
-    if (!(await this.type(p, w))) throw new ReattachError(409, 'The tab changed while reconnecting. Try again.');
+    const r = await this.type(p, w);
+    if (r === 'not-empty') throw new ReattachError(409, fresh ? "Shephrd still can't show the tab's prompt line empty, so it typed nothing. Something may be typing into the tab; try again in a moment." : UNREADABLE);
+    if (r === 'not-echoed') throw new ReattachError(409, "The attach line didn't come out on the tab's prompt (something kept typing into it, such as mouse scrolling), so it was cleared and nothing ran. Try again, or reset the tab.");
+    if (r !== 'typed') throw new ReattachError(409, 'The tab changed while reconnecting. Try again.');
     this.set(paneId, w, 'reconnecting', 'The tab lost its connection to the cloud box. Reconnecting.');
     return { ok: true, already: false };
   }

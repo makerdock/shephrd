@@ -174,6 +174,15 @@ export async function sendKeys(paneId: string, keys: string[]): Promise<void> {
   await request('pane.send_keys', { pane_id: paneId, keys });
 }
 
+/**
+ * `pane.clear`: wipe a pane's screen and scrollback; the shell in it keeps running and redraws its prompt. It also
+ * drops what a remote left drawn on the screen, such as a dropped tmux's pinned status row (checked against herdr on
+ * 2026-12-15). The cloud mirror's Reset tab (`cloud/reattach.ts`).
+ */
+export async function clearPane(paneId: string): Promise<void> {
+  await request('pane.clear', { pane_id: paneId });
+}
+
 export async function focusAgent(paneId: string): Promise<void> {
   await request('agent.focus', { target: paneId });
 }

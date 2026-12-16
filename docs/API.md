@@ -25,7 +25,7 @@ A phone reaches a small allowlist of these routes through a separate, opt-in lis
 | POST | `/agents/:paneId/prompt` `{text}` | Types `text` into the agent and presses Enter. A local agent still launching (its first turn, up to 60 s; herdr refuses it) is retried for 10 s (`send_to_session`, `message_project`: 65 s), then `agent_starting`. A cloud Session's mirror pane: into its box, confirmed ("Cloud Sessions" → Prompts; errors carry `code` `box_unreachable`, `box_no_agent`, `box_unconfirmed` or `agent_blocked`). |
 | POST | `/agents/:paneId/prompt/answer` `{optionIndex, expect}` or `{text, expect}` | Answers a blocked agent's prompt the ovis way: finds the options on screen, presses ↑/↓ to the chosen one, Enter (never types the option's number; many menus aren't numbered). `text` only when `prompt.freeText`. 409 when the prompt on screen is no longer `expect`. For a cloud Session's mirror pane with a `session.cloud.link`, nothing is typed: `{optionIndex: 0}` on a `detached` link is its card's Reconnect (the same as `/reconnect`), anything else is 409 with `link.detail`. |
 | POST | `/agents/:paneId/keys` `{keys[]}` | Raw keys (`pane.send_keys`, which works while blocked): Esc, interrupts. Use `/prompt/answer` for options. 409 with the reason for a cloud Session's mirror pane that is not attached to its box (`session.cloud.link`): the pane shows this Mac's shell then. |
-| POST | `/agents/:paneId/reconnect` | Reattaches a cloud Session's mirror tab whose connection to its box dropped ("Cloud Sessions" → Reconnecting). → `{ok: true, already}` (`already`: it was attached). 404 not a mirror tab; 409 with what to do instead (something is running in the tab, the box is paused or deleted); 502 Instabox unreachable. Localhost only. |
+| POST | `/agents/:paneId/reconnect` (`?fresh=1`: Reset tab) | Reattaches a cloud Session's mirror tab whose connection to its box dropped ("Cloud Sessions" → Reconnecting). `?fresh=1` clears the pane's screen first (`link.canReset`). → `{ok: true, already}` (`already`: it was attached) only once the attach line ran. 404 not a mirror tab; 409 with what to do instead (something is running in the tab, the tab is on another tmux session, the box is paused or deleted, the prompt couldn't be shown empty, the line never echoed); 502 Instabox unreachable. Localhost only. |
 | POST | `/agents/:paneId/focus` | Focuses the pane in the herdr TUI ("Open in herdr"). |
 
 ### Screen prompts (an agent stuck on an interactive terminal prompt)
@@ -1719,7 +1719,8 @@ Session whose `session.cloud` is set:
 ```ts
 SessionInfo.cloud?: { box: string; provider: 'instabox'; link?: CloudLink; chat?: CloudChatState }   // from the pane stamps shephrd_runner=cloud, shephrd_box
 CloudLink { state: 'reconnecting' | 'paused' | 'deleted' | 'detached'; detail: string; canReconnect: boolean; since: number;
-            attempt?: number /* reattach attempts made so far */; nextAt?: number /* next attempt, epoch ms */ }
+            attempt?: number /* reattach attempts made so far */; nextAt?: number /* next attempt, epoch ms */;
+            canReset?: boolean /* the prompt can't be read after 5 attempts in a row: offer Reset tab (?fresh=1) */ }
 CloudChatState { source: 'transcript' | 'screen' | 'none'; reason?: 'mirror-down' | 'reading-failed' | 'no-transcript'
                  | 'box-paused' | 'box-deleted' | 'idle-empty'; readAt?: number; screenAt?: number; failures?: number; nextReadAt?: number }
 ```
@@ -1740,13 +1741,18 @@ CloudChatState { source: 'transcript' | 'screen' | 'none'; reason?: 'mirror-down
   network) and the chat keeps its last messages with `reason: 'reading-failed'`, then catches up when it returns.
 
 - **Reconnecting.** The tab's pane runs `instabox ssh <box> -- -t -o ForwardAgent=no -o ClearAllForwardings=yes -o
-  ServerAliveInterval=15 -o ServerAliveCountMax=8 tmux new-session -A -s agent`. The keepalives carry it through up to
+  ServerAliveInterval=15 -o ServerAliveCountMax=8 tmux new-session -A -s agent`, between two `printf`s that reset
+  the terminal modes a remote tmux sets (mouse tracking, bracketed paste, scroll region, alternate screen): the one
+  after ssh is what a drop runs next, so the tab is left at a clean prompt, and mouse reports that land before Enter
+  attach to that `printf`, never to the session name. The keepalives carry it through up to
   2 minutes of lost network. When the ssh still ends (the Mac slept, the network reset), the box and its agent keep
   running and the pane is left at this Mac's shell. The server (`server/src/cloud/reattach.ts`) looks at every pane
   stamped `shephrd_runner=cloud` + `shephrd_box` every 5 s and sets `session.cloud.link` while one is not attached
   (absent when attached):
   - It reads herdr's `pane.process_info`. The foreground process group being the pane's login shell alone is a drop;
-    `ssh` / `instabox` in the foreground is attached; anything else means you are running something there.
+    `ssh` / `instabox` in the foreground is attached, unless its command names another tmux session than `agent`
+    (`stray`: shown `detached`, never typed into; type `exit` in the tab); anything else means you are running
+    something there.
   - For a dropped pane it asks Instabox for the box's state (a list, which never wakes a box), at most every 30 s. `paused` (paused or
     stopped) and `deleted`: nothing is typed. No "Needs you" card is raised for any link state (the cards read off the tab's
     screen are still not shown while a link is set, but a prompt the agent's hooks captured keeps its card, so a paused
@@ -1759,14 +1765,19 @@ CloudChatState { source: 'transcript' | 'screen' | 'none'; reason?: 'mirror-down
     empty (text left on it is cleared; nothing is remembered about the prompt, so any tab works at its first drop).
     If that can't be shown nothing is typed. Otherwise it types the same fixed attach line, and presses Enter only when
     the line reads exactly "<prompt> <attach line>" (else Ctrl+U clears it). The line is built from
-    the box id alone; nothing from a request, a pane or a box goes into it.
+    the box id alone; nothing from a request, a pane or a box goes into it. Every read of the screen leaves out mouse
+    reports (also when wrapped across rows) and tmux's default status row, which a dropped tmux leaves pinned under
+    the prompt.
   - Retries wait 15 s, 30 s, 60 s, 2 min, then 5 min, with no cap while the box runs. A tab that is still down after
     15 minutes is reported once per episode to the Workspace agent (a `[report]`, never a card). The count starts over once the tab has stayed attached for 10 minutes, or
     when the box was seen paused and runs again.
   - `detached`: you typed or ran something in the tab after the drop, or something is running in it. Something *running* (a foreground process) is never typed into: the text says so and offers Reconnect. Text or a command left at the shell is retried by itself once the screen has sat unchanged for 60 s: the line is cleared, the fixed attach line typed, on the normal backoff; the text names the time and attempt ("will clear the line and reconnect at HH:MM (attempt N)"). A pane herdr can't classify, or one that made no attempt, is escalated with the reason ("No attempt yet: …"), never as a bare "0 attempts".
     Shephrd leaves the tab alone, with no card; **Reconnect** (`POST /agents/:paneId/reconnect`, also what
     `/agents/:paneId/prompt/answer` `{optionIndex: 0}` does for such a pane). Reconnect clears the prompt line (Ctrl+C)
-    and types the attach line; it still refuses while something runs in the tab or the box is not running.
+    and types the attach line; it still refuses while something runs in the tab or the box is not running, and it
+    answers 200 only once the line ran (409 with the reason when the prompt couldn't be shown empty or the line never
+    echoed). After 5 attempts in a row that typed nothing the link has `canReset` and says so: **Reset tab**
+    (`POST /agents/:paneId/reconnect?fresh=1`) clears the pane's screen (herdr `pane.clear`) and then reconnects.
   - While a link is set, `/agents/:paneId/keys` and `/agents/:paneId/prompt/answer` type nothing into the pane (409).
     Messages are unaffected: they go into the box over exec.
 
