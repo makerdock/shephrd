@@ -12,7 +12,7 @@ enum ShortcutAction: String, CaseIterable, Sendable {
     // The Mac only: the window, sidebar and side chat have no phone counterpart, and closing tabs, booking time and the
     // Playbook use routes that are not on the phone's LAN allowlist.
     case newWindow, closeTab, toggleSidebar, toggleSideChat, toggleDetails, showWorkspaces, showIdeas, previousSidebarTab, nextSidebarTab
-    case bookTime, playbook, machines, devTools, terminal
+    case bookTime, playbook, machines, devTools, terminal, showShortcuts, attachScreenshot
     // The phone only: the Workspaces list's search, the artifact browser and the media viewer.
     case search, back, forward, reload, find, previousItem, nextItem, dismiss, open
 }
@@ -86,6 +86,11 @@ enum ShortcutCatalog {
         Shortcut(action: .machines, key: "m", modifiers: [.command, .shift], title: "Machines", platform: .mac),
         Shortcut(action: .terminal, key: "t", modifiers: [.option, .command], title: "New Terminal", platform: .mac),
         Shortcut(action: .devTools, key: "l", modifiers: [.option, .command], title: "Developer Tools", platform: .mac),
+        // Help ▸ Keyboard Shortcuts (`ShortcutsHelpSheet`).
+        Shortcut(action: .showShortcuts, key: "/", modifiers: .command, title: "Keyboard Shortcuts", platform: .mac),
+        // Shephrd's own window as a pending attachment of the side chat's composer. Next to macOS's ⇧⌘3/4/5 screenshot
+        // keys on purpose and free of them (⇧⌘2 is unused by the system).
+        Shortcut(action: .attachScreenshot, key: "2", modifiers: [.shift, .command], title: "Attach Screenshot", platform: .mac),
 
         Shortcut(action: .search, key: "f", modifiers: .command, title: "Search Workspaces", platform: .phone),
         Shortcut(action: .back, key: "[", modifiers: .command, title: "Back", platform: .phone),

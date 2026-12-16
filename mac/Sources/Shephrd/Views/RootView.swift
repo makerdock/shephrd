@@ -138,6 +138,7 @@ struct RootView: View {
         }
         .overlay(alignment: .bottom) { ToastView() }
         .sheet(isPresented: $store.showBooking) { BookMeetingSheet() }
+        .sheet(isPresented: $store.showShortcuts) { ShortcutsHelpSheet() }
         .sheet(isPresented: $store.showCoverage) { CoverageSheet() }
         .sheet(item: Binding(
             get: { store.subagentsFor.map { IdentifiedString(id: $0) } },

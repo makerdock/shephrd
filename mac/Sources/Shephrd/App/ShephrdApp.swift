@@ -311,6 +311,10 @@ struct ShephrdCommands: Commands {
             Button("Toggle Side Chat") { layout?.toggleSideChat() }
                 .shortcut(.toggleSideChat)
                 .disabled(layout == nil)
+            // Shephrd's window as a pending image in the side chat's composer (`WindowCapture`); opens the panel.
+            Button("Attach Screenshot") { if let store { WindowCapture.attach(NSApp.keyWindow, to: store) } }
+                .shortcut(.attachScreenshot)
+                .disabled(store?.selectedWorkspace == nil)
             // A taken-over Session's details column, floating over its full-bleed terminal (`TakeoverStage`).
             Button("Toggle Details") { layout?.toggleTakeoverDetail() }
                 .shortcut(.toggleDetails)
@@ -344,6 +348,11 @@ struct ShephrdCommands: Commands {
                 .disabled(store == nil)
             Button("Playbook…") { store?.showPlaybook = true }
                 .shortcut(.playbook)
+                .disabled(store == nil)
+        }
+        CommandGroup(after: .help) {
+            Button("Keyboard Shortcuts") { store?.showShortcuts = true }
+                .shortcut(.showShortcuts)
                 .disabled(store == nil)
         }
         // ⌘-arrows navigate when the composer is empty or no text field has focus; with text in the composer they
