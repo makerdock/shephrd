@@ -454,6 +454,14 @@ struct APIClient: Sendable {
         try await send(OrchestratorHarnessStatus.self, "PUT", "orchestrator/harness", body: update, timeout: APIClient.slowTimeout)
     }
 
+    /// `GET /supervisor/harness`: the Supervisor's own harness and model. A server from before it has no route (404).
+    func supervisorHarness() async throws -> SupervisorHarnessStatus { try await send(SupervisorHarnessStatus.self, "GET", "supervisor/harness") }
+
+    /// `PUT /supervisor/harness`: a PATCH; it lands at the Supervisor's next turn boundary.
+    func setSupervisorHarness(_ update: SupervisorHarnessUpdate) async throws -> SupervisorHarnessStatus {
+        try await send(SupervisorHarnessStatus.self, "PUT", "supervisor/harness", body: update, timeout: APIClient.slowTimeout)
+    }
+
     // MARK: Composio (outside apps, docs/API.md "Composio"). The key goes to the server once and never comes back.
 
     func composioStatus() async throws -> ComposioStatus { try await send(ComposioStatus.self, "GET", "composio") }
