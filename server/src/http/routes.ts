@@ -38,7 +38,7 @@ import { RootError, ghForCaller, openWorkspaceRequest } from '../workspaces/open
 import { which } from '../pa/acpx.ts';
 import { startProject } from '../hierarchy/projects.ts';
 import { startCloudTab } from '../tabs/cloud-tab.ts';
-import { onHarnessSettingsChange, readHarnessSettings } from '../settings.ts';
+import { readHarnessSettings } from '../settings.ts';
 import { Interviews } from '../alignment/interview.ts';
 import { Scheduler } from '../calendar/scheduler.ts';
 import { shephrdRouter } from './shephrd-routes.ts';
@@ -528,7 +528,6 @@ export function apiRouter(fleet: Fleet, skills: Pick<SkillsRouterOptions, 'servi
   const supervisor = supervisorRouter(fleet, { agents: workspaceAgents.agents });
   // A Workspace agent's reply to a Supervisor instruction goes back as `[report] <Workspace> replied: …` (workspace-agent/agent.ts `instruct`).
   workspaceAgents.agents.onSupervisorReply = (reply) => supervisor.agent.replied(reply, supervisorReplyReport(fleet, reply));
-  onHarnessSettingsChange((next, previous) => { if (next.orchestrator !== previous.orchestrator) supervisor.agent.reconfigure(); });
   r.use(supervisor);
   // Prod watch's settings write (prodwatch/settings-route.ts): Mac only, like the Supervisor's.
   r.use(prodwatchSettingsRouter({ emit: (ev) => fleet.emit('event', ev) }));
