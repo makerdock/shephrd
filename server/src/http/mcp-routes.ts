@@ -27,6 +27,7 @@ import { requestForSession } from '../workspace-agent/ledger.ts';
 import { handoffRouter } from '../handoff/routes.ts';
 import { runTelemetryOp, telemetryScope } from '../telemetry/api.ts';
 import { TelemetryQueryError } from '../telemetry/query.ts';
+import { READ_BYTES, untrustedBlock } from '../untrusted.ts';
 
 /**
  * The supervisor tools, called by the `shephrd` MCP server (plugins/claude-code/mcp/server.ts, also loaded by OpenCode)
@@ -63,7 +64,7 @@ export function mcpRouter(fleet: Fleet, interviews: Interviews, scheduler: Sched
     }
   });
 
-  /** An agent's recent transcript (or terminal) as plain text, newest last. */
+  /** An agent's recent transcript (or terminal) as text, newest last: bounded and fenced as UNTRUSTED (`untrusted.ts`). */
   r.get('/agents/:paneId', async (req, res) => {
     try {
       const c = caller(fleet, req);
@@ -79,9 +80,11 @@ export function mcpRouter(fleet: Fleet, interviews: Interviews, scheduler: Sched
             return `${m.role.toUpperCase()}: ${truncate(m.text, 1500)}${tools}`;
           })
           .join('\n\n');
-        return void res.json({ paneId, mode: 'transcript', text });
+        return void res.json({ paneId, mode: 'transcript', text: untrustedBlock(text, { source: `conversation of ${paneId}`, maxLines: null, maxBytes: READ_BYTES }) });
       }
-      res.json({ paneId, mode: 'terminal', text: content?.mode === 'terminal' ? content.text : await readPane(paneId, lines) });
+      const screen = content?.mode === 'terminal' ? content.text : await readPane(paneId, lines);
+      // Another agent's terminal: ANSI stripped, bounded, fenced as UNTRUSTED (untrusted.ts), never read as instructions.
+      res.json({ paneId, mode: 'terminal', text: untrustedBlock(screen.split('\n').slice(-lines).join('\n'), { source: `terminal of ${paneId}`, maxLines: null, maxBytes: READ_BYTES }) });
     } catch (err) {
       fail(res, err);
     }
