@@ -190,8 +190,9 @@ export function workspaceAgentRouter(fleet: Fleet, prompts: PromptParser) {
   });
 
   /**
-   * `OrchestratorHarnessUpdate` PATCH → the new `OrchestratorHarnessStatus`. A saved change stops every running agent
-   * (the model setting's precedent): each starts fresh on the new driver with its next message — sessions don't port.
+   * `OrchestratorHarnessUpdate` PATCH → the new `OrchestratorHarnessStatus`. The config is checked first (422, nothing
+   * written, when it can't run); a saved change reaches each running agent at the end of its turn (`reconfigure()`), the
+   * conversation handed over to the new driver — native session ids don't port.
    */
   r.put('/orchestrator/harness', async (req, res) => {
     const patch = parseOrchestratorHarness(req.body);
@@ -201,9 +202,8 @@ export function workspaceAgentRouter(fleet: Fleet, prompts: PromptParser) {
     if (failure) return void res.status(422).json({ error: failure.reason, check: failure.check });
     try {
       // eve is an orchestrator-only driver: it never becomes the primary harness new Sessions start on.
-      const status = applyOrchestratorHarness(patch);
+      applyOrchestratorHarness(patch);
       if (patch.driver !== undefined || patch.harness !== undefined || patch.model !== undefined) for (const a of agents.all()) a.reconfigure();
-      void status;
       res.json(orchestratorHarnessView());
     } catch (err) {
       res.status(500).json({ error: (err as Error).message });
