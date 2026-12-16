@@ -349,8 +349,9 @@ struct PRNotice: View {
     }
 }
 
-/// The bottom bar as a composer card: the summary field on top, then a footer with the quiet verdict control, the
-/// pending line-comment chip, the "Send to" switch and Submit review, the one ink capsule.
+/// The bottom bar as a composer card: the summary field with the one review button (the ink capsule) beside it, then
+/// a row with the line-comment chip and the "Send to" switch. There is no verdict to pick: the button approves while
+/// the summary is empty and requests changes once it isn't (a comment on your own PR).
 struct PRReviewBar: View {
     @Bindable var model: PRViewerModel
     @Environment(\.renderingSnapshot) private var snapshot
@@ -358,32 +359,14 @@ struct PRReviewBar: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            // An AppKit-backed field doesn't draw off screen: the snapshot shows the draft as text.
-            Group {
-                if snapshot {
-                    Text(model.reviewBody.isEmpty ? placeholder : model.reviewBody)
-                        .foregroundStyle(model.reviewBody.isEmpty ? Theme.textFaint : Theme.textStrong)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                } else {
-                    TextField(placeholder, text: $model.reviewBody, axis: .vertical)
-                        .textFieldStyle(.plain)
-                        .lineLimit(2...6)
-                        .focused($focused)
-                }
+            // The summary and the one review button side by side; the button sits on the field's last line.
+            HStack(alignment: .bottom, spacing: 12) {
+                field
+                submit
             }
-            .font(Theme.font(13))
-            .padding(.horizontal, 14).padding(.top, 12).padding(.bottom, 8)
-            .frame(minHeight: 52, alignment: .topLeading)
-            .disabled(model.submittingReview)
-            // One row when it fits; narrower, the verdict and chip on one row, the switch under it and Submit at the trailing edge.
-            ViewThatFits(in: .horizontal) {
-                HStack(spacing: 10) { verdict; chip; Spacer(minLength: 8); sendTo; divider; submit }
-                VStack(alignment: .leading, spacing: 8) {
-                    HStack(spacing: 10) { verdict; chip; Spacer(minLength: 0) }
-                    HStack(spacing: 10) { sendTo; Spacer(minLength: 8); submit }
-                }
-            }
-            .padding(.horizontal, 12).padding(.bottom, 10)
+            .padding(.leading, 14).padding(.trailing, 10).padding(.top, 12)
+            HStack(spacing: 10) { chip; Spacer(minLength: 8); sendTo }
+                .padding(.horizontal, 12).padding(.top, 8).padding(.bottom, 10)
         }
         .background(RoundedRectangle(cornerRadius: Theme.radiusCard, style: .continuous).fill(Theme.ink2))
         .overlay(RoundedRectangle(cornerRadius: Theme.radiusCard, style: .continuous)
@@ -393,8 +376,24 @@ struct PRReviewBar: View {
         .background(Theme.surface)
     }
 
-    private var verdict: some View {
-        PRVerdictControl(selection: $model.reviewEvent).disabled(model.submittingReview)
+    private var field: some View {
+        // An AppKit-backed field doesn't draw off screen: the snapshot shows the draft as text.
+        Group {
+            if snapshot {
+                Text(model.reviewBody.isEmpty ? placeholder : model.reviewBody)
+                    .foregroundStyle(model.reviewBody.isEmpty ? Theme.textFaint : Theme.textStrong)
+                    .lineLimit(6)
+            } else {
+                TextField(placeholder, text: $model.reviewBody, axis: .vertical)
+                    .textFieldStyle(.plain)
+                    .lineLimit(2...6)
+                    .focused($focused)
+            }
+        }
+        .font(Theme.font(13))
+        .frame(maxWidth: .infinity, minHeight: 34, alignment: .topLeading)
+        .padding(.bottom, 4)
+        .disabled(model.submittingReview)
     }
 
     @ViewBuilder private var chip: some View {
@@ -407,8 +406,8 @@ struct PRReviewBar: View {
                 .labelsHidden()
                 .toggleStyle(MiniSwitchToggleStyle())
             Text("Send to").foregroundStyle(Theme.textFaint).fixedSize()
-            // Capped, not framed: a `.frame(maxWidth:)` still reports the whole name as its ideal width, which made
-            // `ViewThatFits` fall back to two rows for a long name and left a gap after a short one.
+            // Capped, not framed: a `.frame(maxWidth:)` still reports the whole name as its ideal width, so a long
+            // name would squeeze the chip instead of truncating.
             CappedWidth(max: 220) {
                 Text(model.sessionName ?? "Session").foregroundStyle(Theme.textStrong)
                     .lineLimit(1).truncationMode(.middle)
@@ -420,22 +419,50 @@ struct PRReviewBar: View {
         .layoutPriority(-1)
     }
 
-    private var divider: some View { Rectangle().fill(Theme.line).frame(width: 1, height: 16) }
-
+    /// The one review button. Its verdict follows the summary (`PRViewerModel.reviewEvent`): Approve while it is empty,
+    /// Request changes once anything is typed, Comment on your own PR. The width is the widest label it can show, so a
+    /// change of label never moves the row; the new word cross-fades in.
     private var submit: some View {
-        Button {
+        let labels = model.isOwnPR ? ["Comment"] : ["Approve", "Request changes"]
+        return Button {
             Task { await model.submitReview() }
         } label: {
-            HStack(spacing: 6) {
-                if model.submittingReview { Spinner(size: 10, color: Theme.onInk) }
-                Text(model.submittingReview ? "Submitting…" : "Submit review")
+            ZStack {
+                // Sizing only: every label it can show, the busy one with its spinner.
+                ForEach(labels, id: \.self) { Text($0).hidden() }
+                HStack(spacing: 6) { Spinner(size: 10, color: Theme.onInk); Text("Submitting…") }.hidden()
+                HStack(spacing: 6) {
+                    if model.submittingReview { Spinner(size: 10, color: Theme.onInk) }
+                    Text(submitLabel)
+                }
+                .id(submitLabel)
+                .motionTransition(.asymmetric(insertion: .opacity.combined(with: .offset(y: 4)),
+                                              removal: .opacity.combined(with: .offset(y: -4))))
             }
+            .motion(Motion.quick, value: submitLabel)
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(submitLabel)
         }
         .buttonStyle(InkCapsuleButtonStyle())
         .disabled(!model.canSubmitReview)
         .keyboardShortcut(.return, modifiers: [.command, .shift])
         .fixedSize()
-        .help(model.canSubmitReview ? "Submit the review (⇧⌘↩)" : "Write a summary or add a line comment first")
+        .help(submitHelp)
+    }
+
+    private var submitLabel: String {
+        model.submittingReview ? "Submitting…" : model.reviewEvent.title
+    }
+
+    private var submitHelp: String {
+        if model.isOwnPR {
+            return model.canSubmitReview
+                ? "Your own PR: GitHub takes no approval or change request from you, so this posts a comment (⇧⌘↩)"
+                : "Write a comment or add a line comment first"
+        }
+        return model.hasSummary
+            ? "Request changes with what you wrote (⇧⌘↩). Clear it to approve instead"
+            : "Approve this PR (⇧⌘↩). Type a summary to request changes instead"
     }
 
     private var pendingChip: some View {
@@ -454,11 +481,8 @@ struct PRReviewBar: View {
     }
 
     private var placeholder: String {
-        switch model.reviewEvent {
-        case .approve: return "Approve, optionally with a note"
-        case .requestChanges: return "What needs to change"
-        case .comment: return model.pending.isEmpty ? "Review summary" : "Review summary (optional)"
-        }
+        if model.isOwnPR { return model.pending.isEmpty ? "Write a comment" : "Add a note to your line comments (optional)" }
+        return "Leave empty to approve, or write what needs to change"
     }
 }
 
@@ -494,42 +518,6 @@ struct MiniSwitchToggleStyle: ToggleStyle {
         .opacity(enabled ? 1 : 0.5)
         .motion(Motion.quick, value: on)
         .accessibilityRepresentation { Toggle(isOn: configuration.$isOn) { configuration.label } }
-    }
-}
-
-/// The small verdict control: a quiet 24 pt track, the chosen verdict raised on it.
-struct PRVerdictControl: View {
-    @Binding var selection: PRViewerModel.ReviewEvent
-    @Environment(\.isEnabled) private var enabled
-
-    var body: some View {
-        HStack(spacing: 2) {
-            ForEach(PRViewerModel.ReviewEvent.allCases) { e in
-                let on = selection == e
-                let iconColor: Color = (on && e == .approve) ? Theme.ok : Theme.textFaint
-                Button { selection = e } label: {
-                    HStack(spacing: 5) {
-                        if let symbol = e.symbol {
-                            Image(systemName: symbol).font(.system(size: 10.5, weight: .semibold))
-                                .foregroundStyle(iconColor)
-                        }
-                        Text(e.title).font(Theme.font(12, on ? .semibold : .medium))
-                    }
-                    .foregroundStyle(on ? Theme.textStrong : Theme.text)
-                    .lineLimit(1)
-                    .padding(.horizontal, 10).frame(height: 20)
-                    .background(RoundedRectangle(cornerRadius: Theme.radiusSm, style: .continuous).fill(on ? Theme.ink3 : .clear))
-                    .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .accessibilityAddTraits(on ? .isSelected : [])
-            }
-        }
-        .padding(2).frame(height: 24)
-        .background(RoundedRectangle(cornerRadius: Theme.radiusMd, style: .continuous).fill(Theme.ink1))
-        .opacity(enabled ? 1 : 0.5)
-        .motion(Motion.quick, value: selection)
-        .fixedSize()
     }
 }
 

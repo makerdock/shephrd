@@ -157,7 +157,7 @@ enum PRViewerSnapshot {
                 print(name)
             }
         }
-        // The viewer alone with a review in progress: two pending line comments, Request changes, Send to Session off.
+        // The viewer alone with a review in progress: two pending line comments, a summary (so Request changes), Send to Session off.
         PRViewerFixtures.startTab = .files
         let ref = PRRef(url: "https://github.com/acme/app/pull/412", repo: "acme/app", number: 412, workspaceId: "wA", orchestratorId: "wA:t1")
         let store = AppStore(demo: true, prefs: UserDefaults(suiteName: "PRViewerSnapshot")!)
@@ -166,7 +166,6 @@ enum PRViewerSnapshot {
         model.tab = .files
         model.pending = [PrLineComment(path: "src/alerts.ts", line: 12, side: "RIGHT", startLine: nil, startSide: nil, body: "Add a test for the `low` branch."),
                          PrLineComment(path: "Sources/App/AlertRow.swift", line: 8, side: "RIGHT", startLine: 7, startSide: "RIGHT", body: "Use a Label here.")]
-        model.reviewEvent = .requestChanges
         model.reviewBody = "Two small things, then it's good to go."
         model.sendToSession = false
         model.notice = "Comment posted and sent to Price alerts"
