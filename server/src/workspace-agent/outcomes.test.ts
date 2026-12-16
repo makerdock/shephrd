@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import type { OutcomeDelivery, RequestRecord } from '@shephrd/shared';
-import { type ClosePr, OutcomeError, applyDecision, applyDelivery, autoCloseReason, awaitingUser, closeReady, decisionPrompt, outcomeFooter, readDelivery } from './outcomes.ts';
+import { type ClosePr, OutcomeError, ownPrs, applyDecision, applyDelivery, autoCloseReason, awaitingUser, closeReady, decisionPrompt, outcomeFooter, readDelivery } from './outcomes.ts';
 import { REPORTING_FOOTER, briefFor, KIND_BRIEF } from './sessions.ts';
 import { heuristic, type SessionFacts } from './health.ts';
 
@@ -157,4 +157,37 @@ test('the approval a live Session gets carries the exact command, who approved a
   assert.ok(prompt.includes('npm install foo') && prompt.includes('2026-12-05T14:03:00.000Z'));
   assert.match(approvalMessage(d, decision, false), /Session that is now closed/);
   assert.equal(decisionPrompt(d, applyDecision({ delivery: d, decision: null, status: 'review' } as never, 'not-now', null)), null);
+});
+
+// ---- Sibling Sessions on one request (req_0c397e00: PR #530 merged and closed a Session still building) ----
+test('ownPrs: a PR on another Session\'s branch, or only on the shared request, is not this Session\'s', () => {
+  const pr = (n: number, head: string | null) => ({ ...merged(n), head });
+  const all = [pr(530, 'feat/other-0c39'), pr(531, 'feat/mine-0c39'), pr(532, null)];
+  const none = new Set<string>();
+  assert.deepEqual(ownPrs(all, { branch: 'feat/mine-0c39', urls: none }).map((p) => p.number), [531]);
+  assert.deepEqual(ownPrs(all, { branch: null, urls: none }), [], 'no branch and no record: none is its own');
+  assert.deepEqual(ownPrs(all, { branch: 'feat/mine-0c39', urls: new Set([all[2]!.url]) }).map((p) => p.number), [531, 532], 'a PR its harness recorded opening is its own');
+});
+
+test('a sibling Session whose own PRs are none is not closed by another Session\'s merged PR', () => {
+  const pr = (n: number, head: string) => ({ ...merged(n), head });
+  const shared = [pr(530, 'feat/sibling-0c39')];
+  const mine = ownPrs(shared, { branch: 'feat/building-0c39', urls: new Set() });
+  assert.equal(autoCloseReason('pr', null, mine, 'main', undefined, 'ws:t1N'), null);
+  const sibling = ownPrs(shared, { branch: 'feat/sibling-0c39', urls: new Set() });
+  assert.match(autoCloseReason('pr', null, sibling, 'main', undefined, 'ws:t2') ?? '', /#530 merged to main/);
+});
+
+test('plan approval closes only the Session that delivered the plan, not a sibling still building on the request', () => {
+  const r = request({ delivery: deliver('plan'), decision: { kind: 'approve', note: null, at: T0 } });
+  assert.equal(r.delivery?.orchestratorId, 'ws:t1');
+  assert.equal(autoCloseReason('plan', r, [], 'main', undefined, 'ws:t1'), 'its plan was approved');
+  assert.equal(autoCloseReason('plan', r, [], 'main', undefined, 'ws:t1N'), null);
+  assert.equal(closeReady(r, 'ws:t1N'), null);
+  assert.ok(closeReady(r), 'without a Session id the old behaviour stays (the Needs-you card paths)');
+});
+
+test('plan approval does not close the delivering Session while it has an open PR of its own', () => {
+  const r = request({ delivery: deliver('plan'), decision: { kind: 'approve', note: null, at: T0 } });
+  assert.equal(autoCloseReason('plan', r, [open(9)], 'main', undefined, 'ws:t1'), null);
 });
