@@ -15,6 +15,18 @@ export interface Box {
   createdAt?: number;
 }
 
+/** `create` was refused because a box with that name already exists (a retry after a lost reply, say). Never wraps another error. */
+export class BoxNameConflictError extends Error {
+  readonly boxName: string;
+  constructor(boxName: string, detail: string) {
+    super(`a box named ${boxName} already exists: ${detail}`);
+    this.boxName = boxName;
+  }
+}
+
+/** Whether a create failure's text says the name is taken (the instabox CLI reports it in its message, exit code varies). */
+export const isNameConflict = (message: string): boolean => /already exists|already in use|name (is )?(taken|in use)|\bconflict\b|\b409\b/i.test(message);
+
 export interface CreateBoxOptions {
   name: string;
   /** A prepared snapshot to start from (preferred), else a template. */
@@ -82,6 +94,8 @@ export class FakeProvider implements BoxProvider {
   async create(opts: CreateBoxOptions): Promise<Box> {
     this.calls.push({ op: 'create', args: [opts] });
     if (this.failCreate) throw this.failCreate;
+    // Like the real provider: a name is held by one box at a time.
+    if ([...this.boxes.values()].some((b) => b.name === opts.name)) throw new BoxNameConflictError(opts.name, 'name already exists');
     const box: Box = { id: `box-${++this.n}`, name: opts.name, state: 'running', meta: { ...opts.meta } };
     this.boxes.set(box.id, box);
     return { ...box };

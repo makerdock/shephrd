@@ -91,6 +91,13 @@ function loadOffsets(): Record<string, number> {
  */
 export const loopback: Loopback = httpLoopback(() => config.port);
 
+/** A box was deleted or found gone: forget its last screen folder (`<dataDir>/cloud/<box>/`), its cached transcript and its bridge entry. */
+function dropBoxRecord(boxId: string) {
+  lastScreens.forget(boxId);
+  boxTranscripts?.forget(boxId);
+  instance?.bridge.untrack(boxId);
+}
+
 /** The process-wide cloud runner (Instabox), made on first use. Tests build their own `CloudBoxes` / `CloudBridge`. */
 export function cloud(provider: BoxProvider = new InstaboxProvider()) {
   if (instance) return instance;
@@ -113,7 +120,7 @@ export function cloud(provider: BoxProvider = new InstaboxProvider()) {
     },
   });
   const registry = new WorkerBoxRegistry(path.join(config.dataDir, 'cloud', 'worker-boxes.json'));
-  instance = { boxes: new CloudBoxes(provider, { instanceId: instanceId(config.dataDir), recorded: () => recordedBoxes(registry, offsets) }), bridge, registry };
+  instance = { boxes: new CloudBoxes(provider, { instanceId: instanceId(config.dataDir), recorded: () => recordedBoxes(registry, offsets), onRemoved: dropBoxRecord }), bridge, registry };
   return instance;
 }
 
@@ -222,7 +229,7 @@ async function openMirror(rt: CloudRuntime, herdr: MirrorHerdr, box: string, ws:
     await herdr.reportWorking(tab.paneId);
   } catch (err) {
     if (tab) await herdr.closeTab(tab.tabId).catch(() => {});
-    await rt.boxes.provider.remove(box).catch((e) => console.error(`[cloud] couldn't delete ${box}:`, redact((e as Error).message)));
+    await rt.boxes.removeBox(box).catch((e) => console.error(`[cloud] couldn't delete ${box}:`, redact((e as Error).message)));
     throw err instanceof CloudError ? err : new CloudError(502, `Starting ${what}'s tab failed: ${(err as Error).message}`);
   }
   rt.bridge.track(box, tab.paneId, 'working');
@@ -452,10 +459,6 @@ export async function closeCloud(o: Orchestrator, opts: { discard: boolean }): P
   const out = await boxes.close(box, repo || 'unknown/unknown', opts);
   if (out.closed) {
     bridge.untrack(box);
-    if (out.deleted) {
-      lastScreens.forget(box);
-      boxTranscripts?.forget(box);
-    }
   }
   return out;
 }
@@ -531,7 +534,7 @@ async function reap(fleet: { orchestrators(): Orchestrator[] }, workerBoxes: str
     // Worker boxes go through `worker-boxes.ts` (the pushed-work check first).
     if (live.has(b.id) || isWorkerBox(b) || b.state === 'running' || b.state === 'creating') continue;
     console.error(`[cloud] reaping orphaned box ${b.id} (${b.state}, session ${b.meta.shephrd_session ?? '?'})`);
-    await instance.boxes.provider.remove(b.id).catch((err) => console.error(`[cloud] reap ${b.id}:`, redact((err as Error).message)));
+    await instance.boxes.removeBox(b.id).catch((err) => console.error(`[cloud] reap ${b.id}:`, redact((err as Error).message)));
     instance.bridge.untrack(b.id);
   }
 }
