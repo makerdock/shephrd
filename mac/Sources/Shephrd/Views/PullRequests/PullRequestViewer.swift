@@ -4,8 +4,8 @@ import WebKit
 
 /// The in-app PR viewer: full size over the page area (`RootView`, like `ArtifactViewer`), covering the chat and the
 /// right column, with the side chat hidden. A toolbar (title, `#n · state · checks · author · branch`, the owning
-/// Session's chip, Merge, Open on GitHub, Done), then Conversation / Files changed / Checks, and the review bar
-/// (Comment / Approve / Request changes, a summary, the pending line comments, Send to Session). Esc or Done closes it;
+/// Session's chip, Merge, Open on GitHub, with Back leading), then Conversation / Files changed / Checks, and the review bar
+/// (Comment / Approve / Request changes, a summary, the pending line comments, Send to Session). Back, Esc or ⌘[ closes it;
 /// so does picking another page.
 struct PullRequestViewer: View {
     @Environment(AppStore.self) private var store
@@ -14,7 +14,7 @@ struct PullRequestViewer: View {
     @State private var model: PRViewerModel
     /// The merge method waiting for its confirmation (`squash`, `merge`, `rebase`).
     @State private var confirmMerge: String?
-    /// Done or Esc with an unsent review: asks whether to keep it for later or discard it.
+    /// Back or Esc with an unsent review: asks whether to keep it for later or discard it.
     @State private var confirmClose = false
 
     /// `draft`: what was being written the last time this PR was open (`AppStore.prDrafts`); `saveDraft` keeps it there.
@@ -28,7 +28,7 @@ struct PullRequestViewer: View {
         _model = State(initialValue: model)
     }
 
-    /// Done and Esc: straight away with nothing unsent, else ask (the draft is kept either way unless you discard it).
+    /// Back, Esc and ⌘[: straight away with nothing unsent, else ask (the draft is kept either way unless you discard it).
     private func close() {
         if model.hasUnsent { confirmClose = true } else { onClose() }
     }
@@ -141,13 +141,18 @@ struct PullRequestViewer: View {
 
     private var toolbar: some View {
         HStack(spacing: 8) {
-            PRViewerStateBadge(state: model.detail?.state ?? "open", draft: model.detail?.draft ?? false)
-            VStack(alignment: .leading, spacing: 2) {
-                Text(model.detail?.title ?? "Pull request #\(model.ref.number)")
-                    .font(Theme.font(15, .bold)).tracking(-0.3).foregroundStyle(Theme.textStrong).lineLimit(1).truncationMode(.tail)
-                subtitle.font(Theme.font(11.5)).foregroundStyle(Theme.text).lineLimit(1).truncationMode(.middle)
+            // Back shares the title's baseline, so it reads as part of the title row, not the two-line block.
+            HStack(alignment: .firstTextBaseline, spacing: 10) {
+                ViewerBackButton { close() }
+                PRViewerStateBadge(state: model.detail?.state ?? "open", draft: model.detail?.draft ?? false)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(model.detail?.title ?? "Pull request #\(model.ref.number)")
+                        .font(Theme.font(15, .bold)).tracking(-0.3).foregroundStyle(Theme.textStrong).lineLimit(1).truncationMode(.tail)
+                    subtitle.font(Theme.font(11.5)).foregroundStyle(Theme.text).lineLimit(1).truncationMode(.middle)
+                }
+                .frame(minWidth: 170, alignment: .leading)
+                .layoutPriority(1)
             }
-            .frame(minWidth: 170, alignment: .leading)
             .layoutPriority(1)
             Spacer(minLength: 12)
             sessionChip
@@ -156,10 +161,6 @@ struct PullRequestViewer: View {
             Button { openOnGitHub() } label: { Label("GitHub", systemImage: "arrow.up.right.square") }
                 .buttonStyle(OutlineCapsuleButtonStyle())
                 .help("Open on GitHub")
-                .fixedSize()
-            Button("Done") { close() }
-                .buttonStyle(OutlineCapsuleButtonStyle())
-                .help("Back to the page (Esc)")
                 .fixedSize()
         }
         .padding(.horizontal, 16)
@@ -270,6 +271,7 @@ struct PullRequestViewer: View {
             Button("") { model.tab = .files }.keyboardShortcut("2", modifiers: .command)
             Button("") { model.tab = .checks }.keyboardShortcut("3", modifiers: .command)
             Button("") { close() }.keyboardShortcut(.cancelAction).disabled(store.showPalette || confirmClose || confirmMerge != nil)
+            Button("") { close() }.keyboardShortcut("[", modifiers: .command).disabled(store.showPalette || confirmClose || confirmMerge != nil)
         }
         .buttonStyle(.plain)
         .frame(width: 0, height: 0)
