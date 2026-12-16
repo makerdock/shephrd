@@ -35,6 +35,7 @@ import { registerLaunchers } from './system/launchers.ts';
 import { sweepUploads } from './handoff/store.ts';
 import { startWorktreeSweep } from './worktrees/live.ts';
 import { scratch, startScratchCleanup } from './scratch/live.ts';
+import { pinExistingInstall } from './workspace-agent/orchestrator-harness.ts';
 import { migrationsFor } from './workspace-agent/migration.ts';
 import { registryOf } from './skills/routes.ts';
 import { SkillsService } from './skills/service.ts';
@@ -45,6 +46,10 @@ import { listenProblem } from './listen-problem.ts';
 
 // Tools Shephrd installs land in ~/.local/bin (setup/): everything this process spawns must find them there.
 process.env.PATH = setupPath();
+
+// Before any Workspace agent starts: an install with prior state is pinned to the harness it runs today, so the eve default
+// (new installs and new agents only) never reaches it (workspace-agent/orchestrator-harness.ts).
+if (pinExistingInstall()) console.log('[shephrd] pinned the Workspace agent harness of this existing install');
 
 const fleet = new Fleet();
 // No herdr server answering? Start one (detached, outlives this process), and again if it dies, at most every 5 min.
