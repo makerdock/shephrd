@@ -168,6 +168,19 @@ export function apiRouter(fleet: Fleet, skills: Pick<SkillsRouterOptions, 'servi
     }
   });
 
+  /**
+   * Removes a Workspace from the list for good: recorded by repo, so it does not come back while herdr still has a
+   * workspace on that repo. Closes no herdr workspace or pane. 404 for an unknown Workspace. Not on the phone's allowlist.
+   */
+  r.delete('/workspaces/:id', async (req, res) => {
+    try {
+      if (!(await fleet.removeWorkspace(req.params.id))) return void res.status(404).json({ error: 'workspace not found' });
+      res.json({ ok: true });
+    } catch (err) {
+      fail(res, err);
+    }
+  });
+
   // A Workspace's logo and "Refetch logo" (`workspaces/logo-routes.ts`).
   r.use(logoRouter(fleet));
   // Where a Workspace's new Sessions run: auto / this machine / Instabox (`workspaces/runner-pin-routes.ts`).
