@@ -1,7 +1,7 @@
 import type { SpawnedAgent } from '@shephrd/shared';
 import { TOOL_LAUNCH_WAIT_MS, promptPane } from '../cloud/prompt.ts';
 import { cloudActed, workerBoxes } from '../cloud/session.ts';
-import { closePane, removeWorktree } from '../herdr/client.ts';
+import { closePane, deliveryNote, removeWorktree, type PromptDelivery } from '../herdr/client.ts';
 import { systemTurn } from '../transcripts/notice.ts';
 import { unsaved } from '../workspace-agent/sessions.ts';
 import { type Caller, ScopeError } from './scope.ts';
@@ -23,7 +23,7 @@ export interface WorkerControlDeps {
   removeWorktree(workspaceId: string): Promise<void>;
   /** Taken before the Worker closes, called once it has: its scratch folder goes (scratch/live.ts). */
   scratch(where: { pane: string; workspace?: string }): () => void;
-  prompt(paneId: string, text: string): Promise<void>;
+  prompt(paneId: string, text: string): Promise<PromptDelivery | void>;
   acted(paneId: string): void;
 }
 
@@ -71,7 +71,8 @@ export async function closeWorker(c: Caller, args: { worker?: unknown; discard?:
 export async function messageWorker(c: Caller, args: { worker?: unknown; text?: unknown }, deps: WorkerControlDeps) {
   const w = workerOf(c, args.worker);
   if (typeof args.text !== 'string' || !args.text.trim()) throw new ScopeError(400, 'text is required');
-  await deps.prompt(w.paneId, systemTurn('shephrd', `Message from your Project agent: ${args.text.trim()}`));
+  const delivery = (await deps.prompt(w.paneId, systemTurn('shephrd', `Message from your Project agent: ${args.text.trim()}`))) ?? 'picked_up';
   deps.acted(w.paneId);
-  return { ok: true, delivered: w.paneId };
+  const note = deliveryNote(delivery);
+  return { ok: true, delivered: w.paneId, delivery, ...(note ? { note } : {}) };
 }

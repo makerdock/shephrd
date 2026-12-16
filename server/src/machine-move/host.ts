@@ -119,7 +119,7 @@ export function jobHost(fleet: Fleet): JobHost {
     // `checkout` picked this folder, and the records are restored into it: never swap in a Workspace on another folder.
     openWorkspace: (root) => github.openWorkspace(root, { allowDuplicateRepo: true }),
     startAssist: which('claude') ? (o) => startAssist(o) : null,
-    promptAssist: (paneId, text) => promptAgent(paneId, text),
+    promptAssist: async (paneId, text) => void (await promptAgent(paneId, text)),
     assistStatus: (paneId) => {
       const status = fleet.herdrAgent(paneId)?.agent_status;
       return status === undefined ? null : status === 'working' || status === 'blocked' ? 'working' : 'idle';

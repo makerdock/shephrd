@@ -114,7 +114,7 @@ describe('messages to a cloud mirror pane', () => {
   it('POST /agents/:paneId/prompt reaches the box, and never asks herdr to type into the pane', async () => {
     const at = core.herdrCalls.length;
     const r = await send('Use the blue one.\n\tSecond "line" $HOME `x` \'q\'');
-    assert.deepEqual([r.status, r.body], [200, { ok: true }]);
+    assert.deepEqual([r.status, r.body], [200, { ok: true, delivery: 'picked_up' }]);
     assert.equal(box.pasted(), 'Use the blue one.\n\tSecond "line" $HOME `x` \'q\'');
     const t = box.tmux();
     assert.ok(t.some((a) => a[0] === 'paste-buffer' && a.includes('-p')), 'bracketed paste: newlines are not Enter');
@@ -218,7 +218,7 @@ describe('local panes are unchanged', () => {
   it('a pane whose stamps cannot be read is left to herdr to judge', async () => {
     const at = core.herdrCalls.length;
     await mod.promptPane('wP:gone', 'x', { provider: () => assert.fail('no box') });
-    assert.deepEqual(core.herdrCalls.slice(at), ['pane.get', 'agent.prompt']);
+    assert.deepEqual(core.herdrCalls.slice(at), ['pane.get', 'agent.get', 'agent.prompt']);
   });
 
   const launching = { code: 'agent_not_ready', message: 'agent wP:p1 is not an active named agent' };
@@ -238,12 +238,25 @@ describe('local panes are unchanged', () => {
     assert.ok(!core.herdrCalls.slice(at).some((m) => m.startsWith('pane.send')));
   });
 
-  it("herdr's other refusals stand, unretried (a shell in the foreground, a blocked agent)", async () => {
-    for (const r of [{ code: 'agent_not_ready', message: 'agent wP:p1 is no longer the pane foreground process' }, { code: 'agent_blocked', message: 'agent wP:p1 is blocked and requires interactive input' }]) {
-      core.refusePrompt.push({ ...r });
-      const at = core.herdrCalls.length;
-      assert.equal((await send('hi', WS_PANE)).body.error, r.message);
-      assert.equal(core.herdrCalls.slice(at).filter((m) => m === 'agent.prompt').length, 1);
-    }
+  it("herdr's other refusals stand: a blocked agent unretried, a shell in the foreground asked once more and refused", async () => {
+    const blocked = { code: 'agent_blocked', message: 'agent wP:p1 is blocked and requires interactive input' };
+    core.refusePrompt.push({ ...blocked });
+    let at = core.herdrCalls.length;
+    assert.equal((await send('hi', WS_PANE)).body.error, blocked.message);
+    assert.equal(core.herdrCalls.slice(at).filter((m) => m === 'agent.prompt').length, 1);
+    // Same code as a launching agent (`agent_not_ready`): classified by code plus `launchPending`, never by the text.
+    // Not launching, so one last try, and herdr's answer stands.
+    const shell = { code: 'agent_not_ready', message: 'agent wP:p1 is no longer the pane foreground process', launching: false };
+    core.refusePrompt.push({ ...shell }, { ...shell });
+    at = core.herdrCalls.length;
+    const res = await send('hi', WS_PANE);
+    assert.equal(res.body.error, shell.message);
+    assert.equal(core.herdrCalls.slice(at).filter((m) => m === 'agent.prompt').length, 2);
+  });
+
+  it('a local Message says it was picked up (herdr saw the agent working)', async () => {
+    const res = await send('hi', WS_PANE);
+    assert.equal(res.status, 200);
+    assert.equal(res.body.delivery, 'picked_up');
   });
 });

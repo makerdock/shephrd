@@ -4,7 +4,7 @@ import { randomUUID } from 'node:crypto';
 import type { ChannelContent, Orchestrator } from '@shephrd/shared';
 import { config } from '../config.ts';
 import type { Fleet } from '../fleet.ts';
-import { closePane, getSnapshot, promptAgent, readPane, request, sendKeys, sendText, splitPane, stampPane, startupMenuShown } from '../herdr/client.ts';
+import { closePane, getSnapshot, paneProcessInfo, promptAgent, type HerdrError, readPane, request, sendKeys, sendText, splitPane, stampPane, startupMenuShown } from '../herdr/client.ts';
 import type { HerdrSnapshot } from '../herdr/types.ts';
 import { launchArgs, rolePreamble, trustWorktreeFolder, unattendedArgs, writePromptFile } from '../hierarchy/harness.ts';
 import { which } from '../pa/acpx.ts';
@@ -157,11 +157,17 @@ function realDeps(fleet: Fleet): MigrationDeps {
   };
 }
 
-/** Older daemons can identify a fresh harness but refuse agent.prompt until it has a lifecycle name. */
+/**
+ * Older daemons can identify a fresh harness but refuse agent.prompt until it has a lifecycle name ("not an active named
+ * agent"). herdr gives that the same code as a pane whose agent is no longer in the foreground (`agent_not_ready`), so
+ * the fallback also checks, by process, that something other than the shell holds the foreground.
+ */
 async function sendMigrationPrompt(paneId: string, text: string) {
   try { await promptAgent(paneId, text); }
   catch (err) {
-    if (!/not an active named agent/.test((err as Error).message)) throw err;
+    if ((err as HerdrError).code !== 'agent_not_ready') throw err;
+    const proc = await paneProcessInfo(paneId).catch(() => null);
+    if (!proc?.foreground_process_group_id || proc.foreground_process_group_id === proc.shell_pid) throw err;
     const agent = (await getSnapshot()).agents.find((a) => a.pane_id === paneId);
     const screen = await readPane(paneId, 40);
     if (!agent || !migrationHarness(agent.agent) || startupMenuShown(screen) || agent.agent_status === 'blocked') throw err;
