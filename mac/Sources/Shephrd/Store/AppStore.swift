@@ -148,6 +148,9 @@ final class AppStore {
     @ObservationIgnored private var auditDebounce: Task<Void, Never>?
     @ObservationIgnored private var auditPoll: Task<Void, Never>?
     @ObservationIgnored private var launchArgsApplied = false
+    /// The app opens on the Overview page once per connection (launch, and again after a reset such as a reconnect to
+    /// another server). A deep link or launch argument that navigates afterwards wins: it clears `showOverview`.
+    @ObservationIgnored private var openedOnOverview = false
 
     // MARK: Server setup (`SetupStore.swift`)
     /// What the server's machine has (`GET /setup`); nil until the first answer.
@@ -415,6 +418,7 @@ final class AppStore {
             connection = .demo
             DemoData.load(into: self)
             selfCheck = Coverage.check(raw: nil, decoded: state, decodeFailures: [])
+            openOnOverviewOnce()
             applyLaunchArgumentsOnce()
             return
         }
@@ -497,6 +501,15 @@ final class AppStore {
 
     /// Screenshot helpers: `--workspace <name>` selects a Workspace, `--tab <n>` opens its n-th project tab, `--voice`
     /// enters voice mode on a live interview, `--palette` opens ⌘K. Applied once, after the first state.
+    /// Launch and reconnect land on the Overview page (the sidebar's "Supervisor" entry), unless an idea page is open.
+    /// Runs before `applyLaunchArgumentsOnce` and the held `pendingURL`, which navigate away from it on purpose.
+    func openOnOverviewOnce() {
+        guard !openedOnOverview, state != nil else { return }
+        openedOnOverview = true
+        guard selectedIdeaId == nil else { return }
+        showOverview = true
+    }
+
     private func applyLaunchArgumentsOnce() {
         guard !launchArgsApplied, state != nil else { return }
         launchArgsApplied = true
@@ -508,7 +521,7 @@ final class AppStore {
         if let i = args.firstIndex(of: "--tab"), i + 1 < args.count, let n = Int(args[i + 1]),
            let ws = selectedWorkspace {
             let projects = self.projects(in: ws)
-            if n >= 1 && n <= projects.count { select(tab: .project(projects[n - 1].id)) }
+            if n >= 1 && n <= projects.count { select(tab: .project(projects[n - 1].id)); showOverview = false }
         }
         if args.contains("--voice") {
             let orchId: String? = {
@@ -717,6 +730,7 @@ final class AppStore {
         if selectedWorkspaceId == nil || !s.workspaces.contains(where: { $0.id == selectedWorkspaceId }) {
             selectedWorkspaceId = (s.workspaces.first { !isArchived($0) } ?? s.workspaces.first)?.id
         }
+        openOnOverviewOnce()
         refreshBlockedPrompts()
         selfCheck = Coverage.check(rawCounts: rawWorkspaceCounts.map { Coverage.total($0.map { (id: $0.key, counts: $0.value) }) },
                                    decoded: s, decodeFailures: decodeFailures)
@@ -1518,6 +1532,7 @@ extension AppStore {
         wisprReaderTask?.cancel()
         wisprReaderTask = nil
         showOverview = false
+        openedOnOverview = false
         ideas = []
         selectedIdeaId = nil
         selectedWorkspaceId = nil

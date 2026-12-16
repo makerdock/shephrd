@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// Left column: the window strip and server switcher (also the Machines entry), "Overview" (Needs you and each project's standup across every
+/// Left column: the window strip and server switcher (also the Machines entry), "Supervisor" (the Overview page: Needs you and each project's standup across every
 /// Workspace), then the Workspaces | Ideas tabs (`SidebarTabs`: the Workspaces with "Today with agents", and the ideas
 /// being shaped), then, pinned above the fleet summary footer (with the load indicator), the selected Workspace's
 /// "Closed & archived" Sessions (`ClosedSessionsSection`). Overview, Closed & archived and the footer apply to both
@@ -269,7 +269,7 @@ struct OverviewRow: View {
         let selected = ShellRoute.sidebarSelection(store) == "overview"
         Button { store.openOverview() } label: {
             HStack(spacing: 10) {
-                Text("Overview").font(Theme.font(14, .medium)).foregroundStyle(SidebarRowInk.title(selected))
+                Text("Supervisor").font(Theme.font(14, .medium)).foregroundStyle(SidebarRowInk.title(selected))
                 Spacer(minLength: 4)
                 if count > 0 { AttentionBadge(count: count).motionTransition(Motion.overlay) }
             }
@@ -279,7 +279,7 @@ struct OverviewRow: View {
         }
         .buttonStyle(SidebarRowStyle(selected: selected))
         .help("Inbox and each project's standup, across every Workspace")
-        .accessibilityLabel(count > 0 ? "Overview, \(count) need you" : "Overview")
+        .accessibilityLabel(count > 0 ? "Supervisor, \(count) need you" : "Supervisor")
         .accessibilityAddTraits(selected ? .isSelected : [])
     }
 }
