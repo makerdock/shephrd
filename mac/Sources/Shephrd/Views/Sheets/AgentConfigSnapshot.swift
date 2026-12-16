@@ -14,7 +14,7 @@ enum AgentConfigSnapshot {
         let out = URL(fileURLWithPath: dir, isDirectory: true)
         try? FileManager.default.createDirectory(at: out, withIntermediateDirectories: true)
 
-        func draw<V: View>(_ name: String, width: CGFloat, scheme: ColorScheme = .dark, model: AgentConfigModel = AgentConfigModel(), @ViewBuilder _ view: () -> V) {
+        func draw<V: View>(_ name: String, width: CGFloat, scheme: ColorScheme = .dark, @ViewBuilder _ view: () -> V) {
             let store = AppStore(demo: true)
             let content = view()
                 .environment(store).environment(\.renderingSnapshot, true)
@@ -71,14 +71,14 @@ enum AgentConfigSnapshot {
         for (name, rep) in [("3-sheet", few), ("4-sheet-worst-case", many)] {
             let model = AgentConfigModel()
             model.load(rep)
-            draw(name, width: 520, model: model) { ApplyToAllSheet(model: model) }
+            draw(name, width: 520) { ApplyToAllSheet(model: model) }
         }
 
         // Settings rows: 4 outdated, none, and the opt-in on.
         for (name, rep) in [("5-settings-outdated", few), ("5-settings-clean", report([])), ("5-settings-auto-on", report([], auto: true))] {
             let model = AgentConfigModel()
             model.load(rep)
-            draw(name, width: 640, model: model) {
+            draw(name, width: 640) {
                 SettingsSection(title: "Agents") { AgentConfigSettingsRows(model: model) }
             }
         }
