@@ -23,11 +23,13 @@ enum ShortcutsHelp {
 
 struct ShortcutsHelpSheet: View {
     @Environment(\.dismiss) private var dismiss
+    /// An off-screen render (`ImageRenderer`) draws no scroll view: the list is shown whole, at its own height.
+    @Environment(\.renderingSnapshot) private var renderingSnapshot
 
     var body: some View {
         VStack(alignment: .leading, spacing: 18) {
             Text("Keyboard Shortcuts").font(Theme.font(17, .semibold)).foregroundStyle(Theme.textStrong)
-            ScrollView {
+            maybeScrolled {
                 VStack(alignment: .leading, spacing: 18) {
                     ForEach(ShortcutsHelp.sections) { section in
                         VStack(alignment: .leading, spacing: 6) {
@@ -52,8 +54,15 @@ struct ShortcutsHelpSheet: View {
             }
         }
         .padding(24)
-        .frame(width: 440, height: 560)
+        .frame(width: 440, height: renderingSnapshot ? nil : 560)
         .settingsSheet()
+    }
+}
+
+extension ShortcutsHelpSheet {
+    @ViewBuilder
+    fileprivate func maybeScrolled<C: View>(@ViewBuilder _ content: () -> C) -> some View {
+        if renderingSnapshot { content() } else { ScrollView { content() } }
     }
 }
 
