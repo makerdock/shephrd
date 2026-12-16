@@ -38,6 +38,7 @@ test('start creates from the snapshot with labels, Secret names and plain env, t
   assert.equal(create.template, null);
   assert.deepEqual(create.secrets, ['CLAUDE_CODE_OAUTH_TOKEN', 'GH_TOKEN']);
   assert.deepEqual(create.meta, { shephrd: '1', shephrd_instance: boxes.instanceId, shephrd_session: 'r_1', shephrd_workspace: 'wH' });
+  assert.equal(create.name, 'shephrd-r-1');
   assert.equal(create.env.SHEPHRD_INSTANCE, boxes.instanceId);
   assert.equal(create.env.SHEPHRD_CLOUD, '1');
   assert.equal(create.env.SHEPHRD_BRANCH, 'feat/docs-tweak-1abc');
@@ -168,6 +169,7 @@ test('one skills log line per box: the count synced, or why it was skipped; an e
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { boxName } from './lifecycle.ts';
 import { LastScreens } from './last-screen.ts';
 import { BoxNameConflictError } from './provider.ts';
 
@@ -276,4 +278,41 @@ test('record cleanup: every delete path and a box found gone drop the local reco
   } finally {
     fs.rmSync(root, { recursive: true, force: true });
   }
+});
+
+test('conflict: a box of another Session on the same request is never reused, resumed or deleted: 409, in every state', async () => {
+  for (const state of ['running', 'paused', 'stopped', 'creating'] as const) {
+    const { p, boxes } = setup();
+    preexisting(p, boxes, 1, { state, session: 'r_1-other' });
+    await assert.rejects(boxes.start(input(1)), (e: Error) => e instanceof CloudError && e.status === 409 && /another Session/.test(e.message));
+    assert.ok(p.boxes.has('old-1'), `${state} box kept`);
+    assert.ok(!p.calls.some((c) => c.op === 'remove' || c.op === 'resume'), `${state}: no remove or resume`);
+    assert.equal(creates(p), 1, 'no second create');
+  }
+});
+
+test('two Sessions with different keys on one request get distinct boxes; an unlabelled holder is a 409', async () => {
+  const { p, boxes } = setup();
+  const a = (await boxes.start({ ...input(1), sessionId: 'req_1-aaaaaa', requestId: 'req_1' })).box;
+  const b = (await boxes.start({ ...input(1), sessionId: 'req_1-bbbbbb', requestId: 'req_1' })).box;
+  assert.notEqual(a.id, b.id);
+  assert.notEqual(a.name, b.name);
+  assert.equal(p.boxes.get(a.id)!.meta.shephrd_request, 'req_1');
+});
+
+test('boxName keeps the unique tail when the key is long, within 40 chars', () => {
+  const n = boxName(`req_${'x'.repeat(60)}-a1b2c3`);
+  assert.ok(n.length <= 40);
+  assert.ok(n.endsWith('-a1b2c3'));
+  assert.equal(boxName('R_1'), 'shephrd-r-1');
+});
+
+test('an old-key box (shephrd-req-x, label = request id) is untouched by a new Session on that request and still closes by id', async () => {
+  const { p, boxes } = setup();
+  p.boxes.set('legacy', { id: 'legacy', name: 'shephrd-req-x', state: 'running', meta: { shephrd: '1', shephrd_instance: boxes.instanceId, shephrd_session: 'req_x' } });
+  const { box } = await boxes.start({ ...input(1), sessionId: 'req_x-abc123', requestId: 'req_x' });
+  assert.notEqual(box.id, 'legacy');
+  assert.ok(p.boxes.has('legacy'));
+  assert.ok((await boxes.ours()).some((b) => b.id === 'legacy'));
+  assert.deepEqual(await boxes.close('legacy', 'o/r', { discard: true }), { closed: true, deleted: true });
 });
