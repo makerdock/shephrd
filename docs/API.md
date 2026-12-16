@@ -1081,10 +1081,27 @@ A `user` message Shephrd wrote, not you, carries `notice` (`ChatNotice`). `kind`
 | `shephrd` | a `[shephrd]` prompt: a scheduled run or review, an alignment interview | its `title` |
 
 Also a one-line `summary`, `body` (the text without its tag), and when the text names one, the Session's `name` and
-`tabId`; a reminder or `[shephrd]` prompt also has its `title`. Tapping a chip opens `body`. A
-`[from the Workspace agent]` relay is tagged too but carries no notice (it is the Session's instruction). Every route that returns a transcript
+`tabId`; a reminder or `[shephrd]` prompt also has its `title`. Tapping a chip opens `body`. Every route that returns a transcript
 (`/agents/:paneId/content`, `/workspaces/:id/agent`, `/sessions/:id/chat`, `/closed-sessions/:id/content`) and the SSE
 `messages` event set it, so the Mac and the iPhone fold the same turns into the same row. `text` is unchanged.
+
+### Messages between agents (`ChatMessage.relay`)
+
+A `user` message another agent sent this one carries `relay` (`ChatRelay`: `from`, `body`) instead of a notice, and
+both apps draw it as a labeled message block ("Workspace agent → Mirror reattach", an accent rule, folded to its
+first lines with "Show more", selectable and copyable), not your bubble and not a chip:
+
+| `from` | Its tag (what the agent reads) | Sent by |
+|---|---|---|
+| `workspace-agent` | `[from the Workspace agent] …` | `send_to_session`, `/mcp/message` (`message_project`), a reopen with a prompt |
+| `project-agent` | `[shephrd] Message from your Project agent: …` | a Project agent's message to its Worker (`hierarchy/worker-control.ts`); a relay, not a `[shephrd]` notice |
+
+`body` is the text without its tag. Parsed once on the server (`relayOf`, `withNotice` in
+`server/src/transcripts/notice.ts`) on the same routes as `notice`; the tag stays in `text` and in what the agent
+receives (the skills and `typedByUser` key on it). Both apps draw a relay as one quiet, collapsed notice line
+("Received a message from Workspace agent"), the body one click away; the sender's chat draws its `send_to_session` /
+`message_project` calls as the same line ("Sent a message to …"), from the call's input. Older apps ignore `relay`; a newer app reading an
+older server falls back to the tag.
 
 ### Message acks (`ChatMessage.ack`, Workspace agent chat only)
 

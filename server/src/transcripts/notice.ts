@@ -1,4 +1,4 @@
-import type { ChatMessage, ChatNotice } from '@shephrd/shared';
+import type { ChatMessage, ChatNotice, ChatRelay } from '@shephrd/shared';
 
 /**
  * Shephrd's own turns in a chat: the `[report]` and `[reminder]` messages the Workspace agent's inbox gets
@@ -28,8 +28,8 @@ export function systemTurn(tag: SystemTag, body: string): string {
 }
 
 /**
- * The tags that make a notice. `[from the Workspace agent]` is tagged by `systemTurn` too, but stays a bubble: in a
- * Session's chat it is the instruction the Session works from, and the iPhone folds it on its own (`ReportRow`).
+ * The tags that make a notice. `[from the Workspace agent]` is tagged by `systemTurn` too, but is not a notice: in a
+ * Session's chat it is the instruction the Session works from, so it is a relay (`relayOf`), drawn as a message block.
  */
 const TAG = /^\[(report|reminder|shephrd|from the Supervisor|prodwatch)\]\s*/;
 const SUPERVISOR_TAG = /^\s*\[from the Supervisor\]\s*/i;
@@ -158,9 +158,31 @@ export function noticeOf(text: string, compacted = false): ChatNotice | undefine
   }
 }
 
-/** `msg` with its `notice` set when it is a user turn Shephrd wrote. Messages of other roles pass through untouched. */
+/** `[from the Workspace agent] …`: the Workspace agent's relay into a Session (`sendToSession`, `/mcp/message`, a reopen). */
+const RELAY_WORKSPACE = /^\[from the Workspace agent\]\s*/;
+/** `[shephrd] Message from your Project agent: …`: a Project agent's message to its Worker (hierarchy/worker-control.ts). */
+const RELAY_PROJECT = /^\[shephrd\]\s*Message from your Project agent:\s*/;
+
+/**
+ * The relay for a user turn's text: a message another agent sent this one, or undefined. The tag stays in what the
+ * agent reads (the skills key on it); the apps get the sender and the body without it (`ChatMessage.relay`).
+ */
+export function relayOf(text: string): ChatRelay | undefined {
+  const ws = text.match(RELAY_WORKSPACE);
+  if (ws) return { from: 'workspace-agent', body: text.slice(ws[0].length).trim() };
+  const project = text.match(RELAY_PROJECT);
+  if (project) return { from: 'project-agent', body: text.slice(project[0].length).trim() };
+  return undefined;
+}
+
+/**
+ * `msg` with its `notice` set when it is a user turn Shephrd wrote, or its `relay` when another agent sent it (a relay
+ * wins over the `[shephrd]` notice its tag would make). Messages of other roles pass through untouched.
+ */
 export function withNotice<T extends ChatMessage>(msg: T, compacted = false): T {
   if (msg.role !== 'user') return msg;
+  const relay = compacted ? undefined : relayOf(msg.text);
+  if (relay) return { ...msg, relay };
   const notice = noticeOf(msg.text, compacted);
   return notice ? { ...msg, notice } : msg;
 }
@@ -170,5 +192,5 @@ export function withNotice<T extends ChatMessage>(msg: T, compacted = false): T 
  * Workspace agent's `[from the Workspace agent]` relay, not a compaction summary. Auto-close reads this.
  */
 export function typedByUser(text: string): boolean {
-  return !noticeOf(text) && !/^\[from the Workspace agent\]/.test(text);
+  return !noticeOf(text) && !relayOf(text);
 }
