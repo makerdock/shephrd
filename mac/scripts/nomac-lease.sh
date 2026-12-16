@@ -4,7 +4,8 @@
 # live lease is released. The book lives on the Mac (`~/.shephrd-nomac`, deleted when the Mac stops, which is when every lease
 # is void anyway), under a `mkdir` lock, so two Sessions on two boxes never race and no server round trip is needed.
 #   acquire KEY [WS-PREFIX]  take or renew KEY's lease: prints `leased N`; exit 75 + `closing` while a release just decided to stop
-#                            the Mac. With WS-PREFIX it also deletes `~/drive/src/WS-PREFIX*` workspaces untouched for 3 days.
+#                            the Mac. With WS-PREFIX it also touches `~/drive/src/WS-PREFIX<KEY>` (its last use). It deletes nothing:
+#                            old workspaces are pruned by nomac-disk.sh, which looks at every staged folder, whatever its prefix.
 #   renew KEY                keep KEY's lease alive (a running command does this; it is also just a `touch` of the lease file)
 #   release KEY              drop it: prints `held N` (others still hold the Mac) or `stop` (nobody does: the caller runs
 #                            `nomac stop`; later acquires get `closing` until the Mac is gone)
@@ -37,7 +38,6 @@ case "$cmd" in
       # Also `<folder>-<12 hex>`: NoMac's name for it when another local folder claimed the plain one first.
       h='[0-9a-f]'; h=$h$h$h$h
       for d in "$HOME/drive/src/$prefix$key" "$HOME/drive/src/$prefix$key"-$h$h$h; do [ -d "$d" ] && touch "$d"; done
-      find "$HOME/drive/src" -maxdepth 1 -type d -name "$prefix*" -mtime +3 -exec rm -rf {} + 2>/dev/null
     fi
     echo "leased $(live)" ;;
   renew) date -u +%FT%TZ > "$leases/$key" ;;

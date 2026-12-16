@@ -4,25 +4,31 @@
 # healthy, because every Session stages its own ~/drive/src/<repo>-<key> folder and its `.build` (several GB) outlives the Session.
 #   1. Whole workspace folders are dropped when their branch is gone from origin or merged (NOMAC_LIVE, space-separated keys of the
 #      open, unmerged branches; no list = this step is skipped), or when untouched for NOMAC_STALE_HOURS (24) with no live lease.
-#   2. If free space is still under NOMAC_MIN_FREE_GB (15) or NOMAC_MIN_FREE_PCT (15)%, the `.build` / DerivedData caches of the
+#   2. If free space is still under NOMAC_MIN_FREE_GB (4) or NOMAC_MIN_FREE_PCT (10)%, the `.build` / DerivedData caches of the
 #      other workspaces are deleted, least recently used first, until it is above.
 #   3. Still under: exit 75 and say so, rather than let `swift build` die with "No space left on device".
-# Never touched: this Session's folder (NOMAC_PREFIX+NOMAC_KEY), and any workspace whose key holds a live lease
-# (nomac-lease.sh; a lease nobody renewed for NOMAC_LEASE_TTL_MIN (15) minutes is dead). Only `<repo>-*` folders are considered.
-# Cheap: `df` first; the deletions run only when needed, over a depth-limited `find`; nothing measures sizes (df before/after).
-# Prints one line on stderr: what was freed.
+# Candidates are EVERY staged folder under ~/drive/src, whatever its prefix (older Sessions staged under their worktree's own
+# name: feat-x-7e00-<key>, wt-…): one that holds `.nomac-manifest` (or, for folders staged before the manifest existed,
+# `mac/Package.swift`). A folder that is neither (made by hand) is never touched. Oldest first: the later of the folder's and its
+# manifest's mtime (every sync rewrites the manifest).
+# Never touched: this Session's folder (NOMAC_PREFIX+NOMAC_KEY), and any workspace that may hold a live lease (nomac-lease.sh;
+# a lease nobody renewed for NOMAC_LEASE_TTL_MIN (15) minutes is dead). The folder name of an old prefix cannot be split into
+# prefix and key, so a folder is "leased" when its name is a live key, or ends in `-<key>` or `-<key>-<12 hex>`; doubt means leased.
+# A folder is deleted by renaming it to `.nomac-trash-*` while holding the lease book's lock, right after the lease is checked
+# again (so a Session that leases it meanwhile never loses it mid-delete), and then removing that.
+# Cheap: `df` first; the deletions run only when needed, over a depth-limited `find`. Prints on stderr each folder removed with
+# its size, and one line of what was freed (df before/after).
 set -uo pipefail
 key=${NOMAC_KEY:?NOMAC_KEY missing} prefix=${NOMAC_PREFIX:?NOMAC_PREFIX missing}
 src=${NOMAC_SRC:-$HOME/drive/src}
 leases=${NOMAC_LEASE_DIR:-$HOME/.shephrd-nomac}/leases
 ttl=${NOMAC_LEASE_TTL_MIN:-15} stale_h=${NOMAC_STALE_HOURS:-24}
-min_gb=${NOMAC_MIN_FREE_GB:-15} min_pct=${NOMAC_MIN_FREE_PCT:-15}
+min_gb=${NOMAC_MIN_FREE_GB:-4} min_pct=${NOMAC_MIN_FREE_PCT:-10}
 live=${NOMAC_LIVE:-}
 # The folder this runs in is the Session's own, whatever its name: NoMac adds `-<12 hex>` to the name when another local folder
 # claimed it first (the same branch staged from another path), and such a folder belongs to the same key.
 cur="$prefix$key"
 case "${PWD##*/}" in "$cur"-*) [ "$PWD" -ef "$src/${PWD##*/}" ] && cur=${PWD##*/} ;; esac
-key_of() { local k=${1##*/}; k=${k#"$prefix"}; [[ "$k" =~ ^(.+)-[0-9a-f]{12}$ ]] && ! has_lease "$k" && ! in_live "$k" && k=${BASH_REMATCH[1]}; echo "$k"; }
 [ -d "$src" ] || exit 0
 [ -d "$src/$cur" ] && touch "$src/$cur"
 
@@ -35,28 +41,60 @@ low() { # under the threshold?
 }
 gb() { awk -v k="$1" 'BEGIN {printf "%.1f", k / 1048576}'; }
 mtime() { stat -c %Y "$1" 2>/dev/null || stat -f %m "$1"; }
-has_lease() { [ -n "$(find "$leases" -maxdepth 1 -type f -name "$1" -mmin -"$ttl" 2>/dev/null)" ]; }
-in_live() { case " $live " in *" $1 "*) return 0 ;; esac; return 1; }
+# Does folder name $1 belong to key $2: the key itself, `<anything>-<key>`, or either with NoMac's `-<12 hex>`?
+h='[0-9a-f]'; hex12=$h$h$h$h$h$h$h$h$h$h$h$h
+named() { case "$1" in "$2"|*-"$2"|"$2"-$hex12|*-"$2"-$hex12) return 0 ;; esac; return 1; }
+leased() { # fresh every call: may folder $1 hold a live lease?
+  local f
+  if [ -e "$leases" ] && [ ! -r "$leases" ]; then return 0; fi
+  while IFS= read -r f; do named "$1" "${f##*/}" && return 0; done < <(find "$leases" -maxdepth 1 -type f -mmin -"$ttl" 2>/dev/null)
+  return 1
+}
+in_live() { local k; for k in $live; do named "$1" "$k" && return 0; done; return 1; }
+staged() { [ -f "$1/.nomac-manifest" ] || [ -f "$1/mac/Package.swift" ]; }
+stamp() { local a b; a=$(mtime "$1"); b=$(mtime "$1/.nomac-manifest" 2>/dev/null) || b=0; [ "${b:-0}" -gt "$a" ] && a=$b; echo "$a"; }
+
+# Delete workspace $1 (a path): under the lease book's lock, check the lease once more and rename it out of the way; then remove.
+lock="${leases%/leases}/lock"
+trash_n=0
+mkdir -p "${lock%/lock}" 2>/dev/null
+drop() {
+  local d=$1 n=${1##*/} t kb tries=0
+  kb=$(du -sk "$d" 2>/dev/null | awk '{print $1}')
+  until mkdir "$lock" 2>/dev/null; do
+    [ -n "$(find "$lock" -maxdepth 0 -mmin +1 2>/dev/null)" ] && { rmdir "$lock" 2>/dev/null; continue; }
+    tries=$((tries + 1)); [ "$tries" -gt 100 ] && return 1
+    sleep 0.1
+  done
+  trash_n=$((trash_n + 1)); t="$src/.nomac-trash-$$-$trash_n"
+  if leased "$n" || [ "$n" = "$cur" ] || ! mv "$d" "$t" 2>/dev/null; then rmdir "$lock" 2>/dev/null; return 1; fi
+  rmdir "$lock" 2>/dev/null
+  rm -rf "$t"
+  echo "nomac-disk: removed $n ($(gb "${kb:-0}") GB, idle $((($(date +%s) - ${2:-$(date +%s)}) / 3600)) h)" >&2
+}
+rm -rf "$src"/.nomac-trash-* 2>/dev/null
 
 before=$(free_kb)
 dropped=0 caches=0
-# Candidates: other workspaces without a live lease, least recently used first.
+# Candidates: every other staged workspace without a live lease, least recently used first.
 cands=()
 while IFS= read -r line; do cands+=("${line#* }"); done < <(
-  for d in "$src/$prefix"*/; do
-    d=${d%/}; [ -d "$d" ] || continue
+  for d in "$src"/*/; do
+    d=${d%/}; [ -d "$d" ] && [ ! -L "$d" ] || continue
     n=${d##*/}; [ "$n" = "$cur" ] && continue
-    has_lease "$(key_of "$n")" && continue
-    echo "$(mtime "$d") $d"
+    staged "$d" || continue
+    leased "$n" && continue
+    echo "$(stamp "$d") $d"
   done | sort -n)
 
 kept=()
 for d in "${cands[@]+"${cands[@]}"}"; do
-  k=$(key_of "$d")
+  n=${d##*/} last=$(stamp "$d")
   # A branch gone from origin may just be unpushed yet, so that rule also waits NOMAC_GONE_IDLE_MIN (60) minutes of idleness.
-  if { [ -n "$live" ] && ! in_live "$k" && [ -n "$(find "$d" -maxdepth 0 -mmin +"${NOMAC_GONE_IDLE_MIN:-60}" 2>/dev/null)" ]; } \
-    || [ -n "$(find "$d" -maxdepth 0 -mmin +$((stale_h * 60)) 2>/dev/null)" ]; then
-    rm -rf "$d"; dropped=$((dropped + 1))
+  now=$(date +%s)
+  if { [ -n "$live" ] && ! in_live "$n" && [ $((now - last)) -gt $((${NOMAC_GONE_IDLE_MIN:-60} * 60)) ]; } \
+    || [ $((now - last)) -gt $((stale_h * 3600)) ]; then
+    if drop "$d" "$last"; then dropped=$((dropped + 1)); else kept+=("$d"); fi
   else
     kept+=("$d")
   fi
@@ -65,6 +103,7 @@ done
 if low; then
   for d in "${kept[@]+"${kept[@]}"}"; do
     low || break
+    leased "${d##*/}" && continue
     while IFS= read -r c; do rm -rf "$c"; caches=$((caches + 1)); done < <(find "$d" -maxdepth 3 -type d \( -name .build -o -name DerivedData \) -prune -print 2>/dev/null)
   done
 fi
