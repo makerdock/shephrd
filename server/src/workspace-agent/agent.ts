@@ -882,20 +882,38 @@ export class WorkspaceAgent {
     this.report(`${text.trim()}\n\n(request ${requestId})`, 'from the Supervisor', requestId);
   }
 
-  /** The agent's last reply of the turn that just ended, read from its transcript (which can lag the turn's end by a moment). */
-  private async finalText(since: number): Promise<string | null> {
+  /**
+   * The agent's reply to the instruction `requestId`, read from its transcript (which can lag the turn's end by a moment):
+   * the last assistant text between the user line that carries `(request <id>)` and the next user line. Another turn that
+   * ended meanwhile (the user's own, say) must not be forwarded as this one's answer. A transcript that never shows the
+   * marker falls back to its last assistant message since `since`.
+   */
+  private async finalText(since: number, requestId: string): Promise<string | null> {
     const sessionId = this.state.sessionId;
     if (!sessionId || !this.cwd) return null;
+    const marker = `(request ${requestId})`;
+    let fallback: string | null = null;
     for (let attempt = 0; attempt < 6; attempt++) {
       const tracker = getTracker(sessionId, this.cwd);
       if (tracker) {
         await tracker.refresh().catch(() => []);
-        const last = [...tracker.messages].reverse().find((m) => m.role === 'assistant' && m.text.trim() && m.ts >= since - 5_000);
-        if (last) return last.text.trim();
+        const msgs = tracker.messages;
+        const start = msgs.findLastIndex((m) => m.role === 'user' && m.text.includes(marker));
+        if (start >= 0) {
+          let last: string | null = null;
+          for (const m of msgs.slice(start + 1)) {
+            if (m.role === 'user') break;
+            if (m.role === 'assistant' && m.text.trim()) last = m.text.trim();
+          }
+          if (last) return last;
+        } else {
+          const l = [...msgs].reverse().find((m) => m.role === 'assistant' && m.text.trim() && m.ts >= since - 5_000);
+          if (l) fallback = l.text.trim();
+        }
       }
       await new Promise((r) => setTimeout(r, this.replyRetryMs));
     }
-    return null;
+    return fallback;
   }
   /** Test seam: the wait between transcript reads in `finalText`. */
   replyRetryMs = 250;
@@ -904,7 +922,7 @@ export class WorkspaceAgent {
   private async forwardReply(requestId: string, errorDetail: string | null, reply?: string | null) {
     const since = this.instructedAt.get(requestId) ?? Date.now() - 60 * 60_000;
     this.instructedAt.delete(requestId);
-    const text = errorDetail ? null : reply !== undefined ? reply : await this.finalText(since).catch(() => null);
+    const text = errorDetail ? null : reply !== undefined ? reply : await this.finalText(since, requestId).catch(() => null);
     this.onSupervisorReply?.({ workspaceId: this.workspaceId, requestId, text: text ?? '', error: errorDetail });
   }
   private instructedAt = new Map<string, number>();

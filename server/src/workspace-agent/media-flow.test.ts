@@ -28,7 +28,7 @@ test('a delivered outcome card carries its reported media, deduped, in order', a
   });
   const agents = { state: () => ({ approval: null, lastActivityAt: 0 }), get: () => ({ report: () => {} }) };
   const attention = new Attention(fleet as never, agents as never, {} as never, () => {});
-  const settle = () => new Promise((r) => setTimeout(r, 1300));
+  const settle = () => attention.flush();
 
   const shot = { kind: 'image' as const, url: '/api/media?path=%2Fx%2Fa.png', caption: 'Before', source: 'report' as const };
   const video = { kind: 'video' as const, url: 'https://github.com/user-attachments/assets/abc', caption: 'Flow', source: 'report' as const };

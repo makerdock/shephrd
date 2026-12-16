@@ -127,7 +127,7 @@ function harness(wsId: string, orchestrators: Orchestrator[]) {
   const agents = { state: () => ({ approval: null, lastActivityAt: 0 }), get: () => ({ report: () => {} }) };
   const events: ServerEvent[] = [];
   const attention = new Attention(fleet as never, agents as never, {} as never, (ev) => events.push(ev));
-  const settle = () => new Promise((r) => setTimeout(r, 1300));
+  const settle = () => attention.flush();
   const lastPush = () => (events.filter((e) => e.type === 'attention').at(-1) as Extract<ServerEvent, { type: 'attention' }> | undefined)?.items ?? null;
   return { ws, fleet, attention, events, settle, lastPush };
 }
