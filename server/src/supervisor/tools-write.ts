@@ -172,8 +172,8 @@ export const writeTools: SupervisorToolBuilder = (ctx) => {
             const why = checkInstruction(ws.id, ws.profile?.name ?? ws.name, caps(), ctx.turn);
             if (why) return { outcome: 'refused', detail: why, result: why };
           }
-          agents.get(ws.id).instruct(instructionText(body, kind, subject || undefined), requestId);
-          if (ctx.turn) recordInstruction(ws.id, requestId, ctx.turn);
+          agents.get(ws.id).instruct(instructionText(body, kind, subject || undefined), requestId, subject || undefined);
+          if (ctx.turn) recordInstruction(ws.id, requestId, ctx.turn, Date.now(), subject || undefined);
           return { outcome: 'ok', detail: `request ${requestId} (${kind}${subject ? `, ${subject}` : ''}): ${body.slice(0, 200)}`, result: JSON.stringify({ ok: true, requestId, kind, workspace: ws.name }) };
         });
       },

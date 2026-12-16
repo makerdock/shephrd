@@ -193,8 +193,11 @@ describe('write tools', () => {
     const sent: unknown[][] = [];
     const ctx = ctxFor({ agents: { get: (id) => ({ instruct: (...a) => void sent.push([id, ...a]) }) } });
     const out = JSON.parse(await run(ctx, 'message_workspace_agent', { id: 'wA', text: ' ship the fix ', requestId: 'req-1' }));
-    assert.deepEqual(sent, [['wA', 'ship the fix', 'req-1']]);
+    assert.deepEqual(sent, [['wA', 'ship the fix', 'req-1', undefined]]);
     assert.equal(out.requestId, 'req-1');
+    // An explicit subject reaches instruct() (T8's reply check), not the brief's first line.
+    await run(ctx, 'message_workspace_agent', { id: 'wA', text: 'brief', requestId: 'req-2', subject: ' Fix   login ' });
+    assert.deepEqual(sent[1], ['wA', '[subject: Fix login]\n\nbrief', 'req-2', 'Fix login']);
     assert.match(await run(ctx, 'message_workspace_agent', { id: 'nope', text: 'x' }), /No Workspace nope/);
     assert.match(await run(ctx, 'message_workspace_agent', { id: 'wA', text: 'x', requestId: 'bad id!' }), /requestId may only/);
     const rows = await listActions();
