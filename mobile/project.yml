@@ -320,3 +320,13 @@ targets:
         PRODUCT_BUNDLE_IDENTIFIER: app.shephrd.mobile.uitests
         TARGETED_DEVICE_FAMILY: "1,2"
         GENERATE_INFOPLIST_FILE: YES
+# The UI tests' own scheme (the app's auto-generated one has no test action): builds the app, runs the UI tests.
+schemes:
+  ShephrdMobileUITests:
+    build:
+      targets:
+        ShephrdMobile: all
+        ShephrdMobileUITests: [test]
+    test:
+      config: Debug
+      targets: [ShephrdMobileUITests]
