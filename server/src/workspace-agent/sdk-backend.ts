@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { createSdkMcpServer, query, tool, type CanUseTool, type McpServerConfig, type Query, type SDKSystemMessage, type SDKUserMessage } from '@anthropic-ai/claude-agent-sdk';
 import type { AgentBackend, BackendEvents, BackendUserContent } from './backend.ts';
 import type { OrchestratorModelOption } from '@shephrd/shared';
@@ -26,6 +27,9 @@ export function liveInit(m: Pick<SDKSystemMessage, 'mcp_servers' | 'skills' | 'p
 }
 
 /** An async queue the SDK reads user messages from; `push` feeds it, `close` ends the session. */
+/** How long after a push an input is still taken as unread when the SDK reports idle. */
+const IDLE_GRACE_MS = 2000;
+
 class Inbox implements AsyncIterable<SDKUserMessage> {
   private items: SDKUserMessage[] = [];
   private wake: (() => void) | null = null;
@@ -94,7 +98,8 @@ export class SdkBackend implements AgentBackend {
       prompt: this.inbox,
       options: {
         cwd: o.cwd,
-        env: o.env,
+        // The SDK says when it holds nothing (`session_state_changed: idle`): the agent's queue reconciles on it (`onState`).
+        env: { ...o.env, CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS: '1' },
         // Its own process group: herdr must not see this Claude as an agent in the server's pane (scope.ts).
         spawnClaudeCodeProcess: spawnHeadless,
         ...(o.model ? { model: o.model } : {}),
@@ -120,14 +125,30 @@ export class SdkBackend implements AgentBackend {
     void this.consume(this.q);
   }
 
-  pushUser(content: BackendUserContent): void {
+  pushUser(content: BackendUserContent, id?: string): void {
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    this.inbox?.push({ type: 'user', message: { role: 'user', content: content as any }, parent_tool_use_id: null, priority: 'next' } as SDKUserMessage);
+    this.inbox?.push({ type: 'user', message: { role: 'user', content: content as any }, parent_tool_use_id: null, priority: 'next', ...this.stamp(id) } as SDKUserMessage);
   }
 
-  pushSystem(text: string): void {
-    this.inbox?.push({ type: 'user', message: { role: 'user', content: text }, parent_tool_use_id: null, priority: 'later' } as SDKUserMessage);
+  pushSystem(text: string, id?: string): void {
+    this.inbox?.push({ type: 'user', message: { role: 'user', content: text }, parent_tool_use_id: null, priority: 'later', ...this.stamp(id) } as SDKUserMessage);
   }
+
+  /**
+   * A client `uuid` for the input, so the SDK can say which inputs a `result` covers (`user_message_uuids`): one result can
+   * cover several (a `later` report folded into the running turn, a batch sent close together). Without it the agent could only
+   * count one input down per result and its queue drifted up.
+   */
+  private stamp(id: string | undefined): { uuid?: string } {
+    if (!id) return {};
+    const uuid = randomUUID();
+    this.held.set(uuid, { id, at: Date.now() });
+    return { uuid };
+  }
+
+  /** The inputs the SDK has not settled yet (client uuid → our id, and when it was pushed). */
+  private held = new Map<string, { id: string; at: number }>();
+  private idleCheck: NodeJS.Timeout | null = null;
 
   async interrupt(): Promise<void> {
     await this.q?.interrupt();
@@ -172,6 +193,26 @@ export class SdkBackend implements AgentBackend {
     });
   }
 
+  /**
+   * The SDK's own turn-over signal (`session_state_changed`, on with CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS): when it goes
+   * idle it holds nothing, so any input still listed was consumed without a result naming it. Settle those, but not an input
+   * pushed in the last `IDLE_GRACE_MS` (the SDK may not have read it when it went idle): a check at the end of the grace
+   * takes them unless the SDK started running again, which cancels it.
+   */
+  private onState(state: string) {
+    if (this.idleCheck) clearTimeout(this.idleCheck);
+    this.idleCheck = null;
+    if (state !== 'idle') return;
+    const now = Date.now();
+    const due = [...this.held].filter(([, h]) => now - h.at >= IDLE_GRACE_MS);
+    for (const [uuid] of due) this.held.delete(uuid);
+    this.events.idle?.(due.map(([, h]) => h.id));
+    if (this.held.size) {
+      this.idleCheck = setTimeout(() => this.onState('idle'), IDLE_GRACE_MS);
+      this.idleCheck.unref();
+    }
+  }
+
   private async consume(q: Query) {
     const live = new LiveText();
     try {
@@ -186,8 +227,23 @@ export class SdkBackend implements AgentBackend {
           this.events.init?.(liveInit(m as SDKSystemMessage));
         } else if (m.type === 'assistant' || m.type === 'user') {
           this.events.turnActivity();
+        } else if (m.type === 'system' && m.subtype === 'session_state_changed') {
+          this.onState((m as { state: string }).state);
         } else if (m.type === 'result') {
-          this.events.turnEnded(m.subtype === 'success' ? null : `Turn ended: ${m.subtype}`);
+          const error = m.subtype === 'success' ? null : `Turn ended: ${m.subtype}`;
+          const named = (m as { user_message_uuids?: string[] }).user_message_uuids;
+          if (!named) {
+            // An older producer names nothing: the oldest input, as before (coarse; the idle signal catches up).
+            this.events.turnEnded(error);
+            continue;
+          }
+          // Every input this result covers, in the order the SDK took them. Unknown uuids (a synthetic turn) settle nothing.
+          for (const uuid of named) {
+            const held = this.held.get(uuid);
+            if (!held) continue;
+            this.held.delete(uuid);
+            this.events.turnEnded(error, { id: held.id });
+          }
         }
       }
       // The process ended (idle shutdown or closed inbox). Its session is saved: it resumes on the next message.
@@ -195,6 +251,7 @@ export class SdkBackend implements AgentBackend {
     } catch (err) {
       this.events.failed(err as Error);
     } finally {
+      if (this.idleCheck) clearTimeout(this.idleCheck);
       this.q = null;
       this.inbox = null;
     }

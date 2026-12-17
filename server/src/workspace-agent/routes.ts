@@ -441,11 +441,11 @@ export function workspaceAgentRouter(fleet: Fleet, prompts: PromptParser) {
     }
     const message = withAttachments(body, images);
     // Retry of a message that did go through: answer as sent, don't send it twice (http/client-ids.ts). Through means
-    // in the chat, or still waiting in the agent's queue; one the agent dropped is sent again.
+    // in the chat, or that very message still waiting in the agent's queue (not any count: it can be off); one the agent dropped is sent again.
     const clientId = clientIdOf(req.body);
     const scope = agentPane(w.id);
     const first = claimedAt(scope, clientId);
-    if (first !== null && (agents.state(w.id).queued || (await arrived(w.id, message, first)))) {
+    if (first !== null && (agents.get(w.id).hasQueuedMessage(message) || (await arrived(w.id, message, first)))) {
       return void res.json({ ok: true, duplicate: true, agent: agents.state(w.id) });
     }
     releaseClientId(scope, clientId);
