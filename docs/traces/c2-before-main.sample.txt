@@ -1,0 +1,97 @@
+Analysis of sampling xctest (pid 10269) every 1 millisecond
+Process:         xctest [10269]
+Path:            /Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/Library/Xcode/Agents/xctest
+Load Address:    0x1023f4000
+Identifier:      xctest
+Version:         27.2 (25435)
+Build Info:      IDEApplication-25400063005000000~2 (27B52)
+Code Type:       ARM64
+Platform:        macOS
+Parent Process:  swift-package [10196]
+Target Type:     live task
+
+Date/Time:       2026-12-16 21:25:55.590 +0000
+Launch Time:     2026-12-16 21:25:12.876 +0000
+OS Version:      macOS 26.6.2 (25G83)
+Report Version:  7
+Analysis Tool:   /usr/bin/sample
+
+Physical footprint:         272.0M
+Physical footprint (peak):  272.0M
+Idle exit:                  untracked
+----
+
+3832 Thread_36758   DispatchQueue_1: com.apple.main-thread  (serial)
+3832 start  (in dyld) + 6992  [0x187c7c4e4]
+3832 main  (in xctest) + 12  [0x1023f5f64]
+3832 static xctest.main()  (in xctest) + 368  [0x1023f5ee8]
+3832 @objc ChatScrollHangTests.testSendingWhileReadingUpDuringAStreamDoesNotHang()  (in ShephrdTests) + 56  [0x1116557e8]  /<compiler-generated>:0
+3832 ChatScrollHangTests.testSendingWhileReadingUpDuringAStreamDoesNotHang()  (in ShephrdTests) + 6592  [0x111654588]  ChatScrollHangTests.swift:82
+3832 -[NSRunLoop(NSRunLoop) runUntilDate:]  (in Foundation) + 100  [0x1899c3cdc]
+3832 -[NSRunLoop(NSRunLoop) runMode:beforeDate:]  (in Foundation) + 212  [0x18994fc34]
+3832 __CFRUNLOOP_IS_CALLING_OUT_TO_AN_OBSERVER_CALLBACK_FUNCTION__  (in CoreFoundation) + 36  [0x188104344]
+3832 @objc closure #1 in static NSRunLoop.addObserver(_:)  (in SwiftUICore) + 28  [0x23617740c]
+3811 specialized static NSRunLoop.flushObservers()  (in SwiftUICore) + 396  [0x236177910]
+3811 <deduplicated_symbol>  (in SwiftUICore) + 28  [0x235906884]
+3811 partial apply for closure #1 in closure #1 in NSHostingView.beginTransaction()  (in SwiftUI) + 80  [0x1bdd27e64]
+3811 static Update.ensure<A>(_:)  (in SwiftUICore) + 100  [0x2359f79f0]
+3811 closure #1 in static Update.ensure<A>(_:)  (in SwiftUICore) + 56  [0x2359f9108]
+3811 partial apply for closure #1 in closure #1 in closure #1 in NSHostingView.beginTransaction()  (in SwiftUI) + 24  [0x1bdd27e8c]
+3811 closure #1 in closure #1 in closure #1 in NSHostingView.beginTransaction()  (in SwiftUI) + 172  [0x1bdd1a6d8]
+3811 ViewGraphRootValueUpdater.updateGraph<A>(body:)  (in SwiftUICore) + 180  [0x2361e1ff0]
+3810 ViewGraphRootValueUpdater._updateViewGraph<A>(body:)  (in SwiftUICore) + 232  [0x2361e3ac8]
+3810 partial apply for closure #1 in ViewGraphRootValueUpdater.updateGraph<A>(body:)  (in SwiftUICore) + 28  [0x2361e73e0]
+3810 closure #1 in closure #1 in closure #1 in closure #1 in NSHostingView.beginTransaction()  (in SwiftUI) + 24  [0x1bdd1a710]
+3805 GraphHost.flushTransactions()  (in SwiftUICore) + 180  [0x235c76760]
+3604 specialized GraphHost.runTransaction(_:do:id:)  (in SwiftUICore) + 368  [0x235c937a0]
+3465 AG::Subgraph::update(unsigned int)  (in AttributeGraph) + 972  [0x1bebfac58]
+3219 AG::Graph::UpdateStack::update()  (in AttributeGraph) + 496  [0x1bebeb384]
+614 specialized implicit closure #1 in closure #1 in closure #1 in Attribute.init<A>(_:)  (in SwiftUICore) + 24  [0x235dbe254]
+312 AnimatableFrameAttribute.updateValue()  (in SwiftUICore) + 268  [0x235e50860]
+205 AnimatableFrameAttribute.updateValue()  (in SwiftUICore) + 212  [0x235e50828]
+545 partial apply for implicit closure #1 in closure #1 in closure #1 in Attribute.init<A>(_:)  (in SwiftUICore) + 32  [0x2356fead8]
+196 GeometryActionBinder.updateValue()  (in SwiftUICore) + 2544  [0x23595245c]
+196 withUnsafeMutablePointer<A, B, C>(to:_:)  (in SwiftUICore) + 160  [0x235e0fff0]
+196 partial apply for closure #1 in ObservationCenter._withObservation<A>(do:)  (in SwiftUICore) + 28  [0x2355d87d4]
+196 closure #1 in ObservationCenter._withObservation<A>(do:)  (in SwiftUICore) + 48  [0x235c9e2f8]
+196 partial apply for closure #1 in GeometryActionBinder.updateValue()  (in SwiftUICore) + 84  [0x2359551a4]
+196 _GeometryActionModifier.value(geometry:)  (in SwiftUICore) + 60  [0x235950ff4]
+178 closure #1 in View.reportsReadingPlace(to:row:ts:first:gap:)  (in ShephrdTests) + 236  [0x11256424c]  ChatScroll.swift:214
+154 GeometryProxy.frame<A>(in:)  (in SwiftUICore) + 276  [0x235aa1c7c]
+151 specialized ViewTransformable.convert(from:to:)  (in SwiftUICore) + 176  [0x235aa3758]
+314 specialized implicit closure #1 in closure #1 in closure #1 in Attribute.init<A>(_:)  (in SwiftUICore) + 24  [0x235dc1018]
+263 DynamicLayoutViewChildGeometry.updateValue()  (in SwiftUICore) + 408  [0x235acb79c]
+294 specialized implicit closure #1 in closure #1 in closure #1 in Attribute.init<A>(_:)  (in SwiftUICore) + 252  [0x235b64b9c]
+292 LayoutEngineBox.childGeometries(at:origin:)  (in SwiftUICore) + 120  [0x235f3f510]
+213 ViewLayoutEngine.childGeometries(at:origin:)  (in SwiftUICore) + 388  [0x235add734]
+274 specialized implicit closure #1 in closure #1 in closure #1 in Attribute.init<A>(_:)  (in SwiftUICore) + 24  [0x235dbf288]
+229 specialized LazySubviewPlacements.updateValue()  (in SwiftUICore) + 2524  [0x235d88260]
+227 specialized LazySubviewPlacements.placeSubviews(placementContext:in:nearestVisibleRect:containingVisibleRect:)  (in SwiftUICore) + 600  [0x235d89500]
+224 _LazyLayoutViewCache.withMutableCacheState<A, B>(type:_:)  (in SwiftUICore) + 404  [0x235f8c8dc]
+224 withUnsafeMutablePointer<A, B, C>(to:_:)  (in SwiftUICore) + 160  [0x235e0fff0]
+224 partial apply for closure #1 in _LazyLayoutViewCache.withMutableCacheState<A, B>(type:_:)  (in SwiftUICore) + 32  [0x235f91bd4]
+224 partial apply for specialized closure #1 in LazySubviewPlacements.placeSubviews(placementContext:in:nearestVisibleRect:containingVisibleRect:)  (in SwiftUICore) + 52  [0x235dc96b0]
+224 specialized closure #1 in LazySubviewPlacements.placeSubviews(placementContext:in:nearestVisibleRect:containingVisibleRect:)  (in SwiftUICore) + 216  [0x235d8b260]
+161 specialized LazyStack<>.place(subviews:context:cache:in:)  (in SwiftUICore) + 1228  [0x235d3627c]
+260 specialized implicit closure #1 in closure #1 in closure #1 in Attribute.init<A>(_:)  (in SwiftUICore) + 64  [0x235b64a5c]
+178 specialized implicit closure #1 in closure #1 in closure #1 in Attribute.init<A>(_:)  (in SwiftUICore) + 24  [0x235dc026c]
+223 AG::Graph::UpdateStack::update()  (in AttributeGraph) + 332,204,...  [0x1bebeb2e0,0x1bebeb260,...]
+198 specialized GraphHost.runTransaction(_:do:id:)  (in SwiftUICore) + 324  [0x235c93774]
+198 protocol witness for GraphMutation.apply() in conformance LazyLayoutCacheItem.AllItemsPhaseMutation  (in SwiftUICore) + 36  [0x235f82efc]
+193 LazyLayoutViewCache.updateItemPhases()  (in SwiftUICore) + 168  [0x235f82d08]
+Sort by top of stack, same collapsed (when >= 5):
+        mach_msg2_trap  (in libsystem_kernel.dylib)        7670
+        __workq_kernreturn  (in libsystem_kernel.dylib)        7432
+        AGGraphSetOutputValue  (in AttributeGraph)        274
+        AG::Graph::UpdateStack::update()  (in AttributeGraph)        226
+        AG::AttributeID::resolve_slow(unsigned int) const  (in AttributeGraph)        208
+        AG::Graph::propagate_dirty(AG::AttributeID)  (in AttributeGraph)        183
+        DYLD-STUB$$protocol witness for OptionSet.init(rawValue:) in conformance DisplayList.Properties  (in SwiftUICore)        174
+        AGGraphGetValue  (in AttributeGraph)        162
+        AG::Subgraph::update(unsigned int)  (in AttributeGraph)        130
+        swift_release  (in libswiftCore.dylib)        103
+        <deduplicated_symbol>  (in SwiftUICore)        100
+        swift_retain  (in libswiftCore.dylib)        84
+        AG::LayoutDescriptor::compare_bytes(void const*, void const*, unsigned long, unsigned long*)  (in AttributeGraph)        72
+        _platform_memmove  (in libsystem_platform.dylib)        62
+        AG::LayoutDescriptor::Compare::operator()(unsigned char const*, unsigned char const*, unsigned char const*, unsigned long, unsigned long, unsigned int)  (in AttributeGraph)        59

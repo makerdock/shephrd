@@ -271,15 +271,24 @@ struct TodoRowLine: Equatable {
 
 // MARK: - Pull requests
 
+/// A plan's PRs split for its list: the open ones (drafts, in review, approved: anything that is not merged or closed) and the
+/// settled ones (merged or closed) that sit in the collapsed row. Positive on purpose: a state the app does not know yet stays open.
+enum PullRequestsSplit {
+    static func split(_ prs: [PullRequest]) -> (open: [PullRequest], settled: [PullRequest]) {
+        let settled: (PullRequest) -> Bool = { $0.state == .merged || $0.state == .closed }
+        return (prs.filter { !settled($0) }, prs.filter(settled))
+    }
+}
+
 struct PullRequestsSection: View {
     var plan: ProjectPlan
     @State private var showMerged = false
 
     var body: some View {
-        let isMerged: (PullRequest) -> Bool = { $0.state == .merged }
-        let open = plan.pullRequests.filter { !isMerged($0) }
-        let merged = plan.pullRequests.filter(isMerged)
-        let mergedTotal = plan.pullRequests.filter { isMerged($0) || $0.detail?.hasPrefix("Merged") == true }.count
+        let split = PullRequestsSplit.split(plan.pullRequests)
+        let open = split.open
+        let merged = split.settled
+        let mergedTotal = plan.pullRequests.filter { $0.state == .merged || $0.detail?.hasPrefix("Merged") == true }.count
         VStack(alignment: .leading, spacing: 0) {
             DetailHead(title: "Pull requests", note: open.isEmpty ? "\(plan.pullRequests.count)" : "\(open.count) open")
                 .help(plan.branch.map { "\(mergedTotal) merged into \($0)" } ?? "")
@@ -293,7 +302,7 @@ struct PullRequestsSection: View {
                     HStack(alignment: .top, spacing: 10) {
                         RoundCheck(mark: .done).padding(.top, 1)
                         VStack(alignment: .leading, spacing: 2) {
-                            Text("\(merged.count) merged\(wavesText(merged))").font(Theme.font(13, .medium)).foregroundStyle(Theme.textStrong)
+                            Text("\(merged.count) \(merged.contains { $0.state == .closed } ? "merged or closed" : "merged")\(wavesText(merged))").font(Theme.font(13, .medium)).foregroundStyle(Theme.textStrong)
                                 .lineLimit(1).contentTransition(.numericText())
                             Text(merged.map { "#\($0.number)" }.joined(separator: ", ")).font(Theme.font(12)).foregroundStyle(Theme.text).lineLimit(1)
                         }

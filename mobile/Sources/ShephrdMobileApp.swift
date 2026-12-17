@@ -53,6 +53,9 @@ struct RootView: View {
         } else if ProcessInfo.processInfo.arguments.contains("-standupFixture") {
             // `-standupFixture [full|quiet|empty|bar]`: the Standup sheet on `StandupFixtures` (StandupSheet.swift).
             StandupFixtureScreen()
+        } else if ProcessInfo.processInfo.arguments.contains("-relayFixture") {
+            // `-relayFixture [session|workspace|open-session|open-workspace|before-session|before-workspace]`: messages between agents (RelayViews.swift).
+            RelayFixtureScreen()
         } else if ProcessInfo.processInfo.arguments.contains("-cloudLinkFixture") {
             // `-cloudLinkFixture [before|cached|reconnecting|paused|none|old|huge]`: a dropped cloud Session's chat (CloudLinkChatView.swift).
             CloudLinkFixtureScreen()

@@ -1,0 +1,45 @@
+.rb .ss-stage { overflow: hidden; background: #090c0d;
+  --ss-surface: #090c0d; --ss-canvas: #101516; --ss-raised: #1b2324; --ss-line: #252e2f;
+  --ss-text: #94a0a1; --ss-text-strong: #f0f4f4; --ss-accent: #85ced1; }
+.rb-win { position: absolute; top: 40px; left: 40px; width: 1000px;  box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.06), 0 0 0 1px rgb(255 255 255 / 0.07); }
+.rb-body { display: flex; flex-direction: column; height: 100%; min-height: 0; background: #090c0d; }
+.rb-diff { padding: 12px 60px 12px 20px; display: grid; gap: 0; }
+.rb-file { display: flex; align-items: center; gap: 8px; height: 30px; color: #94a0a1; font: 500 12px ui-monospace, SFMono-Regular, Menlo, monospace; }
+.rb-file span { color: #f0f4f4; }
+.rb-line { display: flex; align-items: center; gap: 14px; height: 20px; padding-left: 4px; border-radius: 3px; }
+.rb-line[data-k='1'] { background: rgb(52 211 153 / 0.07); }
+.rb-line[data-k='2'] { background: rgb(255 100 103 / 0.07); }
+.rb-ln { width: 28px; text-align: right; color: #465152; font: 11px ui-monospace, Menlo, monospace; }
+.rb-bar { padding: 14px 60px 120px 20px; border-top: 1px solid #252e2f; background: #090c0d; }
+.rb-composer { border-radius: 12px; background: #131a1b; border: 1px solid #252e2f; box-shadow: 0 0 0 3px rgb(133 206 209 / 0.10); border-color: rgb(133 206 209 / 0.45); }
+.rb-text { margin: 12px 14px 0 20px; min-height: 50px; font: 13px/19px -apple-system, BlinkMacSystemFont, sans-serif; color: #f0f4f4; }
+.rb-text::after { content: ''; display: inline-block; width: 1.5px; height: 15px; margin-left: 1px; vertical-align: -2px; background: #85ced1; }
+.rb-foot { display: flex; align-items: center; gap: 10px; padding: 8px 8px 8px 10px; }
+.rb-seg { --ss-row: 24px; background: rgb(255 255 255 / 0.05); }
+.rb-seg .ss-seg__option { font-size: 11.5px; padding: 0 10px; }
+.rb-seg .ss-seg__thumb { background: #252e2f; box-shadow: none; }
+.rb-opt { display: inline-flex; align-items: center; gap: 5px; white-space: nowrap; }
+.rb-seg .ss-seg__option[data-on] .rb-opt--ok svg { color: #34d399; }
+.rb-pending { display: inline-flex; align-items: center; height: 22px; padding: 0 9px; border-radius: 11px; font: 600 11.5px -apple-system, sans-serif; color: #85ced1; background: rgb(133 206 209 / 0.12); white-space: nowrap; }
+.rb-spacer { flex: 1; }
+.rb-send { display: inline-flex; align-items: center; gap: 7px; font: 12px -apple-system, sans-serif; color: #94a0a1; white-space: nowrap; }
+.rb-send .ss-toggle { transform: scale(0.78); transform-origin: center; margin: 0 -4px; }
+.rb-session { max-width: 190px; overflow: hidden; color: #c9d2d2; font-weight: 500; }
+.rb-sep { width: 1px; height: 18px; background: #252e2f; }
+.rb-submit { --ss-accent: #f0f4f4; color: #090c0d; border-radius: 999px; font-weight: 600; }
+.rb-submit .ss-btn__label, .rb-submit { color: #090c0d; }
+.rb-kbd { color: rgb(9 12 13 / 0.5); font-size: 11px; }
+
+.rb-win .ss-window__body { display: flex; flex-direction: column; background: #090c0d; }
+.rb-win .ss-window__bar { background: #101516; border-bottom: 1px solid #252e2f; height: 56px; padding-right: 60px; }
+.rb-lead { display: flex; align-items: center; gap: 10px; margin-left: 6px; min-width: 0; }
+.rb-back { display: grid; place-items: center; width: 28px; height: 28px; border-radius: 8px; color: #f0f4f4; background: rgb(255 255 255 / 0.07); flex: none; }
+.rb-state { height: 22px; padding: 0 9px; display: inline-flex; align-items: center; border-radius: 11px; font: 600 11.5px -apple-system, sans-serif; color: #34d399; background: rgb(52 211 153 / 0.12); flex: none; }
+.rb-titles { display: grid; gap: 1px; min-width: 0; }
+.rb-title { font: 700 14px -apple-system, sans-serif; letter-spacing: -0.2px; color: #f0f4f4; white-space: nowrap; }
+.rb-sub { font: 11.5px -apple-system, sans-serif; color: #94a0a1; white-space: nowrap; }
+.rb-tools { display: flex; align-items: center; gap: 8px; }
+.rb-chip, .rb-gh { display: inline-flex; align-items: center; gap: 6px; height: 28px; padding: 0 12px; border-radius: 14px; border: 1px solid #252e2f; font: 500 12.5px -apple-system, sans-serif; color: #f0f4f4; }
+.rb-chip i { width: 6px; height: 6px; border-radius: 3px; background: #34d399; }
+.rb-merge { display: inline-flex; align-items: center; height: 28px; padding: 0 14px; border-radius: 14px; font: 600 12.5px -apple-system, sans-serif; color: #f0f4f4; background: rgb(255 255 255 / 0.07); }
+.rb-text { min-height: 44px; }

@@ -18,7 +18,7 @@
  * Nothing listens for the box: delivery is a loopback request from this server to its own routes (with `X-Shephrd`
  * and the mirror pane as `X-Shephrd-Pane`), so `guard.ts` and `scope.ts` apply exactly as for a local Session.
  */
-import { isAppleWork } from './worker-runner.ts';
+import { appleWork } from './worker-runner.ts';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { randomBytes } from 'node:crypto';
@@ -154,6 +154,8 @@ export interface CloudSpawnInput {
    * key a true value refuses the start; a false one starts the box without it.
    */
   needsMac?: boolean;
+  /** The words that made it Swift/Xcode work, quoted in a refusal (`AppleVerdict.evidence`). */
+  macEvidence?: string | null;
   /** Why it runs in a box and who chose it (`shephrd_runner_reason` / `shephrd_runner_by`). */
   runnerReason?: string;
   runnerBy?: RunnerChosenBy;
@@ -244,6 +246,13 @@ async function openMirror(rt: CloudRuntime, herdr: MirrorHerdr, box: string, ws:
   return tab;
 }
 
+/** `needsMac` and its evidence for a box: the caller's verdict, else the title alone (a composed brief mentions Swift on any task). */
+function macFields(needsMac: boolean | undefined, evidence: string | null | undefined, title: string, outcome?: SessionOutcome) {
+  if (needsMac !== undefined) return { needsMac, macEvidence: evidence ?? null };
+  const v = appleWork(title, '', outcome);
+  return { needsMac: v.apple, macEvidence: v.evidence };
+}
+
 /** Start a cloud Session's box and its mirror tab. On any failure nothing is left behind (box deleted, tab closed). */
 export async function spawnCloud(input: CloudSpawnInput, rt: CloudRuntime = cloud(), herdr: MirrorHerdr = realHerdr): Promise<CloudSpawned> {
   // One key per Session, not per request: several Sessions can share a request, and the box name and label come from this.
@@ -255,7 +264,7 @@ export async function spawnCloud(input: CloudSpawnInput, rt: CloudRuntime = clou
     branch: input.branch,
     base: input.base,
     brief: input.brief,
-    needsMac: input.needsMac ?? isAppleWork(input.title, ''),
+    ...macFields(input.needsMac, input.macEvidence, input.title, input.outcome),
     // ~/.shephrd/context.json in the box: the SessionStart hook's level line (prework.ts contextJson).
     context: { level: 'project', workspace: input.ws.name, parent: input.ws.id, skill: 'shephrd-project' },
   });
@@ -302,6 +311,9 @@ export interface CloudWorkerInput {
   chosenBy?: RunnerChosenBy;
   /** The plan todo it works on (`shephrd_todo`). */
   todoId?: string;
+  /** Judged by the caller from the Project's own brief (`hierarchy/workers.ts`); unset, from the title alone, never this composed brief. */
+  needsMac?: boolean;
+  macEvidence?: string | null;
 }
 
 /**
@@ -317,7 +329,7 @@ export async function startCloudWorker(input: CloudWorkerInput, rt: CloudRuntime
     base: input.base,
     brief: input.brief,
     parentPaneId: input.parentPaneId,
-    needsMac: isAppleWork(input.title, input.brief),
+    ...macFields(input.needsMac, input.macEvidence, input.title),
     // #191 adds `context` to the prework input: a Worker's is {level: 'worker', parent: input.parentPaneId, …}.
     context: { level: 'worker', workspace: input.ws.name, parent: input.parentPaneId, skill: 'shephrd-project' },
   });

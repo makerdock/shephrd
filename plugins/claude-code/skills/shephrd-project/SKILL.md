@@ -170,7 +170,7 @@ why (the Session tab shows it). Pass `runner: "local"` only when the Worker need
 (`mac/`, `mobile/`: `swift build`, `swift test`, simulator screenshots) the brief says to use NoMac (`docs/nomac.md`);
 Shephrd adds that when it spots Apple work. The fleet skills' own herdr-worktree spawn steps bypass all this: use `spawn_worker`.
 
-When a Worker's PR is open and it is done, call `close_worker` with its pane id: it closes the pane and deletes its box (a box left running counts toward the cloud cap). It refuses while the Worker has unpushed work, unless you pass `discard: true`. To talk to a Worker, local or in a box, use `message_worker` (never `herdr pane send-text`).
+When a Worker's PR is open and it is done, call `close_worker` with its pane id: it closes the pane and deletes its box (a box left running counts toward the cloud cap). It refuses while the Worker has unpushed work, unless you pass `discard: true`. To talk to a Worker, local or in a box, use `message_worker` (never `herdr pane send-text`). To wait for a Worker, don't poll it: `watch_agent` with its pane id wakes you with one `[shephrd]` message when it finishes a turn, blocks on a prompt, or is gone (default timeout 60 min).
 
 ## Keep your todo list (required)
 

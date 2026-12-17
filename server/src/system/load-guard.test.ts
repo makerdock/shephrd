@@ -306,7 +306,7 @@ test('a restart neither repeats the pause nor forgets the resume', async () => {
 
 test('a send that timed out may have landed: it is not said again', async () => {
   let tries = 0;
-  const h = harness({ prompt: async () => { tries++; throw new Error('herdr agent.prompt timed out'); } });
+  const h = harness({ prompt: async () => { tries++; throw Object.assign(new Error('herdr did not answer'), { code: 'prompt_uncertain' }); } });
   h.set(raw(20));
   await h.tick(6);
   assert.equal(tries, 2, 'one try per agent');

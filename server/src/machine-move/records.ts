@@ -95,6 +95,7 @@ const LOCAL_TABLES: [table: string, column: string, reason: string][] = [
   ['workspace_agents', 'workspace_id', 'resumes a conversation that only exists on this machine'],
   ['session_health', 'workspace_id', 'rebuilt from live Sessions'],
   ['session_liveness', 'workspace_id', 'rebuilt from live Sessions'],
+  ['agent_watches', 'workspace_id', 'watches live panes on this machine; start them again there'],
   ['workspace_standups', 'workspace_id', 'rewritten on the new machine'],
   ['routines', 'workspace_id', 'watches a live Session; add it again once the Session is open'],
   ['attention_recovery', 'workspace_id', 'a recovery run belongs to a live Session here'],

@@ -280,6 +280,11 @@ export interface Workspace {
   workspaceAgentId: string | null;
   /** Where new Sessions run (`auto` when unset): the Workspace's pin, set from the Mac. */
   runnerDefault?: RunnerPin;
+  /**
+   * ms: the newest sign of life in the Workspace (an agent turn, a Session started or ended, a message to its agent,
+   * a PR merged). The Mac archives a Workspace only 3 days after it (`server/src/workspace-agent/last-activity.ts`).
+   */
+  lastActivityAt?: number;
   /** The headless Workspace agent (Claude Agent SDK) for this Workspace. */
   workspaceAgent: WorkspaceAgentState;
   /** Recently closed Projects and Sessions you can reopen, newest first. */
@@ -480,6 +485,22 @@ export interface ChatMessage {
    * server (transcripts/notice.ts), so the Mac and the iPhone fold the same turns the same way.
    */
   notice?: ChatNotice;
+  /**
+   * Set on a user turn another agent sent this one: the Workspace agent's `[from the Workspace agent] …` relay into a
+   * Session (send_to_session, message_project, a reopen), or a Project agent's `[shephrd] Message from your Project
+   * agent: …` to its Worker. Both apps draw it as a labeled message block, not your bubble. The agent still reads the
+   * tagged text; parsed once on the server (transcripts/notice.ts `relayOf`). Never set together with `notice`.
+   */
+  relay?: ChatRelay;
+}
+
+/**
+ * A message one agent sent another (`ChatMessage.relay`). `from` is who sent it; the receiver is the chat it sits in.
+ * `body` is the text without its tag: what the block shows and copies.
+ */
+export interface ChatRelay {
+  from: 'workspace-agent' | 'project-agent';
+  body: string;
 }
 
 /**

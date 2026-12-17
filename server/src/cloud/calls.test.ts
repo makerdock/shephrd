@@ -157,6 +157,7 @@ const ROUND_TRIPS: [tool: string, args: Record<string, unknown>, method: string,
   ['spawn_worker', { title: 'Slice A', brief: 'Do A.', branch: 'feat/a', method: 'DELETE' }, 'POST', '/api/mcp/workers'],
   ['close_worker', { worker: 'wH:p36', discard: true }, 'POST', '/api/mcp/workers/close'],
   ['message_worker', { worker: 'wH:p36', text: 'rebase on main' }, 'POST', '/api/mcp/workers/message'],
+  ['watch_agent', { paneId: 'wH:p36', until: ['idle'], timeoutMin: 30 }, 'POST', '/api/mcp/watches'],
 ];
 
 describe('cloud return channel end to end (plugin → outbox → bridge → loopback route → inbox → plugin)', () => {

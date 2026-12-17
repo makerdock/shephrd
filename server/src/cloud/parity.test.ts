@@ -204,6 +204,14 @@ const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR
 const FIXTURES: Record<string, Fixture> = {
   hierarchy: { caller: 'project', args: () => ({}), expect: 'ok', check: (r) => assert.deepEqual([r.you.paneId, r.you.level], [PROJECT_PANE, 'project']), note: 'Scope as the mirror pane: the box is the Project agent.' },
   read_agent: { caller: 'project', args: () => ({ paneId: PROJECT_PANE, lines: 20 }), expect: 'ok', note: 'Its own pane; read through herdr.' },
+  watch_agent: {
+    caller: 'workspace',
+    args: (c) => ({ paneId: PROJECT_PANE, until: ['blocked'], timeoutMin: 5, label: `parity ${++c.n}` }),
+    expect: 'ok',
+    check: (r) => assert.match(r.watch.id, /^wt_/),
+    cleanup: async (r) => void (await fetch(`http://127.0.0.1:${core.port}/api/mcp/watches`, { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Shephrd': '1', 'X-Shephrd-Pane': WS_PANE }, body: JSON.stringify({ action: 'cancel', id: r.watch.id }) })),
+    note: 'The Workspace agent watches a cloud Session; persisted, woken through promptPane.',
+  },
   message_project: { caller: 'workspace', args: () => ({ orchestrator: PROJECT_TAB, text: 'Parity check: carry on.' }), expect: 'ok', check: (r) => assert.equal(r.delivered, PROJECT_PANE), note: 'Workspace-level caller (Workspace-only tool).' },
   start_project: {
     caller: 'workspace',

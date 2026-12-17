@@ -118,6 +118,21 @@ test('repoGroups: open first, then recent merged/closed within 14 days; own and 
   assert.equal(g.repoPrs.at(-1)?.mergedAt, Date.parse('2026-12-14T00:00:00Z'));
 });
 
+test('repoGroups: a merged or closed Session PR is never also a repo row, and the repo rows keep every state intact', () => {
+  const now = Date.parse('2026-12-15T00:00:00Z');
+  const open = [toRepoPr(row(40), 'o/r')!, toRepoPr(row(41, { isDraft: true }), 'o/r')!];
+  const recent = [
+    toRepoPr(row(50, { state: 'MERGED', mergedAt: '2026-12-14T00:00:00Z', closedAt: '2026-12-14T00:00:00Z' }), 'o/r')!,
+    toRepoPr(row(51, { state: 'CLOSED', closedAt: '2026-12-13T00:00:00Z' }), 'o/r')!,
+    toRepoPr(row(52, { state: 'MERGED', mergedAt: '2026-12-12T00:00:00Z', closedAt: '2026-12-12T00:00:00Z' }), 'o/r')!,
+  ];
+  // #50 (merged) and #51 (closed) are Session PRs, as the list's Session half has them.
+  const own = [50, 51].map((n) => ({ url: `https://github.com/o/r/pull/${n}`, number: n, repo: 'o/r' }));
+  const g = repoGroups(own, open, recent, new Map(), now);
+  assert.deepEqual(g.repoPrs.map((p) => [p.number, p.state]), [[40, 'open'], [41, 'draft'], [52, 'merged']]);
+  assert.deepEqual(g.owned, []);
+});
+
 test('a renamed repo: rows carry the repo in their URL, so one PR read under both names is listed once', () => {
   const j = (n: number) => row(n, { url: `https://github.com/new/x/pull/${n}` });
   const open = [toRepoPr(j(7), 'old/x')!, toRepoPr(j(7), 'new/x')!, toRepoPr(j(9), 'old/x')!];

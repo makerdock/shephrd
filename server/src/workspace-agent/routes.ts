@@ -272,7 +272,7 @@ export function workspaceAgentRouter(fleet: Fleet, prompts: PromptParser) {
     artifactActionRouter({
       suggestions: new ArtifactSuggestions((prompt) => askHaiku(prompt, SUGGEST_MODEL)),
       orchestrator: (id) => fleet.state.workspaces.flatMap((w) => w.orchestrators).find((o) => o.id === id && o.level === 'project'),
-      toSession: (paneId, text) => promptPane(paneId, text),
+      toSession: async (paneId, text) => void (await promptPane(paneId, text)),
       toWorkspaceAgent: (workspaceId, text) => agents.get(workspaceId).send(text),
       hasWorkspace: (id) => fleet.state.workspaces.some((w) => w.id === id),
     }),
@@ -611,7 +611,7 @@ export function workspaceAgentRouter(fleet: Fleet, prompts: PromptParser) {
       fleet.publishStateSoon();
       return { tabId: out.tabId, paneId: out.paneId };
     },
-    toReopened: (tab, text) => deliverWhenReady(tab.paneId, text),
+    toReopened: (tab, text) => void deliverWhenReady(tab.paneId, text),
     toWorkspaceAgent: (id, text) => {
       agents.get(id).send(text);
     },
@@ -879,7 +879,7 @@ export function workspaceAgentRouter(fleet: Fleet, prompts: PromptParser) {
           return (await workspaceFacts(w)).facts;
         },
         attention: (id) => attention.list(id),
-        readSession: (paneId, n) => readAgentText(fleet, paneId, n),
+        readSession: (paneId, n) => readAgentText(fleet, paneId, n, 7_600), // under calls/tools.ts MAX_OUTPUT, so its fence is never cut
         sendToSession: async (o, prompt) => {
           await sendToSession(o, prompt, null);
         },

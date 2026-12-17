@@ -64,7 +64,7 @@ struct SidebarToggleButton: View {
     @Environment(LayoutPrefs.self) private var layout
     var body: some View {
         ShellToggleButton(systemImage: "sidebar.left", on: !layout.sidebarCollapsed,
-                          help: layout.sidebarCollapsed ? "Show Sidebar (⌃⌘S)" : "Hide Sidebar (⌃⌘S)") { layout.toggleSidebar() }
+                          help: "\(layout.sidebarCollapsed ? "Show" : "Hide") Sidebar (\(ShortcutCatalog.for(.toggleSidebar).label))") { layout.toggleSidebar() }
     }
 }
 
@@ -73,7 +73,7 @@ struct SideChatToggleButton: View {
     @Environment(LayoutPrefs.self) private var layout
     var body: some View {
         ShellToggleButton(systemImage: "text.bubble", on: layout.sideChatOpen,
-                          help: layout.sideChatOpen ? "Hide Side Chat (⌘\\)" : "Show Side Chat (⌘\\)") { layout.toggleSideChat() }
+                          help: "\(layout.sideChatOpen ? "Hide" : "Show") Side Chat (\(ShortcutCatalog.for(.toggleSideChat).label))") { layout.toggleSideChat() }
     }
 }
 

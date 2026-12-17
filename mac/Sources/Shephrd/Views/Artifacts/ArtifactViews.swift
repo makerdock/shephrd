@@ -93,6 +93,8 @@ final class ArtifactBrowser: NSObject, WKNavigationDelegate, WKUIDelegate {
     var loading = false
     var pageTitle: String?
     var failure: String?
+    /// The server accepted an approval of the whole plan from the page: the viewer closes (the reader sets it).
+    @ObservationIgnored var onApproved: (@MainActor () -> Void)?
     var findText = ""
     var findMissed = false
     @ObservationIgnored private var observers: [NSKeyValueObservation] = []
@@ -112,6 +114,7 @@ final class ArtifactBrowser: NSObject, WKNavigationDelegate, WKUIDelegate {
         webView = WKWebView(frame: .zero, configuration: ArtifactWeb.configuration(handler: handler, bridge: bridge))
         bridge.webView = webView
         super.init()
+        bridge.onApproved = { [weak self] in self?.onApproved?() }
         webView.navigationDelegate = self
         webView.uiDelegate = self
         webView.allowsBackForwardNavigationGestures = true
@@ -226,6 +229,14 @@ struct ArtifactViewer: View {
             ArtifactDecisionSheet(prompt: prompt) { browser.confirmer.answer(prompt.id, $0) }.appAppearance()
         }
         .onDisappear { browser.confirmer.cancel() }
+        // An approved plan has nothing left to read here: back to where it was opened (the page beneath this pane), with a
+        // word, since the page's own "Approved" goes with the viewer. Same close and motion as Esc.
+        .onAppear {
+            browser.onApproved = { [store, onClose] in
+                store.toast = "Plan approved"
+                onClose()
+            }
+        }
     }
 
     private var toolbar: some View {

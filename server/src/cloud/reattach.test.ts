@@ -1018,3 +1018,116 @@ test('parseRusageOut sums the own and reaped-children seconds the macOS helper p
   assert.equal(parseRusageOut(''), null);
   assert.equal(parseRusageOut('0:03.45'), null);
 });
+
+// A pane that is down with its box running must get an attempt, or say loudly why not (the 2026-12-16 20:13 drop of two
+// Sessions' tabs: 0 attempts, no log lines, 15 min). Each silent wait path below is one that used to return without a word.
+/** A pane that was attached and then dropped (so the open grace of a new tab doesn't apply). */
+async function attachedThenDropped() {
+  const h = harness();
+  h.term.info = sshInfo();
+  await h.pass();
+  h.drop();
+  return h;
+}
+
+function captureLog() {
+  const lines: string[] = [];
+  const real = console.error;
+  console.error = (...a: unknown[]) => void lines.push(a.join(' '));
+  return { lines, done: () => void (console.error = real) };
+}
+
+test('a blank screen no longer waits for ever: logged at once, a WARNING after a minute, a forced attempt at the deadline', async () => {
+  const log = captureLog();
+  try {
+    const h = await attachedThenDropped();
+    h.term.screen = [];
+    for (let t = 0; t < 80_000; t += 5000) await h.pass();
+    assert.equal(h.w.attempts(PANE), 0, 'still inside the deadline');
+    assert.ok(log.lines.some((l) => l.includes(PANE) && /no attempt: waiting for the prompt: The tab is blank/.test(l)), log.lines.join('\n'));
+    assert.ok(log.lines.some((l) => l.includes(`${PANE} (${BOX}): WARNING down`) && l.includes("0 attempts")), log.lines.join("\n"));
+    for (let t = 0; t < 30_000; t += 5000) await h.pass();
+    assert.ok(h.w.attempts(PANE) >= 1, 'forced attempt at the 90 s deadline');
+    assert.ok(log.lines.some((l) => l.includes('forcing an attach attempt')));
+    // Through the same gate as any retry: Ctrl+C twice drew two identical prompts, so the line was proven empty first.
+    assert.deepEqual(h.typed, [h.line]);
+    assert.deepEqual(h.keys.slice(0, 2), [['ctrl+c'], ['ctrl+c']]);
+  } finally {
+    log.done();
+  }
+});
+
+test('a screen that never stops changing gets the attempt at the deadline, not never', async () => {
+  const log = captureLog();
+  try {
+    const h = await attachedThenDropped();
+    let n = 0;
+    // A clock in the prompt: every read differs, so the tail never settles.
+    h.w['deps'].herdr.readScreen = async () => [...DROP_SCREEN.slice(0, 4), `${PROMPT_FAILED} ${++n}`].join('\n');
+    for (let t = 0; t < 80_000; t += 5000) await h.pass();
+    assert.equal(h.w.attempts(PANE), 0);
+    assert.ok(log.lines.some((l) => /no attempt: waiting for the screen to stop changing/.test(l)), log.lines.join('\n'));
+    for (let t = 0; t < 30_000; t += 5000) await h.pass();
+    assert.ok(h.w.attempts(PANE) >= 1);
+  } finally {
+    log.done();
+  }
+});
+
+test('the attach line left unrun on the prompt is waited on, then cleared and retried at the deadline', async () => {
+  const log = captureLog();
+  try {
+    const h = await attachedThenDropped();
+    h.term.screen = [...DROP_SCREEN.slice(0, 4), `${PROMPT_FAILED} ${h.line}`];
+    for (let t = 0; t < 120_000; t += 5000) await h.pass();
+    assert.ok(log.lines.some((l) => /no attempt: waiting for the prompt: The attach command is still on the prompt line/.test(l)));
+    assert.ok(h.w.attempts(PANE) >= 1);
+  } finally {
+    log.done();
+  }
+});
+
+test('a failed screen read is said, never taken for a blank tab, and warns when nothing was tried for a minute', async () => {
+  const log = captureLog();
+  try {
+    const h = await attachedThenDropped();
+    h.w['deps'].herdr.readScreen = async () => {
+      throw new Error('herdr: pane.read timed out');
+    };
+    for (let t = 0; t < 70_000; t += 5000) await h.pass();
+    assert.equal(h.w.attempts(PANE), 0);
+    assert.ok(log.lines.some((l) => /no attempt: herdr can't read the tab's screen/.test(l)));
+    assert.ok(log.lines.some((l) => /WARNING down \d+ min with 0 attempts: herdr can't read/.test(l)));
+    assert.equal(h.w.link(PANE)?.state, 'reconnecting');
+  } finally {
+    log.done();
+  }
+});
+
+test('a box that is still starting says so, and a skip reason is written again at most once a minute', async () => {
+  const log = captureLog();
+  try {
+    const h = harness();
+    h.p.boxes.get(BOX)!.state = 'creating';
+    for (let t = 0; t < 130_000; t += 5000) await h.pass(5000);
+    assert.equal(h.w.attempts(PANE), 0);
+    const mine = log.lines.filter((l) => l.includes(PANE) && /no attempt: the box is creating, not running yet|still no attempt: the box is creating/.test(l));
+    assert.ok(mine.length >= 2 && mine.length <= 3, `rate-limited, got ${mine.length}`);
+    assert.ok(log.lines.some((l) => l.includes('WARNING down')));
+  } finally {
+    log.done();
+  }
+});
+
+test('the ordinary drop still reattaches inside the first backoff window, with no warning', async () => {
+  const log = captureLog();
+  try {
+    const h = harness();
+    await h.pass();
+    await h.pass();
+    assert.equal(h.w.attempts(PANE), 1);
+    assert.ok(!log.lines.some((l) => l.includes('WARNING')));
+  } finally {
+    log.done();
+  }
+});
