@@ -832,6 +832,15 @@ compiled into the iPhone app). Code: `server/src/ideas/`.
 - **Stored state** (`ideas` table): what IDEA.md can't hold — the planning agent's pane, an item's `working`/`review`/
   `failed` status, artifact, progress and worker pane, brand options and choice, estimate, graduation. IDEA.md wins for
   `done` and `files`. `agentPaneId` is only ever a live pane.
+- **Stage rows open their agent** (Supervisor item M). Each `IdeaItem` says which agent worked on it and where: `paneId`
+  (the planning agent's pane for Research, PRD, User flows, Screens, Landing page and the brand's design system; a Codex
+  job tab for the brand's logos), `agent` (`planning` | `codex`, null without a pane), `startedAt` (ISO 8601: when its
+  current or last run was asked for, the place in the chat where its prompt sits; a re-run overwrites it) and `output`
+  (the one file it produced that exists: `research/RESEARCH.md`, `docs/PRD.md`, `docs/FLOWS.md`, `docs/SCREENS.md`,
+  `landing/LANDING.md`, `design/brand/DESIGN.md`, or an older brand's `design/brand/CHOSEN.md`; IDEA.md paths win; null
+  when never written or deleted). `paneId` is kept once the item is done (a finished brand included), so the chat stays
+  reachable: `GET /agents/:paneId/content` serves a pane that left from Shephrd's persisted copy. No new route. The Mac
+  scrolls the planning chat to the first message of yours at or after `startedAt`, or opens any other pane's chat in a sheet.
 - **Note ideas** (#96). An idea can start as a note: a title and a line in Shephrd's store (`idea_notes` table), with
   no folder, repo or agent. It is listed with the others as `stage: "note"`, `root: null`, `done: 0`, id `note-<8 hex>`.
   "Start checklist" (`POST /ideas/:id/start`) makes it a real idea through the same path as `POST /ideas` and drops the

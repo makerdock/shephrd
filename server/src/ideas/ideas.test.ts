@@ -20,7 +20,7 @@ const { audit } = await import('../audit.ts');
 const { IDEA_TOKEN, IDEAS_ROLE, ROLE_TOKEN, ideaAgentPanes, ideasWorkspaceIds } = await import('../herdr/model.ts');
 const { createIdea, freeSlug, nameFromDescription, pitchFromDescription, readNewIdea, slugify } = await import('./create.ts');
 const { IDEA_ITEMS, hasLanding, itemsOf, newIdeaMd, parseIdeaMd, pathOfLine, setChecked } = await import('./idea-md.ts');
-const { IdeaError, IdeasHome, buildIdea, ideaFile, ideaRoot, ideasHome, resolveIdeasDir, scanIdeas } = await import('./home.ts');
+const { IdeaError, IdeasHome, buildIdea, ideaFile, ideaRoot, ideasHome, outputOf, resolveIdeasDir, scanIdeas } = await import('./home.ts');
 const { ideasRouter } = await import('./routes.ts');
 const { getStoredIdea, updateStoredIdea } = await import('./store.ts');
 const { firstMessage, ideaBrief } = await import('./agent.ts');
@@ -396,5 +396,38 @@ describe('ideas routes', () => {
   it('a folder is built straight from disk (buildIdea)', () => {
     const root = ideaRoot(dir, 'streamer-reaction-extension')!;
     assert.equal(buildIdea(root, 'streamer-reaction-extension', null, null).done, 1);
+  });
+
+  it('an item carries where its run began and the one file it produced (stage links)', () => {
+    const root = ideaRoot(dir, 'streamer-reaction-extension')!;
+    const started = Date.parse('2026-12-16T18:40:03.000Z');
+    const stored = { id: 'streamer-reaction-extension', updatedAt: started, items: { prd: { paneId: 'wI:p3', startedAt: started }, brand: { paneId: 'cx-logos', startedAt: started, phase: 'logos' as const } } };
+    const idea = buildIdea(root, 'streamer-reaction-extension', stored, 'wI:p3');
+    const prd = idea.items.find((i) => i.id === 'prd')!;
+    // IDEA.md names docs/PLAN.md for the PRD: the override is the output, not the default docs/PRD.md.
+    assert.equal(prd.output, 'docs/PLAN.md');
+    assert.equal(prd.startedAt, '2026-12-16T18:40:03.000Z');
+    assert.equal(prd.paneId, 'wI:p3');
+    assert.equal(prd.agent, 'planning');
+    const brand = idea.items.find((i) => i.id === 'brand')!;
+    assert.equal(brand.agent, 'codex', "the brand's older logos step runs in a Codex tab");
+    assert.equal(brand.output, null, 'no DESIGN.md or CHOSEN.md yet');
+    // An item that never ran has no pane, no start and no agent; a deleted file leaves no output.
+    const flows = idea.items.find((i) => i.id === 'flows')!;
+    assert.deepEqual([flows.paneId, flows.startedAt, flows.agent, flows.output], [null, null, null, null]);
+    fs.rmSync(path.join(root, 'docs', 'PLAN.md'));
+    try {
+      assert.equal(buildIdea(root, 'streamer-reaction-extension', stored, 'wI:p3').items.find((i) => i.id === 'prd')!.output, null);
+    } finally {
+      fs.writeFileSync(path.join(root, 'docs', 'PLAN.md'), '# Plan\n');
+    }
+  });
+
+  it('outputOf picks the doc, the landing page\'s LANDING.md, and the brand\'s DESIGN.md before CHOSEN.md', () => {
+    assert.equal(outputOf({ id: 'research' }, 'research/RESEARCH.md', ['research/RESEARCH.md']), 'research/RESEARCH.md');
+    assert.equal(outputOf({ id: 'landing', outputs: ['LANDING.md', 'shots/'] }, 'landing/', ['landing/LANDING.md', 'landing/shots/desktop.png']), 'landing/LANDING.md');
+    assert.equal(outputOf({ id: 'brand' }, 'design/brand/', ['design/brand/CHOSEN.md', 'design/brand/DESIGN.md']), 'design/brand/DESIGN.md');
+    assert.equal(outputOf({ id: 'brand' }, 'design/brand/', ['design/brand/CHOSEN.md']), 'design/brand/CHOSEN.md');
+    assert.equal(outputOf({ id: 'brand' }, 'design/brand/', []), null);
   });
 });

@@ -356,7 +356,9 @@ describe('idea pipeline', () => {
     await assert.rejects(w.pipeline.answer(w.id, 'flows', 'rerun'), /already running/);
 
     // Switch the brand to another option.
+    const logosPane = w.item('brand').paneId;
     await w.pipeline.answer(w.id, 'brand', '3');
+    assert.equal(w.item('brand').paneId, logosPane, 'a finished brand keeps its pane, so its row can still open the transcript');
     assert.equal(w.idea().brandChoice, 3);
     assert.match(fs.readFileSync(path.join(w.root, 'design/brand/CHOSEN.md'), 'utf8'), /# Chosen brand: Orbit[\s\S]*picked in Shephrd[\s\S]*Option 2: Kite/);
     assert.equal(w.commits.at(-1)?.message, 'idea: Logo & branding switched to option 3');
