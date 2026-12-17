@@ -43,6 +43,17 @@ test('a turn takes the held facts; its good end forgets them, a failed one gives
   r.end();
 });
 
+test('a settings switch that replaces the backend in the middle of a turn gives its digest back', async () => {
+  const r = rig('wdig4');
+  r.note('wdig4', 'x', 'A worker started.', 'x', 'worker-started');
+  assert.match(await r.context(), /A worker started/);
+  const inner = r.a as unknown as { reconfigurePending: boolean; applyConfiguration(): void };
+  inner.reconfigurePending = true;
+  inner.applyConfiguration(); // the old backend's events are muted from here on
+  assert.match(await r.context(), /A worker started/);
+  r.end();
+});
+
 test("an agent's own report is delivered at once, and one still being decided goes before the next report of any kind", () => {
   const r = rig('wdig2');
   process.env.SHEPHRD_REPORT_DECIDER = 'shadow';

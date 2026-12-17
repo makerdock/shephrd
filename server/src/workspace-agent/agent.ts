@@ -476,6 +476,7 @@ export class WorkspaceAgent {
     this.switchingSince = null;
     if (this.stallTimer) clearTimeout(this.stallTimer);
     const previous = this.backend;
+    this.digest?.()?.settle(this.workspaceId, false); // its own end no longer reaches us: what a cut-off turn took comes back
     this.backendGeneration++;
     this.backend = null;
     previous?.close();

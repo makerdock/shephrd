@@ -49,7 +49,7 @@ export function wireReports(fleet: Fleet, agents: WorkspaceAgents): Note {
   });
   agents.digest = queue;
   agents.decider = new ReportDecider({
-    deliver: (workspaceId, text) => void agents.get(workspaceId).report(text),
+    deliver: (workspaceId, text) => agents.get(workspaceId).report(text),
     hold: (workspaceId, text) => queue.add(workspaceId, 'routine', redact(text)),
     save: (workspaceId, text) => queue.save(workspaceId, redact(text)),
   });
@@ -90,15 +90,17 @@ export function wireReports(fleet: Fleet, agents: WorkspaceAgents): Note {
       if (reply) remember({ kind: 'reply', ref: o.id, workspaceId: o.workspaceId, text: `${o.name}: ${reply}` });
       // A turn ending is not the work being done. Say which it is, so nobody calls a mid-run pause "finished".
       const running = stillRunning(o);
-      const asks = !running && !!reply && asksUser(reply);
-      const state = running
-        ? `ended a turn but is NOT done: ${running}`
-        : asks
-          ? 'ended a turn with a question for the user'
+      // A question waits for an answer whatever else still runs; "still running" keeps quiet only while a Worker works.
+      const asks = !!reply && asksUser(reply);
+      const working = !!running && o.spawned.some((w) => w.status === 'working');
+      const state = asks
+        ? `ended a turn with a question for the user${running ? `, but is NOT done: ${running}` : ''}`
+        : running
+          ? `ended a turn but is NOT done: ${running}`
           : outcomeOf(requestForSession(o.session?.requestId ?? null, o.leadPaneId), o.session?.outcome) === 'pr'
             ? 'ended a turn (not necessarily done: done means its PR merged or it says the request is delivered)'
             : `ended a turn (not necessarily done: its outcome is ${outcomeOf(requestForSession(o.session?.requestId ?? null, o.leadPaneId), o.session?.outcome)}, done when it reports it delivered, not when a PR merges)`;
-      note(o.workspaceId, o.id, `${label(o)} [${o.id}] ${state}.${reply ? ` It said: ${untrustedQuote(reply, 700)}` : ''}`, o.id, running ? 'turn-ended-running' : asks ? 'agent-asks' : 'turn-ended');
+      note(o.workspaceId, o.id, `${label(o)} [${o.id}] ${state}.${reply ? ` It said: ${untrustedQuote(reply, 700)}` : ''}`, o.id, asks ? 'agent-asks' : working ? 'turn-ended-running' : 'turn-ended');
     }
     // "Started working" is not reported: it fires on every turn of every agent and would cost a Workspace agent turn each time.
   });

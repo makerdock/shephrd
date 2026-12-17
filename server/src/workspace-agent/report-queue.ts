@@ -17,6 +17,20 @@ const deleteRow = db.prepare(`DELETE FROM report_facts WHERE id = ?`);
 const setRoute = db.prepare(`UPDATE report_facts SET route = ? WHERE id = ?`);
 const allRows = db.prepare(`SELECT id, workspace_id AS workspaceId, at, route, fact FROM report_facts ORDER BY id`);
 
+/** A write the database refuses (full disk, locked) must not cost a fact or stop the server: the queue goes on in memory. */
+function saved<T>(write: () => T): T | null {
+  try {
+    return write();
+  } catch (err) {
+    console.error(`[reports] not saved: ${(err as Error).message}`);
+    return null;
+  }
+}
+const forget = (id: number) => void saved(() => deleteRow.run(id));
+const reroute = (id: number) => void saved(() => setRoute.run('routine', id));
+/** Ids of rows that could not be saved: in no table, after every saved one. */
+let unsaved = Number.MAX_SAFE_INTEGER - 1_000_000_000;
+
 /** The same fact again this soon after it was reported waits for the rest of this time: a flapping status is not news. */
 const REPEAT_MS = 45_000;
 /** Between tries while the Workspaces aren't read yet (the server just started). */
@@ -90,7 +104,7 @@ export class ReportQueue {
 
   private row(workspaceId: string, route: Route, fact: string): Row {
     const at = this.now();
-    return { id: Number(insertRow.run(workspaceId, at, route, fact).lastInsertRowid), workspaceId, at, route, fact };
+    return { id: saved(() => Number(insertRow.run(workspaceId, at, route, fact).lastInsertRowid)) ?? ++unsaved, workspaceId, at, route, fact };
   }
 
   add(ws: string, route: Route, fact: string): void {
@@ -116,14 +130,14 @@ export class ReportQueue {
     const i = lane.wake.findIndex((r) => r.fact === fact);
     if (i < 0) return;
     const [row] = lane.wake.splice(i, 1);
-    setRoute.run('routine', row!.id);
+    reroute(row!.id);
     this.holdAgain(ws, lane, [row!]);
   }
 
   /** A text saved but in no line yet (the decision model is asked about it). Returns how to forget it. */
   save(ws: string, text: string): () => void {
     const { id } = this.row(ws, 'normal', text);
-    return () => void deleteRow.run(id);
+    return () => forget(id);
   }
 
   private armWake(ws: string, lane: Lane, ms: number) {
@@ -150,7 +164,7 @@ export class ReportQueue {
   private ready(ws: string, rows: Row[]): boolean {
     if (!rows.some((r) => r.doubtful) || this.deps.known(ws)) return true;
     for (const r of rows.filter((x) => this.now() - x.at > ORPHAN_MS)) {
-      deleteRow.run(r.id);
+      forget(r.id);
       rows.splice(rows.indexOf(r), 1);
     }
     return false;
@@ -172,7 +186,7 @@ export class ReportQueue {
       return;
     }
     // The agent could not start: its next turn gets them.
-    for (const r of rows) setRoute.run('routine', r.id);
+    for (const r of rows) reroute(r.id);
     this.refused(ws, lane, rows);
   }
 
@@ -190,7 +204,7 @@ export class ReportQueue {
 
   private holdAgain(ws: string, lane: Lane, rows: Row[], atLeast?: number) {
     lane.held = [...rows, ...lane.held].sort((a, b) => a.id - b.id);
-    for (const r of lane.held.splice(0, Math.max(0, lane.held.length - HELD_HARD_MAX))) deleteRow.run(r.id);
+    for (const r of lane.held.splice(0, Math.max(0, lane.held.length - HELD_HARD_MAX))) forget(r.id);
     this.stopHeld(lane);
     this.armHeld(ws, lane, atLeast);
   }
@@ -203,7 +217,7 @@ export class ReportQueue {
       console.error(`[reports] ${ws}: ${(err as Error).message}`);
       return false;
     }
-    for (const r of rows) deleteRow.run(r.id);
+    for (const r of rows) forget(r.id);
     return true;
   }
 
@@ -217,7 +231,7 @@ export class ReportQueue {
     this.stopHeld(lane);
     lane.taken.push(...rows);
     const now = this.now();
-    const line = (r: Row) => `- ${Math.max(0, Math.round((now - r.at) / 60_000))}m ago: ${r.fact.replace(/\s+/g, ' ').slice(0, DIGEST_FACT_MAX)}`;
+    const line = (r: Row) => `- ${Math.max(0, Math.round((now - r.at) / 60_000))}m ago: ${r.fact.replace(/\s+/g, ' ').replace(/<(?=\/?shephrd-)/gi, '‹').slice(0, DIGEST_FACT_MAX)}`;
     return [`## Since your last turn (${rows.length} routine update${rows.length === 1 ? '' : 's'}; for your picture only, don't answer them unless one matters now)`, ...rows.map(line)].join('\n');
   }
 
@@ -225,7 +239,7 @@ export class ReportQueue {
     const lane = this.lanes.get(ws);
     if (!lane?.taken.length) return;
     const rows = lane.taken.splice(0);
-    if (ok) for (const r of rows) deleteRow.run(r.id);
+    if (ok) for (const r of rows) forget(r.id);
     else this.holdAgain(ws, lane, rows);
   }
 }
