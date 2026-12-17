@@ -87,11 +87,18 @@ final class KeyboardShortcutsUITests: XCTestCase {
         // Chat tab (an earlier run may have left Todo).
         app.typeKey(XCUIKeyboardKey.leftArrow.rawValue, modifierFlags: .command)
         app.typeKey(XCUIKeyboardKey.leftArrow.rawValue, modifierFlags: .command)
-        let field = app.textViews.firstMatch.exists ? app.textViews.firstMatch : app.textFields.firstMatch
-        XCTAssertTrue(field.waitForExistence(timeout: 5))
+        let field = composerField()
+        XCTAssertTrue(field.waitForExistence(timeout: 5), "no hittable composer on screen")
+        attachTree("composer-before-tap")
+        XCTAssertTrue(field.isHittable, "the composer must be on screen and reachable")
         field.tap()
         field.typeText("draft")
         shot("composer-typing")
+        // Real-bug check: with the keyboard up the composer must sit above it, not behind it.
+        let keyboard = app.keyboards.firstMatch
+        if keyboard.waitForExistence(timeout: 3) {
+            XCTAssertLessThanOrEqual(field.frame.maxY, keyboard.frame.minY + 1, "the composer is behind the keyboard")
+        }
         // With text in the composer, ⌘↓ stays the text field's; ⌥⌘↓ moves to the next project.
         app.typeKey(XCUIKeyboardKey.downArrow.rawValue, modifierFlags: .command)
         sleep(1)
@@ -100,6 +107,26 @@ final class KeyboardShortcutsUITests: XCTestCase {
         app.typeKey(XCUIKeyboardKey.downArrow.rawValue, modifierFlags: [.command, .option])
         XCTAssertTrue(app.navigationBars.staticTexts["ledger-api"].firstMatch.waitForExistence(timeout: 5))
         shot("composer-opt-cmd-down")
+    }
+
+    /// The composer of the page on screen. Every built pager page has one (`composer.field`), so a positional
+    /// `firstMatch` can be a neighbour's, off screen: take the hittable one, the lowest if several.
+    private func composerField() -> XCUIElement {
+        for _ in 0..<10 {
+            for query in [app.textViews, app.textFields] {
+                let hittable = query.matching(identifier: "composer.field").allElementsBoundByIndex.filter(\.isHittable)
+                if let best = hittable.max(by: { $0.frame.maxY < $1.frame.maxY }) { return best }
+            }
+            usleep(500_000)
+        }
+        return app.textFields["composer.field"].firstMatch
+    }
+
+    private func attachTree(_ name: String) {
+        let a = XCTAttachment(string: app.debugDescription)
+        a.name = name
+        a.lifetime = .keepAlways
+        add(a)
     }
 
     /// iPad: hold ⌘ for the system's shortcut overlay (or menu) listing the app's keys.
