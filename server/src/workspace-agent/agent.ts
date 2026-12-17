@@ -29,6 +29,8 @@ import { findSession, headlessEnv } from './scope.ts';
 import { orchestratorModelEnv } from './model.ts';
 import { describeImages, supportsImages } from './describe.ts';
 import type { Activity } from './activity.ts';
+import type { ReportQueue } from './report-queue.ts';
+import type { OwnReport, ReportDecider } from './report-router.ts';
 import { imageBlocks } from '../tabs/new-tab.ts';
 import { effectivePlaybook, fingerprintOf } from '../playbook/store.ts';
 import { userPlaybookSection } from '../playbook/compose.ts';
@@ -367,6 +369,10 @@ export class WorkspaceAgent {
   private cwd: string | null = null;
   /** Live activity from the Sessions' Claude Code hooks (set by WorkspaceAgents). */
   activity: Activity | null = null;
+  /** The routine facts this agent's turns take (set by WorkspaceAgents; null: nobody holds any). */
+  digest: (() => ReportQueue | null) | null = null;
+  /** Called before any report is taken (set by WorkspaceAgents): one still waiting for a decision goes first. */
+  beforeReport: (() => void) | null = null;
   /** Shuts the Claude Code process down after IDLE_MS without a turn; the next message or report resumes the session. */
   private idleTimer: NodeJS.Timeout | null = null;
   /** Fingerprint of the playbook the agent last saw: the one its system prompt was built with, or the last one injected. */
@@ -470,6 +476,7 @@ export class WorkspaceAgent {
     this.switchingSince = null;
     if (this.stallTimer) clearTimeout(this.stallTimer);
     const previous = this.backend;
+    this.digest?.()?.settle(this.workspaceId, false); // its own end no longer reaches us: what a cut-off turn took comes back
     this.backendGeneration++;
     this.backend = null;
     previous?.close();
@@ -664,8 +671,10 @@ export class WorkspaceAgent {
     }
     if (this.handoff) systemPrompt += `\n\n${this.handoff}`;
     const events = this.scopedBackendEvents();
+    // Not on eve: it drops a context that comes late, and the facts in it would be gone. There they come as a `[report]`.
+    const digest = harness.driver === 'eve' ? undefined : this.takeDigest;
     const contextForTurn = async (promptText: string) => {
-      const out = await buildAgentContext({ ws: this.ws(), activity: this.activity, prompt: promptText, playbookSeen: this.playbookSeen, fileSkills: harness.driver === 'eve' });
+      const out = await buildAgentContext({ ws: this.ws(), activity: this.activity, prompt: promptText, playbookSeen: this.playbookSeen, fileSkills: harness.driver === 'eve', digest });
       this.playbookSeen = out.playbookSeen;
       return out.text;
     };
@@ -756,6 +765,7 @@ export class WorkspaceAgent {
         origin = this.turnOrigins.shift()?.origin ?? null;
         this.queueAll.shift();
       }
+      this.digest?.()?.settle(this.workspaceId, !errorDetail);
       this.state.queued = Math.max(0, this.state.queued - 1);
       this.publishQueue();
       if (origin) void this.forwardReply(origin, errorDetail, input?.reply);
@@ -779,6 +789,7 @@ export class WorkspaceAgent {
       if (this.reconfigurePending && !this.configurationWait && this.state.queued === 0 && !this.pending.size) this.applyConfiguration();
     },
     idle: (settled) => {
+      this.digest?.()?.settle(this.workspaceId, true);
       // Consumed without a result naming them: gone from the queue, and the Supervisor's reply is the transcript's last one.
       const gone = this.turnOrigins.filter((t) => settled.includes(t.id));
       this.turnOrigins = this.turnOrigins.filter((t) => !settled.includes(t.id));
@@ -792,6 +803,7 @@ export class WorkspaceAgent {
       if (this.reconfigurePending && !this.configurationWait && over) this.applyConfiguration();
     },
     processEnded: (settling) => {
+      this.digest?.()?.settle(this.workspaceId, false); // a turn that ended has settled its own already
       // The process ended (idle shutdown or closed inbox). Its session is saved: it resumes on the next message.
       // The SDK runs all it was given before it ends: an instruction it still counts was answered in another input's turn,
       // so its reply is the transcript's last one, as at any SDK turn's end.
@@ -802,6 +814,7 @@ export class WorkspaceAgent {
       if (this.configurationWait) this.finishConfigurationDrain();
     },
     failed: (err) => {
+      this.digest?.()?.settle(this.workspaceId, false);
       this.dropHanded(err.message);
       this.set({ status: 'error', error: err.message });
       this.backend = null;
@@ -948,8 +961,10 @@ export class WorkspaceAgent {
   /**
    * A batch of Session reports (priority `later`: it waits for your turn to finish). Starts the agent if needed: it listens always.
    * `tag` is the prefix: `[report]` for Session reports and routines, `[reminder]` for a reminder that came due.
+   * Returns false when the agent could not start, so it took nothing.
    */
-  report(message: string, tag: 'report' | 'reminder' | 'from the Supervisor' | 'prodwatch' = 'report', requestId: string | null = null) {
+  report(message: string, tag: 'report' | 'reminder' | 'from the Supervisor' | 'prodwatch' = 'report', requestId: string | null = null): boolean {
+    this.beforeReport?.();
     if (this.idleTimer) clearTimeout(this.idleTimer);
     const turn = systemTurn(tag, redact(message));
     const origin = tag === 'from the Supervisor' ? requestId : null;
@@ -966,7 +981,7 @@ export class WorkspaceAgent {
         this.pushFailed(queuedId, err as Error);
         if (origin) void this.forwardReply(origin, (err as Error).message);
       });
-      return;
+      return true;
     }
     try {
       this.start();
@@ -976,13 +991,14 @@ export class WorkspaceAgent {
       if (this.state.status === 'starting') this.set({ status: 'error', error });
       // After this call: the Supervisor's tool notes the instruction as unanswered only once `instruct` returns.
       if (origin) setImmediate(() => void this.forwardReply(origin, error));
-      return;
+      return false;
     }
     const queuedId = this.enqueue(kind, message);
     this.handOver(queuedId, origin);
     this.backend!.pushSystem(turn, queuedId);
     // Like `send`: an input handed over is work, so a start that only a report began is not left on 'starting'.
     this.set(this.state.status === 'waiting' ? {} : { status: 'working' });
+    return true;
   }
 
   /**
@@ -1118,9 +1134,12 @@ export class WorkspaceAgent {
 
   // ---- Per-turn context -----------------------------------------------------------------
 
+  /** The routine facts held since the last turn, now this turn's (report-queue.ts). */
+  private takeDigest = () => this.digest?.()?.takeDigest(this.workspaceId) ?? '';
+
   private async turnContext(input: { hook_event_name: string; prompt?: string }) {
     if (input.hook_event_name !== 'UserPromptSubmit') return {};
-    const out = await buildAgentContext({ ws: this.ws(), activity: this.activity, prompt: input.prompt, playbookSeen: this.playbookSeen });
+    const out = await buildAgentContext({ ws: this.ws(), activity: this.activity, prompt: input.prompt, playbookSeen: this.playbookSeen, digest: this.takeDigest });
     this.playbookSeen = out.playbookSeen;
     return { hookSpecificOutput: { hookEventName: 'UserPromptSubmit' as const, additionalContext: out.text } };
   }
@@ -1197,6 +1216,9 @@ export class WorkspaceAgents {
   private agents = new Map<string, WorkspaceAgent>();
   /** Live activity from the Sessions' hooks; set once by the routes before any agent starts. */
   activity: Activity | null = null;
+  /** Set once by `wireReports`: the facts held for a next turn, and who decides on an ambiguous report. */
+  digest: ReportQueue | null = null;
+  decider: ReportDecider | null = null;
   /** Where every agent's reply to a Supervisor instruction goes (supervisor/agent.ts, wired in http/routes.ts). */
   onSupervisorReply: WorkspaceAgent['onSupervisorReply'] = null;
   /** Every agent's live chat pulse (eve): the routes read that agent's chat at once. */
@@ -1214,11 +1236,19 @@ export class WorkspaceAgents {
     if (!a) {
       a = new WorkspaceAgent(workspaceId, this.fleet, this.emit);
       a.activity = this.activity;
+      a.digest = () => this.digest;
+      a.beforeReport = () => this.decider?.settle(workspaceId);
       a.onSupervisorReply = (r) => this.onSupervisorReply?.(r);
       a.onChatChanged = () => this.onChatChanged?.(workspaceId);
       this.agents.set(workspaceId, a);
     }
     return a;
+  }
+
+  /** A report an agent wrote itself (`report_to_workspace`): always delivered; see `ReportDecider` for the free-text ones. */
+  ownReport(workspaceId: string, r: OwnReport): void {
+    if (this.decider) this.decider.handle(workspaceId, r);
+    else this.get(workspaceId).report(r.text);
   }
 
   state(workspaceId: string): WorkspaceAgentState {

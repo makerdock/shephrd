@@ -1161,6 +1161,16 @@ receives (the skills and `typedByUser` key on it). Both apps draw a relay as one
 `message_project` calls as the same line ("Sent a message to …"), from the call's input. Older apps ignore `relay`; a newer app reading an
 older server falls back to the tag.
 
+### When a fact reaches the Workspace agent
+
+What Shephrd sees itself (`workspace-agent/report-router.ts`) is sent as a `[report]` by kind: after 1 s when somebody waits
+(a blocked agent, a question, a permission, a Worker blocked, a tab that won't reattach), 5 s for a turn end or a PR, 45 s for
+failing tests or a deleted box. Bookkeeping (tabs, Workers, commits, pushes) starts no turn: the next turn reads it in its
+context, or it comes as one `[report]` after 10 minutes. It waits in SQLite, so a restart loses none.
+Agents' own reports, reminders, routines and the user's actions are always sent at once. `<dataDir>/report-router.json`
+`{"decider": "off" | "shadow" | "on"}` (or `SHEPHRD_REPORT_DECIDER`) asks a small model about a `progress` / `started` /
+`update` report that asks for nothing: `shadow` (the default) only logs the answer, `on` lets a clear `digest` within 3 s wait for the next turn.
+
 ### Message acks (`ChatMessage.ack`, Workspace agent chat only)
 
 Every message you send to the Workspace agent carries `ack: MessageAck` (`server/src/transcripts/ack.ts`), so a turn that

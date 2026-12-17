@@ -20,7 +20,8 @@ import type { Activity } from './activity.ts';
  * through the UserPromptSubmit hook (agent.ts), the acpx driver prepends it to the outgoing prompt. `playbookSeen`
  * is the fingerprint of the playbook the agent's system prompt was built with: a playbook edit since then is
  * appended here and the caller keeps the new fingerprint. Learning (memory/learn.ts) is a side effect of building,
- * exactly as in the hook.
+ * exactly as in the hook. `digest` gives the routine facts held for this turn (report-queue.ts): called once, last, so
+ * nothing after it can fail and lose them.
  */
 export async function buildAgentContext(opts: {
   ws: Workspace;
@@ -29,6 +30,7 @@ export async function buildAgentContext(opts: {
   playbookSeen: string | null;
   /** An orchestrator with no skills of its own (eve): the Workspace's folder skills are listed and `/name` loads one. */
   fileSkills?: boolean;
+  digest?: () => string;
 }): Promise<{ text: string; playbookSeen: string | null }> {
   const { ws, activity, prompt, playbookSeen, fileSkills = false } = opts;
   let seen = playbookSeen;
@@ -86,9 +88,11 @@ export async function buildAgentContext(opts: {
   if (memory) lines.push('', memory);
   // Keep the preferences, decisions and project facts in what the user just wrote (memory/learn.ts; skips Shephrd's own [report]s).
   if (prompt) learnFromMessage(ws.id, prompt, `agent:${ws.id}`);
-  lines.push('</shephrd-context>');
   // The system prompt is fixed for the life of the process: a playbook edit since then goes in this turn's context.
   const playbook = playbookTurnBlock(playbookSeen, ws.id);
+  const digest = opts.digest?.();
+  if (digest) lines.push('', digest);
+  lines.push('</shephrd-context>');
   if (playbook) {
     lines.push('', playbook.text);
     seen = playbook.fingerprint;
