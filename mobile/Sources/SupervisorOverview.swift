@@ -1,9 +1,11 @@
 import SwiftUI
 
-/// The Overview's two segments: the Supervisor (the Needs-you deck above a chat with it) and Standup (today's page).
+/// The Overview's segments: the Supervisor (the Needs-you deck above a chat with it) and Standup (today's page), and
+/// Inbox, which is not a page but the full-screen card sheet (InboxModal.swift) over whichever page was showing.
 enum OverviewSegment: String, CaseIterable, Identifiable {
     case supervisor = "Supervisor"
     case standup = "Standup"
+    case inbox = "Inbox"
 
     var id: String { rawValue }
 
@@ -35,7 +37,7 @@ struct SupervisorSegment: View {
     static func deckHeight(in height: CGFloat) -> CGFloat { max(120, min(height * 0.55, height - 230)) }
 
     var body: some View {
-        let items = store.supervisorCards + InboxView.groups(store, only: nil).flatMap(\.items) + store.ideaCards
+        let items = store.overviewNeedsYou
         // A GeometryReader, not a measured height: it is the space the page gives, whatever the cards want.
         GeometryReader { geo in
             VStack(alignment: .leading, spacing: 10) {
@@ -156,7 +158,7 @@ struct OverviewSwitch: View {
                     Text(s.rawValue)
                         .font(.subheadline.weight(selected ? .semibold : .medium))
                         .foregroundStyle(selected ? Theme.onAccent : Theme.text2)
-                        .padding(.horizontal, 16)
+                        .padding(.horizontal, 14)
                         .frame(maxHeight: .infinity)
                         .background {
                             if selected {
