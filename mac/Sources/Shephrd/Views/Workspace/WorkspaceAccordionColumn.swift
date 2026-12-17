@@ -100,7 +100,11 @@ struct WorkspaceAccordionColumn: View {
             }
             section(.artifacts, count: store.artifacts[workspace.id]?.count) {
                 ScrollView {
-                    WorkspaceArtifactsSection(workspace: workspace, showsHead: false).padding(.horizontal, 20).padding(.bottom, 16)
+                    VStack(alignment: .leading, spacing: 22) {
+                        WorkspaceArtifactsSection(workspace: workspace, showsHead: false)
+                        WorkspaceCanvasesSection(workspace: workspace, headSize: 15)
+                    }
+                    .padding(.horizontal, 20).padding(.bottom, 16)
                 }
                 .scrollIndicators(.never)
             }

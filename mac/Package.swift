@@ -17,7 +17,8 @@ let package = Package(
             path: "Sources/Shephrd",
             // The PR viewer's diff page (@pierre/diffs, built offline by web/pr-diff/build.sh; scripts/bundle.sh copies the
             // same folder into Shephrd.app/Contents/Resources/PRDiff).
-            resources: [.copy("Resources/PRDiff")],
+            // The design canvas page (mac/web/canvas, owned by the page ticket; scripts/bundle.sh copies it to Contents/Resources/Canvas).
+            resources: [.copy("Resources/PRDiff"), .copy("Resources/Canvas")],
             // Swift 5 language mode: the app is main-actor UI code plus a few URLSession tasks,
             // and strict Sendable checking adds noise without catching anything real here.
             swiftSettings: [.swiftLanguageMode(.v5)]

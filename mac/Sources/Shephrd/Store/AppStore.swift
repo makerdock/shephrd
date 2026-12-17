@@ -98,6 +98,10 @@ final class AppStore {
     var viewingArtifact: Artifact?
     /// The PR open in the in-app PR viewer (`Store/PRViewer.swift`, `Views/PullRequests/`), over the page like the artifact reader.
     var viewingPR: PRRef?
+    /// The design canvas open in the in-app canvas viewer (`Store/Canvases.swift`, `Views/Canvas/`), over the page like the PR viewer.
+    var viewingCanvas: CanvasRef?
+    /// Per Workspace: its design canvases, newest first (`GET /workspaces/:id/canvases`). Absent until the first read.
+    var canvases: [String: [CanvasSummary]] = [:]
     /// Per PR URL: the review, comment and replies written in its viewer and not sent yet (`PRReviewDraft`). Outlives the
     /// viewer, so closing it or a page change doesn't lose them.
     @ObservationIgnored var prDrafts: [String: PRReviewDraft] = [:]
@@ -1499,6 +1503,8 @@ extension AppStore {
         artifacts = [:]
         viewingArtifact = nil
         viewingPR = nil
+        viewingCanvas = nil
+        canvases = [:]
         prDrafts = [:]
         openingArtifact = nil
         artifactsLoadedAt = [:]
