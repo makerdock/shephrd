@@ -1701,6 +1701,13 @@ softer signal and still pauses builds):
   (`<dataDir>/local-agents.json`). It counts every local herdr agent across all Workspaces: Sessions, Projects, Workers,
   idea agents, fleet tabs, and agents or tabs Shephrd did not start. Not Workspace agents (in-process), not cloud/Instabox
   mirror panes.
+- **A cloud `spawn_session` (`runner: 'cloud'`, or the box taken instead of queueing) returns at once** with
+  `{accepted: true, id: "spawn_…", runner: 'cloud', note}`; the box is made in the background
+  (`workspace-agent/background-spawn.ts`) so the Workspace agent's turn is not held for minutes. How it ended arrives as a
+  `[report]`: the `Spawned` Session (id, branch, request), or why nothing started (cloud caps, no origin, …; the ledger request
+  is cancelled as before). A second call for the same title while it is being made returns the same `id` with
+  `duplicate: true`. Because the cap check now runs in the background, a refusal past the cloud caps in the over-the-limit case
+  is a failure `[report]` rather than a local queue entry.
 - `spawn_session` (local runner), `start_project` and `spawn_worker` (local) over the limit return
   `SlotQueuedResult {queued: true, id, position, reason, limit, used}` instead of starting; FIFO, persisted in
   `<dataDir>/local-queue.json` and restored on restart; a queued launch starts by itself when a slot frees (a [report] to the
