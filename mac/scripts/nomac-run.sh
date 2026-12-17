@@ -14,7 +14,7 @@
 #   $TMPDIR/nomac-ws) as <repo>-<key> and synced from there, so on the Mac the folder is ~/drive/src/<repo>-<key> and no Session's
 #   build sees another's files. They are hard links, so they cost nothing. Folders whose worktree or branch is gone are deleted.
 # - Files the command makes (snapshot PNGs, logs, xcresult) go in the out dir `nomac-out/` in the project folder (also in
-#   $NOMAC_OUT on the Mac; `--out DIR` picks another one, relative to the project folder). They are pulled back to the same path
+#   $NOMAC_OUT on the Mac, an ABSOLUTE path, so `cd` cannot move it; emptied at the start of every run; `--out DIR` picks another one, relative to the project folder). They are pulled back to the same path
 #   here AFTER the command, passed or failed, and before any release. Never stop a Mac to fetch files: they die with it.
 # The exit code is the command's (a failed pull only warns; 75 if no Mac could be had within 20 minutes).
 
@@ -143,7 +143,13 @@ fi
 
 # `nomac status --json` as one line: `ready ID`, `starting ID`, `elsewhere ID` (running, started from another folder), `none`, `unknown`.
 mac_state() {
-  nomac status --json 2>/dev/null | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{try{const j=JSON.parse(s);if(j.session){const t=j.session.state;console.log((!t||t==="ready"?"ready ":"starting ")+j.session.id)}else if(j.running_elsewhere)console.log("elsewhere "+j.running_elsewhere);else console.log("none")}catch{console.log("unknown")}})' 2>/dev/null || echo unknown
+  # `nomac status --json` answers JSON on stdout (`{"session":null}`, `{"session":null,"running_elsewhere":"ses_…"}`, a session), or
+  # plain text ("Run nomac start to allocate or reconcile your Mac.") when the account has no Mac to reconcile, on either stream and
+  # with any exit code. JSON on stdout wins; the text, from stdout or stderr, means `none`; anything else is `unknown`.
+  local errf out; errf=$(mktemp) || { echo unknown; return; }
+  out=$(nomac status --json 2>"$errf"); { printf '%s\n' "$out"; cat "$errf"; } > "$errf.all" 2>/dev/null
+  printf '%s' "$out" | MAC_ERR="$errf" node -e 'const fs=require("fs");let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{let e="";try{e=fs.readFileSync(process.env.MAC_ERR,"utf8")}catch{};try{const j=JSON.parse(s);if(j.session){const t=j.session.state;console.log((!t||t==="ready"?"ready ":"starting ")+j.session.id)}else if(j.running_elsewhere)console.log("elsewhere "+j.running_elsewhere);else console.log("none")}catch{console.log(/run\s+`?nomac start|allocate or reconcile/i.test(s+" "+e)?"none":"unknown")}})' 2>/dev/null || echo unknown
+  rm -f "$errf" "$errf.all"
 }
 
 # Get a Mac this folder can use and hold this Session's lease on it; sets $mac. Waits for one that is starting or that another
@@ -153,9 +159,15 @@ mac=""
 while :; do
   [ "$(date +%s)" -lt "$deadline" ] || { say "no Mac available after ${wait_secs}s"; exit 75; }
   read -r st id <<< "$(mac_state)"
+  [ "$st" = unknown ] || unknowns=0
   case "$st" in
     ready) ;;
-    elsewhere) say "attaching to the running Mac $id"; nomac attach "$id" >/dev/null 2>&1 || { say "Mac $id is not ready yet, waiting"; sleep "$poll"; continue; } ;;
+    elsewhere) say "attaching to the running Mac $id"
+      if ! att=$(nomac attach "$id" 2>&1); then
+        # Say why (at most once a minute) instead of waiting in silence until "no Mac available".
+        if [ "$(date +%s)" -ge "${last_attach:-0}" ]; then last_attach=$(( $(date +%s) + 60 )); say "Mac $id is not ready yet, waiting; nomac attach said: $(printf %s "$att" | head -c 300 | tr '\n' ' ')"; fi
+        sleep "$poll"; continue
+      fi ;;
     starting) say "Mac $id is starting, waiting"; nomac start --wait 300 "${start_flags[@]}" >/dev/null 2>&1 || sleep "$poll"; continue ;;
     none) say "no Mac running, starting one"; nomac start --queue 600 "${start_flags[@]}" >&2 || sleep "$poll"; continue ;;
     *)
@@ -164,6 +176,8 @@ while :; do
         last_unknown=$(( $(date +%s) + 60 ))
         say "Mac state unknown; nomac status --json said: $(nomac status --json 2>&1 | head -c 400 | tr '\n' ' ')"
       fi
+      unknowns=$(( ${unknowns:-0} + 1 ))
+      [ "$unknowns" -le "${NOMAC_MAX_UNKNOWN:-30}" ] || { say "nomac status gave no usable answer ${unknowns} times in a row; giving up (exit 70)"; exit 70; }
       sleep "$poll"; continue ;;
   esac
   [ -n "$id" ] || read -r _ id <<< "$(mac_state)"
@@ -200,7 +214,22 @@ if [ $rc -ne 0 ]; then say "the Mac's drive has no room (nomac-disk above), stop
 nomac sync . --overwrite --delete || { code=$?; release; exit $code; }
 # A fresh, empty out dir, so a pull holds only this run's files; the heartbeat keeps the lease alive while the command runs.
 beat="while sleep $heartbeat; do touch \"\$HOME/.shephrd-nomac/leases/$key\" 2>/dev/null; done >/dev/null 2>&1 & hb=\$!; trap 'pkill -P \$hb 2>/dev/null; kill \$hb 2>/dev/null' EXIT"
-nomac exec --wait 600 -- bash -c "$beat; export NOMAC_OUT='$out'; rm -rf '$out' && mkdir -p '$out' && bash mac/scripts/nomac-prune.sh && $1"
+# $NOMAC_OUT is ABSOLUTE on the Mac (<project folder>/<out>), resolved before the command runs, so a `cd mac` cannot move it. The
+# command runs in a subshell (an `exit` in it still reaches the rescue). Old habit: `o=$PWD/$NOMAC_OUT` now doubles the path to
+# <cwd>/<abs path>; whatever lands there (in the project root or mac/) is copied into the out dir after the command, with a warning.
+remote_pre='export NOMAC_OUT="$(pwd -P)/__OUT__"; rm -rf "$NOMAC_OUT" && mkdir -p "$NOMAC_OUT" && bash mac/scripts/nomac-prune.sh && ('
+remote_post='
+); rc=$?
+root=${NOMAC_OUT%/__OUT__}
+for d in "$root" "$root/mac"; do
+  s="$d$NOMAC_OUT"
+  if [ -d "$s" ] && [ "$s" != "$NOMAC_OUT" ]; then
+    cp -R "$s/." "$NOMAC_OUT/" && echo "nomac-run: WARNING: files were written to $s (\$PWD/\$NOMAC_OUT doubles the path); copied into the out dir. Use \"\$NOMAC_OUT\" as it is." >&2
+  fi
+done
+exit $rc'
+nomac exec --wait 600 -- bash -c "$beat; ${remote_pre//__OUT__/$out}
+$1${remote_post//__OUT__/$out}"
 code=$?
 # Always pull, even when the command failed, and before any release.
 rm -rf "$ws/$out"

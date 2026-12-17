@@ -54,7 +54,10 @@ function writeOrchestratorHarness(s: Stored) {
 
 /** The effective setting: what `start()` runs. */
 export function orchestratorHarnessStatus(): OrchestratorHarnessStatus {
-  const s = readOrchestratorHarness();
+  return statusOf(readOrchestratorHarness());
+}
+
+function statusOf(s: Stored): OrchestratorHarnessStatus {
   // eve (eve-agent/, server/src/eve/): its own driver, never chosen by the primary Session harness. `model` is eve's.
   if (s.driver === 'eve' || (s.harness === 'eve' && s.driver !== 'sdk')) return { driver: 'eve', harness: 'eve', model: s.model };
   const primary = readHarnessSettings().orchestrator;
@@ -108,6 +111,16 @@ export function updateOrchestratorHarness(patch: OrchestratorHarnessUpdate): Orc
     }
   }
   return orchestratorHarnessStatus();
+}
+
+/** The status a PATCH would produce, without writing it: what `preflightOrchestratorConfig` checks before anything is saved. */
+export function previewOrchestratorHarness(patch: OrchestratorHarnessUpdate): OrchestratorHarnessStatus {
+  const s = readOrchestratorHarness();
+  return statusOf({
+    driver: patch.driver === undefined ? s.driver : patch.driver,
+    harness: patch.harness === undefined ? s.harness : patch.harness,
+    model: patch.model === undefined ? s.model : patch.model,
+  });
 }
 
 /**

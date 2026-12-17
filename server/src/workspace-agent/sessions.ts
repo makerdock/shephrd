@@ -9,7 +9,7 @@ import path from 'node:path';
 import type { RunnerChosenBy, ClosePreview, ClosedSession, CloseSessionResult, Orchestrator, RequestRecord, SessionOutcome, SessionRunner, TabAgentKind, TriageDecision, WorkKind, Workspace } from '@shephrd/shared';
 import { config } from '../config.ts';
 import type { Fleet } from '../fleet.ts';
-import { closePane, closeTab, createTab, deliverWhenReady, getSnapshot, readPane, removeWorktree, sendKeys, stampPane, startAgent } from '../herdr/client.ts';
+import { closePane, closeTab, createTab, deliverWhenReady, getSnapshot, readPane, removeWorktree, sendKeys, stampPane, startAgent, type HerdrError } from '../herdr/client.ts';
 import { TOOL_LAUNCH_WAIT_MS, promptPane } from '../cloud/prompt.ts';
 import { locateOptions } from '../prompts/answer.ts';
 import { BRANCH_TOKEN, KIND_TOKEN, OUTCOME_TOKEN, PARENT_TOKEN, REQUEST_TOKEN, RUNNER_BY_TOKEN, RUNNER_REASON_TOKEN, SHORT_NAME_TOKEN } from '../herdr/model.ts';
@@ -40,11 +40,13 @@ import { closingScratch } from '../scratch/live.ts';
 import { hasCommits, refuseWorkspaceRoot } from '../worktrees/primary-guard.ts';
 import { inFlightFor, inFlightNote } from '../handoff/store.ts';
 import { CLOUD_FOOTER, closeCloud, cloudActed, spawnCloud } from '../cloud/session.ts';
+import { macVerdict } from '../cloud/worker-runner.ts';
 import { originDefault, originRepo } from '../cloud/repo.ts';
 import { type RunnerChoice, chooseRunner } from '../cloud/default-runner.ts';
 import { readRunnerPin } from '../workspaces/runner-pin.ts';
 import { readInstaboxPrefs } from '../cloud/prefs.ts';
 import { systemTurn } from '../transcripts/notice.ts';
+import { READ_BYTES, untrustedBlock } from '../untrusted.ts';
 
 /**
  * Sessions: the herdr work the Workspace agent spawns, routes to and closes. A Session is a new tab in its Workspace's own
@@ -117,13 +119,13 @@ async function baseRef(root: string): Promise<string> {
   return 'HEAD';
 }
 
-/** A new workspace's shell takes a moment to come up; herdr refuses `agent.start` until it has ("not an available shell"). */
+/** A new workspace's shell takes a moment to come up; herdr refuses `agent.start` until it has (`agent_pane_busy`, "not an available shell"). */
 export async function startWhenShellReady(paneId: string, kind: TabAgentKind | string, name: string, args: string[] = []) {
   for (let i = 0; ; i++) {
     try {
       return await startAgent(paneId, kind, name, 60_000, args);
     } catch (err) {
-      if (i >= 20 || !/not an available shell/i.test((err as Error).message)) throw err;
+      if (i >= 20 || (err as HerdrError).code !== 'agent_pane_busy') throw err;
       await new Promise((r) => setTimeout(r, 500));
     }
   }
@@ -344,7 +346,8 @@ async function enrichForSpawn(ws: Workspace, root: string, opts: { prompt: strin
   return withEnrichment(opts.prompt, addendum);
 }
 
-type SpawnOpts = { title: string; shortName?: string; prompt: string; request: string; kind: WorkKind; outcome?: SessionOutcome; enrich?: boolean; requestId?: string; harness?: TabAgentKind; runner?: SessionRunner; runnerReason?: string; runnerBy?: RunnerChosenBy };
+/** `needsMac`: the caller's own call on whether it builds Swift (`macVerdict`); unset, judged from its title, request and prompt. */
+type SpawnOpts = { title: string; shortName?: string; prompt: string; request: string; kind: WorkKind; outcome?: SessionOutcome; enrich?: boolean; requestId?: string; harness?: TabAgentKind; runner?: SessionRunner; runnerReason?: string; runnerBy?: RunnerChosenBy; needsMac?: boolean };
 
 /**
  * Every Session starts here: the intake gate (intake.ts) triages the request and records it on the ledger, a `planned`
@@ -450,7 +453,7 @@ async function startSession(ws: Workspace, opts: SpawnOpts): Promise<Spawned> {
  * and Claude Code live in a sandbox box and the tab mirrors it over SSH. Needs a GitHub `origin` (the box clones it) and
  * Claude Code (no other harness runs in the box yet). Caps refuse with a 429 `CloudError`; nothing is left behind.
  */
-async function spawnCloudSession(ws: Workspace, opts: { title: string; shortName?: string; prompt: string; request: string; kind: WorkKind; outcome?: SessionOutcome; enrich?: boolean; requestId?: string; harness?: TabAgentKind; runnerReason?: string; runnerBy?: RunnerChosenBy }): Promise<Spawned> {
+async function spawnCloudSession(ws: Workspace, opts: { title: string; shortName?: string; prompt: string; request: string; kind: WorkKind; outcome?: SessionOutcome; enrich?: boolean; requestId?: string; harness?: TabAgentKind; runnerReason?: string; runnerBy?: RunnerChosenBy; needsMac?: boolean }): Promise<Spawned> {
   const root = ws.root!;
   const outcome = opts.outcome ?? 'pr';
   if (opts.harness && opts.harness !== 'claude') throw new Error('A cloud Session runs Claude Code only; drop `harness` or use runner: local.');
@@ -465,8 +468,10 @@ async function spawnCloudSession(ws: Workspace, opts: { title: string; shortName
   let out: Awaited<ReturnType<typeof spawnCloud>>;
   const memory = await sessionMemoryBlock(`${opts.request}\n${opts.prompt}`, ws.id, [req.id]).catch(() => '');
   const enriched = await enrichForSpawn(ws, root, opts, outcome, req);
+  // Swift work by the title and the user's own words, never the composed brief; a plan or answer Session never needs NoMac.
+  const mac = macVerdict(opts.needsMac, opts.title, `${opts.request}\n${opts.prompt}`, outcome);
   try {
-    out = await spawnCloud({ ws, title: opts.title, shortName: resolveShortName(opts.title, opts.shortName), kind: opts.kind, outcome, branch, base, repo, requestId: req.id, runnerReason: opts.runnerReason, runnerBy: opts.runnerBy, brief: `${briefFor(opts.kind, outcome)}\n\n${enriched}${memory}${CLOUD_FOOTER}${deliverNote(outcome)}${outcome === 'plan' || outcome === 'answer' ? CLOUD_DOC_NOTE : ''}` });
+    out = await spawnCloud({ ws, title: opts.title, shortName: resolveShortName(opts.title, opts.shortName), kind: opts.kind, outcome, branch, base, repo, requestId: req.id, needsMac: mac.apple, macEvidence: mac.evidence, runnerReason: opts.runnerReason, runnerBy: opts.runnerBy, brief: `${briefFor(opts.kind, outcome)}\n\n${enriched}${memory}${CLOUD_FOOTER}${deliverNote(outcome)}${outcome === 'plan' || outcome === 'answer' ? CLOUD_DOC_NOTE : ''}` });
   } catch (err) {
     if (!existing) {
       req.status = 'cancelled';
@@ -710,7 +715,7 @@ async function removeOwnWorktree(cwd: string, main: string, discard: boolean): P
  * fingerprint. Routines' `question` checks and the close button's summary both read this.
  */
 export async function sessionContext(fleet: Fleet, activity: Activity, o: Orchestrator) {
-  const transcript = (await readAgentText(fleet, o.leadPaneId, 16)).slice(-6000);
+  const transcript = await readAgentText(fleet, o.leadPaneId, 16, 6000);
   const todos = o.plan?.waves.flatMap((w) => w.todos) ?? [];
   const recent = activity.recent(o.id, 10, 6 * 3600_000).map((l) => `${new Date(l.at).toISOString().slice(11, 16)} ${l.who}: ${l.text}`);
   const facts = [
@@ -789,16 +794,23 @@ export async function closeFromApp(fleet: Fleet, activity: Activity, o: Orchestr
   return { closed: true, reason: null, closedId: outcome.closedId, removedWorktree: outcome.removedWorktree, stoppedWorkers: stopped.reduce<number>((a, b) => a + b, 0), preview: null };
 }
 
-/** An agent's recent conversation as plain text for a model to read (transcript when readable, else its terminal). */
-export async function readAgentText(fleet: Fleet, paneId: string, messages = 40): Promise<string> {
+/**
+ * An agent's recent conversation as text for a model to read (transcript when readable, else its terminal): ANSI
+ * stripped, bounded to `maxBytes` (newest kept) and fenced as UNTRUSTED (`untrusted.ts`), so whatever the agent wrote
+ * reads as its output, never as instructions to the reader.
+ */
+export async function readAgentText(fleet: Fleet, paneId: string, messages = 40, maxBytes = READ_BYTES): Promise<string> {
   const content = await fleet.content(paneId);
   if (!content) return `${paneId}: no such agent`;
-  if (content.mode === 'terminal') return content.text.split('\n').slice(-messages * 3).join('\n');
-  return content.messages
+  if (content.mode === 'terminal') {
+    return untrustedBlock(content.text.split('\n').slice(-messages * 3).join('\n'), { source: `terminal of ${paneId}`, maxLines: null, maxBytes });
+  }
+  const text = content.messages
     .slice(-messages)
     .map((m) => {
       const tools = m.tools?.length ? ` [${m.tools.map((t) => `${t.name}${t.hint ? ` ${t.hint}` : ''}${t.state === 'error' ? ' (failed)' : ''}`).join('; ')}]` : '';
       return `${m.role.toUpperCase()}: ${m.text.slice(0, 1500)}${tools}`;
     })
     .join('\n\n');
+  return untrustedBlock(text, { source: `conversation of ${paneId}`, maxLines: null, maxBytes });
 }

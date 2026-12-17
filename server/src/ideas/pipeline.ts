@@ -1161,7 +1161,7 @@ export function fleetDeps(fleet: Fleet): PipelineDeps {
     home: ideasHome,
     planner: async (id) => (await startIdeaAgent(fleet, id)).paneId,
     codex: (id, root, tabLabel, prompt) => startCodexJob(fleet, id, root, tabLabel, prompt),
-    prompt: async (pane, text) => deliverWhenReady(pane, text),
+    prompt: async (pane, text) => void deliverWhenReady(pane, text),
     status: (pane) => {
       const snap = snapshot();
       if (!snap) return null;

@@ -83,6 +83,10 @@ struct ChatView: View {
         return true
     }
 
+    /// A user turn someone other than you wrote: Shephrd's notice (`ReportRow`) or another agent's message (`RelayNotice`).
+    /// Not yours: no time under it, no Reply, and it fades in like the agent's.
+    static func isOthers(_ m: ChatMessage) -> Bool { ReportRow.notice(for: m) != nil || m.relayed != nil }
+
     /// A cloud Session's link while its tab is not attached to its box (`SessionInfo.cloud.link`); nil otherwise.
     private var cloudLink: CloudLink? {
         guard case .session(let tabId) = chat else { return nil }
@@ -142,7 +146,7 @@ struct ChatView: View {
         let shown = all
         let pending = store.sending[key] ?? []
         // Your messages that end a group show a small time under them (ChatTime.swift).
-        let timed = ChatTime.timed(shown) { ReportRow.notice(for: $0) != nil }
+        let timed = ChatTime.timed(shown) { Self.isOthers($0) }
         // Shephrd's own turns as chips, consecutive reports in one (SystemChips.swift, shared with the Mac).
         let entries = ChatEntry.build(shown)
         ScrollViewReader { proxy in
@@ -173,13 +177,14 @@ struct ChatView: View {
                         case .chip(let c):
                             SystemChipRow(chip: c).id(c.id)
                         case .message(let m):
-                            MessageView(message: m, workspaceId: target == nil ? workspaceId : nil, showsTime: timed.contains(m.id)) { ref in showReplied(ref, proxy: proxy) }
+                            MessageView(message: m, workspaceId: target == nil ? workspaceId : nil, showsTime: timed.contains(m.id),
+                                        sessions: store.workspace(workspaceId)?.orchestrators ?? []) { ref in showReplied(ref, proxy: proxy) }
                                 // Aqua motion: a row fades in when it is inserted as the newest, never again (not per
                                 // streamed token, not on scrolling back to it). Your own echo replaces its pending
                                 // bubble, so it doesn't fade a second time.
                                 .freshRow(settledLast != nil && m.id == entries.last?.id && m.id != settledLast
-                                          && !(m.role == .user && ReportRow.notice(for: m) == nil))
-                                .replyable(!chat.isClosed && ReportRow.notice(for: m) == nil, text: m.text) {
+                                          && !(m.role == .user && !Self.isOthers(m)))
+                                .replyable(!chat.isClosed && !Self.isOthers(m), text: m.text) {
                                     store.startReply(to: m, in: key, author: m.role == .user ? "You" : agentName)
                                     focused = true
                                 }
@@ -701,11 +706,16 @@ struct MessageView: View {
     var workspaceId: String? = nil
     /// Show the time under your bubble: the last of a group of yours (`ChatTime.timed`).
     var showsTime = false
+    /// The Workspace's Sessions, to name the receiver of a message this chat's agent sent (`SentRelay.to` is a tab id or a name).
+    var sessions: [Orchestrator] = []
     /// A reply's quote was tapped (ChatView scrolls to the original).
     var onQuote: ((ReplyRef) -> Void)? = nil
 
     var body: some View {
-        if let notice = ReportRow.notice(for: message) {
+        if let relay = message.relayed {
+            // Another agent's message (the server's `relay`, or its tag): a quiet notice line, not your bubble (RelayViews.swift).
+            RelayNotice(entry: .received(message, relay))
+        } else if let notice = ReportRow.notice(for: message) {
             // Shephrd's `[report]` / `[reminder]` turns fold to one row, from the server's parse (`ChatMessage.notice`),
             // as on the Mac: never your bubble with the raw text.
             ReportRow(message: message, notice: notice)
@@ -714,7 +724,17 @@ struct MessageView: View {
             let media = message.toolMedia
             VStack(alignment: .leading, spacing: 8) {
                 // What the agent is doing, live: a row of its steps (the Mac's work block), then any images they returned.
-                if let tools = message.tools, !tools.isEmpty { ToolStepsRow(tools: tools) }
+                // A message it sent another agent (`send_to_session`, `message_project`) comes out of the row as its
+                // own notice line ("Sent a message to …"), the message one tap away.
+                let tools = message.tools ?? []
+                let steps = tools.filter { SentRelay.of($0) == nil }
+                if !steps.isEmpty { ToolStepsRow(tools: steps) }
+                // Several sends in one turn stack tight, as one list (the Mac's `RelayGroupView`).
+                VStack(spacing: 2) {
+                    ForEach(Array(tools.enumerated()), id: \.offset) { i, t in
+                        if let sent = SentRelay.of(t) { RelayNotice(entry: .sent(id: "relay-\(message.id)-\(i)", call: t, sent: sent, ts: message.ts), sessions: sessions) }
+                    }
+                }
                 MediaGroup(items: media, siblings: media)
             }
         } else if message.role == .user {
@@ -738,6 +758,10 @@ struct MessageView: View {
                     DecisionChoices(decision: d, workspaceId: workspaceId, showQuestion: message.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                 }
                 ArtifactChips(text: message.text)
+                // A message it sent another agent, when the reply itself carries the call (OpenCode): its line, as for a tool turn.
+                ForEach(Array((message.tools ?? []).enumerated()), id: \.offset) { i, t in
+                    if let sent = SentRelay.of(t) { RelayNotice(entry: .sent(id: "relay-\(message.id)-\(i)", call: t, sent: sent, ts: message.ts), sessions: sessions) }
+                }
                 // Its tool calls are the `.tool` turns around it (`ToolStepsRow`), as the Mac folds them into a "Worked for … · N steps" block;
                 // only an OpenCode reply carried them in the reply itself.
             }
@@ -933,7 +957,7 @@ struct SystemChipRow: View {
     }
 }
 
-/// A `[report]` / `[reminder]` (or `[from …]`) message the server wrote into the chat, folded to one 36pt row; tap to read it all.
+/// A `[report]` / `[reminder]` message the server wrote into the chat, folded to one 36pt row; tap to read it all.
 /// The Mac's `ReportRow` / `ReminderRow`: the Session's name (or the reminder's title) then the one-line summary, both
 /// from the server's `ChatNotice`; opened, the whole text without its tag.
 struct ReportRow: View {
@@ -941,15 +965,9 @@ struct ReportRow: View {
     let notice: ChatNotice
     @State private var open = false
 
-    /// The notice to fold `message` into: the server's (`ChatMessage.folded`), or for a prompt the Workspace agent
-    /// relayed into a Session (`[from the Workspace agent] …`), its first line (the first line without its `[…]` tag).
-    static func notice(for message: ChatMessage) -> ChatNotice? {
-        if let n = message.folded { return n }
-        let text = message.text
-        guard message.role == .user, text.hasPrefix("[from "), let end = text.firstIndex(of: "]") else { return nil }
-        let body = String(text[text.index(after: end)...]).trimmingCharacters(in: .whitespacesAndNewlines)
-        return ChatNotice(kind: .report, summary: body.components(separatedBy: "\n").first ?? "", body: body)
-    }
+    /// The notice to fold `message` into: the server's (`ChatMessage.folded`). Another agent's message is not one: it
+    /// is its own line (`RelayNotice`, `ChatMessage.relayed`).
+    static func notice(for message: ChatMessage) -> ChatNotice? { message.folded }
 
     private var reminder: Bool { notice.kind == .reminder }
 

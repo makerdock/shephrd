@@ -10,6 +10,9 @@ import { ATTACH_COMMAND } from './prework.ts';
 import { FakeProvider } from './provider.ts';
 import { parseCpuTime, parseProcStat, parseRusageOut } from './cpu.ts';
 import { spawnSync } from 'node:child_process';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
 import { DEFAULT_BACKOFF_MS, type MirrorEscalation, MirrorReattach, RESET_AFTER, ReattachError, foreground, readDrop, screenLines } from './reattach.ts';
 import { RESET_TERMINAL_MODES, attachLine, mirrorPanes } from './session.ts';
 
@@ -879,14 +882,17 @@ test('the status row is read past, but text left on the prompt above it still bl
 
 /** Run a typed line in a real bash with the provider's ssh stubbed: what argv would ssh have got? No network. */
 function sshArgvRun(ran: string): string {
-  const out = spawnSync('bash', ['--norc', '--noprofile', '-c', `fake-ssh() { printf 'ARGV:%s\\n' "$*"; }\n${ran}`], { encoding: 'utf8' });
+  const dir = mkdtempSync(path.join(tmpdir(), 'fake-ssh-'));
+  writeFileSync(path.join(dir, 'fake-ssh'), `#!/bin/sh\nprintf 'ARGV:%s\\n' "$*"\n`, { mode: 0o755 });
+  const out = spawnSync('bash', ['--norc', '--noprofile', '-c', ran], { encoding: 'utf8', env: { ...process.env, PATH: `${dir}:${process.env.PATH}` } });
+  rmSync(dir, { recursive: true, force: true });
   return /ARGV:(.*)/.exec(out.stdout)?.[1] ?? '';
 }
 
 test('mouse junk that lands between the echo and Enter can no longer rename the tmux session', async () => {
   const h = harness();
   // Before: the old line ended with the session name, so `65;60;20M…` made it `agent65` (and ran `60`, `20M` after).
-  const before = h.line.slice(0, h.line.lastIndexOf(`; ${RESET_TERMINAL_MODES}`));
+  const before = `fake-ssh box tmux new-session -A -s agent`;
   assert.match(sshArgvRun(`${before}65;60;20M65;60;20M`), /new-session -A -s agent65$/);
   // After: the line ends with the terminal reset, so the junk lands on printf and the session stays `agent`.
   let ran = '';
@@ -1017,4 +1023,224 @@ test('parseRusageOut sums the own and reaped-children seconds the macOS helper p
   assert.equal(parseRusageOut('1e-05 2\n'), 2.00001);
   assert.equal(parseRusageOut(''), null);
   assert.equal(parseRusageOut('0:03.45'), null);
+});
+
+// A pane that is down with its box running must get an attempt, or say loudly why not (the 2026-12-16 20:13 drop of two
+// Sessions' tabs: 0 attempts, no log lines, 15 min). Each silent wait path below is one that used to return without a word.
+/** A pane that was attached and then dropped (so the open grace of a new tab doesn't apply). */
+async function attachedThenDropped() {
+  const h = harness();
+  h.term.info = sshInfo();
+  await h.pass();
+  h.drop();
+  return h;
+}
+
+function captureLog() {
+  const lines: string[] = [];
+  const real = console.error;
+  console.error = (...a: unknown[]) => void lines.push(a.join(' '));
+  return { lines, done: () => void (console.error = real) };
+}
+
+test('a blank screen no longer waits for ever: logged at once, a WARNING after a minute, a forced attempt at the deadline', async () => {
+  const log = captureLog();
+  try {
+    const h = await attachedThenDropped();
+    h.term.screen = [];
+    for (let t = 0; t < 80_000; t += 5000) await h.pass();
+    assert.equal(h.w.attempts(PANE), 0, 'still inside the deadline');
+    assert.ok(log.lines.some((l) => l.includes(PANE) && /no attempt: waiting for the prompt: The tab is blank/.test(l)), log.lines.join('\n'));
+    assert.ok(log.lines.some((l) => l.includes(`${PANE} (${BOX}): WARNING down`) && l.includes("0 attempts")), log.lines.join("\n"));
+    for (let t = 0; t < 30_000; t += 5000) await h.pass();
+    assert.ok(h.w.attempts(PANE) >= 1, 'forced attempt at the 90 s deadline');
+    assert.ok(log.lines.some((l) => l.includes('forcing an attach attempt')));
+    // Through the same gate as any retry: Ctrl+C twice drew two identical prompts, so the line was proven empty first.
+    assert.deepEqual(h.typed, [h.line]);
+    assert.deepEqual(h.keys.slice(0, 2), [['ctrl+c'], ['ctrl+c']]);
+  } finally {
+    log.done();
+  }
+});
+
+test('a screen that never stops changing gets the attempt at the deadline, not never', async () => {
+  const log = captureLog();
+  try {
+    const h = await attachedThenDropped();
+    let n = 0;
+    // A clock in the prompt: every read differs, so the tail never settles.
+    h.w['deps'].herdr.readScreen = async () => [...DROP_SCREEN.slice(0, 4), `${PROMPT_FAILED} ${++n}`].join('\n');
+    for (let t = 0; t < 80_000; t += 5000) await h.pass();
+    assert.equal(h.w.attempts(PANE), 0);
+    assert.ok(log.lines.some((l) => /no attempt: waiting for the screen to stop changing/.test(l)), log.lines.join('\n'));
+    for (let t = 0; t < 30_000; t += 5000) await h.pass();
+    assert.ok(h.w.attempts(PANE) >= 1);
+  } finally {
+    log.done();
+  }
+});
+
+test('the attach line left unrun on the prompt is waited on, then cleared and retried at the deadline', async () => {
+  const log = captureLog();
+  try {
+    const h = await attachedThenDropped();
+    h.term.screen = [...DROP_SCREEN.slice(0, 4), `${PROMPT_FAILED} ${h.line}`];
+    for (let t = 0; t < 120_000; t += 5000) await h.pass();
+    assert.ok(log.lines.some((l) => /no attempt: waiting for the prompt: The attach command is still on the prompt line/.test(l)));
+    assert.ok(h.w.attempts(PANE) >= 1);
+  } finally {
+    log.done();
+  }
+});
+
+test('a failed screen read is said, never taken for a blank tab, and warns when nothing was tried for a minute', async () => {
+  const log = captureLog();
+  try {
+    const h = await attachedThenDropped();
+    h.w['deps'].herdr.readScreen = async () => {
+      throw new Error('herdr: pane.read timed out');
+    };
+    for (let t = 0; t < 70_000; t += 5000) await h.pass();
+    assert.equal(h.w.attempts(PANE), 0);
+    assert.ok(log.lines.some((l) => /no attempt: herdr can't read the tab's screen/.test(l)));
+    assert.ok(log.lines.some((l) => /WARNING down \d+ min with 0 attempts: herdr can't read/.test(l)));
+    assert.equal(h.w.link(PANE)?.state, 'reconnecting');
+  } finally {
+    log.done();
+  }
+});
+
+test('a box that is still starting says so, and a skip reason is written again at most once a minute', async () => {
+  const log = captureLog();
+  try {
+    const h = harness();
+    h.p.boxes.get(BOX)!.state = 'creating';
+    for (let t = 0; t < 130_000; t += 5000) await h.pass(5000);
+    assert.equal(h.w.attempts(PANE), 0);
+    const mine = log.lines.filter((l) => l.includes(PANE) && /no attempt: the box is creating, not running yet|still no attempt: the box is creating/.test(l));
+    assert.ok(mine.length >= 2 && mine.length <= 3, `rate-limited, got ${mine.length}`);
+    assert.ok(log.lines.some((l) => l.includes('WARNING down')));
+  } finally {
+    log.done();
+  }
+});
+
+test('the ordinary drop still reattaches inside the first backoff window, with no warning', async () => {
+  const log = captureLog();
+  try {
+    const h = harness();
+    await h.pass();
+    await h.pass();
+    assert.equal(h.w.attempts(PANE), 1);
+    assert.ok(!log.lines.some((l) => l.includes('WARNING')));
+  } finally {
+    log.done();
+  }
+});
+
+// The root cause of "the prompt can't be read" x5 and a failing Reset tab (wC:t2F): the terminal still had mouse tracking
+// on, so every look at the pane found `65;60;20M…` on the prompt, and the reset that sat inside the attach line was typed
+// into the same corrupted line. The mode is the terminal's, so the reset must go in as its own line before the prompt is read.
+/** A mouse-tracking terminal: every read of the pane finds fresh reports on its last line, until a reset line turns tracking off. */
+function mouseTerminal(h: ReturnType<typeof harness>, opts: { sticky?: boolean } = {}) {
+  const log: string[] = [];
+  const t = { mouse: true, resets: 0 };
+  h.w['deps'].herdr.readScreen = async () => {
+    if (t.mouse) h.term.screen[h.term.screen.length - 1] += MOUSE_JUNK;
+    return h.term.screen.join('\n');
+  };
+  h.w['deps'].herdr.resetModes = async () => {
+    t.resets++;
+    log.push('reset');
+    if (!opts.sticky) t.mouse = false;
+    h.term.input = '';
+    h.term.screen = [PROMPT_FAILED];
+  };
+  const sendText = h.w['deps'].herdr.sendText;
+  h.w['deps'].herdr.sendText = async (pane, text) => {
+    log.push('type');
+    // A report lands in the middle of what is being typed: the echo never matches the line.
+    await sendText(pane, t.mouse ? `${text.slice(0, 20)}65;60;20M${text.slice(20)}` : text);
+  };
+  const sendKeys = h.w['deps'].herdr.sendKeys;
+  h.w['deps'].herdr.sendKeys = async (pane, k) => {
+    await sendKeys(pane, k);
+    // A report cut off by a redraw sits on the fresh prompt: not whole, so it isn't stripped, and the prompt can't be read.
+    if (t.mouse && k.includes('ctrl+c')) h.term.screen[h.term.screen.length - 1] += ' 65;6';
+  };
+  return { t, log };
+}
+
+test('mouse tracking left on: the modes are reset on their own line first, then the attach line goes in once', async () => {
+  const h = harness();
+  const m = mouseTerminal(h);
+  await h.w.tick();
+  await h.pass();
+  assert.equal(m.t.resets, 1);
+  assert.deepEqual(h.typed, [h.line]);
+  assert.deepEqual(m.log, ['reset', 'type']);
+  assert.ok(h.keys.some((k) => k.includes('enter')));
+  assert.equal(h.w.link(PANE)?.state ?? 'reconnecting', 'reconnecting');
+});
+
+test('without the reset, mouse junk on the prompt types nothing, as before (the bug)', async () => {
+  const h = harness();
+  mouseTerminal(h);
+  delete h.w['deps'].herdr.resetModes;
+  for (let i = 0; i < 3; i++) await h.pass(61_000);
+  assert.deepEqual(h.typed, []);
+  assert.ok(!h.keys.some((k) => k.includes('enter')));
+});
+
+test('a reset the terminal ignores is tried twice, then nothing is typed and Enter is never pressed', async () => {
+  const h = harness();
+  const m = mouseTerminal(h, { sticky: true });
+  await h.w.tick();
+  await h.pass();
+  assert.equal(m.t.resets, 2);
+  assert.deepEqual(h.typed, []);
+  assert.ok(!h.keys.some((k) => k.includes('enter')));
+});
+
+test('Reset tab: the screen is cleared, the modes are reset, then the prompt is read and the attach line typed', async () => {
+  const h = harness();
+  const m = mouseTerminal(h);
+  const clear = async () => void m.log.push('clear');
+  h.w['deps'].herdr.clear = clear;
+  assert.deepEqual(await h.w.reconnect(PANE, { fresh: true }), { ok: true, already: false });
+  assert.deepEqual(m.log, ['clear', 'reset', 'type']);
+  assert.deepEqual(h.typed, [h.line]);
+});
+
+test('a healthy drop types no reset line: nothing extra goes into a clean prompt', async () => {
+  const h = harness();
+  let resets = 0;
+  h.w['deps'].herdr.resetModes = async () => void resets++;
+  await h.w.tick();
+  await h.pass();
+  assert.equal(resets, 0);
+  assert.deepEqual(h.typed, [h.line]);
+});
+
+test('nothing is reset or typed while the tab is not at its shell', async () => {
+  const h = harness();
+  let resets = 0;
+  h.w['deps'].herdr.resetModes = async () => void resets++;
+  h.term.info = vimInfo();
+  await assert.rejects(h.w.reconnect(PANE, { fresh: true }), (e: ReattachError) => e.status === 409);
+  await h.pass(61_000);
+  assert.equal(resets, 0);
+  assert.deepEqual(h.typed, []);
+});
+
+test('the wrapper runs the trailing reset even when ssh dies of Ctrl+C, and the line ends with a reset', () => {
+  const dir = mkdtempSync(path.join(tmpdir(), 'fake-ssh-'));
+  writeFileSync(path.join(dir, 'fake-ssh'), '#!/bin/sh\nkill -INT $$\nsleep 5\n', { mode: 0o755 });
+  const line = attachLine(new FakeProvider(), BOX);
+  const out = spawnSync('bash', ['--norc', '--noprofile', '-c', line], { encoding: 'utf8', env: { ...process.env, PATH: `${dir}:${process.env.PATH}` } });
+  rmSync(dir, { recursive: true, force: true });
+  // Reset before ssh, inside the wrapper after it (it survives SIGINT: `trap : INT`), and once more at the very end.
+  assert.equal(out.stdout.split('\x1b[?1000l').length - 1, 3);
+  assert.ok(line.endsWith(`; ${RESET_TERMINAL_MODES}`));
+  assert.match(line, /trap : INT/);
 });

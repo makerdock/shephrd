@@ -1,5 +1,5 @@
 import type { AckTarget, ChatMessage, MessageAck, ToolCall, WorkspaceAgentState } from '@shephrd/shared';
-import { noticeOf } from './notice.ts';
+import { noticeOf, relayOf } from './notice.ts';
 
 /**
  * Acknowledgments for your messages in the Workspace agent's chat (`ChatMessage.ack`). A turn that only calls tools
@@ -22,10 +22,10 @@ export interface AckSources {
 
 /**
  * A message you typed, as opposed to Shephrd's own turns (`[report]`, `[reminder]`, a compaction summary: `user` lines
- * too, carrying a `notice`).
+ * too, carrying a `notice`) and another agent's relay (`relay`).
  */
 export function isOwnMessage(m: ChatMessage): boolean {
-  return m.role === 'user' && !(m.notice ?? noticeOf(m.text));
+  return m.role === 'user' && !(m.notice ?? m.relay ?? noticeOf(m.text) ?? relayOf(m.text));
 }
 
 const RUNNING: ReadonlySet<WorkspaceAgentState['status']> = new Set(['starting', 'working', 'waiting']);

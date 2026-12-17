@@ -16,7 +16,8 @@ import { DEFAULT_EVE_BASE_URL, DEFAULT_EVE_MODEL } from './eve/settings.ts';
 import { envValue } from './secrets/env.ts';
 import { keyValue } from './secrets/registry.ts';
 import { readHarnessSettings, writeHarnessSettings } from './settings.ts';
-import { applyOrchestratorHarness, orchestratorHarnessStatus } from './workspace-agent/orchestrator-harness.ts';
+import { applyOrchestratorHarness, orchestratorHarnessStatus, previewOrchestratorHarness } from './workspace-agent/orchestrator-harness.ts';
+import { preflightOrchestratorConfig, realPreflightDeps, type PreflightDeps } from './workspace-agent/config-preflight.ts';
 import { OrchestratorModelError, orchestratorModelStatus, updateOrchestratorModel } from './workspace-agent/model.ts';
 import { readSupervisorSettings } from './supervisor/store.ts';
 
@@ -179,6 +180,8 @@ export interface PhoneSettingsDeps {
   /** Running Workspace agents pick up a harness or model change at the end of their current turn. */
   reconfigure: () => void;
   env?: NodeJS.ProcessEnv;
+  /** What the config check looks at (tests); the real PATH, key store and network by default. */
+  preflight?: PreflightDeps;
 }
 
 async function readSandbox(svc: PhoneSettingsDeps['instabox']): Promise<InstaboxStatus | null> {
@@ -212,6 +215,14 @@ export async function applyPhoneSettings(u: PhoneSettingsUpdate, deps: PhoneSett
   }
   if (o?.endpointModel !== undefined && orchestratorModelStatus(env).envOverrides?.model) {
     throw new PhoneSettingsError(409, 'The Claude model comes from SHEPHRD_ORCHESTRATOR_MODEL on the server; change it there.');
+  }
+
+  // The new harness must be able to run before anything is written (a missing CLI, no eve key): 422, nothing changed.
+  if (o?.harness !== undefined || fromPrimary) {
+    const harness = o?.harness ?? fromPrimary!;
+    const next = previewOrchestratorHarness({ driver: DRIVER[harness], harness });
+    const failure = await preflightOrchestratorConfig(next, {}, deps.preflight ?? { ...realPreflightDeps, key: (id) => keyValue(id, env) });
+    if (failure) throw new PhoneSettingsError(422, failure.reason);
   }
 
   // Instabox first: turning it on is refused (409) before anything else is written when it isn't ready.

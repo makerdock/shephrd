@@ -12,10 +12,23 @@ import { HARNESS_TOKEN, normalizeSnapshot } from './model.ts';
  * streams `{event, data}` lines after `subscription_started`.
  */
 
+/**
+ * A failed herdr call. Classify it by `code`, never by `message`: herdr's wording is not part of its protocol.
+ *
+ * herdr 0.9.5's codes seen on the calls Shephrd makes (checked against a live herdr 0.9.5, 2026-12-16): `agent_not_found`
+ * (no agent in that pane, or no such pane), `pane_not_found`, `agent_not_ready` (both "is not an active named agent",
+ * an agent still launching, and "is no longer the pane foreground process": tell them apart with `launchPending` or
+ * `pane.process_info`, not the text), `agent_blocked`, `agent_prompt_stalled`, `agent_pane_busy` (`agent.start` on a pane
+ * whose shell isn't at its prompt yet), `agent_pane_not_found`, and `timeout` (an `agent.prompt`/`agent.wait` whose
+ * `wait` ran out). `request()` itself adds `timeout`, `socket` and `closed` when herdr gave no answer: `fromHerdr` tells
+ * herdr's own `timeout` (it answered) from ours (it didn't).
+ */
 export class HerdrError extends Error {
   code: string;
   /** For `code: 'socket'`: node's errno (`ENOENT`, `ECONNREFUSED`, …), when it gave one. */
   errno?: string;
+  /** herdr answered with this error, as opposed to `request()` giving up on an answer. */
+  fromHerdr?: boolean;
   constructor(code: string, message: string, errno?: string) {
     super(message);
     this.code = code;
@@ -72,7 +85,9 @@ export function request<T = unknown>(
         if (msg.id !== id) continue;
         if (msg.error) {
           const code = msg.error.code ?? 'error';
-          finish(() => reject(new HerdrError(code, msg.error.message ?? code)));
+          const err = new HerdrError(code, msg.error.message ?? code);
+          err.fromHerdr = true;
+          finish(() => reject(err));
         } else {
           finish(() => resolve(msg.result as T));
         }
@@ -159,11 +174,94 @@ export async function launchPending(paneId: string): Promise<boolean> {
 }
 
 /**
+ * What became of a Message that was submitted (`promptAgent`, `promptPane`):
+ * - `picked_up`: the agent was seen starting a turn after it (local: herdr saw it go `working`; cloud: Claude Code's
+ *   transcript has it).
+ * - `queued`: the agent was already mid-turn, so the Message waits in its queue for the turn to end.
+ * - `unconfirmed`: it was typed and submitted, but the agent wasn't seen picking it up before the deadline. Don't send it
+ *   again blindly: look at the agent first.
+ *
+ * A Message that wasn't submitted at all is an error (`HerdrError`), never a delivery.
+ */
+export type PromptDelivery = 'picked_up' | 'queued' | 'unconfirmed';
+
+/** How long `promptAgent` waits, by default, for proof that the agent picked a Message up (pi-bellwether's 30 s). */
+export const PROMPT_PROOF_MS = 30_000;
+/** How long past herdr's own `wait` deadline `request()` keeps listening, so herdr's `timeout` answer arrives first. */
+const PROOF_ANSWER_GRACE_MS = 3_000;
+
+export interface PromptAgentOptions {
+  /** One absolute deadline for the whole proof, from the call: a stall recovery never gets a fresh one. */
+  confirmMs?: number;
+  socketPath?: string;
+  /** Tests: the clock. */
+  now?: () => number;
+}
+
+/**
  * Local panes only, and only through herdr's own checks (the agent is in the foreground and not blocked). Send a Message
  * with `promptPane` (cloud/prompt.ts), which also handles cloud mirror panes.
+ *
+ * Proof of life (pi-bellwether's handshake): a Message herdr accepted is only bytes typed into a pane, so this waits,
+ * within one deadline, until herdr sees the agent working:
+ * 1. `agent.get`. Already working: a plain `agent.prompt` (it queues) and `queued`.
+ * 2. Otherwise `agent.prompt` with `wait: {until: ['working']}`, herdr waiting out the remaining time.
+ * 3. `agent_prompt_stalled` (herdr typed it but didn't see it submitted in time): `agent.wait` for working, with
+ *    what is left of the same deadline. Never a second `agent.prompt`: that would type the Message twice.
+ * A wait that runs out is `unconfirmed`, not an error: the Message was submitted. No answer from herdr after the request
+ * went out throws `prompt_uncertain`: it may or may not have been typed.
  */
-export async function promptAgent(paneId: string, text: string): Promise<void> {
-  await request('agent.prompt', { target: paneId, text });
+export async function promptAgent(paneId: string, text: string, opts: PromptAgentOptions = {}): Promise<PromptDelivery> {
+  const now = opts.now ?? Date.now;
+  const socketPath = opts.socketPath ?? config.herdrSocket;
+  const deadline = now() + (opts.confirmMs ?? PROMPT_PROOF_MS);
+  const left = () => Math.max(0, deadline - now());
+  const before = await request<{ agent?: { agent_status?: string } }>('agent.get', { target: paneId }, 10_000, socketPath).catch(() => null);
+  if (before?.agent?.agent_status === 'working') {
+    await request('agent.prompt', { target: paneId, text }, 10_000, socketPath);
+    return 'queued';
+  }
+  let wait = left();
+  if (wait <= 0) {
+    // No time for proof was asked for: submitted is all that can be said.
+    await request('agent.prompt', { target: paneId, text }, 10_000, socketPath);
+    return 'unconfirmed';
+  }
+  try {
+    const res = await request<{ agent?: { agent_status?: string } }>(
+      'agent.prompt',
+      { target: paneId, text, wait: { until: ['working'], timeout_ms: wait } },
+      wait + PROOF_ANSWER_GRACE_MS,
+      socketPath,
+    );
+    if (res?.agent?.agent_status === 'working') return 'picked_up';
+  } catch (err) {
+    const e = err as HerdrError;
+    if (e.code === 'timeout' && e.fromHerdr) return 'unconfirmed';
+    if (e.code === 'agent_prompt_stalled') {
+      // Recovery below, on the same deadline.
+    } else if (!e.fromHerdr && (e.code === 'timeout' || e.code === 'closed')) {
+      throw new HerdrError('prompt_uncertain', `herdr didn't answer while sending the message to ${paneId}; it may have been typed. Check the agent before sending it again.`);
+    } else {
+      throw err;
+    }
+  }
+  wait = left();
+  if (wait <= 0) return 'unconfirmed';
+  const seen = await request<{ agent?: { agent_status?: string } }>(
+    'agent.wait',
+    { target: paneId, until: ['working'], timeout_ms: wait },
+    wait + PROOF_ANSWER_GRACE_MS,
+    socketPath,
+  ).catch(() => null);
+  return seen?.agent?.agent_status === 'working' ? 'picked_up' : 'unconfirmed';
+}
+
+/** The line a tool result or a reply adds for a delivery that wasn't confirmed, or null when there is nothing to say. */
+export function deliveryNote(delivery: PromptDelivery): string | null {
+  if (delivery === 'unconfirmed') return "Sent, but the agent hasn't been seen picking it up yet. Don't send it again: check the agent first.";
+  if (delivery === 'queued') return 'Sent while the agent was mid-turn: it is queued and will be read when the turn ends.';
+  return null;
 }
 
 /**
@@ -181,6 +279,28 @@ export async function sendKeys(paneId: string, keys: string[]): Promise<void> {
  */
 export async function clearPane(paneId: string): Promise<void> {
   await request('pane.clear', { pane_id: paneId });
+}
+
+/**
+ * Puts back what a remote tmux changed in a pane's terminal and a dropped ssh never undid: the mouse and
+ * bracketed-paste modes (X10, button, any-motion, SGR, paste), which make every mouse move or wheel scroll type a
+ * report at the prompt; the scroll region, which pins tmux's status row to the bottom; and the alternate screen.
+ * Prints nothing.
+ */
+export const RESET_TERMINAL_MODES = String.raw`printf '\033[?1000l\033[?1002l\033[?1003l\033[?1006l\033[?2004l\033[r\033[?1049l'`;
+
+/**
+ * Resets a shell pane's terminal modes from its own prompt, and clears the screen. The modes belong to the terminal, not
+ * the shell, and herdr has no call to reset them, so this types a line: Ctrl+C and Ctrl+U first so nothing typed
+ * earlier joins it, then the reset and `clear`, then Enter. Idempotent, so callers may repeat it when stray mouse
+ * reports land inside the line and the shell rejects it. Only for a pane known to be at its shell prompt.
+ */
+export async function resetPaneModes(paneId: string, settleMs = 250): Promise<void> {
+  await sendKeys(paneId, ['ctrl+c']);
+  await sendKeys(paneId, ['ctrl+u']);
+  await sendText(paneId, `${RESET_TERMINAL_MODES}; clear`);
+  await sendKeys(paneId, ['enter']);
+  await new Promise((r) => setTimeout(r, settleMs));
 }
 
 export async function focusAgent(paneId: string): Promise<void> {
@@ -464,39 +584,59 @@ export async function sendText(paneId: string, text: string): Promise<void> {
 }
 
 /**
+ * Who hears that a first Message (`deliverWhenReady`) was never delivered. The server points it at the Workspace agent's
+ * `[report]` (http/routes.ts); until then, and in tests, it is the log.
+ */
+let undelivered: (paneId: string, reason: string) => void = (paneId, reason) => console.error(`[deliver] ${paneId}: ${reason}`);
+export function onUndelivered(fn: (paneId: string, reason: string) => void): void {
+  undelivered = fn;
+}
+
+/**
  * Send an agent its first Message once it can take one. A fresh agent may first block on a prompt only you can answer
  * (Claude Code asks whether to trust a new folder); a prompt sent then is refused (`agent_blocked`) and lost. This waits,
- * in the background, until the agent is idle, then sends it. Gives up after `timeoutMs` (default 30 min) and logs why.
+ * in the background, until the agent is idle, then sends it with proof of life (`promptAgent`). Gives up after
+ * `timeoutMs` (default 30 min) and says why to `onUndelivered` (the Workspace agent), as it does when the pane is gone.
+ * A Message that was sent but not seen picked up is said too, once: it is never sent a second time.
  * herdr can report a fresh Codex `idle`/`done` while a startup menu (folder trust, hook review) is on screen, so it
  * also waits while the screen's last lines show one (`startupMenuShown`): typed into a menu, the brief would be lost.
  */
-export function deliverWhenReady(paneId: string, text: string, timeoutMs = 30 * 60_000): void {
+export function deliverWhenReady(paneId: string, text: string, timeoutMs = 30 * 60_000, opts: { pollMs?: number; socketPath?: string } = {}): Promise<PromptDelivery | null> {
   const deadline = Date.now() + timeoutMs;
+  const socketPath = opts.socketPath ?? config.herdrSocket;
   // The screen at the last tick that looked ready: it must look ready, unchanged, twice in a row. A fresh agent can
   // report idle a moment before it draws a startup menu (Codex's hook review), and Enter would pick that menu's option.
   let settled: string | null = null;
+  let finish: (d: PromptDelivery | null) => void = () => {};
+  const done = new Promise<PromptDelivery | null>((r) => (finish = r));
+  const giveUp = (reason: string) => {
+    undelivered(paneId, reason);
+    finish(null);
+  };
   const tick = async () => {
-    const res = await request<{ agent: { agent_status?: string; interactive_ready?: boolean } }>('agent.get', { target: paneId }).catch(() => null);
-    if (!res) return console.error(`[deliver] ${paneId} is gone; its first message was not sent`);
+    const res = await request<{ agent: { agent_status?: string; interactive_ready?: boolean } }>('agent.get', { target: paneId }, 10_000, socketPath).catch(() => null);
+    if (!res) return giveUp('its agent is gone; its first message was not sent');
     const st = res.agent.agent_status;
     const idle = (st === 'idle' || st === 'done') && res.agent.interactive_ready !== false;
-    const screen = idle ? await readPane(paneId, 60).catch(() => '') : '';
+    const screen = idle ? await readPane(paneId, 60, socketPath).catch(() => '') : '';
     const ready = idle && !startupMenuShown(screen) && settled === screen;
     settled = idle && !startupMenuShown(screen) ? screen : null;
     if (ready) {
       try {
-        await promptAgent(paneId, text);
-        return;
+        const delivery = await promptAgent(paneId, text, { socketPath });
+        if (delivery === 'unconfirmed') undelivered(paneId, "its first message was sent, but the agent wasn't seen picking it up within 30 s; it was not sent again");
+        return finish(delivery);
       } catch (err) {
-        if ((err as HerdrError).code !== 'agent_blocked' && (err as HerdrError).code !== 'agent_not_ready') {
-          return console.error(`[deliver] ${paneId}: ${(err as Error).message}`);
-        }
+        const code = (err as HerdrError).code;
+        if (code === 'prompt_uncertain') return giveUp(`its first message may not have arrived (herdr didn't answer); it was not sent again`);
+        if (code !== 'agent_blocked' && code !== 'agent_not_ready') return giveUp(`its first message was not sent: ${(err as Error).message}`);
       }
     }
-    if (Date.now() > deadline) return console.error(`[deliver] ${paneId} never became ready; its first message was not sent`);
-    setTimeout(() => void tick(), 1500);
+    if (Date.now() > deadline) return giveUp(`its agent never became ready in ${Math.round(timeoutMs / 60_000)} min; its first message was not sent`);
+    setTimeout(() => void tick(), opts.pollMs ?? 1500);
   };
   void tick();
+  return done;
 }
 
 /**

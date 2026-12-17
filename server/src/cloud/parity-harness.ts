@@ -61,8 +61,11 @@ export interface ParityCore {
   appSeen: { pane: string | undefined; method: string; route: string }[];
   /** Every herdr method the server called. */
   herdrCalls: string[];
-  /** Errors the next `agent.prompt` calls fail with, in order; while any is left `agent.get` says `launch_pending`. */
-  refusePrompt: { code: string; message: string }[];
+  /**
+   * Errors the next `agent.prompt` calls fail with, in order; while any is left that isn't `launching: false`, `agent.get`
+   * says `launch_pending` (herdr's launching agent; `launching: false` is a refusal with no launch behind it).
+   */
+  refusePrompt: { code: string; message: string; launching?: boolean }[];
   /** A request to the app as the Mac app would make it (`pane` adds `X-Shephrd-Pane`). */
   appCall(method: string, route: string, body?: unknown, pane?: string): Promise<{ status: number; body: any }>;
   /** Give the fixture Workspace its folder (spawns) or take it away (default). */
@@ -128,7 +131,7 @@ export async function startParityCore(opts: ParityCoreOptions): Promise<ParityCo
     ] as Record<string, unknown>[],
   };
   const herdrCalls: string[] = [];
-  const refusePrompt: { code: string; message: string }[] = [];
+  const refusePrompt: { code: string; message: string; launching?: boolean }[] = [];
   let tabN = 10;
   /** What was started in each pane, so `agent.get` reports it whatever the default harness is. */
   const started = new Map<string, string>();
@@ -149,7 +152,7 @@ export async function startParityCore(opts: ParityCoreOptions): Promise<ParityCo
       case 'pane.get':
         return { pane: raw.panes.find((x) => x.pane_id === p.pane_id) };
       case 'agent.get':
-        return { agent: { agent: started.get(p.target) ?? 'claude', interactive_ready: true, agent_status: 'idle', launch_pending: refusePrompt.length > 0 } };
+        return { agent: { agent: started.get(p.target) ?? 'claude', interactive_ready: true, agent_status: 'idle', launch_pending: refusePrompt.some((r) => r.launching !== false) } };
       case 'agent.start':
         started.set(p.pane_id, p.kind);
         return {};
@@ -159,12 +162,16 @@ export async function startParityCore(opts: ParityCoreOptions): Promise<ParityCo
       case 'pane.send_keys':
         return {};
       case 'agent.prompt':
-        if (refusePrompt.length) throw Object.assign(new Error(refusePrompt[0]!.message), refusePrompt.shift());
+        if (refusePrompt.length) {
+          const r = refusePrompt.shift()!;
+          throw Object.assign(new Error(r.message), { code: r.code });
+        }
         // herdr 0.9.5: the foreground process of a mirror pane is ssh, not the agent.
         if (raw.panes.find((x) => x.pane_id === p.target && (x.tokens as Record<string, string> | undefined)?.shephrd_runner === 'cloud')) {
           throw Object.assign(new Error(`agent ${p.target} is no longer the pane foreground process`), { code: 'agent_not_ready' });
         }
-        return {};
+        // herdr 0.9.5: with `wait`, it answers once the agent is working (here, at once).
+        return { type: 'agent_prompted', agent: { agent: 'claude', agent_status: p.wait ? 'working' : 'idle' } };
       case 'tab.close':
       case 'pane.close':
         return {};

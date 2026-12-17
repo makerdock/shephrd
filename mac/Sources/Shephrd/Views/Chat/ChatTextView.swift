@@ -277,13 +277,9 @@ struct ChatTextView: NSViewRepresentable {
         let source = Source(segments: segments, size: size, color: color, lineSpacing: lineSpacing, onInk: onInk)
         if context.coordinator.source != source {
             context.coordinator.source = source
-            let s = attributed
-            let selected = v.selectedRanges
-            let kept = Self.keepsSelection(selected.map(\.rangeValue), from: context.coordinator.last?.string ?? "", to: s.string)
-            context.coordinator.last = s
-            v.textStorage?.setAttributedString(s)
-            if kept { v.selectedRanges = selected }
-            v.window?.invalidateCursorRects(for: v)
+            // `last` is always the newest string (sizing reads it); the live storage catches up at most once per frame.
+            context.coordinator.last = attributed
+            context.coordinator.scheduleApply(to: v)
         }
     }
 
@@ -304,6 +300,17 @@ struct ChatTextView: NSViewRepresentable {
         return a.substring(to: end) == b.substring(to: end)
     }
 
+    /// Where `new` continues `old`: the range of `new` past `old`, when `old` is a prefix of `new` with every
+    /// character and attribute in that prefix unchanged (so only the tail needs inserting). Nil when it is not a pure
+    /// append (an earlier run changed, the text shrank or was rewritten) or `old` is empty: replace the whole text.
+    /// Attachments compare by identity, so a string with chips rebuilt from segments never counts as extended.
+    static func appendedRange(from old: NSAttributedString, to new: NSAttributedString) -> NSRange? {
+        guard old.length > 0, new.length > old.length else { return nil }
+        let head = new.attributedSubstring(from: NSRange(location: 0, length: old.length))
+        guard head.isEqual(to: old) else { return nil }
+        return NSRange(location: old.length, length: new.length - old.length)
+    }
+
     /// Measured on a scratch TextKit stack, so a sizing pass (SwiftUI asks with several widths) never changes the
     /// live view's container, which tracks the frame SwiftUI finally gives it.
     func sizeThatFits(_ proposal: ProposedViewSize, nsView v: ChatNSTextView, context: Context) -> CGSize? {
@@ -315,11 +322,54 @@ struct ChatTextView: NSViewRepresentable {
     }
 
     final class Coordinator: NSObject, NSTextViewDelegate {
+        /// The newest string SwiftUI asked for (what `sizeThatFits` measures).
         var last: NSAttributedString?
         var source: Source?
+        /// What the live text storage was last given: the baseline an append is checked against.
+        private var applied: NSAttributedString?
+        private weak var view: ChatNSTextView?
+        private var lastApply: CFAbsoluteTime = 0
+        private var flushScheduled = false
+        /// One edit per display frame (60 Hz); streamed tokens arrive faster than that.
+        static let frame: CFTimeInterval = 1.0 / 60.0
         var onOpen: (URL) -> Void = { _ in }
         private var cache: [CGFloat: CGSize] = [:]
         private var cacheFor: NSAttributedString?
+
+        /// Puts `last` into the view now if a frame has passed since the previous edit (or nothing was shown yet), else
+        /// once the frame is up. The deferred pass reads `last` then, so a burst ends on the exact final text.
+        func scheduleApply(to v: ChatNSTextView) {
+            view = v
+            let wait = Self.frame - (CFAbsoluteTimeGetCurrent() - lastApply)
+            if applied == nil || wait <= 0 {
+                flush()
+            } else if !flushScheduled {
+                flushScheduled = true
+                DispatchQueue.main.asyncAfter(deadline: .now() + wait) { [weak self] in
+                    self?.flushScheduled = false
+                    self?.flush()
+                }
+            }
+        }
+
+        private func flush() {
+            guard let v = view, let new = last, let storage = v.textStorage else { return }
+            if let applied, applied.isEqual(to: new) { return }
+            lastApply = CFAbsoluteTimeGetCurrent()
+            if let old = applied, let tail = ChatTextView.appendedRange(from: old, to: new) {
+                // A pure append: insert the tail only, so the rest keeps its layout and the selection stays put.
+                storage.beginEditing()
+                storage.replaceCharacters(in: NSRange(location: storage.length, length: 0), with: new.attributedSubstring(from: tail))
+                storage.endEditing()
+            } else {
+                let selected = v.selectedRanges
+                let kept = ChatTextView.keepsSelection(selected.map(\.rangeValue), from: applied?.string ?? "", to: new.string)
+                storage.setAttributedString(new)
+                if kept { v.selectedRanges = selected }
+            }
+            applied = new
+            v.window?.invalidateCursorRects(for: v)
+        }
 
         func measure(_ s: NSAttributedString, width: CGFloat) -> CGSize {
             if cacheFor !== s { cache = [:]; cacheFor = s }

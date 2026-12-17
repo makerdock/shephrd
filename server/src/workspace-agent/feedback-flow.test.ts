@@ -87,7 +87,7 @@ test('feedback cards follow their fix: progress line, cleared when it lands, and
   };
   const rebuild = async () => {
     attention.soon();
-    await new Promise((r) => setTimeout(r, 1300));
+    await attention.flush();
   };
   const report = (title: string) => submitFeedback({ workspaceId: W, orchestratorId: `${W}:t0`, paneId: `${W}:p0`, reporter: 'Dev server', category: 'weird', title, details: `${title}: details.` });
   const fixSession = (tab: string, status: 'in-progress' | 'review' | 'done', prs: number[]) => {

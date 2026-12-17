@@ -31,8 +31,9 @@ function harness() {
     refreshNow: () => {},
   });
   const agents = { state: () => ({ approval: null, lastActivityAt: 0 }), get: () => ({ report: () => {} }) };
-  const make = () => new Attention(fleet as never, agents as never, {} as never, (_ev: ServerEvent) => {});
-  const settle = () => new Promise((r) => setTimeout(r, 1300));
+  let last: InstanceType<typeof Attention> | null = null;
+  const make = () => (last = new Attention(fleet as never, agents as never, {} as never, (_ev: ServerEvent) => {}));
+  const settle = () => last!.flush();
   return { fleet, make, settle };
 }
 

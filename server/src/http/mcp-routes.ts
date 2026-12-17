@@ -1,7 +1,7 @@
 import express, { type Request, type Response } from 'express';
 import { TAB_AGENT_KINDS, type SessionTodoAuthor, type TabAgentKind } from '@shephrd/shared';
 import type { Fleet } from '../fleet.ts';
-import { readPane } from '../herdr/client.ts';
+import { deliveryNote, readPane } from '../herdr/client.ts';
 import { TOOL_LAUNCH_WAIT_MS, promptPane } from '../cloud/prompt.ts';
 import type { Interviews } from '../alignment/interview.ts';
 import type { Scheduler } from '../calendar/scheduler.ts';
@@ -27,6 +27,8 @@ import { requestForSession } from '../workspace-agent/ledger.ts';
 import { handoffRouter } from '../handoff/routes.ts';
 import { runTelemetryOp, telemetryScope } from '../telemetry/api.ts';
 import { TelemetryQueryError } from '../telemetry/query.ts';
+import { READ_BYTES, untrustedBlock } from '../untrusted.ts';
+import { watchRouter } from '../workspace-agent/watch-routes.ts';
 
 /**
  * The supervisor tools, called by the `shephrd` MCP server (plugins/claude-code/mcp/server.ts, also loaded by OpenCode)
@@ -54,6 +56,8 @@ export function mcpRouter(fleet: Fleet, interviews: Interviews, scheduler: Sched
   const r = express.Router();
   // File hand-off (handoff/): upload_artifact's chunk route and attach_release_asset.
   r.use(handoffRouter(fleet));
+  // watch_agent (workspace-agent/watches.ts): persisted watches on an agent, the caller woken when it finishes, blocks or goes.
+  r.use(watchRouter(fleet));
 
   r.get('/hierarchy', (req, res) => {
     try {
@@ -63,7 +67,7 @@ export function mcpRouter(fleet: Fleet, interviews: Interviews, scheduler: Sched
     }
   });
 
-  /** An agent's recent transcript (or terminal) as plain text, newest last. */
+  /** An agent's recent transcript (or terminal) as text, newest last: bounded and fenced as UNTRUSTED (`untrusted.ts`). */
   r.get('/agents/:paneId', async (req, res) => {
     try {
       const c = caller(fleet, req);
@@ -79,9 +83,11 @@ export function mcpRouter(fleet: Fleet, interviews: Interviews, scheduler: Sched
             return `${m.role.toUpperCase()}: ${truncate(m.text, 1500)}${tools}`;
           })
           .join('\n\n');
-        return void res.json({ paneId, mode: 'transcript', text });
+        return void res.json({ paneId, mode: 'transcript', text: untrustedBlock(text, { source: `conversation of ${paneId}`, maxLines: null, maxBytes: READ_BYTES }) });
       }
-      res.json({ paneId, mode: 'terminal', text: content?.mode === 'terminal' ? content.text : await readPane(paneId, lines) });
+      const screen = content?.mode === 'terminal' ? content.text : await readPane(paneId, lines);
+      // Another agent's terminal: ANSI stripped, bounded, fenced as UNTRUSTED (untrusted.ts), never read as instructions.
+      res.json({ paneId, mode: 'terminal', text: untrustedBlock(screen.split('\n').slice(-lines).join('\n'), { source: `terminal of ${paneId}`, maxLines: null, maxBytes: READ_BYTES }) });
     } catch (err) {
       fail(res, err);
     }
@@ -97,9 +103,10 @@ export function mcpRouter(fleet: Fleet, interviews: Interviews, scheduler: Sched
       const o = findInScope(c, orchestrator);
       if (!o) throw new ScopeError(404, `no Project “${orchestrator}” in ${c.workspace.name}`);
       if (o.id === c.orchestrator.id) throw new PlanError('that is you');
-      await promptPane(o.leadPaneId, systemTurn('from the Workspace agent', text.trim()), { launchWaitMs: TOOL_LAUNCH_WAIT_MS });
+      const delivery = await promptPane(o.leadPaneId, systemTurn('from the Workspace agent', text.trim()), { launchWaitMs: TOOL_LAUNCH_WAIT_MS });
       fleet.post(o, 'message', `Workspace agent → ${o.name}: ${truncate(text.trim(), 300)}`, null, c.paneId);
-      res.json({ ok: true, delivered: o.leadPaneId });
+      const note = deliveryNote(delivery);
+      res.json({ ok: true, delivered: o.leadPaneId, delivery, ...(note ? { note } : {}) });
     } catch (err) {
       fail(res, err);
     }
@@ -110,8 +117,11 @@ export function mcpRouter(fleet: Fleet, interviews: Interviews, scheduler: Sched
     try {
       const c = caller(fleet, req);
       if (c.level !== 'workspace') throw new ScopeError(403, `only the Workspace agent can start Projects${c.level === 'project' ? '; to hand off part of your work, use spawn_worker' : ''}`);
-      const { prompt, kind, label } = req.body ?? {};
+      const { prompt, kind, label, needsMac } = req.body ?? {};
       if (typeof prompt !== 'string' || !prompt.trim()) throw new PlanError('prompt is required');
+      if (needsMac !== undefined && needsMac !== null && typeof needsMac !== 'boolean') throw new PlanError('needsMac must be true or false');
+      // The caller's own call on whether it builds Swift (worker-runner.ts macVerdict); only a cloud Session reads it.
+      const mac = typeof needsMac === 'boolean' ? { needsMac } : {};
       if (kind !== undefined && !TAB_AGENT_KINDS.includes(kind)) throw new PlanError(`kind must be one of ${TAB_AGENT_KINDS.join(', ')}`);
       const name = typeof label === 'string' ? label : undefined;
       // A caller in a cloud box starts a cloud Session (startProjectAs): no Mac load to admit, the cloud caps refuse instead.
@@ -119,7 +129,7 @@ export function mcpRouter(fleet: Fleet, interviews: Interviews, scheduler: Sched
       const choice = await resolveRunner(c.workspace, { harness: kind as TabAgentKind | undefined });
       const preferCloud = choice.runner === 'cloud';
       const out = await startProjectAs(c, kind as TabAgentKind | undefined, prompt.trim(), name, {
-        cloud: (ws, p) => spawnSession(ws, { ...p, kind: 'feature', runner: 'cloud', runnerReason: choice.reason, runnerBy: choice.chosenBy }),
+        cloud: (ws, p) => spawnSession(ws, { ...p, ...mac, kind: 'feature', runner: 'cloud', runnerReason: choice.reason, runnerBy: choice.chosenBy }),
         // Queued while the Mac is overloaded (system/load-guard.ts): `{queued: true, …}`, and a note in your pane once it starts.
         local: (ws, k, p, l) =>
           admitLocal(
@@ -127,7 +137,7 @@ export function mcpRouter(fleet: Fleet, interviews: Interviews, scheduler: Sched
             () => startProject(ws, k, p, [], l),
             (r, err) => void promptPane(c.paneId, systemTurn('shephrd', err ? `The queued Project could not start: ${err.message}` : `The queued Project started now that a local slot is free: ${JSON.stringify(r)}`)).catch(() => {}),
             // Over the limit with Instabox on: a cloud Session instead of waiting (a Project that asked for another harness stays local).
-            readInstaboxPrefs().enabled && (k === 'claude') ? () => spawnSession(ws, { title: l?.trim() || p.slice(0, 48), prompt: p, request: (p.split('\n')[0] ?? p).slice(0, 200), kind: 'feature', runner: 'cloud' }) : undefined,
+            readInstaboxPrefs().enabled && (k === 'claude') ? () => spawnSession(ws, { title: l?.trim() || p.slice(0, 48), prompt: p, request: (p.split('\n')[0] ?? p).slice(0, 200), kind: 'feature', runner: 'cloud', ...mac }) : undefined,
           ).then((o) => (o.queued ? o : o.result)),
       }, preferCloud);
       res.json(out);

@@ -12,6 +12,7 @@ import path from 'node:path';
  */
 process.env.SHEPHRD_DATA_DIR ??= fs.mkdtempSync(path.join(os.tmpdir(), 'shephrd-reopen-cloud-'));
 const { recordClosed, reopenSession } = await import('./archive.ts');
+const { newRequest } = await import('./ledger.ts');
 const { inPrimaryCheckout, refuseWorkspaceRoot, PrimaryCheckoutError } = await import('../worktrees/primary-guard.ts');
 const { worktreeDir } = await import('./sessions.ts');
 const { CloudBoxes, CloudError } = await import('../cloud/lifecycle.ts');
@@ -35,10 +36,10 @@ function fleet(root: string) {
 }
 
 /** The record `closeNow` wrote for cs_486dcb24: a cloud Session's pane cwd is the Workspace root, `path` is "". */
-function closedCloud(root: string, branch: string) {
+function closedCloud(root: string, branch: string, requestId: string | null = null) {
   return recordClosed({
     workspaceId: 'wR', name: '☁︎ Supervisor T6 Mac Overview', orchestratorId: 'wR:t1', agentKind: 'claude', agentSessionId: null,
-    cwd: root, branch, isWorktree: false, worktreeKept: false, kept: [], requestId: null, kind: 'feature', prs: [], reason: 'closed', auto: false,
+    cwd: root, branch, isWorktree: false, worktreeKept: false, kept: [], requestId, kind: 'feature', prs: [], reason: 'closed', auto: false,
   });
 }
 
@@ -141,11 +142,24 @@ describe('reopening a closed cloud Session', () => {
     const BRANCH = uniq();
     git(root, 'branch', BRANCH);
     const s = setup(root, { noNomacKey: true });
-    const out = await reopenSession(fleet(root), closedCloud(root, BRANCH), s.deps);
+    // Swift work by the user's own request, as a new Session is judged (#541): the title alone doesn't say so.
+    const req = newRequest('wR', 'Fix the Mac overview screen', 'The overview in mac/Sources/Shephrd/Views is cut off; fix the SwiftUI layout and run swift build.');
+    const out = await reopenSession(fleet(root), closedCloud(root, BRANCH, req.id), s.deps);
     assert.equal(out.where, 'worktree');
     assert.match(out.warning ?? '', /NoMac/);
     assert.equal(s.p.calls.filter((c) => c.op === 'create').length, 0, 'no box made');
     assert.notEqual(realpathSync(s.created[0]!.cwd!), realpathSync(root));
+  });
+
+  it("regression (#541): a task that isn't Swift work gets its box with no NoMac key, whatever the reopen brief mentions", async () => {
+    const root = makeRepo();
+    const BRANCH = uniq();
+    git(root, 'branch', BRANCH);
+    const s = setup(root, { noNomacKey: true });
+    const req = newRequest('wR', 'Tidy the overview copy', 'Reword the overview strings in the server docs.');
+    const out = await reopenSession(fleet(root), closedCloud(root, BRANCH, req.id), s.deps);
+    assert.equal(out.where, 'cloud');
+    assert.equal(s.started.length, 0, 'nothing is started on this Mac');
   });
 
   it('with cloud off, or no GitHub origin, it falls back the same way', async () => {

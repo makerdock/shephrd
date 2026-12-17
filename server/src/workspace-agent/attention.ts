@@ -27,7 +27,7 @@ import { closeSession, closeTarget, sendToSession, unsaved } from './sessions.ts
 import { nomacLowNow } from '../cloud/nomac.ts';
 import { keptCard } from '../worktrees/sweep.ts';
 import { worktreeSweep } from '../worktrees/live.ts';
-import { applyDecision, approvalMessage, autoCloseReason, awaitingUser, closeReady, decisionPrompt, decisionReport, decisionsFor, deliveryTitle, OutcomeError, outcomeOf } from './outcomes.ts';
+import { applyDecision, approvalMessage, autoCloseReason, awaitingUser, closeReady, decisionPrompt, decisionReport, decisionsFor, deliveryTitle, OutcomeError, outcomeOf, ownPrs } from './outcomes.ts';
 import { closedTab, getClosed, listClosed, reopenSession, wasReopened } from './archive.ts';
 import { deliverWhenReady } from '../herdr/client.ts';
 import { systemTurn } from '../transcripts/notice.ts';
@@ -635,8 +635,34 @@ export class Attention {
     if (this.timer) return;
     this.timer = setTimeout(() => {
       this.timer = null;
-      this.rebuild().catch((err) => console.error('[attention] rebuild failed:', (err as Error).message));
+      void this.runRebuild();
     }, 1000);
+  }
+
+  private inflight: Promise<void> | null = null;
+  private runRebuild(): Promise<void> {
+    const p: Promise<void> = this.rebuild()
+      .catch((err) => console.error('[attention] rebuild failed:', (err as Error).message))
+      .finally(() => {
+        if (this.inflight === p) this.inflight = null;
+      });
+    this.inflight = p;
+    return p;
+  }
+
+  /**
+   * Test seam: run the rebuild now instead of after the 1 s debounce, and resolve once none is pending or running (a rebuild
+   * that schedules another is followed). Tests wait on this, never on a fixed sleep: a sleep is only right on a quiet machine.
+   */
+  async flush() {
+    for (let i = 0; i < 10; i++) {
+      if (this.timer) {
+        clearTimeout(this.timer);
+        this.timer = null;
+        await this.runRebuild();
+      } else if (this.inflight) await this.inflight;
+      else return;
+    }
   }
 
   /**
@@ -711,7 +737,8 @@ export class Attention {
   private async autoCloseNow(o: Orchestrator) {
     const lead = o.agents.find((a) => a.paneId === o.leadPaneId);
     if (lead && Date.now() - lead.lastActivityAt < AUTO_CLOSE_QUIET_MS) return;
-    const prs = await this.prsOf(o);
+    // Only this Session's own PRs decide: a sibling Session on the same request merging its PR closes nothing here.
+    const prs = ownPrs(await this.prsOf(o), { branch: o.session?.branch ?? null, urls: await this.ownedPrUrls(o) });
     const req = requestForSession(o.session?.requestId ?? null, o.leadPaneId);
     const outcome = outcomeOf(req, o.session?.outcome);
     // A non-PR Session with no PR and nothing delivered has nothing to decide on: skip the git lookup.
@@ -720,7 +747,7 @@ export class Attention {
     // Outcome first: a merged supporting PR never closes a plan/ops/answer Session; only its own delivery does.
     const reply = outcome === 'pr' ? await this.fleet.lastMessage(o.leadPaneId).catch(() => null) : null;
     const pulse = { asking: !!reply && asksUser(reply), userPromptAt: this.fleet.lastUserPromptAt?.(o.leadPaneId) ?? null, reportedDoneAt: this.reportedDone.get(o.id) ?? null };
-    const reason = autoCloseReason(outcome, req, prs.map((p) => ({ ...p, mergedAt: prMergedAt.get(p.url) ?? p.updatedAt ?? null })), main, pulse);
+    const reason = autoCloseReason(outcome, req, prs.map((p) => ({ ...p, mergedAt: prMergedAt.get(p.url) ?? p.updatedAt ?? null })), main, pulse, o.id);
     if (!reason) return;
     // What a PR Session delivered, kept as a durable memory (a retry writes the same words, which `remember` dedupes).
     if (outcome === 'pr' && prs.length) {
@@ -1590,6 +1617,17 @@ export class Attention {
       }),
     );
     return found;
+  }
+
+  /** PR URLs only this Session raised: its own plan and the "Opened PR" records of its lead and Workers (not the shared request, not text). */
+  private async ownedPrUrls(o: Orchestrator): Promise<Set<string>> {
+    const urls = new Set<string>();
+    for (const p of o.plan?.pullRequests ?? []) if (p.url) urls.add(p.url);
+    for (const paneId of [o.leadPaneId, ...o.spawned.map((w) => w.paneId)]) {
+      const content = await this.fleet.content(paneId).catch(() => null);
+      if (content?.mode === 'transcript') for (const u of openedPrUrls(content.messages)) urls.add(u);
+    }
+    return urls;
   }
 
   /** Every PR URL a Project or Session mentions, from any source, before scoping. */

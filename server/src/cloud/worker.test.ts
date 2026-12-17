@@ -10,7 +10,7 @@ import { executionOf } from './execution.ts';
 import { nomacBoxes, nomacInfo, resetNomacSync, syncNomacSecret } from './nomac.ts';
 import { CloudBoxes, CloudError } from './lifecycle.ts';
 import { FakeProvider, type CreateBoxOptions } from './provider.ts';
-import { type MirrorHerdr, attachLine, cloudWorkerFooter, cloudWorkerPanes, startCloudWorker } from './session.ts';
+import { type MirrorHerdr, spawnCloud, attachLine, cloudWorkerFooter, cloudWorkerPanes, startCloudWorker } from './session.ts';
 
 // spawn_worker from a cloud Project, end to end against FakeProvider and a recording herdr: no real box, no herdr.
 
@@ -259,4 +259,38 @@ test('an API key cannot save the NoMac Secret: boxes get none, Swift Workers sta
   assert.equal(nomacBoxes().ok, true);
   assert.equal((await nomacInfo('/repo-b', async () => '', true, true))!.inBoxes, true);
   resetNomacSync();
+});
+
+test('spawnCloud: two Sessions on one request get distinct boxes, names and keys, and both keep the request id', async () => {
+  const s = setup();
+  const one = { ws, title: 'A', kind: 'feature' as const, branch: 'feat/a', base: 'main', repo: 'makerdock/shephrd', requestId: 'req_76afc0dc', brief: 'x' };
+  const a = await spawnCloud(one, s.rt, s.herdr.h);
+  const b = await spawnCloud({ ...one, title: 'B', branch: 'feat/b' }, s.rt, s.herdr.h);
+  assert.notEqual(a.box, b.box);
+  const creates = s.p.calls.filter((c) => c.op === 'create').map((c) => c.args[0] as CreateBoxOptions);
+  assert.equal(creates.length, 2);
+  assert.notEqual(creates[0]!.name, creates[1]!.name);
+  assert.notEqual(creates[0]!.meta.shephrd_session, creates[1]!.meta.shephrd_session);
+  for (const c of creates) {
+    assert.match(c.meta.shephrd_session!, /^req_76afc0dc-[0-9a-f]{6}$/);
+    assert.equal(c.meta.shephrd_request, 'req_76afc0dc');
+    assert.equal(c.env.SHEPHRD_SESSION, c.meta.shephrd_session);
+  }
+  assert.equal(s.p.boxes.size, 2);
+});
+
+test('spawnCloud: with no NoMac key (daily cap) a non-Swift Session still starts, even when its brief mentions Swift and mac/; a Swift one is refused', async () => {
+  const p = new FakeProvider();
+  p.handlers.push({ match: 'SHEPHRD_PREWORK_OK', reply: () => ({ code: 0, stdout: 'SHEPHRD_PREWORK_OK\n', stderr: '' }) });
+  const capped = async () => ({ secret: null, reason: '$2.00 daily cap' });
+  const boxes = new CloudBoxes(p, { caps: () => ({ maxBoxes: 4, dailyUsd: 5 }), settings, nomac: capped });
+  const rt = { boxes, bridge: new CloudBridge(p, { loopback: async () => ({ status: 200, body: {} }), reportState: async () => {} }) };
+  const herdr = fakeHerdr();
+  const noisy = 'Fix the server route.\nRepo notes: run `swift build` in mac/ before you commit.';
+  const base = { ws, kind: 'bug' as const, branch: 'fix/x', base: 'main', repo: 'makerdock/shephrd', requestId: 'req_1', brief: noisy };
+  const ok = await spawnCloud({ ...base, title: 'Fix the server route', needsMac: false }, rt, herdr.h);
+  assert.ok(ok.box);
+  // Unset: judged from the title only, not the brief.
+  assert.ok((await spawnCloud({ ...base, title: 'Fix the route again', requestId: 'req_2' }, rt, herdr.h)).box);
+  await assert.rejects(spawnCloud({ ...base, title: 'Swift view', needsMac: true, requestId: 'req_3' }, rt, herdr.h), (e: Error) => e instanceof CloudError && e.status === 409 && /daily cap/.test(e.message));
 });

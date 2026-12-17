@@ -70,9 +70,12 @@ function post(port: number, p: string, body: unknown): Promise<Reply> {
 
 /** One `tools/call` through the plugin's MCP server process, as Claude Code would make it. */
 async function callPlugin(port: number, name: string, args: Record<string, unknown>): Promise<{ text: string; isError?: boolean }> {
+  // The plugin turns into the cloud-box outbox client on `SHEPHRD_CLOUD=1`: a test run from a box, outside `npm test`'s
+  // test-setup.ts, must not hand it that (or any other SHEPHRD_* of the box).
+  const env = Object.fromEntries(Object.entries(process.env).filter(([k]) => !k.startsWith('SHEPHRD_')));
   const child = spawn(process.execPath, [path.join(repo, 'plugins/claude-code/mcp/shephrd-mcp.mjs')], {
     cwd: checkout,
-    env: { ...process.env, SHEPHRD_PORT: String(port), HERDR_PANE_ID: 'w1:p2' },
+    env: { ...env, SHEPHRD_PORT: String(port), HERDR_PANE_ID: 'w1:p2' },
     stdio: ['pipe', 'pipe', 'inherit'],
   });
   const lines = readline.createInterface({ input: child.stdout! });

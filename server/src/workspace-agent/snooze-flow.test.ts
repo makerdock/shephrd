@@ -84,7 +84,7 @@ test('a snoozed card hides until its time, its PR, its Session or you wake it', 
   const until = async (ok: () => boolean, what: string) => {
     for (let t = Date.now(); !ok(); await new Promise((r) => setTimeout(r, 100))) if (Date.now() - t > 10_000) assert.fail(`timed out: ${what}`);
   };
-  const settle = () => new Promise((r) => setTimeout(r, 1300));
+  const settle = () => attention.flush();
   const id = `pr:${URL}`;
   const shown = () => attention.list('wS').some((i: AttentionItem) => i.id === id);
   const snoozed = () => attention.listSnoozed('wS').find((i: AttentionItem) => i.id === id);

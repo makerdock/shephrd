@@ -151,7 +151,7 @@ function harness() {
   const events: ServerEvent[] = [];
   const attention = new Attention(fleet as never, agents as never, {} as never, (ev) => events.push(ev));
   attention.chatMessages = async () => [{ id: 'msg-1', role: 'assistant', text: '', ts: Date.now(), tools: [{ name: 'mcp__shephrd__answer_question', hint: '' }] }];
-  const settle = () => new Promise((r) => setTimeout(r, 1300));
+  const settle = () => attention.flush();
   return { fleet, attention, reports, events, settle };
 }
 

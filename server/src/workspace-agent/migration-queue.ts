@@ -48,6 +48,15 @@ export class MigrationQueue {
     return job;
   }
 
+  /** Take a queued switch back. A job that is already moving can't be: false. */
+  cancel(orchestratorId: string): boolean {
+    const job = this.jobs.get(orchestratorId);
+    if (job?.state !== 'queued') return false;
+    this.jobs.delete(orchestratorId);
+    this.save();
+    return true;
+  }
+
   applyPrimary(to: MigrationHarness) {
     for (const o of this.fleet.orchestrators()) {
       if (o.session?.cloud || !migrationHarness(o.agents[0]?.kind)) continue;

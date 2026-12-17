@@ -7,7 +7,6 @@ import Foundation
 struct PRReviewDraft: Hashable, Sendable {
     var pending: [PrLineComment] = []
     var reviewBody = ""
-    var reviewEvent = PRViewerModel.ReviewEvent.comment.rawValue
     var comment = ""
     var replies: [String: String] = [:]
     var commitId: String?
@@ -67,7 +66,6 @@ final class PRViewerModel {
     }
     /// The head the pending comments were written against (their line numbers are that commit's): the review goes to it.
     private(set) var pendingCommit: String?
-    var reviewEvent: ReviewEvent = .comment { didSet { saveDraft() } }
     var reviewBody = "" { didSet { saveDraft() } }
     var submittingReview = false
     var comment = "" { didSet { saveDraft() } }
@@ -120,13 +118,12 @@ final class PRViewerModel {
         pending = draft.pending
         pendingCommit = draft.pending.isEmpty ? nil : draft.commitId
         reviewBody = draft.reviewBody
-        reviewEvent = ReviewEvent(rawValue: draft.reviewEvent) ?? .comment
         comment = draft.comment
         replies = draft.replies
     }
 
     var draft: PRReviewDraft {
-        PRReviewDraft(pending: pending, reviewBody: reviewBody, reviewEvent: reviewEvent.rawValue, comment: comment, replies: replies, commitId: pendingCommit)
+        PRReviewDraft(pending: pending, reviewBody: reviewBody, comment: comment, replies: replies, commitId: pendingCommit)
     }
 
     /// Something unsent would be lost if the draft were dropped (Done asks first).
@@ -136,7 +133,6 @@ final class PRViewerModel {
     func discardDraft() {
         pending = []
         reviewBody = ""
-        reviewEvent = .comment
         comment = ""
         replies = [:]
         pushToDiff()
@@ -300,11 +296,32 @@ final class PRViewerModel {
         }
     }
 
-    /// Whether Submit review can go: Approve always; Comment and Request changes need a summary or a pending comment.
+    /// A summary typed or a line comment waiting: the header's Merge steps back while this is true.
+    var reviewInProgress: Bool {
+        !reviewBody.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !pending.isEmpty
+    }
+
+    /// Whether the summary has words in it (whitespace alone doesn't count).
+    var hasSummary: Bool { !reviewBody.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+
+    /// The verdict the one review button submits, read from what's written rather than picked: an empty summary
+    /// approves, any summary requests changes, and on your own PR (GitHub takes no verdict there) it is a comment.
+    /// Pending line comments go with whichever it is.
+    var reviewEvent: ReviewEvent {
+        if isOwnPR { return .comment }
+        return hasSummary ? .requestChanges : .approve
+    }
+
+    /// Whether the review button can go: an approval always; a comment (your own PR) needs a summary or a line comment.
     var canSubmitReview: Bool {
         guard !submittingReview else { return false }
-        if reviewEvent == .approve { return true }
-        return !reviewBody.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !pending.isEmpty
+        return reviewEvent != .comment || hasSummary || !pending.isEmpty
+    }
+
+    /// The PR is the logged-in `gh` user's own: GitHub refuses a verdict on it, so the button posts a comment instead.
+    var isOwnPR: Bool {
+        guard let d = detail, let a = d.author, let v = d.viewer else { return false }
+        return a.caseInsensitiveCompare(v) == .orderedSame
     }
 
     func submitReview() async {
@@ -312,18 +329,18 @@ final class PRViewerModel {
         submittingReview = true
         defer { submittingReview = false }
         let body = reviewBody.trimmingCharacters(in: .whitespacesAndNewlines)
+        let event = reviewEvent   // read before the summary is cleared below
         do {
-            let r = try await api.prReview(ref, PrReviewRequest(event: reviewEvent.rawValue, body: body.isEmpty ? nil : body,
+            let r = try await api.prReview(ref, PrReviewRequest(event: event.rawValue, body: body.isEmpty ? nil : body,
                                                                 comments: pending.isEmpty ? nil : pending, commitId: reviewCommit, sendToSession: send))
             pending = []
             reviewBody = ""
             let what: String
-            switch reviewEvent {
+            switch event {
             case .approve: what = "Approved"
             case .requestChanges: what = "Changes requested"
             case .comment: what = "Review posted"
             }
-            reviewEvent = .comment
             deliveredNotice(r.delivered, posted: what)
             await load(fresh: true)
         } catch {

@@ -18,12 +18,13 @@
  * Nothing listens for the box: delivery is a loopback request from this server to its own routes (with `X-Shephrd`
  * and the mirror pane as `X-Shephrd-Pane`), so `guard.ts` and `scope.ts` apply exactly as for a local Session.
  */
-import { isAppleWork } from './worker-runner.ts';
+import { appleWork } from './worker-runner.ts';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
+import { randomBytes } from 'node:crypto';
 import type { AgentStatus, CloudChatState, CloudLink, Orchestrator, RunnerChosenBy, SessionOutcome, WorkKind, Workspace } from '@shephrd/shared';
 import { config } from '../config.ts';
-import { clearPane, closeTab, createTab, getSnapshot, paneProcessInfo, readPane, reportAgent, sendKeys, sendText, stampPane } from '../herdr/client.ts';
+import { RESET_TERMINAL_MODES, clearPane, closeTab, createTab, getSnapshot, paneProcessInfo, readPane, reportAgent, resetPaneModes, sendKeys, sendText, stampPane } from '../herdr/client.ts';
 import { BOX_TOKEN, BRANCH_TOKEN, KIND_TOKEN, OUTCOME_TOKEN, PARENT_TOKEN, REQUEST_TOKEN, RUNNER_BY_TOKEN, RUNNER_REASON_TOKEN, RUNNER_TOKEN, SHORT_NAME_TOKEN, TODO_TOKEN } from '../herdr/model.ts';
 import type { HerdrSnapshot } from '../herdr/types.ts';
 import { CloudBridge, type PaneAgentState } from './bridge.ts';
@@ -147,6 +148,14 @@ export interface CloudSpawnInput {
   repo: string;
   requestId: string;
   brief: string;
+  /**
+   * The task itself is Swift/Xcode work (judged from the title and the user's own request, never the composed `brief`, which
+   * carries memory and repo notes that mention Swift and `mac/` on any task). Unset: judged from the title alone. With no NoMac
+   * key a true value refuses the start; a false one starts the box without it.
+   */
+  needsMac?: boolean;
+  /** The words that made it Swift/Xcode work, quoted in a refusal (`AppleVerdict.evidence`). */
+  macEvidence?: string | null;
   /** Why it runs in a box and who chose it (`shephrd_runner_reason` / `shephrd_runner_by`). */
   runnerReason?: string;
   runnerBy?: RunnerChosenBy;
@@ -237,16 +246,25 @@ async function openMirror(rt: CloudRuntime, herdr: MirrorHerdr, box: string, ws:
   return tab;
 }
 
+/** `needsMac` and its evidence for a box: the caller's verdict, else the title alone (a composed brief mentions Swift on any task). */
+function macFields(needsMac: boolean | undefined, evidence: string | null | undefined, title: string, outcome?: SessionOutcome) {
+  if (needsMac !== undefined) return { needsMac, macEvidence: evidence ?? null };
+  const v = appleWork(title, '', outcome);
+  return { needsMac: v.apple, macEvidence: v.evidence };
+}
+
 /** Start a cloud Session's box and its mirror tab. On any failure nothing is left behind (box deleted, tab closed). */
 export async function spawnCloud(input: CloudSpawnInput, rt: CloudRuntime = cloud(), herdr: MirrorHerdr = realHerdr): Promise<CloudSpawned> {
+  // One key per Session, not per request: several Sessions can share a request, and the box name and label come from this.
   const { box, warning } = await rt.boxes.start({
-    sessionId: input.requestId,
+    sessionId: `${input.requestId}-${randomBytes(3).toString('hex')}`,
+    requestId: input.requestId,
     workspaceId: input.ws.id,
     repo: input.repo,
     branch: input.branch,
     base: input.base,
     brief: input.brief,
-    needsMac: isAppleWork(input.title, input.brief),
+    ...macFields(input.needsMac, input.macEvidence, input.title, input.outcome),
     // ~/.shephrd/context.json in the box: the SessionStart hook's level line (prework.ts contextJson).
     context: { level: 'project', workspace: input.ws.name, parent: input.ws.id, skill: 'shephrd-project' },
   });
@@ -293,6 +311,9 @@ export interface CloudWorkerInput {
   chosenBy?: RunnerChosenBy;
   /** The plan todo it works on (`shephrd_todo`). */
   todoId?: string;
+  /** Judged by the caller from the Project's own brief (`hierarchy/workers.ts`); unset, from the title alone, never this composed brief. */
+  needsMac?: boolean;
+  macEvidence?: string | null;
 }
 
 /**
@@ -308,7 +329,7 @@ export async function startCloudWorker(input: CloudWorkerInput, rt: CloudRuntime
     base: input.base,
     brief: input.brief,
     parentPaneId: input.parentPaneId,
-    needsMac: isAppleWork(input.title, input.brief),
+    ...macFields(input.needsMac, input.macEvidence, input.title),
     // #191 adds `context` to the prework input: a Worker's is {level: 'worker', parent: input.parentPaneId, …}.
     context: { level: 'worker', workspace: input.ws.name, parent: input.parentPaneId, skill: 'shephrd-project' },
   });
@@ -353,13 +374,7 @@ export function mirrorPanes(snap: Pick<HerdrSnapshot, 'panes'> | null): MirrorPa
   return out;
 }
 
-/**
- * Puts back what a remote tmux changed in the pane's terminal and a dropped ssh never undid: the mouse and
- * bracketed-paste modes (X10, button, any-motion, SGR, paste), which make every mouse move or wheel scroll type a
- * report at the prompt; the scroll region, which pins tmux's status row to the bottom of the screen; and the alternate
- * screen, which holds tmux's last frame. Prints nothing.
- */
-export const RESET_TERMINAL_MODES = String.raw`printf '\033[?1000l\033[?1002l\033[?1003l\033[?1006l\033[?2004l\033[r\033[?1049l'`;
+export { RESET_TERMINAL_MODES };
 /**
  * The attach line a mirror pane runs: reset the terminal's modes, the provider's argv for `ATTACH_COMMAND`
  * shell-quoted (through `instabox ssh`, which also renews an expired SSH cert), then the same reset again. Only the box
@@ -370,7 +385,7 @@ export const RESET_TERMINAL_MODES = String.raw`printf '\033[?1000l\033[?1002l\03
  * echo check and Enter (`65;60;20M…`) are appended to the reset's `printf`, never to `-s agent`. On 2026-12-15 they
  * were, and `tmux new-session -A -s agent65` opened an empty session instead of the agent's.
  */
-export const attachLine = (provider: Pick<BoxProvider, 'attachArgv'>, boxId: string) => `${RESET_TERMINAL_MODES}; ${shellLine(provider.attachArgv(boxId, ATTACH_COMMAND))}; ${RESET_TERMINAL_MODES}`;
+export const attachLine = (provider: Pick<BoxProvider, 'attachArgv'>, boxId: string) => `${RESET_TERMINAL_MODES}; ${shellLine(['sh', '-c', `trap : INT; "$@"; ${RESET_TERMINAL_MODES}`, 'sh', ...provider.attachArgv(boxId, ATTACH_COMMAND)])}; ${RESET_TERMINAL_MODES}`;
 
 let watch: MirrorReattach | null = null;
 /** The last attached screen of every mirror pane, by box (`last-screen.ts`). */
@@ -400,7 +415,7 @@ export interface MirrorFleet {
 export function mirrorWatch(fleet: MirrorFleet, provider: BoxProvider = instance?.boxes.provider ?? new InstaboxProvider()): MirrorReattach {
   if (watch) return watch;
   watch = new MirrorReattach({
-    herdr: { processInfo: paneProcessInfo, readScreen: (p) => readPane(p, 80), sendText, sendKeys, clear: clearPane },
+    herdr: { processInfo: paneProcessInfo, readScreen: (p) => readPane(p, 80), sendText, sendKeys, clear: clearPane, resetModes: (p) => resetPaneModes(p) },
     provider,
     cpuSeconds: processCpuSeconds,
     signal: signalProcess,
@@ -535,7 +550,7 @@ async function reap(fleet: { orchestrators(): Orchestrator[] }, workerBoxes: str
   for (const b of await instance.boxes.ours()) {
     // Worker boxes go through `worker-boxes.ts` (the pushed-work check first).
     if (live.has(b.id) || isWorkerBox(b) || b.state === 'running' || b.state === 'creating') continue;
-    console.error(`[cloud] reaping orphaned box ${b.id} (${b.state}, session ${b.meta.shephrd_session ?? '?'})`);
+    console.error(`[cloud] reaping orphaned box ${b.id} (${b.state}, session ${b.meta.shephrd_session ?? '?'}, request ${b.meta.shephrd_request ?? b.meta.shephrd_session ?? '?'})`);
     await instance.boxes.removeBox(b.id).catch((err) => console.error(`[cloud] reap ${b.id}:`, redact((err as Error).message)));
     instance.bridge.untrack(b.id);
   }

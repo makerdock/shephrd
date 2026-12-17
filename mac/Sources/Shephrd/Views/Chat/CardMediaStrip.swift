@@ -13,6 +13,7 @@ import SwiftUI
 struct CardMediaStrip: View {
     @Environment(AppStore.self) private var store
     @Environment(\.renderingSnapshot) private var snapshot
+    @Environment(\.viewerContext) private var viewerContext
     var items: [ChatMedia]
     /// The card's images, for the viewer's arrows.
     var siblings: [ChatMedia]
@@ -47,7 +48,7 @@ struct CardMediaStrip: View {
                 case .image:
                     ChatMediaThumb(media: m, api: store.remoteAPI, stripHeight: height) {
                         let all = siblings.isEmpty ? [m] : siblings
-                        store.mediaViewer = ChatMediaViewerState(items: all, index: all.firstIndex(of: m) ?? 0)
+                        store.mediaViewer = ChatMediaViewerState(items: all, index: all.firstIndex(of: m) ?? 0, context: viewerContext)
                     }
                 case .video:
                     InlineVideo(media: m, stripHeight: height)

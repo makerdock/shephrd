@@ -92,6 +92,9 @@ interface Entry extends QueuedSpawn {
   onStart: (result: unknown, err: Error | null) => void;
 }
 
+/** Send failures after which the Message may still have arrived (`prompt_uncertain`: herdr didn't answer; a box's `box_unconfirmed`; a bare `timeout`). */
+const MAY_HAVE_LANDED = new Set(['prompt_uncertain', 'box_unconfirmed', 'timeout']);
+
 export class LoadGuard {
   private deps: GuardDeps;
   private policy: PolicyState;
@@ -242,7 +245,8 @@ export class LoadGuard {
     } catch (err) {
       console.warn(`[load] could not message ${paneId}: ${(err as Error).message}`);
       // herdr didn't answer in time, but it may well have typed it: saying it again every sample is worse than not knowing.
-      return /timed out/i.test((err as Error).message);
+      // By code (`herdr/client.ts` HerdrError), never by message text.
+      return MAY_HAVE_LANDED.has((err as { code?: string }).code ?? '');
     }
   }
 

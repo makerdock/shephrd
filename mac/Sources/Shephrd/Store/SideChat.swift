@@ -34,8 +34,13 @@ final class SideChatState {
     /// Bumped by `openInSideChat(paneId:)`: `RootView` answers each bump with `LayoutPrefs.showSideChat()`, so store-side
     /// callers (a row's menu, a sheet, a link) can open the panel without reaching the window's layout.
     var openRequest = 0
+    /// Images waiting to go into a side composer's box (`queueSideChatImage`), by that box's draft key. The composer showing
+    /// the key takes them (`Composer.takeQueued`) and they become its pending attachments, removable until sent.
+    var pending: [String: [ComposerAttachment]] = [:]
 
     static func mountKey(_ workspaceId: String) -> String { "sideChat.mount.\(workspaceId)" }
+    /// The draft key of the side panel's composer on chat `paneId` (apart from the main page's box on the same chat).
+    static func draftKey(_ paneId: String) -> String { paneId + "#side" }
 }
 
 extension AppStore {
@@ -119,6 +124,28 @@ extension AppStore {
     func requestComposerFocus(force: Bool, unlessSideChat: Bool) {
         if unlessSideChat && sideChat.wantsFocus { return }
         requestComposerFocus(force: force)
+    }
+
+    /// Queues `data` (a PNG) as a pending attachment of the side panel's composer on the chat it shows now, and opens the
+    /// panel. False, with a toast, with no Workspace open or when that box already holds the most attachments.
+    @discardableResult
+    func queueSideChatImage(_ data: Data, name: String) -> Bool {
+        guard let ws = selectedWorkspace else { return false }
+        let key = SideChatState.draftKey(sideChatTarget(for: ws).paneId)
+        let held = (composerAttachments[key]?.items.count ?? 0) + (sideChat.pending[key]?.count ?? 0)
+        guard held < AttachmentList.maxCount else {
+            toast = "At most \(AttachmentList.maxCount) attachments"
+            return false
+        }
+        guard let attachment = AttachmentList.make(data: data, contentType: "image/png", name: name) else {
+            toast = "Couldn't attach the screenshot"
+            return false
+        }
+        // Only the shown chat's box is waiting for one: an image queued for a chat since left goes with it.
+        for (k, list) in sideChat.pending where k != key { for a in list where a.ownsFile { try? FileManager.default.removeItem(at: a.file) } }
+        sideChat.pending = [key: (sideChat.pending[key] ?? []) + [attachment]]
+        sideChat.openRequest &+= 1
+        return true
     }
 
     /// Remember the mount without asking for focus.
