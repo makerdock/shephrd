@@ -109,6 +109,7 @@ struct RootView: View {
                 }
                 .motion(Motion.standard, value: store.viewingArtifact?.id)
                 .motion(Motion.standard, value: store.viewingPR?.id)
+                .modifier(CanvasReaderOverlay(store: store))
             }
             .frame(minWidth: 0, maxWidth: .infinity)
             .background(Theme.surface)
@@ -163,6 +164,7 @@ struct RootView: View {
         .modifier(SideChatOpenRouting(store: store, layout: layout))
         .onChange(of: store.viewingArtifact?.id) { if !store.readerOpen { store.requestComposerFocus(force: true) } }
         .onChange(of: store.viewingPR?.id) { if !store.readerOpen { store.requestComposerFocus(force: true) } }
+        .modifier(CanvasReaderRouting(store: store))
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
             store.requestComposerFocus()
         }

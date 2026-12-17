@@ -27,6 +27,8 @@ cp Resources/AppIcon.icns "$APP/Contents/Resources/AppIcon.icns"
 cp Resources/shephrd-notify.caf "$APP/Contents/Resources/shephrd-notify.caf"
 # The PR viewer's diff page (built from web/pr-diff, committed): PRDiffResources finds it here in the app.
 cp -R Sources/Shephrd/Resources/PRDiff "$APP/Contents/Resources/PRDiff"
+# The design canvas page (mac/web/canvas builds it into Resources/Canvas): CanvasResources finds it here in the app.
+cp -R Sources/Shephrd/Resources/Canvas "$APP/Contents/Resources/Canvas"
 
 # The commit this build is of, for Settings → Updates; "-dirty" when the app's own files differ from it.
 COMMIT="$(git rev-parse HEAD 2>/dev/null || echo unknown)"
