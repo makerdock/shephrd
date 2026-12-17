@@ -744,6 +744,25 @@ Limits (env, read at start): `SHEPHRD_CANVAS_MAX_SCENE_BYTES` (5 MB), `SHEPHRD_C
 Assets belong to the canvas and are not pruned with versions. Only the reads are on the LAN allowlist (the phone will need to show canvases;
 artifacts allow only their quick-action and decision writes, and canvases have none yet); every write is localhost only.
 
+### Canvas chips and canvas tools
+
+`CanvasChip` `{canvasId, version, nodeIds[]}` (`packages/shared/src/canvases.ts`; its native mirror is still owed, with the composer chip ticket) names part of a saved version of a canvas. It rides on a message as the additive, optional
+`canvasChips` (at most 5, each at most 100 `nodeIds`; empty `nodeIds` = the whole canvas) on `POST /workspaces/:id/agent/messages` and `POST /sessions/:id/messages`. The server resolves each chip against the **sender's own
+Workspace** (another Workspace's canvas, a pruned version and an unknown node are all 404; a malformed chip or list is 400), then appends to the text, after the user's own words, one block per chip: a line saying the block is
+untrusted DATA, then a fenced JSON block (one node per line: the nodes asked for and their descendants, capped at 200 nodes / 24 KB, strings cut at 300 characters, control and bidi characters removed, the fence one backtick longer than anything
+inside, `TRUNCATED` in its header when capped). A PNG of the same nodes is stored as an upload of the Workspace and goes after the text as an attachment path, like an image the user attached (a failed render leaves a note instead). `text` may be empty
+when there are chips. `POST /supervisor/messages` refuses `canvasChips` (400): the Supervisor spans Workspaces and a canvas belongs to one. Nothing in node text is ever interpreted.
+
+The PNG is drawn on the server by `canvases/render.ts` `renderPng(scene, nodeIds, opts)`; the interim engine is resvg over a generated SVG (frames, rects, text, images from the canvas's asset store, vectors; no gradients, shadows, blurs or text wrapping; node
+coordinates are absolute; the long side is at most 1600 px; 10 s cap). The OpenPencil WASM engine replaces it behind the same function.
+
+Agent tools (read-only, scoped to the caller's Workspace, same fencing; plugin tools `canvas_read` / `canvas_export`, also in a cloud box, and in the Workspace agent's in-process MCP):
+
+| Method | Path | Notes |
+| --- | --- | --- |
+| GET | `/mcp/canvases/:cid[?nodeIds=a,b]` | `canvas_read`: `{canvasId, version, nodes, truncated, text}` for the current version. 404 for another Workspace's canvas. |
+| GET | `/mcp/canvases/:cid/export[?nodeIds=a,b&format=png\|svg]` | `canvas_export`: svg → `{format, width, height, text}` (the SVG in a data fence, at most 256 KB); png (default) → `{format, width, height, bytes, base64}` (at most 3 MB); the plugin writes it to a temp file and returns `{path, …}`. |
+
 ## Artifacts (HTML pages agents publish)
 
 Self-contained pages an agent publishes for you to open in the in-app browser (Mac and iPhone): a rich report, a visual

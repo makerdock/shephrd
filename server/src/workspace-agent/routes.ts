@@ -61,6 +61,7 @@ import { applySupersedes, openCardFacts, openCardSummaries, readExplicit, record
 import { dedupeResult, planCard, prKeys } from './card-dedupe.ts';
 import { decorate, watchDecisions } from './chat-decisions.ts';
 import { mergeMedia, readMedia } from '../media/media.ts';
+import { ChipError, hasChips, withCanvasChips } from '../canvases/chips.ts';
 import { UploadError, attachmentPaths, withAttachments } from '../uploads/uploads.ts';
 import { withReply } from '../transcripts/reply.ts';
 import { listClosed, reopenSession } from './archive.ts';
@@ -426,8 +427,17 @@ export function workspaceAgentRouter(fleet: Fleet, prompts: PromptParser) {
     } catch (err) {
       return void res.status(err instanceof UploadError ? err.status : 400).json({ error: (err as Error).message });
     }
-    if (!text && !images.length) return void res.status(400).json({ error: 'text is required' });
-    const message = withAttachments(text, images);
+    if (!text && !images.length && !hasChips(req.body?.canvasChips)) return void res.status(400).json({ error: 'text is required' });
+    // Canvas chips (canvases/chips.ts): the Workspace's own canvases only; their fenced data follows the text, their PNGs are attachments.
+    let body = text;
+    try {
+      const chips = await withCanvasChips(w.id, text, req.body?.canvasChips);
+      body = chips.text;
+      images = [...images, ...chips.images];
+    } catch (err) {
+      return void res.status(err instanceof ChipError || err instanceof UploadError ? err.status : 500).json({ error: (err as Error).message });
+    }
+    const message = withAttachments(body, images);
     // Retry of a message that did go through: answer as sent, don't send it twice (http/client-ids.ts). Through means
     // in the chat, or still waiting in the agent's queue; one the agent dropped is sent again.
     const clientId = clientIdOf(req.body);

@@ -346,6 +346,8 @@ Design canvases (docs/API.md "Canvases"), re-exported from `index.ts` (values to
 `CanvasSummary`, `Canvas` (summary + scene), `CreateCanvasRequest`, `SaveCanvasRequest` (`baseVersion` CAS), `RestoreCanvasRequest`, `CanvasConflict`
 (the 409 body), `CanvasVersion`, `CanvasAsset`. Swift mirrors in `Models/Wire.swift` (`Canvas` is `DesignCanvas` there: SwiftUI has a `Canvas` view).
 
+`CanvasChip` `{canvasId, version, nodeIds}`: a reference to part of a saved canvas version, sent as `canvasChips` on a message and resolved by the server (`server/src/canvases/resolve.ts`). **No Swift mirror yet** (owed with the composer chip ticket).
+
 ## artifacts.ts
 
 Plan-page decisions (docs/API.md "Artifact bridge"): `ARTIFACT_DECISION_LIMITS` (the one value export: note 4000, 40 answers, text 2000), `ArtifactDecisionChoice` (`approve` | `request-changes`), `ArtifactDecisionAnswer`, `ArtifactDecisionRequest` (with the `planId` and `deliveredAt` of the state the user confirmed), `ArtifactDecisionState`, `ArtifactDecisionResult`. Swift mirrors in `Models/Wire.swift`.
