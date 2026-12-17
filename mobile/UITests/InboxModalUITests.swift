@@ -78,12 +78,17 @@ final class InboxModalUITests: XCTestCase {
         XCTAssertTrue(details.waitForExistence(timeout: 3), "no Details on the second card")
         details.tap()
         sleep(1)
+        let detailsY = details.frame.minY
         let mid = app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: w * 0.4, dy: h * 0.6))
         mid.press(forDuration: 0.05, thenDragTo: mid.withOffset(CGVector(dx: 0, dy: -h * 0.4)), withVelocity: .slow, thenHoldForDuration: 0.3)
         sleep(1)
+        let scrolledBy = detailsY - details.frame.minY
+        shot("scrolled-card-before-pull")
+        XCTAssertGreaterThan(scrolledBy, 20, "the opened card did not scroll (test premise)")
         pullDown(app, from: h * 0.3, by: h * 0.55, velocity: .slow)
         sleep(1)
-        XCTAssertTrue(isOpen(app), "a drag that began scrolled dismissed the sheet")
+        shot("scrolled-card-after-pull")
+        XCTAssertTrue(isOpen(app), "a drag that began scrolled dismissed the sheet (scrolled by \(scrolledBy))")
     }
 
     func testCloseButtonDismisses() {
