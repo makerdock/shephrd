@@ -40,6 +40,7 @@ function setup(over: { busy?: () => boolean; settings?: Partial<typeof DEFAULT_A
     fleetKnown: () => true,
     agents: () => [{ name: 'Session', status: busy || over.busy?.() ? 'working' : 'idle' }],
     workspaceAgents: () => [],
+    cloudLinks: () => [],
     runsInFlight: () => 0,
     openCalls: () => 0,
     load: () => ({ level: 'ok', queued: 0, manualPause: false }),
@@ -50,7 +51,7 @@ function setup(over: { busy?: () => boolean; settings?: Partial<typeof DEFAULT_A
   const auto = new AutoUpdater({
     updates: svc,
     gate: new IdleGate({ signals, now: () => now, quietMs: 0 }),
-    settings: () => ({ ...DEFAULT_AUTO, ...over.settings }),
+    settings: () => ({ ...DEFAULT_AUTO, enabled: true, ...over.settings }),
     cleanCtx: () => ({ checkout: root, dataDir: path.join(dir, 'data'), tmpDir: dir, logDir: dir, now, settings: DEFAULT_AUTO }),
     herdr: async () => (calls.herdr++, calls.order.push('herdr'), { ran: true, before: '1', after: '2', detail: 'herdr 1 → 2' }),
     clean: async () => (calls.clean++, calls.order.push('clean'), { cleaned: [{ what: 'x', path: '/x', bytes: 1024 }], kept: [] }),
@@ -117,7 +118,7 @@ test('nothing pending: housekeeping runs once a day, not every round', async () 
 });
 
 test('switched off: nothing happens at all', async () => {
-  const t = setup({ settings: { enabled: false } });
+  const t = setup({ settings: { enabled: false } }); // the shipped default
   t.publish();
   await t.auto.tick();
   assert.deepEqual([sh(t.root, 'rev-parse', 'HEAD'), t.calls.restart, t.calls.herdr, t.rows], [t.first, 0, 0, []]);

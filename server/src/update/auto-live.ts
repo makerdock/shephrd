@@ -23,7 +23,15 @@ let fleetRef: Fleet | null = null;
 const signals: IdleSignals = {
   fleetKnown: () => !!fleetRef?.snapshot && fleetRef.state.herdrConnected && !!idleSources.agents,
   agents: () => (fleetRef?.snapshot?.agents ?? []).map((a) => ({ name: a.name || a.agent, status: a.agent_status })),
-  workspaceAgents: () => (idleSources.agents?.all() ?? []).map((a) => ({ workspaceId: a.state.workspaceId, status: a.state.status, queued: a.state.queued, approval: !!a.state.approval })),
+  workspaceAgents: () => (idleSources.agents?.all() ?? []).map((a) => ({ workspaceId: a.state.workspaceId, status: a.state.status, queued: a.state.queued, approval: !!a.state.approval, switching: a.state.config?.phase === 'switching' })),
+  cloudLinks: () => {
+    const link = fleetRef?.cloudLink;
+    if (!link) return [];
+    return (fleetRef?.snapshot?.panes ?? []).flatMap((p) => {
+      const l = link(p.pane_id);
+      return l ? [{ paneId: p.pane_id, state: l.state }] : [];
+    });
+  },
   runsInFlight: () => Number((db.prepare(`SELECT COUNT(*) AS n FROM scheduler_runs WHERE status = 'fired'`).get() as { n: number }).n),
   openCalls: () => idleSources.calls?.openCount() ?? 0,
   load: () => {

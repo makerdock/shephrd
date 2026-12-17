@@ -33,7 +33,8 @@ function world() {
 
 test('settings: defaults, the file over them, bad values ignored, SHEPHRD_AUTO_UPDATE=0 wins', () => {
   assert.deepEqual(readAutoSettings(null, {}), DEFAULT_AUTO);
-  assert.equal(DEFAULT_AUTO.enabled, true);
+  assert.equal(DEFAULT_AUTO.enabled, false); // a deploy of prod: the user turns it on
+  assert.equal(readAutoSettings('{"enabled":true}', {}).enabled, true);
   const s = readAutoSettings('{"enabled":false,"intervalMin":30,"logMaxMb":"big","tmpKeepDays":0,"herdr":false}', {});
   assert.deepEqual([s.enabled, s.intervalMin, s.logMaxMb, s.tmpKeepDays, s.herdr, s.cleanup], [false, 30, DEFAULT_AUTO.logMaxMb, DEFAULT_AUTO.tmpKeepDays, false, true]);
   assert.deepEqual(readAutoSettings('{ half', {}), DEFAULT_AUTO);

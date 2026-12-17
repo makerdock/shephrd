@@ -2022,7 +2022,7 @@ main, commits not in main, unsupervised) is refused here too; a failed `npm ci` 
 stashes, drops or forces.
 
 - **Idle** means none of: a herdr agent (Session, Project, Worker, local or cloud) `working` or `blocked`; a Workspace agent
-  working, starting, waiting, with a queued turn or an open approval; a routine/reminder run `fired` in the run log; a live
+  working, starting, waiting, with a queued turn or an open approval, or switching its harness/model (`config.phase` `switching`); a cloud Session whose mirror pane isn't attached to its box (`cloudLink`); a routine/reminder run `fired` in the run log; a live
   call; the load guard not `ok`, with launches queued, or paused by the user; herdr not read yet.
 - **Housekeeping** runs after the update and before the restart (and once a day on its own when nothing is pending), each step
   only while still idle: `herdr update` (herdr's own upgrade path, never forced; a running herdr keeps its old version until
@@ -2035,10 +2035,11 @@ stashes, drops or forces.
   `update-start`, `herdr-update`, `cleanup`, `update-done`, `update-failed`). After the restart the first Workspace agent gets a
   `[shephrd]` report that the server updated itself.
 - **Settings** in `<dataDir>/auto-update.json` (read every round; a missing or broken file keeps the defaults):
-  `enabled` (true), `intervalMin` (10), `quietSec` (120), `herdr` (true), `cleanup` (true), `tmpKeepDays` (3), `logKeepDays` (14),
-  `logMaxMb` (50). `SHEPHRD_AUTO_UPDATE=0` forces it off whatever the file says. On by default because the gate and the
-  checkout rules make it safe and the update is what the user wants; it does nothing on a server that launchd or systemd
-  didn't start.
+  `enabled` (**false**: set `{"enabled": true}` to turn it on), `intervalMin` (10), `quietSec` (120), `herdr` (true), `cleanup` (true), `tmpKeepDays` (3), `logKeepDays` (14),
+  `logMaxMb` (50). `SHEPHRD_AUTO_UPDATE=0` forces it off whatever the file says. Off by default: an idle update restarts
+  the server onto new `main`, which is a deploy, so the user opts in. Restart is an exit that the supervisor turns into a
+  restart (`Restart=always` on the prod system unit `shephrd`); it never shells out to `systemctl`. It does nothing on a
+  server that launchd or systemd didn't start.
 
 ## App releases
 

@@ -17,7 +17,7 @@ import { git as gitRun, lastLine } from '../workspaces/sync.ts';
  */
 
 export interface AutoSettings {
-  /** Update itself and run housekeeping while idle. */
+  /** Update itself and run housekeeping while idle. Off by default: an idle update restarts prod onto new main, a deploy the user turns on. */
   enabled: boolean;
   /** Check every this many minutes. */
   intervalMin: number;
@@ -32,7 +32,7 @@ export interface AutoSettings {
   logMaxMb: number;
 }
 
-export const DEFAULT_AUTO: AutoSettings = { enabled: true, intervalMin: 10, quietSec: 120, herdr: true, cleanup: true, tmpKeepDays: 3, logKeepDays: 14, logMaxMb: 50 };
+export const DEFAULT_AUTO: AutoSettings = { enabled: false, intervalMin: 10, quietSec: 120, herdr: true, cleanup: true, tmpKeepDays: 3, logKeepDays: 14, logMaxMb: 50 };
 
 /** `<dataDir>/auto-update.json`: any of `AutoSettings`. `SHEPHRD_AUTO_UPDATE=0` forces it off whatever the file says. */
 export const autoFile = () => path.join(config.dataDir, 'auto-update.json');
