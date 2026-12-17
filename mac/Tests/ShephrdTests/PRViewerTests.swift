@@ -167,22 +167,15 @@ final class PRViewerTests: XCTestCase {
 
     func testApprovingYourOwnPRNeedsANote() {
         let m = model(PRViewerFixtures.ownPR())
-        m.reviewEvent = .approve
-        XCTAssertFalse(m.canSubmitReview)
-        XCTAssertNotNil(m.submitHint)
+        XCTAssertEqual(m.reviewEvent, .comment)
+        XCTAssertFalse(m.canSubmitReview, "nothing to post as a comment yet")
         m.reviewBody = "ship it"
         XCTAssertTrue(m.canSubmitReview)
-        XCTAssertNil(m.submitHint)
-        m.reviewEvent = .requestChanges
-        XCTAssertTrue(m.canSubmitReview)
-        let other = model(PRViewerFixtures.detail())
-        other.reviewEvent = .approve
-        XCTAssertTrue(other.canSubmitReview, "someone else's PR: a plain approval is fine")
+        XCTAssertTrue(model(PRViewerFixtures.detail()).canSubmitReview, "someone else's PR: a plain approval is fine")
     }
 
     func testAFailedWriteKeepsTheTextAndTheErrorStays() async {
         let m = model(PRViewerFixtures.ownPR())
-        m.reviewEvent = .requestChanges
         m.reviewBody = "resolve conflict"
         m.pending = [PrLineComment(path: "a.ts", line: 1, side: "RIGHT", startLine: nil, startSide: nil, body: "x")]
         m.flash("GitHub didn’t take the review", error: true)
@@ -229,13 +222,33 @@ final class PRViewerTests: XCTestCase {
         let ref = PRRef(url: url, repo: "acme/app", number: 412, workspaceId: "wA", orchestratorId: nil)
         let m = PRViewerModel(ref: ref, api: APIClient(), demo: true, detail: d)
         XCTAssertTrue(m.canMerge)
-        m.reviewEvent = .comment
-        XCTAssertFalse(m.canSubmitReview, "a comment review needs a summary or a line comment")
+        // The one review button: empty (or whitespace) approves, any text requests changes, line comments go with either.
+        XCTAssertFalse(m.isOwnPR)
+        XCTAssertEqual(m.reviewEvent, .approve)
+        XCTAssertTrue(m.canSubmitReview, "an empty approval can go")
+        m.reviewBody = "  \n "
+        XCTAssertEqual(m.reviewEvent, .approve, "whitespace isn't a summary")
+        m.reviewBody = "Rename the helper."
+        XCTAssertEqual(m.reviewEvent, .requestChanges)
+        XCTAssertTrue(m.canSubmitReview)
+        m.reviewBody = ""
+        XCTAssertEqual(m.reviewEvent, .approve, "clearing the text goes back to Approve")
         m.pending = [PrLineComment(path: "a", line: 1, side: "RIGHT", startLine: nil, startSide: nil, body: "x")]
-        XCTAssertTrue(m.canSubmitReview)
+        XCTAssertEqual(m.reviewEvent, .approve, "line comments ride along with the approval")
         m.pending = []
-        m.reviewEvent = .approve
-        XCTAssertTrue(m.canSubmitReview)
+        // Your own PR: GitHub takes no verdict, so it is a comment, and an empty one has nothing to post.
+        var own = d
+        own.author = own.viewer?.uppercased()
+        let o = PRViewerModel(ref: ref, api: APIClient(), demo: true, detail: own)
+        XCTAssertTrue(o.isOwnPR, "the author is the gh login, case ignored")
+        XCTAssertEqual(o.reviewEvent, .comment)
+        XCTAssertFalse(o.canSubmitReview)
+        o.reviewBody = "Rebased."
+        XCTAssertEqual(o.reviewEvent, .comment)
+        XCTAssertTrue(o.canSubmitReview)
+        o.reviewBody = ""
+        o.pending = [PrLineComment(path: "a", line: 1, side: "RIGHT", startLine: nil, startSide: nil, body: "x")]
+        XCTAssertTrue(o.canSubmitReview, "line comments alone can go as a comment review")
         var draft = d
         draft.draft = true
         XCTAssertFalse(PRViewerModel(ref: ref, api: APIClient(), demo: true, detail: draft).canMerge)

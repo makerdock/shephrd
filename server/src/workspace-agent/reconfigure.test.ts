@@ -7,6 +7,8 @@ import os from 'node:os';
 import path from 'node:path';
 import type { AgentBackend, BackendEvents } from './backend.ts';
 import type { Fleet } from '../fleet.ts';
+import { config } from '../config.ts';
+import { recordGood } from './last-good.ts';
 
 test('settings wait for queued turns, then detach the old driver without stale callbacks corrupting state', () => {
   const agent = new WorkspaceAgent('settings-test', {} as Fleet, () => {});
@@ -85,4 +87,48 @@ test('the handoff stays with its session, so a resume after the idle shutdown st
   assert.equal(chainHandoff(null, 'b'), 'b');
   assert.equal(chainHandoff('a', 'b'), 'a\n\nb');
   assert.ok(chainHandoff('a'.repeat(60_000), 'latest').endsWith('latest'));
+});
+
+test('the app is told it is switching, what it waits on, and when it has stalled; it is never forced', () => {
+  const agent = new WorkspaceAgent('config-state-test', {} as Fleet, () => {});
+  const internal = agent as unknown as { backend: AgentBackend | null; switchingSince: number | null; pending: Map<string, unknown> };
+  internal.backend = { kind: 'acpx', close: () => {} } as AgentBackend;
+  agent.state.queued = 1;
+  agent.reconfigure();
+  agent.state.queued = 1;
+  assert.equal(agent.state.config?.phase, 'switching');
+  assert.equal(agent.state.config?.waitingOn, 'turn');
+  internal.pending.set('card', {});
+  (agent as unknown as { set(p: object): void }).set({});
+  assert.equal(agent.state.config?.waitingOn, 'approval', 'an open approval holds the switch, and says so');
+  internal.switchingSince = Date.now() - WorkspaceAgent.DRAIN_STALL_MS - 1;
+  (agent as unknown as { set(p: object): void }).set({});
+  assert.equal(agent.state.config?.stalled, true);
+  assert.equal(internal.backend !== null, true, 'a stalled switch still does not cut the turn');
+  internal.pending.clear();
+  agent.state.queued = 1;
+  (agent as unknown as { scopedBackendEvents(): BackendEvents }).scopedBackendEvents().turnEnded(null);
+  assert.equal(agent.state.config?.phase, 'current');
+});
+
+test('a config that fails before its first good turn restores the last good one and says so', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'shephrd-fallback-'));
+  const prev = config.dataDir;
+  config.dataDir = dir;
+  try {
+    fs.writeFileSync(path.join(dir, 'orchestrator-harness.json'), '{"driver":"sdk"}');
+    recordGood();
+    fs.writeFileSync(path.join(dir, 'orchestrator-harness.json'), '{"driver":"acpx","harness":"codex"}');
+    const agent = new WorkspaceAgent('fallback-test', {} as Fleet, () => {});
+    const internal = agent as unknown as { unprovenConfig: boolean; fallBack(e: Error): boolean };
+    internal.unprovenConfig = true;
+    assert.equal(internal.fallBack(new Error('codex login required')), true);
+    assert.equal(fs.readFileSync(path.join(dir, 'orchestrator-harness.json'), 'utf8'), '{"driver":"sdk"}');
+    (agent as unknown as { set(p: object): void }).set({});
+    assert.equal(agent.state.config?.phase, 'failed');
+    assert.match(agent.state.config?.error ?? '', /codex login required/);
+    assert.equal(internal.fallBack(new Error('again')), false, 'only the first failure on a new config falls back');
+  } finally {
+    config.dataDir = prev;
+  }
 });

@@ -180,6 +180,8 @@ final class AppStore {
     // MARK: Headless Workspace agent, Needs you, ledger
     /// Per Workspace: the headless agent's state (from `state`, then `workspace-agent` events).
     var workspaceAgents: [String: WorkspaceAgentState] = [:]
+    /// Sessions on an older agent config and the actions on them (Views/Sheets/AgentConfigViews.swift).
+    let agentConfig = AgentConfigModel()
     /// Per Workspace: the Needs-you items, server-sorted (`GET /attention`, then `attention` events).
     var attention: [String: [AttentionItem]] = [:]
     /// Per Workspace: the snoozed Needs-you cards (SSE `attention` `snoozed`, `GET /attention/snoozed`), soonest first.
@@ -189,7 +191,16 @@ final class AppStore {
     /// Cards an agent is fixing, per Workspace (SSE `attention` `recovering`, RecoveryViews.swift): not in any count.
     var attentionRecovering: [String: [AttentionItem]] = [:]
     /// The load guard's reading (`GET /system/load`, then `load` events; `LoadStore.swift`). Nil until the first one.
-    var systemLoad: SystemLoad?
+    var systemLoad: SystemLoad? {
+        // The sidebar reads only the local queue (`isBusy`): reading `systemLoad` itself would re-evaluate it on every
+        // `load` event (4 a second), so the queue is kept apart and set only when it changes.
+        didSet {
+            let queue = systemLoad?.slots.queue ?? []
+            if queue != slotQueue { slotQueue = queue }
+        }
+    }
+    /// The launches waiting in the local queue (`systemLoad.slots.queue`).
+    private(set) var slotQueue: [SlotQueueItem] = []
     /// The sidebar load popover (what is heavy, what is queued): a queued Session row in the chat opens it.
     var showLoadDetails = false
     /// Closed Sessions read one by one (`GET /closed-sessions/:id`): ones past the cap of `Workspace.closedSessions`.
@@ -324,6 +335,8 @@ final class AppStore {
     var showBooking = false
     /// The Playbook sheet (Workspace header button, ⇧⌘P, `--playbook [workspace]`); `playbookOpenScope` is its first tab.
     var showPlaybook = false
+    /// Help ▸ Keyboard Shortcuts (⌘/): `ShortcutsHelpSheet`.
+    var showShortcuts = false
     var playbookOpenScope: PlaybookScope = .global
     /// `GET /playbook` results by Workspace id ("" is the global playbook alone).
     var playbooks: [String: PlaybookView] = [:]
@@ -376,6 +389,8 @@ final class AppStore {
     var workspaceVisitedAt: [String: Double] = [:]
     /// When you last unarchived a Workspace (ms, by `archiveKey`). It is not auto-archived again until it has new activity.
     var keptAt: [String: Double] = [:]
+    /// Now in ms; tests set it to pin the 3-day rule.
+    @ObservationIgnored var clock: () -> Double = { Date().timeIntervalSince1970 * 1000 }
     /// Where the four above are kept: `UserDefaults.standard` in the app; an off-screen render passes a scratch suite so
     /// it never writes the app's preferences (`--render-server-switcher`).
     @ObservationIgnored let prefs: UserDefaults
@@ -731,6 +746,7 @@ final class AppStore {
             selectedWorkspaceId = (s.workspaces.first { !isArchived($0) } ?? s.workspaces.first)?.id
         }
         openOnOverviewOnce()
+        restoreWronglyArchivedOnce()
         refreshBlockedPrompts()
         selfCheck = Coverage.check(rawCounts: rawWorkspaceCounts.map { Coverage.total($0.map { (id: $0.key, counts: $0.value) }) },
                                    decoded: s, decodeFailures: decodeFailures)
@@ -826,13 +842,18 @@ final class AppStore {
     var activeWorkspaces: [Workspace] { workspaces.filter { !isArchived($0) } }
     var archivedWorkspaces: [Workspace] { workspaces.filter { isArchived($0) } }
 
-    /// Archived by hand, or automatically: idle, nothing needs you, nothing unread, and not the open Workspace.
-    /// A Workspace with an open Needs-you card is never archived, by hand or not: the card brings it back, and the
-    /// archive rule applies again once the last card clears. Likewise a running turn (a Project agent or any Session
-    /// working) surfaces the Workspace as active, without touching `archivedWorkspaceKeys`: the user's archive intent
-    /// returns when the run ends.
+    /// Archived by hand, or automatically (`isAutoArchived`). A Workspace with an open Needs-you card is never archived,
+    /// by hand or not: the card brings it back, and the archive rule applies again once the last card clears. Likewise
+    /// a Workspace with queued or running work (`isBusy`) shows as active, without touching `archivedWorkspaceKeys`: the
+    /// user's archive intent returns when the work ends.
     func isArchived(_ ws: Workspace) -> Bool {
-        !hasOpenCards(ws) && runningAgents(in: ws) == 0 && (isManuallyArchived(ws) || isAutoArchived(ws))
+        !hasOpenCards(ws) && !isBusy(ws) && (isManuallyArchived(ws) || isAutoArchived(ws))
+    }
+
+    /// Queued or running work in the Workspace (`WorkspaceArchive.isBusy`): the local-agent queue (`systemLoad.slots`),
+    /// Sessions and Projects (cloud boxes too), Workers and the Workspace agent.
+    func isBusy(_ ws: Workspace) -> Bool {
+        WorkspaceArchive.isBusy(ws, running: runningAgents(in: ws), slotQueue: slotQueue)
     }
 
     /// An open Needs-you card: a live one or a Project that needs you. A snoozed card counts too (quietly: no badge),
@@ -843,13 +864,15 @@ final class AppStore {
 
     func isManuallyArchived(_ ws: Workspace) -> Bool { archivedWorkspaceKeys.contains(Self.archiveKey(ws)) }
 
+    /// Auto-archive: not the open Workspace, nothing queued or running, nothing needs you, and no activity for 3 days
+    /// (`WorkspaceArchive.idleLimit`). Nothing is stored: a Workspace that gets work or activity is active again.
     func isAutoArchived(_ ws: Workspace) -> Bool {
         let key = Self.archiveKey(ws)
         guard ws.id != selectedWorkspaceId,
-              runningAgents(in: ws) == 0,
+              !isBusy(ws),
               !ws.orchestrators.contains(where: \.needsYou),
               attentionCount(ws.id) == 0,
-              !hasUnread(ws) else { return false }
+              WorkspaceArchive.isIdleLongEnough(lastActivity: max(ws.lastActivityAt ?? 0, latestActivity(ws)), now: clock()) else { return false }
         // Unarchived by hand: stays out until something new happens there.
         if let kept = keptAt[key], latestActivity(ws) <= kept { return false }
         return true
@@ -972,9 +995,33 @@ final class AppStore {
 
     func unarchive(_ ws: Workspace) {
         setArchived(ws, false)
-        keptAt[Self.archiveKey(ws)] = Date().timeIntervalSince1970 * 1000
+        keptAt[Self.archiveKey(ws)] = clock()
         prefs.set(keptAt, forKey: "workspaceKeptAt")
     }
+
+    /// One-time restore (per Mac, `workspaceArchiveRestoreDone` in `prefs`), on the first state: un-archives every Workspace
+    /// in `archivedWorkspaceKeys` that is busy (`isBusy`) or has had activity within `WorkspaceArchive.idleLimit`, since the
+    /// old rule archived those too eagerly. Logs each one. Workspaces not in the state yet keep their archive (and the
+    /// pass is not marked done until a state with Workspaces arrived). Returns the restored Workspace names.
+    @discardableResult
+    func restoreWronglyArchivedOnce() -> [String] {
+        guard !prefs.bool(forKey: Self.archiveRestoreKey), let s = state, !s.workspaces.isEmpty else { return [] }
+        prefs.set(true, forKey: Self.archiveRestoreKey)
+        var restored: [String] = []
+        for ws in s.workspaces where isManuallyArchived(ws) {
+            let busy = isBusy(ws)
+            let idle = WorkspaceArchive.isIdleLongEnough(lastActivity: max(ws.lastActivityAt ?? 0, latestActivity(ws)), now: clock())
+            guard busy || !idle else { continue }
+            unarchive(ws)
+            keptAt[Self.archiveKey(ws)] = nil // A restore is not "kept by hand": normal rules apply from here.
+            prefs.set(keptAt, forKey: "workspaceKeptAt")
+            NSLog("[shephrd] archive restore: %@ (%@)", ws.name, busy ? "queued or running work" : "active within 3 days")
+            restored.append(ws.name)
+        }
+        return restored
+    }
+
+    static let archiveRestoreKey = "workspaceArchiveRestoreDone"
 
     private func setArchived(_ ws: Workspace, _ archived: Bool) {
         let key = Self.archiveKey(ws)
@@ -1543,6 +1590,7 @@ extension AppStore {
         showPalette = false
         showBooking = false
         showPlaybook = false
+        showShortcuts = false
         playbooks = [:]
         subagentsFor = nil
         subagentSelection = nil

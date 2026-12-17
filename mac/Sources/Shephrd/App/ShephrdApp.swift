@@ -43,6 +43,7 @@ import SwiftUI
 /// `--render-takeover <dir>` renders the Take over view (view only, in control, held by another window, worst-case screens, closed, failed) from fixtures, then exits.
 /// `--render-dev <dir>` renders the Developer Tools tabs (App logs, Requests, Server logs, a worst-case burst) and a failed-then-retried send (fixtures), then exits.
 /// `--render-settings <dir>` renders the whole Settings window (sidebar, title bar, page) for General, Supervisor, Prod watch (worst case: many Workspaces with long names), Artifact host, the Workspace agent model block, Memory and Updates (fixtures), then exits.
+/// `--render-agent-config <dir>` renders the Outdated banner (every state, narrow, worst case), the Apply to all sheet, the Settings rows and the Workspace agent's switching and Revert strips from fixtures, then exits.
 /// `--render-supervisor-settings <dir>` renders Settings → Supervisor (mode, caps, the phone's write switch) in two states (fixtures), then exits.
 /// `--render-prodwatch-settings <dir>` renders Settings → Prod watch (detect-only, empty, on) from fixtures, then exits.
 /// `--render-workspace-drawer <dir>` renders the Workspace right column before and after, the drawer chip and the side drawer (all sections, worst case, empty) from fixtures, then exits.
@@ -115,6 +116,7 @@ struct ShephrdApp: App {
         if let i = args.firstIndex(of: "--render-replies"), i + 1 < args.count { ReplySnapshot.renderAndExit(to: args[i + 1]) }
         if let i = args.firstIndex(of: "--render-session-rows"), i + 1 < args.count { SessionRowSnapshot.renderAndExit(to: args[i + 1]) }
         if let i = args.firstIndex(of: "--render-system-chips"), i + 1 < args.count { SystemChipSnapshot.renderAndExit(to: args[i + 1]) }
+        if let i = args.firstIndex(of: "--render-relays"), i + 1 < args.count { RelaySnapshot.renderAndExit(to: args[i + 1]) }
         if let i = args.firstIndex(of: "--render-chat"), i + 2 < args.count { ChatSnapshot.renderAndExit(paneId: args[i + 1], to: args[i + 2]) }
         if let i = args.firstIndex(of: "--render-side-chat"), i + 1 < args.count { SideChatSnapshot.renderAndExit(to: args[i + 1]) }
         if let i = args.firstIndex(of: "--render-workspace"), i + 2 < args.count {
@@ -136,6 +138,7 @@ struct ShephrdApp: App {
         if let i = args.firstIndex(of: "--render-overview"), i + 1 < args.count { OverviewSnapshot.renderAndExit(to: args[i + 1]) }
         if let i = args.firstIndex(of: "--render-overview-tabs"), i + 1 < args.count { OverviewSnapshot.renderTabsAndExit(to: args[i + 1]) }
         if let i = args.firstIndex(of: "--render-command-palette"), i + 1 < args.count { CommandPaletteSnapshot.renderAndExit(to: args[i + 1]) }
+        if let i = args.firstIndex(of: "--render-shortcuts"), i + 1 < args.count { ShortcutsSnapshot.renderAndExit(to: args[i + 1]) }
         if let i = args.firstIndex(of: "--render-workspace-standup"), i + 1 < args.count { WorkspaceStandupSnapshot.renderAndExit(to: args[i + 1]) }
         if let i = args.firstIndex(of: "--render-outcome-cards"), i + 1 < args.count { OutcomeCardsSnapshot.renderAndExit(to: args[i + 1]) }
         if let i = args.firstIndex(of: "--render-load"), i + 1 < args.count { LoadSnapshot.renderAndExit(to: args[i + 1]) }
@@ -167,6 +170,7 @@ struct ShephrdApp: App {
         if let i = args.firstIndex(of: "--render-setup"), i + 1 < args.count { SetupSnapshot.renderAndExit(to: args[i + 1], live: args.contains("--live")) }
         if let i = args.firstIndex(of: "--render-machine-move"), i + 1 < args.count { MachineMoveSnapshot.renderAndExit(to: args[i + 1]) }
         if let i = args.firstIndex(of: "--render-settings"), i + 1 < args.count { SettingsShellSnapshot.renderAndExit(to: args[i + 1]) }
+        if let i = args.firstIndex(of: "--render-agent-config"), i + 1 < args.count { AgentConfigSnapshot.renderAndExit(to: args[i + 1]) }
         if let i = args.firstIndex(of: "--render-supervisor-settings"), i + 1 < args.count { SupervisorSettingsSnapshot.renderAndExit(to: args[i + 1]) }
         if let i = args.firstIndex(of: "--render-prodwatch-settings"), i + 1 < args.count { ProdWatchSettingsSnapshot.renderAndExit(to: args[i + 1]) }
         if let i = args.firstIndex(of: "--render-prodwatch-connect"), i + 1 < args.count { ProdWatchConnectSnapshot.renderAndExit(to: args[i + 1]) }
@@ -174,6 +178,7 @@ struct ShephrdApp: App {
         if let i = args.firstIndex(of: "--render-workspace-drawer"), i + 1 < args.count { WorkspaceDrawerSnapshot.renderAndExit(to: args[i + 1]) }
         if let i = args.firstIndex(of: "--render-workspace-prs"), i + 1 < args.count { WorkspacePullRequestsSnapshot.renderAndExit(to: args[i + 1]) }
         if let i = args.firstIndex(of: "--render-pr-viewer"), i + 1 < args.count { PRViewerSnapshot.renderAndExit(to: args[i + 1]) }
+        if let i = args.firstIndex(of: "--render-pr-review-bar"), i + 1 < args.count { PRReviewBarSnapshot.renderAndExit(to: args[i + 1]) }
         if let i = args.firstIndex(of: "--render-scheduler-logs"), i + 1 < args.count { SchedulerLogsSnapshot.renderAndExit(to: args[i + 1]) }
         if let i = args.firstIndex(of: "--render-workspace-sessions"), i + 1 < args.count { WorkspaceSessionsSnapshot.renderAndExit(to: args[i + 1]) }
         if let i = args.firstIndex(of: "--render-workspace-artifacts"), i + 1 < args.count { WorkspaceArtifactsSnapshot.renderAndExit(to: args[i + 1]) }
@@ -309,6 +314,10 @@ struct ShephrdCommands: Commands {
             Button("Toggle Side Chat") { layout?.toggleSideChat() }
                 .shortcut(.toggleSideChat)
                 .disabled(layout == nil)
+            // Shephrd's window as a pending image in the side chat's composer (`WindowCapture`); opens the panel.
+            Button("Attach Screenshot") { if let store { WindowCapture.attach(NSApp.keyWindow, to: store) } }
+                .shortcut(.attachScreenshot)
+                .disabled(store?.selectedWorkspace == nil)
             // A taken-over Session's details column, floating over its full-bleed terminal (`TakeoverStage`).
             Button("Toggle Details") { layout?.toggleTakeoverDetail() }
                 .shortcut(.toggleDetails)
@@ -342,6 +351,11 @@ struct ShephrdCommands: Commands {
                 .disabled(store == nil)
             Button("Playbook…") { store?.showPlaybook = true }
                 .shortcut(.playbook)
+                .disabled(store == nil)
+        }
+        CommandGroup(after: .help) {
+            Button("Keyboard Shortcuts") { store?.showShortcuts = true }
+                .shortcut(.showShortcuts)
                 .disabled(store == nil)
         }
         // ⌘-arrows navigate when the composer is empty or no text field has focus; with text in the composer they
@@ -457,7 +471,7 @@ struct GeneralSettingsView: View {
 
             MacModeSettings()
 
-            SettingsSection(title: "Agents", footer: harness == nil ? nil : "The primary agent runs new sessions and Workspace chats. Changing it migrates open local Claude, Codex and Devin sessions when idle, preserving context and worktrees. eve runs Workspace chats only, on an OpenAI-compatible model (Workspace agent model below), and stays when the primary agent changes. Workers keep their own setting. Cloud sessions currently use Claude.") {
+            SettingsSection(title: "Agents", footer: harness == nil ? nil : "The primary agent runs new sessions and Workspace chats. Changing it switches Workspace chats at the end of their turn. Open local Sessions get an Outdated banner and move when you choose, keeping their plan, worktree and recent conversation. eve runs Workspace chats only, on an OpenAI-compatible model (Workspace agent model below), and stays when the primary agent changes. Workers keep their own setting. Cloud sessions currently use Claude.") {
                 if let harness {
                     SettingsRow(icon: "person.crop.circle", title: "Primary agent", subtitle: onEve ? "Runs new sessions" : "Runs new sessions and Workspace chats") {
                         SettingsSegmented("Primary agent", selection: Binding(
@@ -479,6 +493,7 @@ struct GeneralSettingsView: View {
                             set: { kind in saveHarness { $0.worker = kind } }
                         ), options: TabAgentKind.allCases.map { ($0, $0.displayName) })
                     }
+                    AgentConfigSettingsRows(model: store.agentConfig)
                 } else if store.demo {
                     SettingsRow(icon: "person.crop.circle", title: "Primary agent", subtitle: "Not available in demo mode")
                 } else {

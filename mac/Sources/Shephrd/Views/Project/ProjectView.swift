@@ -48,6 +48,10 @@ struct ProjectView: View {
                             .padding(.top, 20)
                             .motionTransition(Motion.item)
                     }
+                    // Settings → General → Agents changed since this Session started: a quiet strip, never a modal.
+                    OutdatedBannerHost(orchestratorId: orchestrator.id)
+                        .padding(.horizontal, ProjectHeader.margin)
+                        .padding(.top, 12)
                     VStack(spacing: 0) {
                         AgentHeader(orchestrator: orchestrator, plan: plan, inVoice: inVoice, chatPane: chatPane)
                             // Without the detail column beside it, keep the window's 32 pt margin on the right too.

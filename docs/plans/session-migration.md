@@ -6,8 +6,9 @@ than silently selecting Claude when Codex is missing. Explicit PA and Worker pre
 Codex's forwarded `HERDR_PANE_ID`, `SHEPHRD_PORT` and `SHEPHRD_CLOUD` variables are recognized as routing metadata,
 so the sensitive-tools policy does not disable Shephrd reporting just because its MCP forwards those variables.
 
-Saving the primary in General updates Workspace chats and schedules open local Claude, Codex and Devin sessions for
-migration. The Orchestrator harness picker updates the primary too. Worker-only changes do not restart orchestrators.
+Saving the primary in General updates Workspace chats (they switch at the end of their turn). Open local Claude, Codex and
+Devin sessions are **not** moved unasked: they get an Outdated banner (Switch now, Apply to all) and move through this queue when
+the user chooses, or on their own only with the "Move Sessions automatically when idle" opt-in (off by default; docs/plans/live-agent-config.md). The Orchestrator harness picker updates the primary too. Worker-only changes do not restart orchestrators.
 Workspace chats finish queued turns before detaching their old backend. The next input reads current settings. Model
 and endpoint changes get new ACP session identities so a surviving queue owner cannot retain stale startup options.
 Claude endpoint/model settings never select a Codex or Devin model.

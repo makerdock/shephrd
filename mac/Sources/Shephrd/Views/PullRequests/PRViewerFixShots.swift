@@ -76,11 +76,9 @@ enum PRViewerFixShots {
         }
         // Fix 1: your own PR, "resolve conflict" as Request changes.
         shot("fix1-own-pr-compose", PRViewerFixtures.ownPR()) { m in
-            m.reviewEvent = .requestChanges
             m.reviewBody = "resolve conflict"
         }
         shot("fix1-own-pr-refused", PRViewerFixtures.ownPR()) { m in
-            m.reviewEvent = .requestChanges
             m.reviewBody = "resolve conflict"
             m.flash("Can not request changes on your own pull request. Your text was still sent to the Session, and is kept here to retry.", error: true)
         }

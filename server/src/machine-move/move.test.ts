@@ -259,9 +259,12 @@ test('each blocker is reported with its paths, and clears', async () => {
   sh(path.join(a.root, 'inner'), 'init', '-q');
   commit(path.join(a.root, 'inner'), 'x', 'y');
   assert.deepEqual(await kinds(() => fs.rmSync(path.join(a.root, 'inner'), { recursive: true })), ['submodule:inner/']);
-  write(path.join(a.root, 'secret'), 'x');
-  fs.chmodSync(path.join(a.root, 'secret'), 0);
-  assert.deepEqual(await kinds(() => fs.rmSync(path.join(a.root, 'secret'), { force: true })), ['unreadable:secret']);
+  // Mode 0 means nothing to root (a cloud box, a container): the file reads fine there, so only this one case is left out.
+  if (process.getuid?.() !== 0) {
+    write(path.join(a.root, 'secret'), 'x');
+    fs.chmodSync(path.join(a.root, 'secret'), 0);
+    assert.deepEqual(await kinds(() => fs.rmSync(path.join(a.root, 'secret'), { force: true })), ['unreadable:secret']);
+  }
   sh(a.root, 'checkout', '-q', '-b', 'side');
   commit(a.root, 'kept.txt', 'side\n');
   sh(a.root, 'checkout', '-q', 'main');

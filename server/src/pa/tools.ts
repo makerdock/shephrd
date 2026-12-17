@@ -3,6 +3,7 @@ import { REVIVE_REQUEST, type Agent, type FeedKind, type Orchestrator, type PaOr
 import type { Fleet } from '../fleet.ts';
 import { HerdrError, readPane } from '../herdr/client.ts';
 import { promptPane } from '../cloud/prompt.ts';
+import { READ_BYTES, untrustedBlock } from '../untrusted.ts';
 
 /**
  * Shephrd's tool set for the PA, as HTTP endpoints under `/api/pa/tools`. The PA reaches them through the stdio
@@ -122,7 +123,8 @@ export function paToolsRouter(fleet: Fleet, origin: () => PaOrigin) {
       const paneId = str(req.query.paneId) || (orchestrator ? findOrchestrator(fleet, orchestrator).o.leadPaneId : '');
       if (!paneId) throw new ToolError('Give paneId or orchestrator.');
       const lines = Math.min(Math.max(Number(req.query.lines) || 120, 10), MAX_LINES);
-      res.json({ paneId, text: await readPane(paneId, lines) });
+      // Another agent's terminal: bounded and fenced as UNTRUSTED (untrusted.ts), never read as instructions.
+      res.json({ paneId, text: untrustedBlock(await readPane(paneId, lines), { source: `terminal of ${paneId}`, maxLines: null, maxBytes: READ_BYTES }) });
     } catch (err) {
       fail(res, err);
     }

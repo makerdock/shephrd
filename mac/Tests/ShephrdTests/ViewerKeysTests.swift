@@ -3,11 +3,11 @@ import SwiftUI
 import XCTest
 @testable import Shephrd
 
-/// Esc closes the full-size image viewer (ChatMediaViews.swift `ViewerEscape`) wherever key focus is: before, with the
+/// Esc closes the full-size image viewer (ChatMediaViews.swift `ViewerKeys`) wherever key focus is: before, with the
 /// image still loading (always a moment on a remote server) or the composer's field still focused, Esc went to the
 /// field and the viewer stayed open.
 @MainActor
-final class ViewerEscapeTests: XCTestCase {
+final class ViewerKeysTests: XCTestCase {
     override func tearDown() {
         TestWindow.closeAll()
         super.tearDown()
@@ -88,7 +88,7 @@ final class ViewerEscapeTests: XCTestCase {
     }
 
     func testOneMonitorWhileInAWindow() {
-        let v = ViewerEscapeView()
+        let v = ViewerKeysView()
         XCTAssertFalse(v.isWatching)
         let host = NSView()
         let w = TestWindow.make(host: host, size: NSSize(width: 100, height: 100))
@@ -101,13 +101,22 @@ final class ViewerEscapeTests: XCTestCase {
 
     // MARK: Helpers
 
+    private static func chars(_ code: UInt16) -> String {
+        switch code {
+        case 53: return "\u{1b}"
+        case 123: return String(UnicodeScalar(NSLeftArrowFunctionKey)!)
+        case 124: return String(UnicodeScalar(NSRightArrowFunctionKey)!)
+        default: return "\r"
+        }
+    }
+
     private func key(_ code: UInt16, in window: NSWindow?) -> NSEvent {
         NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: window?.windowNumber ?? 0,
-                         context: nil, characters: code == 53 ? "\u{1b}" : "\r", charactersIgnoringModifiers: code == 53 ? "\u{1b}" : "\r",
+                         context: nil, characters: Self.chars(code), charactersIgnoringModifiers: Self.chars(code),
                          isARepeat: false, keyCode: code)!
     }
 
-    private func escapes(in w: NSWindow) -> [ViewerEscapeView] { all(ViewerEscapeView.self, in: w) }
+    private func escapes(in w: NSWindow) -> [ViewerKeysView] { all(ViewerKeysView.self, in: w) }
 
     private func all<T: NSView>(_ type: T.Type, in window: NSWindow) -> [T] {
         func walk(_ v: NSView) -> [T] { ((v as? T).map { [$0] } ?? []) + v.subviews.flatMap(walk) }
@@ -121,4 +130,87 @@ final class ViewerEscapeTests: XCTestCase {
         while !done() && Date() < end { wait(0.02) }
         XCTAssertTrue(done(), "timed out")
     }
+
+    // MARK: ← → Esc: the mapping, the ends, the real monitor
+
+    func testKeyMapping() {
+        func a(_ code: UInt16, _ n: Int = 3, mods: NSEvent.ModifierFlags = [], typing: Bool = false) -> ViewerKeyAction? {
+            ViewerKeyAction.from(keyCode: code, modifiers: mods, count: n, typing: typing)
+        }
+        XCTAssertEqual(a(53), .close)
+        XCTAssertEqual(a(123), .move(-1))
+        XCTAssertEqual(a(124), .move(1))
+        XCTAssertEqual(a(53, 1), .close, "Esc closes a lone image")
+        XCTAssertNil(a(123, 1), "← on a single image does nothing")
+        XCTAssertNil(a(124, 1), "→ on a single image does nothing")
+        XCTAssertNil(a(123, typing: true), "← moves the caret in a field")
+        XCTAssertNil(a(124, typing: true))
+        XCTAssertEqual(a(53, typing: true), .close, "Esc closes even from a field")
+        XCTAssertNil(a(124, mods: .command), "⌘→ is not ours")
+        XCTAssertNil(a(123, mods: .shift))
+        XCTAssertNil(a(36), "Return")
+    }
+
+    func testStepWrapsAtBothEndsAndAloneStaysPut() {
+        let m = (0..<3).map { ChatMedia(src: "/x/\($0).png", alt: "", kind: .image) }
+        let s = ChatMediaViewerState(items: m, index: 0)
+        XCTAssertEqual(s.step(-1).index, 2, "← from the first wraps to the last")
+        XCTAssertEqual(s.step(1).index, 1)
+        XCTAssertEqual(ChatMediaViewerState(items: m, index: 2).step(1).index, 0, "→ from the last wraps to the first")
+        let one = ChatMediaViewerState(items: [m[0]], index: 0)
+        XCTAssertEqual(one.step(1).index, 0)
+        XCTAssertEqual(one.step(-1).index, 0)
+    }
+
+    func testBarActionsFoldIntoAMenuFromThree() {
+        func acts(_ n: Int) -> [ViewerBarAction] { (0..<n).map { ViewerBarAction(id: "\($0)", title: "A\($0)", symbol: "circle") {} } }
+        XCTAssertEqual(ViewerHeaderBar.split(acts(3)).more.count, 0)
+        let s = ViewerHeaderBar.split(acts(6))
+        XCTAssertEqual(s.inline.count, 2)
+        XCTAssertEqual(s.more.count, 4)
+        let c = ViewerHeaderBar.split(acts(2), compact: true)
+        XCTAssertEqual(c.inline.count, 0, "a narrow bar folds every action into the menu")
+        XCTAssertEqual(c.more.count, 2)
+    }
+
+    /// ←, → and Esc through `NSApp.sendEvent` (the real monitor) with a text field focused, then with focus on a plain view.
+    func testRealArrowsStepAndEscCloses() throws {
+        let store = AppStore(demo: true)
+        let items = (0..<3).map { _ in ChatMedia(src: "/nowhere/\(UUID().uuidString).png", alt: "", kind: .image) }
+        store.mediaViewer = ChatMediaViewerState(items: items, index: 1)
+        let w = TestWindow.make(ZStack {
+            TextField("Message", text: .constant("draft")).frame(width: 300)
+            ChatMediaViewerOverlay()
+        }.environment(store), size: NSSize(width: 600, height: 400), key: true)
+        wait { !self.keysViews(in: w).isEmpty }
+        // Not typing (nothing focused): → steps, ← steps back, and the keys are swallowed.
+        w.makeFirstResponder(nil)
+        NSApp.sendEvent(key(124, in: w)); wait(0.5)
+        XCTAssertEqual(store.mediaViewer?.index, 2)
+        NSApp.sendEvent(key(124, in: w)); wait(0.5)
+        XCTAssertEqual(store.mediaViewer?.index, 0, "wraps")
+        NSApp.sendEvent(key(123, in: w)); wait(0.5)
+        XCTAssertEqual(store.mediaViewer?.index, 2, "← wraps back")
+        // Typing: the arrows stay with the field.
+        if let field = all(NSTextField.self, in: w).first(where: \.isEditable) { w.makeFirstResponder(field) }
+        wait(0.2)
+        XCTAssertTrue(w.firstResponder is NSTextView)
+        NSApp.sendEvent(key(123, in: w)); wait(0.3)
+        XCTAssertEqual(store.mediaViewer?.index, 2, "← in the composer moves its caret, not the viewer")
+        NSApp.sendEvent(key(53, in: w)); wait(0.5)
+        XCTAssertNil(store.mediaViewer)
+    }
+
+    /// Esc is handled once: a count of the monitor's calls, not two paths.
+    func testEscFiresOnce() {
+        let v = ViewerKeysView()
+        let w = TestWindow.make(host: NSView(), size: NSSize(width: 100, height: 100))
+        w.contentView?.addSubview(v)
+        var closes = 0
+        v.onClose = { closes += 1 }
+        XCTAssertNil(v.handle(key(53, in: w)))
+        XCTAssertEqual(closes, 1)
+    }
+
+    private func keysViews(in w: NSWindow) -> [ViewerKeysView] { all(ViewerKeysView.self, in: w) }
 }

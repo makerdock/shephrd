@@ -3,20 +3,23 @@
  *
  * - **Local pane**: herdr's `agent.prompt`, and nothing else. An agent started with its brief on argv (every Session) is
  *   "not an active named agent" to it through its whole first turn, until `agent.start`'s 60 s run out or the turn ends
- *   (`launch_pending`), so that one refusal is waited out (`promptLocal`) by asking again. Its checks (the agent is the pane's foreground process, it isn't
- *   blocked) are what keeps a Message from being typed into a shell, and nothing here gets around them.
+ *   (`launch_pending`), so that one refusal is waited out (`promptLocal`) by asking again. herdr gives it the same code
+ *   as "no longer the pane foreground process" (`agent_not_ready`), so the two are told apart by `launchPending`, never
+ *   by the message text. Its checks (the agent is the pane's foreground process, it isn't blocked) are what keeps a
+ *   Message from being typed into a shell, and nothing here gets around them. Delivery has proof of life
+ *   (`promptAgent`): `picked_up` once herdr sees the agent working, `unconfirmed` when it doesn't by `LOCAL_CONFIRM_MS`.
  * - **Cloud mirror pane** (stamped `shephrd_runner=cloud` + `shephrd_box`): never through the pane. Its foreground process
  *   is the `ssh` of `instabox ssh`, so `agent.prompt` always refuses it ("is no longer the pane foreground process"),
  *   and raw `pane.send_text` would type into the Mac's shell once that ssh drops. The Message goes into the box over the
  *   provider's exec: into the pane of the box's tmux session, where the same checks are made for real (Claude Code is
  *   in the foreground, no menu is open), as a bracketed paste plus Enter. The mirror shows it like anything typed there.
  *
- * Delivery is confirmed, not assumed: the script waits until Claude Code's own transcript has the Message, as a user
+ * Cloud delivery is confirmed, not assumed: the script waits until Claude Code's own transcript has the Message, as a user
  * turn, or as a queued one when the agent is mid-turn. It throws a `HerdrError` otherwise:
  * `box_unreachable` (exec failed), `box_no_agent`, `agent_blocked`, `box_unconfirmed` (typed, never seen).
  */
 import { randomBytes } from 'node:crypto';
-import { HerdrError, getPane, launchPending, promptAgent } from '../herdr/client.ts';
+import { HerdrError, getPane, launchPending, promptAgent, type PromptDelivery } from '../herdr/client.ts';
 import { BOX_TOKEN, RUNNER_TOKEN } from '../herdr/model.ts';
 import { shipUploads } from './box-uploads.ts';
 import { TMUX_SESSION } from './prework.ts';
@@ -204,17 +207,22 @@ async function mirrorOf(paneId: string): Promise<{ box: string; blocked: boolean
 export const APP_LAUNCH_WAIT_MS = 10_000;
 export const TOOL_LAUNCH_WAIT_MS = 65_000;
 
-/** `agent.prompt`, asked again while herdr says the agent is still launching. Every try goes through herdr's checks. */
-async function promptLocal(paneId: string, text: string, waitMs: number, pollMs = 1000): Promise<void> {
+/** How long a local Message waits for proof that the agent picked it up: the same as a box's (`CONFIRM_MS`). */
+export const LOCAL_CONFIRM_MS = CONFIRM_MS;
+
+/**
+ * `agent.prompt` (with proof of life), asked again while herdr says the agent is still launching. Every try goes through
+ * herdr's checks. Classified by code: `agent_not_ready` is retried only while `launchPending` says so; otherwise one last
+ * try (a launch that ended between the two calls) and herdr's answer stands.
+ */
+async function promptLocal(paneId: string, text: string, waitMs: number, confirmMs: number, pollMs = 1000): Promise<PromptDelivery> {
   const deadline = Date.now() + waitMs;
   for (;;) {
     try {
-      return await promptAgent(paneId, text);
+      return await promptAgent(paneId, text, { confirmMs });
     } catch (err) {
-      const e = err as HerdrError;
-      if (e.code !== 'agent_not_ready' || !/not an active named agent/.test(e.message)) throw err;
-      // Not launching (any more): one last try for a launch that ended between the two calls, then herdr's answer stands.
-      if (!(await launchPending(paneId))) return promptAgent(paneId, text);
+      if ((err as HerdrError).code !== 'agent_not_ready') throw err;
+      if (!(await launchPending(paneId))) return promptAgent(paneId, text, { confirmMs });
       if (Date.now() >= deadline) throw new HerdrError('agent_starting', 'The agent is still starting its first turn and takes no messages yet. The message was not sent; send it again in a minute.');
       await new Promise((r) => setTimeout(r, pollMs));
     }
@@ -224,17 +232,24 @@ async function promptLocal(paneId: string, text: string, waitMs: number, pollMs 
 export interface PromptOptions {
   /** How long to wait for a local agent that is still launching. Default `APP_LAUNCH_WAIT_MS`. */
   launchWaitMs?: number;
+  /** How long to wait for a local agent to be seen picking the Message up. Default `LOCAL_CONFIRM_MS`. */
+  confirmMs?: number;
   provider?: () => BoxProvider;
 }
 
-/** Send an agent a Message: into its pane, or into its box when the pane is a cloud mirror. Throws when it wasn't taken. */
-export async function promptPane(paneId: string, text: string, opts: PromptOptions = {}): Promise<void> {
+/**
+ * Send an agent a Message: into its pane, or into its box when the pane is a cloud mirror. Throws when it wasn't taken;
+ * otherwise says whether it was seen picked up (`PromptDelivery`). A box only ever answers `picked_up`: anything less
+ * throws (`box_unconfirmed`).
+ */
+export async function promptPane(paneId: string, text: string, opts: PromptOptions = {}): Promise<PromptDelivery> {
   const mirror = await mirrorOf(paneId);
-  if (!mirror) return promptLocal(paneId, text, opts.launchWaitMs ?? APP_LAUNCH_WAIT_MS);
+  if (!mirror) return promptLocal(paneId, text, opts.launchWaitMs ?? APP_LAUNCH_WAIT_MS, opts.confirmMs ?? LOCAL_CONFIRM_MS);
   // As herdr refuses a blocked local agent: typing would answer its prompt.
   if (mirror.blocked) throw new HerdrError('agent_blocked', `agent ${paneId} is blocked and requires interactive input`);
   // A detached tab is put back first, so the user's next look at it is the live session; the Message itself goes over exec.
   await reconnectBeforeInput(paneId).catch(() => false);
   await promptBox(opts.provider?.() ?? cloud().boxes.provider, mirror.box, text);
   cloudActed(paneId);
+  return 'picked_up';
 }

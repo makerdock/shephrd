@@ -201,7 +201,16 @@ struct PullRequestViewer: View {
         }
     }
 
-    private var mergeButton: some View {
+    /// Merge steps back to an outline capsule while a review is being written, so Submit review is the one ink button.
+    @ViewBuilder private var mergeButton: some View {
+        if model.reviewInProgress {
+            mergeMenu.buttonStyle(OutlineCapsuleButtonStyle())
+        } else {
+            mergeMenu.buttonStyle(InkCapsuleButtonStyle())
+        }
+    }
+
+    private var mergeMenu: some View {
         Menu {
             Button("Squash and merge") { confirmMerge = "squash" }
             Button("Create a merge commit") { confirmMerge = "merge" }
@@ -212,7 +221,6 @@ struct PullRequestViewer: View {
             confirmMerge = "squash"
         }
         .menuStyle(.button)
-        .buttonStyle(InkCapsuleButtonStyle())
         .disabled(!model.canMerge)
         .help(mergeHelp)
     }
@@ -378,85 +386,176 @@ struct PRStartSessionButton: View {
     }
 }
 
-/// The bottom bar: the review being written (verdict, summary, pending line comments, Submit) and Send to Session.
+/// The bottom bar as a composer card: the summary field with the one review button (the ink capsule) beside it, then
+/// a row with the line-comment chip and the "Send to" switch. There is no verdict to pick: the button approves while
+/// the summary is empty and requests changes once it isn't (a comment on your own PR).
 struct PRReviewBar: View {
     @Bindable var model: PRViewerModel
+    @Environment(\.renderingSnapshot) private var snapshot
+    @FocusState private var focused: Bool
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            if let h = hint {
-                Text(h).font(Theme.font(11.5)).foregroundStyle(Theme.textFaint).lineLimit(2)
+        VStack(alignment: .leading, spacing: 0) {
+            // The summary and the one review button side by side; the button sits on the field's last line.
+            HStack(alignment: .bottom, spacing: 12) {
+                field
+                submit
             }
-            controls
+            .padding(.leading, 14).padding(.trailing, 10).padding(.top, 12)
+            HStack(spacing: 10) { chip; Spacer(minLength: 8); sendTo }
+                .padding(.horizontal, 12).padding(.top, 8).padding(.bottom, 10)
         }
-        .padding(.horizontal, 16)
-        .padding(.vertical, 10)
+        .background(RoundedRectangle(cornerRadius: Theme.radiusCard, style: .continuous).fill(Theme.ink2))
+        .overlay(RoundedRectangle(cornerRadius: Theme.radiusCard, style: .continuous)
+            .strokeBorder(focused ? Theme.accent : Theme.line, lineWidth: focused ? 1.5 : 1))
+        .motion(Motion.quick, value: focused)
+        .padding(.horizontal, 16).padding(.vertical, 10)
         .background(Theme.surface)
     }
 
-    private var controls: some View {
-        HStack(alignment: .center, spacing: 10) {
-            Picker("", selection: $model.reviewEvent) {
-                ForEach(PRViewerModel.ReviewEvent.allCases) { Text($0.title).tag($0) }
+    private var field: some View {
+        // An AppKit-backed field doesn't draw off screen: the snapshot shows the draft as text.
+        Group {
+            if snapshot {
+                Text(model.reviewBody.isEmpty ? placeholder : model.reviewBody)
+                    .foregroundStyle(model.reviewBody.isEmpty ? Theme.textFaint : Theme.textStrong)
+                    .lineLimit(6)
+            } else {
+                TextField(placeholder, text: $model.reviewBody, axis: .vertical)
+                    .textFieldStyle(.plain)
+                    .lineLimit(2...6)
+                    .focused($focused)
             }
-            .pickerStyle(.segmented)
-            .labelsHidden()
-            .fixedSize()
-            TextField(placeholder, text: $model.reviewBody, axis: .vertical)
-                .textFieldStyle(.plain)
-                .font(Theme.font(13))
-                .lineLimit(1...4)
-                .padding(.horizontal, 10).padding(.vertical, 6)
-                .background(RoundedRectangle(cornerRadius: Theme.radiusMd).fill(Theme.ink1))
-                .overlay(RoundedRectangle(cornerRadius: Theme.radiusMd).strokeBorder(Theme.line))
-            if !model.pending.isEmpty {
-                Text(model.pendingOnOlderHead ? "\(model.pending.count) pending · older commit" : "\(model.pending.count) pending")
-                    .font(Theme.font(12, .semibold)).foregroundStyle(model.pendingOnOlderHead ? Theme.warning : Theme.accent)
-                    .padding(.horizontal, 8).frame(height: 22)
-                    .background(Capsule().fill((model.pendingOnOlderHead ? Theme.warning : Theme.accent).opacity(0.14)))
-                    .help(model.pendingOnOlderHead
-                          ? "Written before the branch moved on: the review goes to the commit they were written against, so they land on the lines you saw"
-                          : "Line comments added to this review; they are sent with it")
-                    .fixedSize()
-            }
-            Button(model.submittingReview ? "Submitting…" : submitTitle) { Task { await model.submitReview() } }
-                .buttonStyle(InkCapsuleButtonStyle())
-                .disabled(!model.canSubmitReview)
-                .keyboardShortcut(.return, modifiers: [.command, .shift])
-                .help(model.submitHint ?? ownPrHint ?? "")
-                .fixedSize()
-            Toggle(isOn: $model.sendToSession) {
-                Text(sendLabel).font(Theme.font(12)).foregroundStyle(Theme.text).lineLimit(1)
-            }
-            .toggleStyle(.switch)
-            .controlSize(.mini)
-            .help("Also send what you write here to the Session that raised this PR, so it can make the changes")
-            .fixedSize()
         }
+        .font(Theme.font(13))
+        .frame(maxWidth: .infinity, minHeight: 34, alignment: .topLeading)
+        .padding(.bottom, 4)
+        .disabled(model.submittingReview)
     }
 
-    /// One line above the bar when something needs saying: the own-PR rule for the chosen verdict.
-    private var hint: String? { model.submitHint ?? ownPrHint }
+    @ViewBuilder private var chip: some View {
+        if !model.pending.isEmpty { pendingChip }
+    }
+
+    private var sendTo: some View {
+        HStack(spacing: 6) {
+            Toggle("Send to Session", isOn: $model.sendToSession)
+                .labelsHidden()
+                .toggleStyle(MiniSwitchToggleStyle())
+            Text("Send to").foregroundStyle(Theme.textFaint).fixedSize()
+            // Capped, not framed: a `.frame(maxWidth:)` still reports the whole name as its ideal width, so a long
+            // name would squeeze the chip instead of truncating.
+            CappedWidth(max: 220) {
+                Text(model.hasSession ? (model.sessionName ?? "Session") : "Workspace agent").foregroundStyle(Theme.textStrong)
+                    .lineLimit(1).truncationMode(.middle)
+            }
+            .help(model.hasSession ? (model.sessionName ?? "Session") : "Workspace agent")
+        }
+        .font(Theme.font(12))
+        .help(model.hasSession ? "Also send what you write here to the Session that raised this PR, so it can make the changes"
+                               : "No Session owns this PR: also send what you write here to the Workspace agent, who can start one")
+        .layoutPriority(-1)
+    }
+
+    /// The one review button. Its verdict follows the summary (`PRViewerModel.reviewEvent`): Approve while it is empty,
+    /// Request changes once anything is typed, Comment on your own PR. The width is the widest label it can show, so a
+    /// change of label never moves the row; the new word cross-fades in.
+    private var submit: some View {
+        let labels = model.isOwnPR ? ["Comment"] : ["Approve", "Request changes"]
+        return Button {
+            Task { await model.submitReview() }
+        } label: {
+            ZStack {
+                // Sizing only: every label it can show, the busy one with its spinner.
+                ForEach(labels, id: \.self) { Text($0).hidden() }
+                HStack(spacing: 6) { Spinner(size: 10, color: Theme.onInk); Text("Submitting…") }.hidden()
+                HStack(spacing: 6) {
+                    if model.submittingReview { Spinner(size: 10, color: Theme.onInk) }
+                    Text(submitLabel)
+                }
+                .id(submitLabel)
+                .motionTransition(.asymmetric(insertion: .opacity.combined(with: .offset(y: 4)),
+                                              removal: .opacity.combined(with: .offset(y: -4))))
+            }
+            .motion(Motion.quick, value: submitLabel)
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(submitLabel)
+        }
+        .buttonStyle(InkCapsuleButtonStyle())
+        .disabled(!model.canSubmitReview)
+        .keyboardShortcut(.return, modifiers: [.command, .shift])
+        .fixedSize()
+        .help(submitHelp)
+    }
+
+    private var submitLabel: String {
+        model.submittingReview ? "Submitting…" : model.reviewEvent.title
+    }
+
+    private var submitHelp: String {
+        if model.isOwnPR {
+            return model.canSubmitReview
+                ? "Your own PR: GitHub takes no approval or change request from you, so this posts a comment (⇧⌘↩)"
+                : "Write a comment or add a line comment first"
+        }
+        return model.hasSummary
+            ? "Request changes with what you wrote (⇧⌘↩). Clear it to approve instead"
+            : "Approve this PR (⇧⌘↩). Type a summary to request changes instead"
+    }
+
+    private var pendingChip: some View {
+        let older = model.pendingOnOlderHead
+        let color = older ? Theme.warning : Theme.accent
+        let n = model.pending.count
+        let count = n == 1 ? "1 line comment" : "\(n) line comments"
+        return Text(older ? "\(count) · older commit" : count)
+            .font(Theme.font(12, .semibold)).foregroundStyle(color)
+            .lineLimit(1)
+            .padding(.horizontal, 8).frame(height: 22)
+            .background(Capsule().fill(color.opacity(0.14)))
+            .help(older
+                  ? "Written before the branch moved on: the review goes to the commit they were written against, so they land on the lines you saw"
+                  : "Line comments added to this review; they are sent with it")
+    }
 
     private var placeholder: String {
-        switch model.reviewEvent {
-        case .approve: return "Approve, optionally with a note"
-        case .requestChanges: return "What needs to change"
-        case .comment: return model.pending.isEmpty ? "Review summary" : "Review summary (optional)"
+        if model.isOwnPR { return model.pending.isEmpty ? "Write a comment" : "Add a note to your line comments (optional)" }
+        return "Leave empty to approve, or write what needs to change"
+    }
+}
+
+/// A width cap that also caps the ideal width: it proposes at most `max` to its content and takes the content's size.
+struct CappedWidth: Layout {
+    var max: CGFloat
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        guard let child = subviews.first else { return .zero }
+        return child.sizeThatFits(ProposedViewSize(width: min(proposal.width ?? max, max), height: proposal.height))
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        subviews.first?.place(at: bounds.origin, proposal: ProposedViewSize(width: bounds.width, height: bounds.height))
+    }
+}
+
+/// A mini switch drawn in SwiftUI: the accent track when on, and it draws off screen (an AppKit switch renders off there).
+struct MiniSwitchToggleStyle: ToggleStyle {
+    @Environment(\.isEnabled) private var enabled
+
+    func makeBody(configuration: Configuration) -> some View {
+        let on = configuration.isOn
+        Button { configuration.isOn.toggle() } label: {
+            Capsule().fill(on ? Theme.accent : Theme.ink4)
+                .frame(width: 26, height: 15)
+                .overlay(alignment: on ? .trailing : .leading) {
+                    Circle().fill(.white).shadow(color: .black.opacity(0.25), radius: 0.5, y: 0.5).padding(2)
+                }
+                .contentShape(Capsule())
         }
-    }
-
-    /// On your own PR a verdict goes up as a comment, so the button says so instead of promising a review.
-    private var submitTitle: String { model.isOwnPR && model.reviewEvent != .comment ? "Post as comment" : "Submit review" }
-
-    private var ownPrHint: String? {
-        model.isOwnPR && model.reviewEvent != .comment ? "Your own PR: GitHub doesn’t allow a review on it, so this is posted as a comment" : nil
-    }
-
-    private var sendLabel: String {
-        if !model.hasSession { return "Send to Workspace agent" }
-        if let n = model.sessionName { return "Send to \(n.count > 22 ? String(n.prefix(21)) + "…" : n)" }
-        return "Send to Session"
+        .buttonStyle(.plain)
+        .opacity(enabled ? 1 : 0.5)
+        .motion(Motion.quick, value: on)
+        .accessibilityRepresentation { Toggle(isOn: configuration.$isOn) { configuration.label } }
     }
 }
 

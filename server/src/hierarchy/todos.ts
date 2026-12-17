@@ -14,7 +14,7 @@ export function writeTodos(fleet: Fleet, target: Orchestrator, op: TodoOp, body:
   target.todos = saveTodos(target.id, out.list);
   fleet.publishStateSoon();
   if (foreign) {
-    void promptPane(target.leadPaneId, systemTurn('from the Workspace agent', `${by === 'user' ? 'The user asked: ' : ''}${out.note} Call todo_list to see your list.`)).catch(() => {});
+    void promptPane(target.leadPaneId, systemTurn('shephrd', `Todo list changed: ${by === 'user' ? 'the user asked: ' : ''}${out.note} Call todo_list to see your list.`)).catch(() => {});
     fleet.post(target, 'message', `Workspace agent → ${target.name}: ${out.note}`, null, callerPaneId);
   }
   return { ok: true, session: target.id, name: target.name, ...out.result, open: openTodos(out.list).length, todos: out.list as SessionTodo[] };

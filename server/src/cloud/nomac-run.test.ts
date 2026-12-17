@@ -31,7 +31,11 @@ echo "$f $*" >> "$FAKE/log"
 proj="$FAKE/machome/drive/src/$f"
 case "$1" in
   status)
-    if [ ! -e "$FAKE/mac" ]; then echo '{"session":null}'
+    if [ -s "$FAKE/statusflap" ] && [ "$(cat "$FAKE/statusflap")" -gt 0 ]; then echo $(( $(cat "$FAKE/statusflap") - 1 )) > "$FAKE/statusflap"; echo "Run nomac start to allocate or reconcile your Mac." >&2; exit 1
+    elif [ -e "$FAKE/statusgarbage" ]; then echo "502 bad gateway"
+    elif [ ! -e "$FAKE/mac" ] && [ -e "$FAKE/statustext" ]; then echo "Run nomac start to allocate or reconcile your Mac."; exit 1
+    elif [ ! -e "$FAKE/mac" ] && [ -e "$FAKE/statuserr" ]; then echo "Run nomac start to allocate or reconcile your Mac." >&2; exit 1
+    elif [ ! -e "$FAKE/mac" ]; then echo '{"session":null}'
     elif [ -e "$FAKE/attached.$f" ]; then echo '{"session":{"id":"ses_fake","state":"ready"}}'
     else echo '{"session":null,"running_elsewhere":"ses_fake"}'; fi ;;
   start) [ -e "$FAKE/mac" ] && { echo "a Mac is running elsewhere" >&2; exit 1; }; touch "$FAKE/mac" "$FAKE/attached.$f" ;;
@@ -135,6 +139,62 @@ describe('nomac-run.sh: Sessions share one Mac by lease (fake NoMac account)', (
     assert.equal(w.count('stop'), 0);
   });
 
+  it('plain-text "Run nomac start" (no Mac on the account) starts one instead of waiting forever', () => {
+    const w = world();
+    fs.writeFileSync(path.join(w.fake, 'statustext'), '');
+    const r = w.box('fix/a').run(['--done', 'echo ran > nomac-out/a.txt']);
+    assert.equal(r.status, 0, r.stderr);
+    assert.equal(w.count('start'), 1);
+    assert.match(r.stderr, /no Mac running, starting one/);
+  });
+
+  it('the "Run nomac start" text on stderr with exit 1 and empty stdout also starts a Mac', () => {
+    const w = world();
+    fs.writeFileSync(path.join(w.fake, 'statuserr'), '');
+    const r = w.box('fix/a').run(['--done', 'echo ran > nomac-out/a.txt']);
+    assert.equal(r.status, 0, r.stderr);
+    assert.equal(w.count('start'), 1);
+  });
+
+  it('the text and then {"session":null,"running_elsewhere":…} (as seen from one box) attaches instead of giving up', () => {
+    const w = world();
+    fs.writeFileSync(path.join(w.fake, 'mac'), '');
+    fs.writeFileSync(path.join(w.fake, 'statusflap'), '2');
+    const r = w.box('fix/a').run(['--done', 'echo ran > nomac-out/a.txt']);
+    assert.equal(r.status, 0, r.stderr);
+    assert.match(r.stderr, /attaching to the running Mac ses_fake/);
+    assert.equal(w.count('attach'), 1);
+  });
+
+  it('an unusable status answer is retried a bounded number of times, then fails loudly', () => {
+    const w = world();
+    fs.writeFileSync(path.join(w.fake, 'statusgarbage'), '');
+    const r = w.box('fix/a').run(['echo hi'], { NOMAC_MAX_UNKNOWN: '3' });
+    assert.equal(r.status, 70, r.stderr);
+    assert.match(r.stderr, /no usable answer 4 times in a row/);
+    assert.equal(w.count('start'), 0);
+  });
+
+  it('a Mac another client started (status: session null, running_elsewhere) is attached and leased, not waited out or duplicated', () => {
+    const w = world();
+    fs.writeFileSync(path.join(w.fake, 'mac'), ''); // running, but this folder has not attached it
+    const r = w.box('fix/a').run(['--done', 'echo ran > nomac-out/a.txt']);
+    assert.equal(r.status, 0, r.stderr);
+    assert.match(r.stderr, /attaching to the running Mac ses_fake/);
+    assert.match(r.stderr, /lease taken on Mac ses_fake/);
+    assert.equal(w.count('attach'), 1);
+    assert.equal(w.count('start'), 0);
+  });
+
+  it('when attach keeps failing, the wrapper says why instead of waiting in silence', () => {
+    const w = world();
+    fs.writeFileSync(path.join(w.fake, 'mac'), '');
+    fs.writeFileSync(path.join(w.fake, 'booting'), '1000');
+    const r = w.box('fix/a').run(['echo hi'], { NOMAC_WAIT_SECS: '1' });
+    assert.equal(r.status, 75, r.stderr);
+    assert.match(r.stderr, /nomac attach said:/);
+  });
+
   it('a Mac that is still starting is waited for, not duplicated', () => {
     const w = world();
     // Another folder started the Mac; attaching fails twice while it boots.
@@ -202,6 +262,43 @@ describe('nomac-run.sh: Sessions share one Mac by lease (fake NoMac account)', (
     assert.equal(r2.status, 0);
     assert.match(r2.stderr, /WARNING: could not pull nomac-out\//);
     assert.equal(w2.count('stop'), 1);
+  });
+
+  it('NOMAC_OUT is absolute: a `cd mac` before writing to it still lands in ./nomac-out', () => {
+    const w = world();
+    const b = w.box('fix/abs');
+    fs.mkdirSync(path.join(b.repo, 'mac'), { recursive: true });
+    const r = b.run(['cd mac && echo hi > $NOMAC_OUT/x.txt && echo "$NOMAC_OUT" > $NOMAC_OUT/v.txt']);
+    assert.equal(r.status, 0, r.stderr);
+    assert.equal(fs.readFileSync(path.join(b.repo, 'nomac-out', 'x.txt'), 'utf8'), 'hi\n');
+    assert.ok(!fs.existsSync(path.join(b.repo, 'mac', 'nomac-out')));
+    const v = fs.readFileSync(path.join(b.repo, 'nomac-out', 'v.txt'), 'utf8').trim();
+    assert.match(v, /^\/.*\/shephrd-fix-abs\/nomac-out$|^\/.*\/nomac-out$/);
+    const r2 = b.run(['--out', 'shots', 'cd mac && echo s > $NOMAC_OUT/s.txt']);
+    assert.equal(r2.status, 0, r2.stderr);
+    assert.equal(fs.readFileSync(path.join(b.repo, 'shots', 's.txt'), 'utf8'), 's\n');
+  });
+
+  it('the out dir is emptied on the Mac at the start of every call', () => {
+    const w = world();
+    const b = w.box('fix/wipe');
+    b.run(['echo a > $NOMAC_OUT/old.txt']);
+    assert.ok(fs.existsSync(path.join(b.repo, 'nomac-out', 'old.txt')));
+    b.run(['echo b > $NOMAC_OUT/new.txt']);
+    assert.ok(!fs.existsSync(path.join(b.repo, 'nomac-out', 'old.txt')));
+    assert.ok(fs.existsSync(path.join(b.repo, 'nomac-out', 'new.txt')));
+  });
+
+  it('the old `$PWD/$NOMAC_OUT` habit is rescued into ./nomac-out with a warning, from the root and from mac/, and keeps the exit code', () => {
+    const w = world();
+    const b = w.box('fix/stray');
+    fs.mkdirSync(path.join(b.repo, 'mac'), { recursive: true });
+    for (const cd of ['', 'cd mac && ']) {
+      const r = b.run([`${cd}o=$PWD/$NOMAC_OUT; mkdir -p $o; echo y > $o/y${cd ? 'm' : 'r'}.txt; exit 3`]);
+      assert.equal(r.status, 3);
+      assert.match(r.stderr, /WARNING: files were written to .*doubles the path/);
+      assert.equal(fs.readFileSync(path.join(b.repo, 'nomac-out', `y${cd ? 'm' : 'r'}.txt`), 'utf8'), 'y\n');
+    }
   });
 
   it('--out picks another dir; an absolute or escaping dir is refused before anything runs', () => {
