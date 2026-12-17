@@ -68,7 +68,7 @@ final class SystemLoadDecodingTests: XCTestCase {
     }
 
     func testMoveToCloudAcceptedAndMovingDecode() throws {
-        let r = try JSONDecoder().decode(SlotActionResult.self, from: Data(#"{"ok": true, "error": null, "accepted": true, "id": "sq_1", "slots": {"limit": 3, "queue": [{"id": "sq_1", "kind": "session", "label": "x", "moving": true}]}}"#.utf8))
+        let r = try JSONDecoder().decode(SlotActionResult.self, from: Data(#"{"ok": true, "error": null, "accepted": true, "id": "sq_1", "slots": {"limit": 3, "queue": [{"id": "sq_1", "kind": "session", "label": "x", "workspaceId": null, "queuedAt": 1, "position": 1, "reason": "full", "canMoveToCloud": false, "explicitLocal": false, "moving": true}]}}"#.utf8))
         XCTAssertTrue(r.ok)
         XCTAssertEqual(r.accepted, true)
         XCTAssertEqual(r.id, "sq_1")
