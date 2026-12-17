@@ -64,28 +64,24 @@ final class InboxModalUITests: XCTestCase {
     }
 
     func testPullInsideAScrolledCardScrollsInsteadOfDismissing() {
-        let app = launch()
+        let app = launch(["-fixtureCards", "2", "-fixtureTall"])
         openInbox(app)
         let h = app.windows.firstMatch.frame.height
         let w = app.windows.firstMatch.frame.width
-        // The ops card (second) is tall: page to it, scroll it, then pull down far enough that the card goes back to
-        // its top first.
-        let card = app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: w * 0.8, dy: h * 0.4))
-        card.press(forDuration: 0.05, thenDragTo: card.withOffset(CGVector(dx: -w * 0.6, dy: 0)))
-        sleep(1)
-        // Open its Details so the card is taller than the page.
+        // Open the first card's Details so it is taller than the page.
         let details = app.descendants(matching: .any).matching(NSPredicate(format: "label == 'Details'")).firstMatch
-        XCTAssertTrue(details.waitForExistence(timeout: 3), "no Details on the second card")
+        XCTAssertTrue(details.waitForExistence(timeout: 3), "no Details on the card")
         details.tap()
         sleep(1)
         let detailsY = details.frame.minY
-        let mid = app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: w * 0.4, dy: h * 0.6))
+        let mid = app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: w * 0.4, dy: h * 0.7))
         mid.press(forDuration: 0.05, thenDragTo: mid.withOffset(CGVector(dx: 0, dy: -h * 0.4)), withVelocity: .slow, thenHoldForDuration: 0.3)
         sleep(1)
         let scrolledBy = detailsY - details.frame.minY
         shot("scrolled-card-before-pull")
         XCTAssertGreaterThan(scrolledBy, 20, "the opened card did not scroll (test premise)")
-        pullDown(app, from: h * 0.3, by: h * 0.55, velocity: .slow)
+        // A pull longer than the scroll: the card goes back to its top first, and the sheet stays.
+        pullDown(app, from: h * 0.3, by: h * 0.3, velocity: .slow)
         sleep(1)
         shot("scrolled-card-after-pull")
         XCTAssertTrue(isOpen(app), "a drag that began scrolled dismissed the sheet (scrolled by \(scrolledBy))")

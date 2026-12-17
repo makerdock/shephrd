@@ -50,7 +50,17 @@ enum SupervisorFixtures {
     static func cardsOverride(_ base: [AttentionItem], now: Double) -> [String: [AttentionItem]]? {
         let args = ProcessInfo.processInfo.arguments
         guard let i = args.firstIndex(of: "-fixtureCards"), i + 1 < args.count, let n = Int(args[i + 1]), n >= 0 else { return nil }
-        let pool = base + [CardFixtures.supervisorDecision(now * 1000 - 3 * 60_000)]
+        var pool = base + [CardFixtures.supervisorDecision(now * 1000 - 3 * 60_000)]
+        // `-fixtureTall`: only decisions with a very long context, so a card taller than the page opens under Details.
+        if args.contains("-fixtureTall") {
+            var d = base[base.count - 1]
+            if var chat = d.chat {
+                chat.context = (1...40).map { "Point \($0): the benchmark, the failover test and the cost estimate all point the same way." }.joined(separator: " ")
+                d.chat = chat
+                d.summary = chat.context ?? d.summary
+            }
+            pool = [d]
+        }
         let cards: [AttentionItem] = (0..<n).map { k in
             var c = pool[k % pool.count]
             c.id = "\(c.id)#\(k)"
