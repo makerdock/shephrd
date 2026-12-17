@@ -1405,6 +1405,8 @@ Messages to one Session are delivered in order, one at a time; when one fails, t
 same report. A cloud box is looked at again right before it is deleted: refused then, it and its tab stay and the closed record is
 taken back. A reopen waits for a teardown still running. What was accepted when the server stopped is in `background_work` and is
 reported once on the next start: a message still waiting as never sent, one being delivered as one that may have arrived.
+A delivery is given up on after 5 minutes; if it had begun typing, the next message still waits for it. A `[report]` itself is only in
+memory until the Workspace agent reads it: a crash in between loses it, like any other report.
 The routes, the app's close button and auto-close still wait for the whole thing.
 
 ### The tab close button (× and ⌘W in the app)

@@ -20,6 +20,9 @@ export const DELIVERY_LIMIT_MS = 5 * 60_000;
 
 /** Failures after which the message may still be there: herdr or the box didn't say, or the agent wasn't seen taking it. */
 const MAY_HAVE_LANDED = new Set(['prompt_uncertain', 'box_unconfirmed', 'box_unreachable', 'box_error', 'timeout', 'closed']);
+/** herdr was never reached, so nothing was typed. Any other socket error can come after the request went out. */
+const NEVER_CONNECTED = new Set(['ENOENT', 'ECONNREFUSED', 'EACCES', 'EAGAIN']);
+const mayHaveLanded = (err: Partial<HerdrError>) => MAY_HAVE_LANDED.has(err.code ?? '') || (err.code === 'socket' && !NEVER_CONNECTED.has(err.errno ?? ''));
 
 export interface Send {
   workspaceId: string;
@@ -27,6 +30,8 @@ export interface Send {
   sessionName: string;
   prompt: string;
   requestId: string | null;
+  /** Waited for before `deliver`; nothing is typed while it runs. */
+  before?: () => Promise<void>;
   deliver: () => Promise<PromptDelivery>;
   /** The ledger, once it is known: the Session has it (or may have it), or it surely doesn't. */
   settled: (arrived: boolean) => void;
@@ -39,6 +44,8 @@ interface Item extends Send {
 }
 
 const lanes = new Map<string, Item[]>();
+/** Deliveries that outlived their limit, by Session. They may still type: the next message waits for them. */
+const overdue = new Map<string, Promise<unknown>>();
 
 const keyOf = (sessionId: string, prompt: string) => `send:${sessionId}:${prompt}`;
 /** The message still waiting or being delivered with this very text, if any. */
@@ -86,7 +93,7 @@ async function drain(sessionId: string, lane: Item[]) {
     it.work.running();
     let delivery: PromptDelivery;
     try {
-      delivery = await within(it.limitMs ?? DELIVERY_LIMIT_MS, it.deliver);
+      delivery = await within(sessionId, it);
     } catch (err) {
       const held = lane.splice(0).slice(1);
       lanes.delete(sessionId);
@@ -105,7 +112,7 @@ async function drain(sessionId: string, lane: Item[]) {
 }
 
 function failed(it: Item, held: Item[], err: Error) {
-  const maybe = MAY_HAVE_LANDED.has((err as HerdrError).code ?? '');
+  const maybe = mayHaveLanded(err as HerdrError);
   settle(it, maybe);
   for (const h of held) settle(h, false);
   const rest = held.length ? ` ${held.length === 1 ? 'The message' : `The ${held.length} messages`} after it ${held.length === 1 ? 'was' : 'were'} not sent either: ${held.map((h) => quote(h.prompt)).join(', ')}.` : '';
@@ -123,12 +130,30 @@ function settle(it: Item, arrived: boolean) {
   }
 }
 
-async function within<T>(ms: number, run: () => Promise<T>): Promise<T> {
+/** Deliver `it` within its limit. Given up on before it began, it never begins: the report says it was not sent. */
+async function within(sessionId: string, it: Item): Promise<PromptDelivery> {
+  const ms = it.limitMs ?? DELIVERY_LIMIT_MS;
+  let typing: Promise<PromptDelivery> | null = null;
+  let expired = false;
   let timer: NodeJS.Timeout | undefined;
   const limit = new Promise<never>((_, no) => {
-    timer = setTimeout(() => no(new HerdrError('prompt_uncertain', `the delivery did not finish in ${Math.round(ms / 1000)} s`)), ms);
+    timer = setTimeout(() => {
+      expired = true;
+      if (typing) {
+        const late = typing.catch(() => {}).finally(() => overdue.get(sessionId) === late && overdue.delete(sessionId));
+        overdue.set(sessionId, late);
+      }
+      const s = Math.round(ms / 1000);
+      no(typing ? new HerdrError('prompt_uncertain', `the delivery did not finish in ${s} s`) : new HerdrError('send_expired', `what it waited for did not end in ${s} s`));
+    }, ms);
     timer.unref();
   });
+  const run = async () => {
+    await overdue.get(sessionId);
+    await it.before?.();
+    if (expired) throw new HerdrError('send_expired', 'given up on');
+    return (typing = it.deliver());
+  };
   try {
     return await Promise.race([run(), limit]);
   } finally {

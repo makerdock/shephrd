@@ -600,12 +600,12 @@ export async function sendInBackground(
     requestId,
     report: deps.report,
     limitMs: deps.limitMs,
-    deliver: async () => {
-      // Closed from the app meanwhile: wait for how that ends. A close that was refused leaves the Session, and the message goes.
+    // Closed from the app meanwhile: wait for how that ends. A close that was refused leaves the Session, and the message goes.
+    before: async () => {
       await closingRuns.get(o.id);
       if (isClosing(o.id)) throw new HerdrError('session_closed', 'the Session was closed first');
-      return deliver(deps.current?.() ?? o, prompt);
     },
+    deliver: async () => deliver(deps.current?.() ?? o, prompt),
     settled: (arrived) => {
       // Read again: it may have changed while the message waited.
       const req = requestId ? getRequest(requestId) : null;
@@ -726,8 +726,12 @@ export async function closeInBackground(fleet: Fleet, o: Orchestrator, opts: Clo
         },
         (err: Error) => {
           if (err instanceof BoxStays) {
-            unrecordClosed(closedId);
             finish(false);
+            try {
+              unrecordClosed(closedId);
+            } catch (e) {
+              console.error(`[sessions] take back ${closedId}:`, (e as Error).message);
+            }
             work.end(`"${o.name}" [${o.id}] was not closed after all, and its tab and box are still there (${closedId} is gone): ${err.message}`);
             return;
           }

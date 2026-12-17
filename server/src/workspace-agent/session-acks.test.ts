@@ -238,6 +238,51 @@ describe('send_to_session', () => {
     assert.equal(getRequest(req.id)?.status, 'in-progress');
   });
 
+  it('a delivery given up on never types later, and nothing overtakes one that is still typing', async () => {
+    // Held by a close from the app that takes longer than the limit and is then refused.
+    const dir = worktree();
+    fs.writeFileSync(path.join(dir, 'new.txt'), 'x');
+    const o = session({ path: dir });
+    const typed: string[] = [];
+    let end!: (v: 'picked_up') => void;
+    const call = tools({ send: (s, p, r, d) => sendInBackground(s, p, r, { ...d, limitMs: 40, deliver: (_o, t) => (typed.push(t), t === 'slow' ? new Promise((res) => (end = res)) : Promise.resolve('picked_up')) }) });
+    let release!: (v?: unknown) => void;
+    const slow = { ...(fleet as object), content: () => new Promise((r) => (release = r)) } as never;
+    fs.rmSync(path.join(dir, 'new.txt'));
+    refuse = { 'tab.close': 'error' };
+    await call('send_to_session', { session: o.id, prompt: 'stale' });
+    const closing = closeSession(slow, o, { reason: 'closed from the app', stop: true });
+    await until(() => reports.length === 1, 'the limit');
+    assert.match(reports[0]!, /"stale" was not delivered: /);
+    release(null);
+    await assert.rejects(closing);
+    await new Promise((r) => setTimeout(r, 30));
+    assert.deepEqual(typed, [], 'reported as not sent, so it must not be');
+
+    // One that began typing and outlives the limit: the next message waits for it.
+    await call('send_to_session', { session: o.id, prompt: 'slow' });
+    await until(() => reports.length === 2, 'the limit');
+    assert.match(reports[1]!, /"slow" may not have arrived/);
+    await call('send_to_session', { session: o.id, prompt: 'next' });
+    await new Promise((r) => setTimeout(r, 15));
+    assert.deepEqual(typed, ['slow']);
+    end('picked_up');
+    await until(() => pendingSends(o.id) === 0, 'sent');
+    assert.deepEqual(typed, ['slow', 'next']);
+    assert.equal(reports.length, 2);
+  });
+
+  it('a connection to herdr lost mid-request may have delivered; one never made did not', async () => {
+    const errors = [new HerdrError('socket', 'read ECONNRESET', 'ECONNRESET'), new HerdrError('socket', 'connect ENOENT', 'ENOENT')];
+    const call = tools({ send: (s, p, r, d) => sendInBackground(s, p, r, { ...d, deliver: async () => Promise.reject(errors.shift()) }) });
+    await call('send_to_session', { session: session().id, prompt: 'x' });
+    await until(() => reports.length === 1, 'reset');
+    await call('send_to_session', { session: session().id, prompt: 'x' });
+    await until(() => reports.length === 2, 'no socket');
+    assert.match(reports[0]!, /may not have arrived/);
+    assert.match(reports[1]!, /was not delivered/);
+  });
+
   it('refuses at once: unknown, empty, blocked (asking herdr when the fleet says so), a start still running', async () => {
     const call = tools();
     assert.match((await call('send_to_session', { session: 'nope', prompt: 'x' })).text as string, /No Session "nope"/);
@@ -439,6 +484,21 @@ describe('close_session of a cloud Session', () => {
     assert.equal(getClosed(out.closedId as string), null);
     assert.equal(getRecord(o.id)?.closedId, null);
     // And it can be messaged and closed again.
+    assert.equal((await tools()('send_to_session', { session: o.id, prompt: 'push it' })).accepted, true);
+    await until(() => pendingSends(o.id) === 0, 'sent');
+  });
+
+  it('a record that cannot be taken back leaves the Session usable, and is reported', async () => {
+    facts = [clean, dirty];
+    const o = box();
+    db.exec(`CREATE TEMP TRIGGER no_delete BEFORE DELETE ON main.closed_sessions BEGIN SELECT RAISE(ABORT, 'disk I/O error'); END`);
+    try {
+      await tools()('close_session', { session: o.id, reason: 'done' });
+      await until(() => reports.length === 1, 'reported');
+    } finally {
+      db.exec(`DROP TRIGGER no_delete`);
+    }
+    assert.match(reports[0]!, /was not closed after all/);
     assert.equal((await tools()('send_to_session', { session: o.id, prompt: 'push it' })).accepted, true);
     await until(() => pendingSends(o.id) === 0, 'sent');
   });

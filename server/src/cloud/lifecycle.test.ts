@@ -147,6 +147,18 @@ test('closable deletes nothing, and looks into a recorded box while the list is 
   }
 });
 
+test('close looks into the box after a slow list, not beside it: work that lands while the list is read is never deleted', async () => {
+  const p = new FakeProvider();
+  p.boxes.set('b1', { id: 'b1', name: 'b1', state: 'running', meta: { shephrd: '1', shephrd_instance: 'me' } });
+  let unpushed = 0;
+  p.handlers.push({ match: 'rev-list --count', reply: () => ({ code: 0, stdout: JSON.stringify({ readable: true, uncommitted: 0, unpushed, upstream: 1 }), stderr: '' }) });
+  const list = p.list.bind(p);
+  p.list = async (meta) => (await new Promise((r) => setTimeout(r, 20)), (unpushed = 1), list(meta));
+  const boxes = new CloudBoxes(p, { instanceId: 'me', recorded: () => new Set(['b1']) });
+  assert.equal((await boxes.close('b1', 'o/r', { discard: false })).closed, false);
+  assert.ok(p.boxes.has('b1'));
+});
+
 test('close refuses when the checkout cannot be read, and a box already gone closes without a delete', async () => {
   const { p, boxes } = setup();
   const { box } = await boxes.start(input());
