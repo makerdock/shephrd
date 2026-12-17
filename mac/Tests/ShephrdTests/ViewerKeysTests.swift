@@ -106,6 +106,8 @@ final class ViewerKeysTests: XCTestCase {
         case 53: return "\u{1b}"
         case 123: return String(UnicodeScalar(NSLeftArrowFunctionKey)!)
         case 124: return String(UnicodeScalar(NSRightArrowFunctionKey)!)
+        case 115: return String(UnicodeScalar(NSHomeFunctionKey)!)
+        case 119: return String(UnicodeScalar(NSEndFunctionKey)!)
         default: return "\r"
         }
     }
@@ -149,6 +151,84 @@ final class ViewerKeysTests: XCTestCase {
         XCTAssertNil(a(124, mods: .command), "⌘→ is not ours")
         XCTAssertNil(a(123, mods: .shift))
         XCTAssertNil(a(36), "Return")
+    }
+
+    /// The keys #491 added on top of ← → Esc, through the same pure mapping.
+    func testExtraKeyMapping() {
+        func a(_ code: UInt16, _ chars: String? = nil, _ mods: NSEvent.ModifierFlags = [], n: Int = 3, typing: Bool = false, open: Bool = true) -> ViewerKeyAction? {
+            ViewerKeyAction.from(keyCode: code, modifiers: mods, count: n, typing: typing, characters: chars, canOpen: open)
+        }
+        // Arrow and Home / End keys arrive with .numericPad / .function set: not modifiers.
+        XCTAssertEqual(a(123, nil, [.numericPad, .function]), .move(-1))
+        XCTAssertEqual(a(115, nil, [.function]), .first)
+        XCTAssertEqual(a(119, nil, [.function]), .last)
+        XCTAssertNil(a(115, n: 1), "Home on a lone image does nothing")
+        XCTAssertNil(a(119, n: 0), "End on an empty list does nothing")
+        XCTAssertEqual(a(36), .open)
+        XCTAssertEqual(a(76), .open, "keypad Enter")
+        XCTAssertEqual(a(31, "o", .command), .open, "⌘O is Return's alias")
+        XCTAssertNil(a(31, "o", [.command, .shift]))
+        // Remote or served media: Return and ⌘O pass through, Esc still closes.
+        XCTAssertNil(a(36, open: false))
+        XCTAssertNil(a(76, open: false))
+        XCTAssertNil(a(31, "o", .command, open: false))
+        XCTAssertEqual(a(53, open: false), .close)
+        // Zoom needs ⌘ and works with any count.
+        XCTAssertEqual(a(24, "=", .command), .zoom(.in))
+        XCTAssertEqual(a(24, "+", [.command, .shift]), .zoom(.in))
+        XCTAssertEqual(a(27, "-", .command), .zoom(.out))
+        XCTAssertEqual(a(29, "0", .command), .zoom(.fit))
+        XCTAssertEqual(a(29, "0", .command, n: 1), .zoom(.fit))
+        XCTAssertNil(a(29, "0"), "a bare 0 is not ours")
+        XCTAssertNil(a(27, "-", .option))
+        XCTAssertNil(a(29, "0", [.command, .option]))
+        // A focused text field keeps every key but Esc.
+        for code: UInt16 in [123, 124, 115, 119, 36, 76] { XCTAssertNil(a(code, typing: true), "key \(code)") }
+        XCTAssertNil(a(24, "=", .command, typing: true))
+        XCTAssertNil(a(29, "0", .command, typing: true))
+        XCTAssertNil(a(31, "o", .command, typing: true))
+        XCTAssertEqual(a(53, typing: true), .close)
+    }
+
+    func testStepAndCurrentOnAnEmptyList() {
+        let empty = ChatMediaViewerState(items: [], index: 0)
+        XCTAssertEqual(empty.step(1).index, 0, "no divide by zero")
+        XCTAssertEqual(empty.step(-1).index, 0)
+        XCTAssertEqual(empty.current.src, "", "no items[-1]")
+        let m = (0..<3).map { ChatMedia(src: "/x/\($0).png", alt: "", kind: .image) }
+        XCTAssertEqual(ChatMediaViewerState(items: m, index: 7).current.src, "/x/2.png", "an index past the end clamps")
+    }
+
+    /// Return, Home and ⌘+ through the real monitor: a focused composer field keeps them, then they act.
+    func testRealExtraKeysWithAndWithoutAFocusedField() throws {
+        let store = AppStore(demo: true)
+        let items = (0..<4).map { _ in ChatMedia(src: "/nowhere/\(UUID().uuidString).png", alt: "", kind: .image) }
+        store.mediaViewer = ChatMediaViewerState(items: items, index: 2)
+        let w = TestWindow.make(ZStack {
+            TextField("Message", text: .constant("draft")).frame(width: 300)
+            ChatMediaViewerOverlay()
+        }.environment(store), size: NSSize(width: 600, height: 400), key: true)
+        wait { !self.keysViews(in: w).isEmpty }
+        let v = try XCTUnwrap(keysViews(in: w).first)
+        XCTAssertTrue(v.canOpen, "a path on this Mac (the same rule as the Open pill)")
+        v.canOpen = false  // remote or served media
+        w.makeFirstResponder(nil)
+        XCTAssertNotNil(v.handle(key(36, in: w)), "Return with nothing to open passes through")
+        v.canOpen = true
+        XCTAssertNil(v.handle(key(115, in: w)), "Home")
+        wait(0.5)
+        XCTAssertEqual(store.mediaViewer?.index, 0)
+        XCTAssertNil(v.handle(key(119, in: w)), "End")
+        wait(0.5)
+        XCTAssertEqual(store.mediaViewer?.index, 3)
+        XCTAssertNotNil(v.handle(key(0, in: nil)), "another window's keys")
+        if let field = all(NSTextField.self, in: w).first(where: \.isEditable) { w.makeFirstResponder(field) }
+        wait(0.2)
+        XCTAssertTrue(w.firstResponder is NSTextView)
+        XCTAssertNotNil(v.handle(key(115, in: w)), "Home stays with the field")
+        XCTAssertNotNil(v.handle(key(36, in: w)), "Return stays with the field")
+        XCTAssertEqual(store.mediaViewer?.index, 3)
+        XCTAssertNil(v.handle(key(53, in: w)), "Esc still closes from the field")
     }
 
     func testStepWrapsAtBothEndsAndAloneStaysPut() {
