@@ -98,3 +98,16 @@ export interface CanvasAsset {
   ext: string;
   bytes: number;
 }
+
+/**
+ * A reference to part of a canvas that rides on a message (`canvasChips` on a send request; docs/API.md "Canvas chips"):
+ * the server resolves it to a capped, fenced JSON subtree plus a PNG and appends both to what the agent receives. Only
+ * canvases of the sender's own Workspace resolve. Swift mirror: not yet (the composer chip ticket adds it).
+ */
+export interface CanvasChip {
+  canvasId: string;
+  /** The saved version the chip was made from; it resolves against exactly that one, never "latest". */
+  version: number;
+  /** The chip's nodes (their descendants come with them). Empty = the whole canvas. */
+  nodeIds: string[];
+}

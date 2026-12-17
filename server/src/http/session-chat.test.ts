@@ -110,6 +110,21 @@ describe('Session chat routes', () => {
     assert.equal((await post(port, '/sessions/w1:session/messages', { text: 'x', attachments: 'nope' })).status, 400);
   });
 
+  it("canvasChips: another Workspace's canvas is a 404, a malformed chip a 400, its own canvas resolves before the send", async () => {
+    const { createCanvas } = await import('../canvases/store.ts');
+    const node = { id: 'a', type: 'RECT' as const, name: 'a', x: 0, y: 0, w: 10, h: 10, parentId: null, props: {} };
+    const mine = createCanvas('w1', { name: 'Mine', scene: { schemaVersion: 1, nodes: [node] } });
+    const theirs = createCanvas('w2', { name: 'Theirs', scene: { schemaVersion: 1, nodes: [node] } });
+    const send = (canvasChips: unknown) => post(port, '/sessions/w1:session/messages', { text: 'see', canvasChips });
+    assert.equal((await send([{ canvasId: theirs.id, version: 1, nodeIds: [] }])).status, 404);
+    assert.equal((await send([{ canvasId: mine.id, version: 1, nodeIds: ['zzz'] }])).status, 404);
+    assert.equal((await send([{ canvasId: 'x', version: 1 }])).status, 400);
+    assert.equal((await send('nope')).status, 400);
+    const ok = await send([{ canvasId: mine.id, version: 1, nodeIds: ['a'] }]);
+    assert.ok(ok.status >= 500 || ok.status === 200, `resolved and reached the send step (${ok.status})`);
+    assert.equal((await post(port, '/sessions/w1:session/messages', { canvasChips: [{ canvasId: theirs.id, version: 1 }] })).status, 404, 'a chip alone is a message, and is still scoped');
+  });
+
   it("reads a closed Session's transcript after its tab and worktree are gone", async () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'shephrd-closed-projects-'));
     (config as { claudeProjectsDir: string }).claudeProjectsDir = dir;

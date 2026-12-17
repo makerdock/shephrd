@@ -45,6 +45,7 @@ import { shephrdRouter } from './shephrd-routes.ts';
 import { mcpRouter } from './mcp-routes.ts';
 import { artifactRouter } from '../artifacts/routes.ts';
 import { CANVAS_JSON_LIMIT, canvasRouter } from '../canvases/routes.ts';
+import { canvasMcpRouter } from '../canvases/mcp-routes.ts';
 import { workspaceAgentRouter } from '../workspace-agent/routes.ts';
 import { mountProdwatchConnect } from '../prodwatch/connect-route.ts';
 import { prodwatchSettingsRouter } from '../prodwatch/settings-route.ts';
@@ -560,6 +561,7 @@ export function apiRouter(fleet: Fleet, skills: Pick<SkillsRouterOptions, 'servi
   r.use(artifactRouter(fleet));
   // Design canvases (canvases/): per-Workspace versioned scenes, their own larger body limits on the routes.
   r.use(canvasRouter(fleet));
+  r.use(canvasMcpRouter(fleet));
   // Shells on this machine: a Workspace's Terminal tab in the Mac app (terminal/routes.ts). Full-scope devices only over the LAN.
   r.use(terminalRouter(fleet));
   // Take over a Session's real terminal (takeover/routes.ts): the app only (agents refused), full scope over the LAN.
