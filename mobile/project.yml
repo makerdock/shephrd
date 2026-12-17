@@ -218,6 +218,9 @@ targets:
       # The in-app browser's sandbox (scheme handler + navigation rule), Foundation + WebKit only.
       - path: ../mac/Sources/Shephrd/Models/ArtifactWeb.swift
         group: Shared
+      # Design canvas paste: the pasteboard reader and SVG sanitizer (Foundation + ImageIO only; the NSPasteboard adapter stays Mac-only).
+      - path: ../mac/Sources/Shephrd/Models/CanvasPasteboard.swift
+        group: Shared
       # The plan page's bridge (Approve / Request changes): a strict message parser plus the one script message handler.
       - path: ../mac/Sources/Shephrd/Models/ArtifactBridge.swift
         group: Shared
