@@ -54,6 +54,12 @@ struct PullRequestViewer: View {
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
+            // A write's outcome sits in the column between the content and the review bar: it shrinks the content instead of
+            // covering it, and a long error wraps and stays until dismissed.
+            if let n = model.notice {
+                PRNotice(text: n, error: model.noticeIsError, dismiss: { model.dismissNotice() })
+                    .motionTransition(Motion.overlay)
+            }
             if model.detail != nil, model.tab != .checks {
                 Rectangle().fill(Theme.line).frame(height: 1)
                 PRReviewBar(model: model)
@@ -61,13 +67,6 @@ struct PullRequestViewer: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(Theme.surface)
-        .overlay(alignment: .top) {
-            if let n = model.notice {
-                PRNotice(text: n, error: model.noticeIsError)
-                    .padding(.top, 108)
-                    .motionTransition(Motion.overlay)
-            }
-        }
         .motion(Motion.standard, value: model.notice)
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Pull request: \(model.detail?.title ?? "#\(model.ref.number)")")
@@ -331,21 +330,59 @@ enum PRChecksSummary {
     }
 }
 
-/// The toast-like line under the toolbar after a write.
+/// A write's outcome, in the column just above the review bar (never over the conversation). A success fades after a
+/// few seconds; an error stays, wraps (up to six lines, then scrolls) and can be copied or dismissed.
 struct PRNotice: View {
     var text: String
     var error: Bool
+    var dismiss: () -> Void = {}
+
     var body: some View {
-        HStack(spacing: 7) {
+        HStack(alignment: .top, spacing: 8) {
             Image(systemName: error ? "exclamationmark.triangle.fill" : "checkmark.circle.fill")
                 .foregroundStyle(error ? Theme.warning : Theme.ok)
-            Text(text).font(Theme.font(12.5, .medium)).foregroundStyle(Theme.textStrong).lineLimit(2)
+                .padding(.top, 1)
+            ScrollView(.vertical, showsIndicators: false) {
+                Text(text).font(Theme.font(12.5, .medium)).foregroundStyle(Theme.textStrong)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .textSelection(.enabled)
+            }
+            .frame(maxHeight: 96)
+            .fixedSize(horizontal: false, vertical: true)
+            if error {
+                Button("Copy") {
+                    NSPasteboard.general.clearContents()
+                    NSPasteboard.general.setString(text, forType: .string)
+                }
+                .buttonStyle(.plain).font(Theme.font(12, .medium)).foregroundStyle(Theme.accent)
+            }
+            Button(action: dismiss) { Image(systemName: "xmark").font(.system(size: 10, weight: .semibold)) }
+                .buttonStyle(.plain).foregroundStyle(Theme.textFaint)
+                .accessibilityLabel("Dismiss")
         }
-        .padding(.horizontal, 14).padding(.vertical, 8)
-        .background(Capsule().fill(Theme.sheet))
-        .overlay(Capsule().strokeBorder(Theme.line))
-        .shadow(color: .black.opacity(0.12), radius: 10, y: 3)
-        .frame(maxWidth: 560)
+        .padding(.horizontal, 16).padding(.vertical, 9)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background((error ? Theme.warning : Theme.ok).opacity(0.10))
+        .overlay(alignment: .top) { Rectangle().fill(Theme.line).frame(height: 1) }
+        .accessibilityElement(children: .combine)
+    }
+}
+
+/// "Start a Session" for a PR no Session owns: the normal new-Session route with the PR in its first message.
+struct PRStartSessionButton: View {
+    @Environment(AppStore.self) private var store
+    var model: PRViewerModel
+
+    var body: some View {
+        if let ws = store.workspaces.first(where: { $0.id == model.ref.workspaceId }) {
+            Button("Start a Session") {
+                store.startProject(in: ws, prompt: model.startSessionPrompt)
+                model.flash("Starting a Session on this PR")
+            }
+            .buttonStyle(OutlineCapsuleButtonStyle(size: 12, height: 24))
+            .help("Start a Session that takes this pull request over")
+        }
     }
 }
 
@@ -409,13 +446,14 @@ struct PRReviewBar: View {
             // Capped, not framed: a `.frame(maxWidth:)` still reports the whole name as its ideal width, so a long
             // name would squeeze the chip instead of truncating.
             CappedWidth(max: 220) {
-                Text(model.sessionName ?? "Session").foregroundStyle(Theme.textStrong)
+                Text(model.hasSession ? (model.sessionName ?? "Session") : "Workspace agent").foregroundStyle(Theme.textStrong)
                     .lineLimit(1).truncationMode(.middle)
             }
-            .help(model.sessionName ?? "Session")
+            .help(model.hasSession ? (model.sessionName ?? "Session") : "Workspace agent")
         }
         .font(Theme.font(12))
-        .help("Also send what you write here to the Session that raised this PR, so it can make the changes")
+        .help(model.hasSession ? "Also send what you write here to the Session that raised this PR, so it can make the changes"
+                               : "No Session owns this PR: also send what you write here to the Workspace agent, who can start one")
         .layoutPriority(-1)
     }
 

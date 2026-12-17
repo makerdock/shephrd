@@ -341,9 +341,10 @@ final class PRViewerModel {
             case .requestChanges: what = "Changes requested"
             case .comment: what = "Review posted"
             }
-            deliveredNotice(r.delivered, posted: what)
+            deliveredNotice(r.delivered, posted: r.postedAs == "comment" ? Self.ownPrNotice : what)
             await load(fresh: true)
         } catch {
+            // The summary and the pending line comments stay where they are (nothing above cleared them): fix the cause, submit again.
             flash(error.localizedDescription, error: true)
         }
     }
@@ -376,6 +377,26 @@ final class PRViewerModel {
 
     // MARK: Notices
 
+    static let ownPrNotice = "Posted as a comment: GitHub doesn’t allow a review on your own pull request"
+
+    /// Whether a Session owns the PR: the server's link (`PullRequestDetail.session`), never a guess.
+    /// The first message of a Session started from the viewer for a PR no Session owns.
+    var startSessionPrompt: String {
+        let branch = detail.map { " (branch \($0.headRef))" } ?? ""
+        return "Take over this pull request\(branch): \(ref.url). Check out its branch, read the review comments, and make the changes it needs."
+    }
+
+    var hasSession: Bool { detail?.session != nil }
+
+    /// What a write also does, under the comment box: from the server's link, not from the toggle alone.
+    static func sendNote(sendToSession: Bool, hasSession: Bool, sessionName: String?) -> String {
+        guard sendToSession else { return "GitHub only" }
+        if hasSession { return "Also sent to \(sessionName ?? "the PR’s Session")" }
+        return "No Session owns this PR: also sent to the Workspace agent, who can start one"
+    }
+
+    var sendNote: String { Self.sendNote(sendToSession: sendToSession, hasSession: hasSession, sessionName: sessionName) }
+
     /// The Session the PR belongs to, by name: the detail's link, else nothing.
     var sessionName: String? { detail?.session.flatMap { $0.name.isEmpty ? nil : $0.name } }
 
@@ -400,10 +421,16 @@ final class PRViewerModel {
         notice = text
         noticeIsError = error
         noticeTask?.cancel()
+        guard !error else { return }   // an error stays until it is dismissed: it may be the only copy of why a write failed
         noticeTask = Task { [weak self] in
-            try? await Task.sleep(for: .seconds(error ? 9 : 5))
+            try? await Task.sleep(for: .seconds(5))
             guard !Task.isCancelled else { return }
             self?.notice = nil
         }
+    }
+
+    func dismissNotice() {
+        noticeTask?.cancel()
+        notice = nil
     }
 }

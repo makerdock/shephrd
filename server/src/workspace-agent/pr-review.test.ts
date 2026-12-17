@@ -384,6 +384,68 @@ describe('PR viewer: writes call gh with the right arguments', () => {
   });
 });
 
+describe('PR viewer: a verdict on your own PR', () => {
+  const OWN = () => graphqlData({ author: { login: 'ME', avatarUrl: null } });
+  const REVIEWS = 'repos/acme/widget/pulls/7/reviews';
+  const refusal = http(422, { message: 'Unprocessable Entity', errors: ['Can not request changes on your own pull request'] });
+
+  it('your own PR: request changes goes up as a comment, and still reaches the Session', async () => {
+    const { svc, gh, sent } = service({ session: LIVE, gh: fakeGh({ graphql: OWN }) });
+    const out = await svc.review(await svc.target('w1', '7'), { event: 'REQUEST_CHANGES', body: 'resolve conflict' });
+    const w = gh.calls.filter((c) => c.path === REVIEWS);
+    assert.equal(w.length, 1, 'no refused attempt first');
+    assert.deepEqual([w[0]!.input!.event, w[0]!.input!.body], ['COMMENT', '**Requested changes:** resolve conflict']);
+    assert.equal(out.postedAs, 'comment');
+    assert.equal(out.delivered?.to, 'session');
+    assert.match(sent.session[0]![1], /Requested changes\nresolve conflict/);
+  });
+
+  it('GitHub’s 422 is the fallback when the login is unknown', async () => {
+    let n = 0;
+    const gh = fakeGh({ writes: {} });
+    const run: GhRunner = async (args, o) => {
+      if (args.includes(REVIEWS) && ++n === 1) return { code: 1, stdout: refusal, stderr: '' };
+      return gh.run(args, o);
+    };
+    const { svc, sent } = service({ session: LIVE, gh: { run, calls: gh.calls } });
+    const out = await svc.review(await svc.target('w1', '7'), { event: 'REQUEST_CHANGES', body: 'resolve conflict' });
+    assert.equal(out.postedAs, 'comment');
+    assert.equal(n, 2, 'refused once, then retried');
+    assert.deepEqual(gh.calls.filter((c) => c.path === REVIEWS).map((c) => c.input!.event), ['COMMENT']);
+    assert.equal(sent.session.length, 1);
+  });
+
+  it('approving your own PR with no note is refused; with a note it is a comment', async () => {
+    const { svc, gh } = service({ gh: fakeGh({ graphql: OWN }) });
+    const t = await svc.target('w1', '7');
+    await assert.rejects(svc.review(t, { event: 'APPROVE' }), /own pull request/);
+    assert.equal(gh.calls.filter((c) => c.path === REVIEWS).length, 0);
+    const out = await svc.review(t, { event: 'APPROVE', body: 'ship it', sendToSession: false });
+    assert.equal(out.postedAs, 'comment');
+    assert.equal(gh.calls.find((c) => c.path === REVIEWS)!.input!.body, '**Approved:** ship it');
+  });
+
+  it('someone else’s PR keeps its verdict', async () => {
+    const { svc, gh } = service();
+    const out = await svc.review(await svc.target('w1', '7'), { event: 'REQUEST_CHANGES', body: 'x', sendToSession: false });
+    assert.equal(out.postedAs, 'review');
+    assert.equal(gh.calls.find((c) => c.path === REVIEWS)!.input!.event, 'REQUEST_CHANGES');
+  });
+
+  it('any other GitHub failure: the text goes to the Session and the error says it is kept', async () => {
+    const { svc, sent } = service({ session: LIVE, gh: fakeGh({ writes: { [REVIEWS]: http(500, { message: 'boom' }) } }) });
+    await assert.rejects(svc.review(await svc.target('w1', '7'), { event: 'REQUEST_CHANGES', body: 'resolve conflict' }), /boom.*still sent to the Session.*kept here/);
+    assert.equal(sent.session.length, 1);
+    assert.match(sent.session[0]![1], /resolve conflict/);
+  });
+
+  it('GitHub fails and Send to Session is off: nothing is sent, the error still keeps the text', async () => {
+    const { svc, sent } = service({ session: LIVE, gh: fakeGh({ writes: { [REVIEWS]: http(500, { message: 'boom' }) } }) });
+    await assert.rejects(svc.review(await svc.target('w1', '7'), { event: 'REQUEST_CHANGES', body: 'x', sendToSession: false }), /boom.*kept here/);
+    assert.equal(sent.session.length, 0);
+  });
+});
+
 describe('PR viewer: delivery to the Session that owns the PR', () => {
   it('a live Session gets an inline comment with its place and the diff lines', async () => {
     const { svc, sent } = service({ session: LIVE });
