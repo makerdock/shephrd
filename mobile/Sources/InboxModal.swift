@@ -33,9 +33,10 @@ private struct InboxModalHost: ViewModifier {
     @State private var state = InboxModalState()
 
     func body(content: Content) -> some View {
+        // The environment goes on after the overlay: the sheet needs the state too.
         content
-            .environment(state)
             .overlay { if state.isOpen { InboxModal() } }
+            .environment(state)
     }
 }
 
