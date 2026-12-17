@@ -6,7 +6,7 @@
  *
  * Real: the bridge (its own timer), the scripts it sends (run by bash), the relay (bash + node child), the plugin's wait.
  * Simulated: the network. Every exec costs `EXEC_MS` (production's p50 for `instabox exec`), half before and half after
- * the script runs; every byte on the channel is late by `HOP_MS` each way (a held-open stream measured ~110 ms round
+ * the script runs; every byte on the channel is late by `HOP_MS` each way (an open ssh connection measured 237 ms round
  * trip). The route answers at once, so a tool's own time is not in these numbers.
  * Both poll rows use the plugin's old 250 ms inbox wait. `cold`: no call in the 10 s before, so a 3 s poll. `hot`: 1 s.
  */
@@ -17,7 +17,8 @@ import path from 'node:path';
 import { Transform } from 'node:stream';
 
 const EXEC_MS = 1550;
-const HOP_MS = 55;
+/** One way. 118: half of a 237 ms round trip measured on an open ssh connection to a real box (n=40). */
+const HOP_MS = Number(process.env.BENCH_HOP_MS ?? 118);
 const BOXES = 8;
 const root = mkdtempSync(path.join(os.tmpdir(), 'bench-chan-'));
 process.env.SHEPHRD_DATA_DIR ??= path.join(root, 'data');

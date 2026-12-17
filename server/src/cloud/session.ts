@@ -19,7 +19,7 @@
  * and the mirror pane as `X-Shephrd-Pane`), so `guard.ts` and `scope.ts` apply exactly as for a local Session.
  */
 import { appleWork } from './worker-runner.ts';
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { randomBytes } from 'node:crypto';
 import type { AgentStatus, CloudChatState, CloudLink, Orchestrator, RunnerChosenBy, SessionOutcome, WorkKind, Workspace } from '@shephrd/shared';
@@ -116,7 +116,9 @@ export function cloud(provider: BoxProvider = new InstaboxProvider()) {
         offsets[b] = o;
         try {
           mkdirSync(path.dirname(offsetsFile()), { recursive: true });
-          writeFileSync(offsetsFile(), JSON.stringify(offsets));
+          // Whole or not at all: a torn file would load as no offsets, and old calls would run again.
+          writeFileSync(`${offsetsFile()}.tmp`, JSON.stringify(offsets));
+          renameSync(`${offsetsFile()}.tmp`, offsetsFile());
         } catch (err) {
           console.error('[cloud] saving outbox offsets:', (err as Error).message);
         }
