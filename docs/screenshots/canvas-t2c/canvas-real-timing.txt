@@ -1,0 +1,27 @@
+bundle: 31 files, 14285 KB, wasm canvaskit-068a1bddc4.wasm
+draw state cold: true|
+STAGES cold:
+hidden | 17ms main: ensure
+51ms main: boot.js imported
+51ms boot: start
+51ms engine: getCanvasKit
+104ms engine: canvaskit loaded
+163ms engine: surface webgl
+180ms engine: fonts loaded
+180ms boot: engine created
+200ms boot: editor created
+205ms main: editor ready
+cold: ready 82 ms, first drawn frame 672 ms, 35 distinct sampled colours
+draw state cached: true|
+STAGES cached:
+hidden | 21ms main: ensure
+54ms main: boot.js imported
+54ms boot: start
+54ms engine: getCanvasKit
+83ms engine: canvaskit loaded
+88ms engine: surface webgl
+98ms engine: fonts loaded
+98ms boot: engine created
+101ms boot: editor created
+104ms main: editor ready
+cached: ready 88 ms, first drawn frame 385 ms, 35 distinct sampled colours

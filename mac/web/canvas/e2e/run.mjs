@@ -204,6 +204,25 @@ await open('?empty=1');
 await page.evaluate(() => window.shephrdCanvas.load({ schemaVersion: 1, nodes: [] })); await settle();; assert.equal(await page.locator('#empty').isVisible(), true);
 await page.evaluate(() => window.shephrdCanvas._editor.undo()); await page.keyboard.press('Delete'); await page.keyboard.press('Meta+a');
 
+// 10b. Failures are reported, never a silent hang: a missing wasm rejects ready()/load() and posts an `error` to the host; a wasm
+// that never answers is cut off by the start-up watchdog, and the error names the stage the page stopped at.
+for (const mode of ['missing', 'hung']) {
+  const bad = await browser.newPage({ viewport: { width: 800, height: 600 } });
+  await bad.addInitScript(() => { window.__bootTimeoutMs = 3000; });
+  await bad.route('**/canvaskit-*.wasm', (route) => (mode === 'missing' ? route.fulfill({ status: 404, body: 'gone' }) : new Promise(() => {})));
+  await bad.goto(URL0); await bad.waitForFunction(() => window.shephrdCanvas);
+  const r = await bad.evaluate(async () => { try { await window.shephrdCanvas.ready(); return 'resolved'; } catch (e) { return 'rejected: ' + e.message; } });
+  assert.match(r, /^rejected: /, `${mode}: ready() rejects`);
+  if (mode === 'hung') assert.match(r, /did not start within 3s \(stopped after: .*engine: getCanvasKit/, 'the watchdog names the stage');
+  const msgs = (await bad.evaluate(() => window.__canvasLog)).filter((m) => m.type === 'error');
+  assert.ok(msgs.some((m) => /renderer failed to start/.test(m.message)), `${mode}: the host got an error message: ${JSON.stringify(msgs)}`);
+  assert.equal(await bad.evaluate(() => document.getElementById('empty').firstChild.textContent), 'The canvas could not start');
+  assert.equal(await bad.evaluate(() => window.shephrdCanvas.load({ schemaVersion: 1, nodes: [] })), true, 'load() itself parses fine');
+  await bad.evaluate(() => window.shephrdCanvas.load('{not json'));
+  assert.ok((await bad.evaluate(() => window.__canvasLog)).some((m) => m.type === 'error' && /load/.test(m.message)), 'a bad scene is reported too');
+  await bad.close(); ok(`${mode} wasm: ready() rejects and the host gets an error`);
+}
+
 // 11. Offline, and no CSP trouble.
 const outside = requests.filter((u) => !u.startsWith(URL0) && !u.startsWith('data:') && !u.startsWith('blob:'));
 assert.deepEqual(outside, [], 'the page loads nothing from the network');

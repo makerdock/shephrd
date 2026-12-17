@@ -1,5 +1,6 @@
 // The host contract (see README.md): window.shephrdCanvas for Swift → page calls, webkit.messageHandlers.canvas for page → Swift.
 // This entry is small: the renderer (and its .wasm files) is loaded by `ensure()` the first time the canvas has something to draw.
+import { stage, lastStage } from './stage.js';
 import { parseScene, serializeScene, SceneError, SCHEMA_VERSION } from './codec.js';
 
 const SAVE_DEBOUNCE_MS = 600;
@@ -25,19 +26,34 @@ const host = {
   onError: postError,
 };
 
-/** Loads the renderer on first use; resolves to the editor. */
+/** How long the renderer may take to start before ready()/load() fail with the stage it stopped at (a test can lower it with `window.__bootTimeoutMs`). */
+const BOOT_TIMEOUT_MS = 30000;
+
+/** Loads the renderer on first use; resolves to the editor, or rejects (and tells the host) on every failure, including a start that never finishes. */
 function ensure() {
   if (!booting) {
     $('empty').firstChild.textContent = 'Starting the canvas…';
-    booting = import('./boot.js').then(({ boot }) => boot($('stage'), ui, host)).then((e) => {
+    stage('main: ensure');
+    let timer;
+    const timeout = new Promise((_, reject) => {
+      timer = setTimeout(() => reject(new Error(`the renderer did not start within ${(window.__bootTimeoutMs || BOOT_TIMEOUT_MS) / 1000}s (stopped after: ${lastStage()})`)), window.__bootTimeoutMs || BOOT_TIMEOUT_MS);
+    });
+    const start = import('./boot.js').then(({ boot }) => { stage('main: boot.js imported'); return boot($('stage'), ui, host); }).then((e) => {
       editor = e;
       if (theme !== 'light') editor.setTheme(theme);
       bindToolbar();
       if (pending) { editor.load(pending); pending = null; } else editor.fit();
       $('empty').firstChild.textContent = 'Empty canvas';
       window.shephrdCanvas._editor = editor;
+      stage('main: editor ready');
       return e;
-    }).catch((err) => { postError(`renderer failed to start: ${err?.message || err}`); $('empty').firstChild.textContent = 'The canvas could not start'; throw err; });
+    });
+    booting = Promise.race([start, timeout]).finally(() => clearTimeout(timer)).catch((err) => {
+      booting = null; // a later load() or ready() tries again
+      postError(`renderer failed to start: ${err?.message || err}`);
+      $('empty').firstChild.textContent = 'The canvas could not start';
+      throw err;
+    });
   }
   return booting;
 }

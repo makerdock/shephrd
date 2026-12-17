@@ -6,6 +6,7 @@ import { fontManager } from '@open-pencil/core/text';
 import { SkiaRenderer } from '@open-pencil/core/canvas';
 import { headlessRenderNodes } from '@open-pencil/core/io/formats/raster';
 import { renderNodesToSVG } from '@open-pencil/core/io/formats/svg';
+import { stage } from './stage.js';
 import { parseColor } from './adapter.js';
 
 /* global __ASSETS__ */
@@ -18,9 +19,13 @@ export class Engine {
   static async create(canvas) {
     setCanvasKitLocator(located);
     fontManager.setBundledFontLocator(located);
+    stage('engine: getCanvasKit');
     const ck = await getCanvasKit();
+    stage('engine: canvaskit loaded');
     const e = new Engine(ck, canvas);
+    stage(`engine: surface ${e.surfaceKind}`);
     await e.renderer.loadFonts(() => e.onFonts?.());
+    stage('engine: fonts loaded');
     return e;
   }
 
@@ -36,7 +41,12 @@ export class Engine {
     this.onFonts = null;
     this.setTheme('light');
   }
-  makeSurface() { return this.ck.MakeWebGLCanvasSurface(this.canvas) || this.ck.MakeSWCanvasSurface(this.canvas); }
+  makeSurface() {
+    const gl = this.ck.MakeWebGLCanvasSurface(this.canvas);
+    if (gl) { this.surfaceKind = 'webgl'; return gl; }
+    this.surfaceKind = 'software';
+    return this.ck.MakeSWCanvasSurface(this.canvas);
+  }
   setTheme(theme) { this.renderer.pageColor = parseColor(PAGE_COLOR[theme] || PAGE_COLOR.light); this.invalidate(null); }
 
   /** The canvas element was resized (its `width`/`height` are already set in device pixels). */

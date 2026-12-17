@@ -36,7 +36,13 @@ export class Editor {
   }
 
   // --- drawing --------------------------------------------------------------------------------------------------
-    redraw() { if (this.dirty) return; this.dirty = true; requestAnimationFrame(() => this.draw()); }
+    /** Schedules one frame. A hidden page (a window that is occluded, minimised or not yet shown) gets no animation frames from WebKit, so a timer draws it instead: the canvas is current when the window appears and a snapshot is never blank. */
+  redraw() {
+    if (this.dirty) return;
+    this.dirty = true;
+    requestAnimationFrame(() => { if (this.dirty) this.draw(); });
+    if (document.hidden) setTimeout(() => { if (this.dirty) this.draw(); }, 50);
+  }
   resize() {
     const r = this.canvas.parentElement.getBoundingClientRect();
     const dpr = window.devicePixelRatio || 1;
@@ -51,6 +57,7 @@ export class Editor {
 
   draw() {
     this.dirty = false;
+    this.frames = (this.frames || 0) + 1; // read by the Mac real-page test: a frame has been drawn
     this.engine.draw(this.scene.graph, this.scene.page, this.view, this.editing?.id);
     this.ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
     this.ctx.clearRect(0, 0, this.w, this.h);

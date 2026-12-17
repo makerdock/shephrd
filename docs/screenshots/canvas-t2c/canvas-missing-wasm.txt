@@ -1,0 +1,2 @@
+ready(): rejected: Aborted(both async and sync fetching of the wasm failed). Build with -sASSERTIONS for more info.
+messages: [Shephrd.CanvasMessage.ready, Shephrd.CanvasMessage.error("Aborted(both async and sync fetching of the wasm failed). Build with -sASSERTIONS for more info."), Shephrd.CanvasMessage.error("renderer failed to start: Aborted(both async and sync fetching of the wasm failed). Build with -sASSERTIONS for more info.")]
