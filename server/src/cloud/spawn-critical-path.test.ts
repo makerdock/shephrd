@@ -94,6 +94,40 @@ test('critical path (simulated): when the brief is the fast part, the extra exec
   assert.deepEqual([r.at, r.execs], [17.55, 1]);
 });
 
+test('several Sessions at once (simulated): creates overlap, and the cap still holds', async () => {
+  const clock = new VirtualClock();
+  const { boxes, p } = world(clock);
+  const all = await clock.run(Promise.allSettled([1, 2, 3, 4, 5].map((n) => boxes.start({ ...input('b'), sessionId: `r_${n}` }))));
+  assert.deepEqual(all.map((r) => r.status), ['fulfilled', 'fulfilled', 'fulfilled', 'fulfilled', 'rejected']);
+  assert.equal(((all[4] as PromiseRejectedResult).reason as CloudError).status, 429);
+  assert.equal(p.calls.filter((c) => c.op === 'create').length, 4);
+  // One after the other the fourth agent started at 4 × 8 + 9.55 = 41.55; now all four do at the same time.
+  assert.equal(Math.round(clock.now * 100) / 100, 17.55);
+});
+
+test('a start refused only by a create under way waits for it: the slot of a failed create is used, not lost', async () => {
+  const clock = new VirtualClock();
+  const { boxes, p } = world(clock);
+  const create = p.create.bind(p);
+  p.create = async (o) => {
+    const box = await create(o);
+    if (o.name !== 'shephrd-r-1') return box;
+    p.boxes.delete(box.id);
+    throw new Error('no capacity');
+  };
+  const all = await clock.run(Promise.allSettled([1, 2, 3, 4, 5].map((n) => boxes.start({ ...input('b'), sessionId: `r_${n}` }))));
+  assert.deepEqual(all.map((r) => r.status), ['rejected', 'fulfilled', 'fulfilled', 'fulfilled', 'fulfilled']);
+  assert.equal(p.boxes.size, 4);
+});
+
+test('two starts of one Session at once: the second meets the finished box, never removes a half-made one', async () => {
+  const clock = new VirtualClock();
+  const { boxes, p } = world(clock);
+  const [a, b] = await clock.run(Promise.all([boxes.start(input('b')), boxes.start(input('b'))]));
+  assert.equal(a!.box.id, b!.box.id);
+  assert.equal(p.calls.filter((c) => c.op === 'remove').length, 0);
+});
+
 test('npm ci in front of the agent costs its whole length; SHEPHRD_CLOUD_DEPS=foreground brings that back', async () => {
   process.env.SHEPHRD_CLOUD_DEPS = 'foreground';
   try {

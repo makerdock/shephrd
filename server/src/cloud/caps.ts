@@ -43,7 +43,8 @@ export function checkCaps(caps: CloudCaps, alive: number, spentToday: number | n
 }
 
 /**
- * Serializes cap checks with the creates they allow, so two spawns at once can't both see 3 of 4 boxes and make 5.
+ * Serializes cap checks, so two spawns at once can't both see 3 of 4 boxes and make 5 (`lifecycle.ts` `reserve` also counts
+ * the creates that are still under way).
  * `run(fn)` holds the slot until `fn` settles.
  */
 export class CapGate {

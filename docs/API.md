@@ -292,7 +292,8 @@ The prompt itself is never changed. `EnrichSettings` `{enabled, model, timeoutSe
 `claude-sonnet-5-5`, 75 s; kept in `<dataDir>/enrich.json`); `PUT` takes any field alone. `spawn_session` takes
 `enrich: false` to skip it for one call. The block (≤ 4000 chars) is stored on the ledger request as
 `RequestRecord.enrichment`, so `GET` of a request and `read_session` show it. A timeout, error or missing SDK logs one
-`[enrich]` line and the Session starts with the original prompt.
+`[enrich]` line and the Session starts with the original prompt. The pass runs beside the rest of the spawn (triage, fetch,
+worktree, tab or box); only the first message waits for it. Every spawn logs one `[spawn]` line with its stage times.
 
 ### Phone settings (`GET`/`PUT /api/settings/phone`)
 
@@ -2028,6 +2029,8 @@ CloudChatState { source: 'transcript' | 'screen' | 'none'; reason?: 'mirror-down
   reason (leased Macs on the account don't count; Settings → Instabox overrides both) (the agent then runs it locally), and `spawn_worker` / `start_project` from a box the same way; at 80% of the daily cap the spawn result carries a `warning`.
 - **Config.** `SHEPHRD_CLOUD_SNAPSHOT` (from `npm run cloud:snapshot -w @shephrd/server -- <owner/repo>`),
   `SHEPHRD_CLOUD_TEMPLATE` (`agent-browser` when no snapshot), `SHEPHRD_CLOUD_VCPUS` / `_MEM_MIB` (2 / 4096),
+  `SHEPHRD_CLOUD_DEPS` (`foreground` makes a new box finish `npm ci` before its agent starts; by default it runs in the
+  background and the agent's shell waits for it when a command needs it),
   `SHEPHRD_CLOUD_AUTO_SUSPEND_MIN` (10), `SHEPHRD_CLOUD_CLAUDE_SECRET` / `SHEPHRD_CLOUD_GH_SECRET` (Instabox Secret names,
   `CLAUDE_CODE_OAUTH_TOKEN` / `GH_TOKEN`). Token values are never passed by Shephrd.
 
