@@ -25,7 +25,9 @@ struct OverviewPage: View {
     @State private var chatAfterCall: Standup?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     /// Supervisor (the Needs-you deck above a chat with it, SupervisorOverview.swift) or Standup (today's page, as before).
+    /// The page underneath. Never `.inbox` once running: that one is the sheet (`InboxModalState`), over this page.
     @State private var segment = OverviewSegment.launch
+    @Environment(InboxModalState.self) private var inboxModal: InboxModalState?
     /// The Standup deck's card, shared with the pager on the aqua field's header line.
     @State private var deckPosition = DeckPosition()
 
@@ -45,17 +47,23 @@ struct OverviewPage: View {
                     .padding(.horizontal, Theme.Space.margin)
                     .motionTransition(Motion.item)
             }
-            OverviewSwitch(segment: $segment)
+            OverviewSwitch(segment: switchSelection)
             // The two segments swap as pages (`Motion.pageSwap`); the switch animates the change.
             ZStack {
                 switch segment {
-                case .supervisor: SupervisorSegment(focus: focus).motionTransition(Motion.pageSwap)
+                case .supervisor, .inbox: SupervisorSegment(focus: focus).motionTransition(Motion.pageSwap)
                 case .standup: standupPage(groups: groups, cards: cards).motionTransition(Motion.pageSwap)
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         }
         .motion(value: store.serverNotice)
+        // `-overviewSegment inbox` (DEBUG): the Supervisor page with the sheet open.
+        .task {
+            guard segment == .inbox else { return }
+            segment = .supervisor
+            inboxModal?.open()
+        }
         .padding(.top, 8)
         .background(Theme.bg)
         .overlay(alignment: .top) {
@@ -98,6 +106,16 @@ struct OverviewPage: View {
             case .idea(let id): IdeaPage(ideaId: id)
             }
         }
+    }
+
+    /// The switch's selection: Inbox while the sheet is up (until it starts leaving), else the page. Choosing Inbox opens the
+    /// sheet; the page underneath is not changed, so dismissing returns to it.
+    private var switchSelection: Binding<OverviewSegment> {
+        Binding(
+            get: { inboxModal.map { $0.isOpen && !$0.closing } == true ? .inbox : segment },
+            set: { new in
+                if new == .inbox { inboxModal?.open() } else { segment = new }
+            })
     }
 
     /// Today's page, unchanged: Needs you, the Slack section and one standup per project, pulled down to refresh.
