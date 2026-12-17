@@ -191,7 +191,16 @@ final class AppStore {
     /// Cards an agent is fixing, per Workspace (SSE `attention` `recovering`, RecoveryViews.swift): not in any count.
     var attentionRecovering: [String: [AttentionItem]] = [:]
     /// The load guard's reading (`GET /system/load`, then `load` events; `LoadStore.swift`). Nil until the first one.
-    var systemLoad: SystemLoad?
+    var systemLoad: SystemLoad? {
+        // The sidebar reads only the local queue (`isBusy`): reading `systemLoad` itself would re-evaluate it on every
+        // `load` event (4 a second), so the queue is kept apart and set only when it changes.
+        didSet {
+            let queue = systemLoad?.slots.queue ?? []
+            if queue != slotQueue { slotQueue = queue }
+        }
+    }
+    /// The launches waiting in the local queue (`systemLoad.slots.queue`).
+    private(set) var slotQueue: [SlotQueueItem] = []
     /// The sidebar load popover (what is heavy, what is queued): a queued Session row in the chat opens it.
     var showLoadDetails = false
     /// Closed Sessions read one by one (`GET /closed-sessions/:id`): ones past the cap of `Workspace.closedSessions`.
@@ -843,7 +852,7 @@ final class AppStore {
     /// Queued or running work in the Workspace (`WorkspaceArchive.isBusy`): the local-agent queue (`systemLoad.slots`),
     /// Sessions and Projects (cloud boxes too), Workers and the Workspace agent.
     func isBusy(_ ws: Workspace) -> Bool {
-        WorkspaceArchive.isBusy(ws, running: runningAgents(in: ws), slotQueue: systemLoad?.slots.queue ?? [])
+        WorkspaceArchive.isBusy(ws, running: runningAgents(in: ws), slotQueue: slotQueue)
     }
 
     /// An open Needs-you card: a live one or a Project that needs you. A snoozed card counts too (quietly: no badge),
