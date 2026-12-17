@@ -73,6 +73,11 @@ final class InboxModalUITests: XCTestCase {
         let card = app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: w * 0.8, dy: h * 0.4))
         card.press(forDuration: 0.05, thenDragTo: card.withOffset(CGVector(dx: -w * 0.6, dy: 0)))
         sleep(1)
+        // Open its Details so the card is taller than the page.
+        let details = app.buttons.matching(NSPredicate(format: "label CONTAINS 'Details'")).firstMatch
+        XCTAssertTrue(details.waitForExistence(timeout: 3), "no Details on the second card")
+        details.tap()
+        sleep(1)
         let mid = app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: w * 0.4, dy: h * 0.6))
         mid.press(forDuration: 0.05, thenDragTo: mid.withOffset(CGVector(dx: 0, dy: -h * 0.4)), withVelocity: .slow, thenHoldForDuration: 0.3)
         sleep(1)

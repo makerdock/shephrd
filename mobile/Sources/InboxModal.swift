@@ -121,16 +121,19 @@ struct InboxModal: View {
 
     var body: some View {
         let items = store.overviewNeedsYou
+        // Read inside the safe area (a reader that ignores it reports no insets), then drawn over all of the screen.
         GeometryReader { geo in
-            let height = geo.size.height
-            let hiddenY = height + geo.safeAreaInsets.bottom
+            let top = geo.safeAreaInsets.top
+            let bottom = geo.safeAreaInsets.bottom
+            let height = geo.size.height + top + bottom
+            let hiddenY = height
             let shownY = appeared ? y : (reduceMotion ? 0 : hiddenY)
             let progress = 1 - min(1, max(0, shownY / max(height, 1)))
             ZStack(alignment: .top) {
                 // What is behind darkens as the sheet comes up and lightens as it goes.
-                Color.black.opacity(0.32 * progress * (reduceMotion ? fade : 1)).ignoresSafeArea()
+                Color.black.opacity(0.32 * progress * (reduceMotion ? fade : 1))
                     .accessibilityHidden(true)
-                sheet(items, geo: geo, height: height)
+                sheet(items, top: top, bottom: bottom, height: height)
                     .modifier(SheetPosition(y: shownY, live: live))
                     .opacity(reduceMotion ? fade : 1)
                     // The bottom edge stays covered when a pull gives upward.
@@ -138,8 +141,8 @@ struct InboxModal: View {
                     .simultaneousGesture(drag(items, height: height))
             }
             .frame(width: geo.size.width, height: height, alignment: .top)
+            .offset(y: -top)
         }
-        .ignoresSafeArea()
         .accessibilityAddTraits(.isModal)
         .accessibilityAction(.escape) { dismiss(velocity: 0) }
         .onAppear { present() }
@@ -149,9 +152,7 @@ struct InboxModal: View {
 
     // MARK: Sheet
 
-    private func sheet(_ items: [AttentionItem], geo: GeometryProxy, height: CGFloat) -> some View {
-        let top = geo.safeAreaInsets.top
-        let bottom = geo.safeAreaInsets.bottom
+    private func sheet(_ items: [AttentionItem], top: CGFloat, bottom: CGFloat, height: CGFloat) -> some View {
         let aqua = !items.isEmpty
         // What the deck may take: the page less the grabber, the header and the home indicator.
         let deckHeight = max(160, height - top - 17 - headerHeight - max(bottom, 12) - 4)
@@ -191,7 +192,7 @@ struct InboxModal: View {
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-        .background { fill(items).ignoresSafeArea() }
+        .background { fill(items) }
     }
 
     private func closeButton(aqua: Bool) -> some View {
