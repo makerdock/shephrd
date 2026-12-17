@@ -3,6 +3,7 @@
  * process a box runs, minus ssh. Exec is the fake box's (`fake-box.ts`) over the same folder.
  */
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
 import fs, { appendFileSync, existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, truncateSync, writeFileSync } from 'node:fs';
 import { syncBuiltinESMExports } from 'node:module';
 import os from 'node:os';
@@ -265,6 +266,53 @@ describe('push channel: the real relay', () => {
     assert.deepEqual(readdirSync(other), []);
   });
 
+  test('a channel that worked and closed at the end of a turn clears the backoff of earlier failures', async () => {
+    let fail = true;
+    const h = await setup({ channelBackoffMs: 40 }, { openRelay: () => (fail ? spawnRelay(['/nonexistent/instabox'], {}) : scripted().proc) });
+    h.bridge.track(h.box, 'w1:p7');
+    h.bridge.start();
+    await until('four failures (the next wait is 640 ms)', () => h.relays.length === 4);
+    fail = false;
+    h.relays.length = 0;
+    await until('opened', () => h.relays.length === 1);
+    h.relays[0]!.stdout.push('SHEPHRD_CH {"t":"hello","exists":true,"size":0}\n');
+    await until('up', () => h.bridge.channelUp(h.box));
+    h.relays[0]!.stdout.push(`SHEPHRD_CH ${JSON.stringify({ t: 'data', from: 0, size: 70, b: Buffer.from(`${JSON.stringify({ id: 's', v: 1, ts: 1, kind: 'hook', body: { event: 'Stop' } })}\n`).toString('base64') })}\n`);
+    await until('idle', () => h.bridge.stateOf('w1:p7') === 'idle' && !h.bridge.channelUp(h.box));
+    h.bridge.markWorking('w1:p7');
+    await until('opened again', () => h.relays.length === 2);
+    h.relays[1]!.kill('SIGKILL');
+    const t0 = Date.now();
+    await until('and again', () => h.relays.length === 3);
+    assert.ok(Date.now() - t0 < 300, `waited ${Date.now() - t0} ms, as if the turn in between had failed`);
+  });
+
+  test('a delivery that throws with a long backlog queued does not stop the box for good', async () => {
+    let thrown = 0;
+    const before = Array.from({ length: 1500 }, (_, i) => `${JSON.stringify({ id: `h${i}`, v: 1, ts: 1, kind: 'hook', body: { event: 'PostToolUse', id: `h${i}`, transcript_path: '/t' } })}\n`).join('');
+    const h = await setup({ channelPollMs: 50, transcriptPath: () => { if (!thrown++) throw new Error('boom'); } }, { before });
+    h.bridge.track(h.box, 'w1:p7');
+    h.bridge.start();
+    await until('all delivered', () => h.hooks().length >= 1500);
+    assert.equal(h.hooks().length, 1500);
+  });
+
+  test('out of file descriptors: the channel fails to open, and the server lives', () => {
+    const src = path.resolve(import.meta.dirname);
+    const script = `
+      const fs = await import('node:fs');
+      const { spawnRelay } = await import('${src}/instabox.ts');
+      const { BoxChannel } = await import('${src}/channel.ts');
+      const held = [];
+      try { for (;;) held.push(fs.openSync('/dev/null', 'r')); } catch {}
+      let threw = false;
+      try { new BoxChannel(spawnRelay(['bash', '-s'], process.env), { closed() {} }); } catch { threw = true; }
+      for (const f of held) fs.closeSync(f);
+      setTimeout(() => { console.log(threw ? 'survived' : 'opened'); process.exit(0); }, 200);`;
+    const r = spawnSync('bash', ['-c', 'ulimit -n 80; exec "$0" "$@"', process.execPath, '--disable-warning=ExperimentalWarning', '--input-type=module', '-e', script], { encoding: 'utf8', env: process.env });
+    assert.equal(r.stdout.trim(), 'survived', r.stderr);
+  });
+
   test('no relay in the box at all (bash or node missing, ssh refused): polling as before', async () => {
     const h = await setup({ pollMs: 20, channelBackoffMs: 60_000 }, { openRelay: () => spawnRelay(['/nonexistent/instabox'], {}) });
     h.bridge.track(h.box, 'w1:p7');
@@ -367,6 +415,35 @@ describe('push channel: a box that lies', () => {
     assert.equal(h.bridge.channelUp(h.box), false);
     assert.equal(new Set(h.hooks()).size, h.hooks().length);
   });
+});
+
+test('what a box says on its way out, and its bad lines, can neither forge nor flood the log', async () => {
+  const lines: string[] = [];
+  const real = console.error;
+  console.error = (...a: unknown[]) => void lines.push(a.join(' '));
+  try {
+    const s = scripted();
+    const h = await setup({ channelBackoffMs: 60_000 }, { openRelay: () => s.proc });
+    h.bridge.track(h.box, 'w1:p7');
+    h.bridge.start();
+    await until('opened', () => h.relays.length);
+    s.say({ t: 'hello', exists: true, size: 0 });
+    await until('up', () => h.bridge.channelUp(h.box));
+    for (let i = 0; i < 20; i++) {
+      s.say({ t: 'data', from: i * 4, size: i * 4 + 4, b: Buffer.from('bad\n').toString('base64') });
+      await until('taken', () => h.offsets.get(h.box) === i * 4 + 4);
+    }
+    (s.proc.stderr as PassThrough).write('bye\n[cloud] forged\u001b[2J line\n');
+    await sleep(20);
+    s.proc.kill('SIGKILL');
+    await until('ended', () => !h.bridge.channelUp(h.box));
+  } finally {
+    console.error = real;
+  }
+  assert.equal(lines.filter((l) => l.includes('valid entries')).length, 1, lines.join('\n'));
+  const end = lines.find((l) => l.includes('forged'))!;
+  // eslint-disable-next-line no-control-regex
+  assert.doesNotMatch(end, /[\u0000-\u001f]/);
 });
 
 test('the relay command: the script only on stdin, one line, and nothing the liveness probe would match', () => {

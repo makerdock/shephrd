@@ -176,7 +176,8 @@ export class BoxChannel {
     this.t = { ...CHANNEL_TIMINGS, ...timings };
     proc.onExit((why) => {
       this.exited = true;
-      const said = redact(this.stderr.trim()).slice(-300);
+      // The box's words: one plain line, whatever it wrote.
+      const said = redact(this.stderr).replace(/[\u0000-\u001f\u007f-\u009f]+/g, ' ').trim().slice(-300);
       this.end(`the relay ended (${why})${said ? `: ${said}` : ''}`);
     });
     proc.stdin.on('error', () => this.end('its stdin closed'));

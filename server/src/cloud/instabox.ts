@@ -252,6 +252,11 @@ const RELAY_OPTIONS = ['-T', '-o', 'BatchMode=yes', '-o', 'ConnectTimeout=20', '
  */
 export function spawnRelay(argv: string[], env: NodeJS.ProcessEnv): RelayProcess {
   const child = ownChild(spawn(argv[0]!, argv.slice(1), { stdio: ['pipe', 'pipe', 'pipe'], env, detached: true }));
+  if (!child.stdin || !child.stdout || !child.stderr) {
+    // Out of file descriptors: Node made no pipes, and emits 'error' later, which unheard would take the server down.
+    child.on('error', () => {});
+    throw new Error("couldn't start the relay: no pipes (out of file descriptors?)");
+  }
   return {
     pid: child.pid,
     stdin: child.stdin,

@@ -318,12 +318,17 @@ export class CloudBridge {
     t.channelShort = t.seekOwed = false;
     t.behindAt = -1;
     t.missed = t.staleFrames = 0;
+    let up = false;
     try {
       const ch: BoxChannel = new BoxChannel(
         this.provider.openRelay(t.boxId, RELAY_COMMAND),
         {
           // A shorter outbox than we have read is another file (another user's home) or a truncated one: exec decides first.
-          hello: (size) => (size < t.offset ? ch.fail('its outbox is shorter than what was already read') : ch.seek(t.offset)),
+          hello: (size) => {
+            if (size < t.offset) return ch.fail('its outbox is shorter than what was already read');
+            up = true;
+            ch.seek(t.offset);
+          },
           data: (from, size, chunk) => {
             const before = t.offset;
             this.absorb(t, from, size, chunk);
@@ -342,7 +347,11 @@ export class CloudBridge {
             if (behind >= 0 && behind === t.behindAt) t.lastReadAt = 0;
             t.behindAt = behind;
           },
-          closed: (why) => this.channelClosed(t, why),
+          closed: (why) => {
+            // It came up and was closed on purpose (the turn ended): it worked, so earlier failures no longer count.
+            if (why === null && up) t.channelFails = 0;
+            this.channelClosed(t, why);
+          },
         },
         this.deps.channelTimings,
       );
@@ -364,7 +373,11 @@ export class CloudBridge {
 
   /** Read the box's outbox over exec and deliver everything new. */
   async read(t: Tracked) {
-    if (this.queued(t) > MAX_QUEUED) return;
+    if (this.queued(t) > MAX_QUEUED) {
+      // Normally still draining. If a delivery threw and ended the drain, this is what starts it again.
+      this.drainSoon(t);
+      return;
+    }
     const from = t.offset;
     const epoch = t.epoch;
     const ch = t.channel?.healthy() ? t.channel : null;
@@ -408,7 +421,7 @@ export class CloudBridge {
     const end = rest.lastIndexOf(10) + 1;
     if (!end) return 0;
     const parsed = parseOutboxChunk(rest.subarray(0, end).toString());
-    if (parsed.rejected) console.error(`[cloud] ${t.boxId}: ignored ${parsed.rejected} outbox line(s) that weren't valid entries`);
+    if (parsed.rejected) this.logFailure(t.boxId, "ignored outbox lines that weren't valid entries");
     // Saved before anything runs: a crash mid-chunk loses these entries rather than running a call twice.
     t.offset += end;
     this.deps.offsets?.save(t.boxId, t.offset);
