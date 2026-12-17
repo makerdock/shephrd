@@ -4,6 +4,9 @@ import { EventEmitter } from 'node:events';
 import type { Orchestrator, SpawnedAgent } from '@shephrd/shared';
 import type { Fleet } from '../fleet.ts';
 import type { WorkspaceAgents } from './agent.ts';
+import { Activity } from './activity.ts';
+import type { ReportQueue } from './report-queue.ts';
+import { kindOfText, routeOf, WINDOW_MS } from './report-router.ts';
 import { wireReports } from './reports.ts';
 
 // A fleet run's Workers live in their own herdr worktree workspaces (`wJ:p1`), not in their Session's (`w2`). Their facts
@@ -25,7 +28,7 @@ function setup(workspaceIds: string[]) {
   const warnings: string[] = [];
   const warn = mock.method(console, 'warn', (msg: string) => void warnings.push(msg));
   const note = wireReports(fleet as unknown as Fleet, agents as unknown as WorkspaceAgents);
-  return { fleet, orchestrators, reports, warnings, note, done: () => warn.mock.restore() };
+  return { fleet, agents, orchestrators, reports, warnings, note, done: () => warn.mock.restore() };
 }
 
 const BATCH = 46_000;
@@ -78,6 +81,80 @@ test('a stale ref whose herdr workspace is gone is ignored quietly', () => {
     assert.deepEqual(t.warnings, []);
     t.done();
   } finally {
+    mock.timers.reset();
+  }
+});
+
+// Every fact's route, at its source: what comes as a `[report]` and when, and what waits for the next turn. The text reads
+// back as a kind of the same route, so the backtest (scripts/backtest-report-router.ts) judges what the server does.
+test('urgent, normal and late facts are reported in their time; bookkeeping is held', async () => {
+  mock.timers.enable({ apis: ['setTimeout'] });
+  const t = setup(['w2']);
+  try {
+    const o = { ...session('w2:t4', 'w2'), session: { branch: 'feat/x', requestId: null }, agents: [{ paneId: 'w2:p4', status: 'idle' }] } as unknown as Orchestrator;
+    t.orchestrators.push(o);
+    const fleet = t.fleet as unknown as { lastMessage: () => Promise<string>; orchestratorOf: () => Orchestrator; refreshNow: () => void; emit: (e: string, x: unknown) => void };
+    let said = 'All done.';
+    fleet.lastMessage = async () => said;
+    fleet.orchestratorOf = () => o;
+    fleet.refreshNow = () => {};
+    const activity = new Activity(t.fleet as unknown as Fleet, t.note);
+    const digest = (t.agents as unknown as { digest: ReportQueue }).digest;
+    const lead = { paneId: 'w2:p4' };
+    const turn = (to: string) => fleet.emit('agent-status', { orchestrator: o, agent: lead, from: 'working', to });
+    const bash = (input: string, output = '') => activity.record({ event: 'PostToolUse', paneId: 'w2:p4', tool: 'Bash', input, output });
+    const cases: [string, () => void, 'urgent' | 'normal' | 'late' | 'routine'][] = [
+      ['blocked', () => turn('blocked'), 'urgent'],
+      ['question', () => { said = 'Which one do you want?'; turn('idle'); }, 'urgent'],
+      ['turn end', () => { said = 'All done.'; turn('idle'); }, 'normal'],
+      ['turn end, still running', () => { (o.spawned as unknown[]).push(worker('w2:p9', 'w2')); turn('idle'); }, 'routine'],
+      ['worker gone, others left', () => fleet.emit('worker-gone', { paneId: 'w2:p8', orchestratorId: o.id }), 'routine'],
+      ['last worker gone', () => { o.spawned.length = 0; fleet.emit('worker-gone', { paneId: 'w2:p9', orchestratorId: o.id }); }, 'normal'],
+      ['worker started', () => fleet.emit('worker-status', { orchestrator: o, worker: worker('w2:p9', 'w2'), from: null, to: 'working' }), 'routine'],
+      ['worker turn', () => fleet.emit('worker-status', { orchestrator: o, worker: worker('w2:p9', 'w2'), from: 'working', to: 'idle' }), 'routine'],
+      ['worker blocked', () => fleet.emit('worker-status', { orchestrator: o, worker: worker('w2:p9', 'w2'), from: 'working', to: 'blocked' }), 'urgent'],
+      ['opened', () => fleet.emit('orchestrator-added', { orchestrator: o }), 'routine'],
+      ['stuck tab', () => fleet.emit('cloud-link-escalated', { paneId: o.leadPaneId, kind: 'stuck', detail: 'Lost.' }), 'urgent'],
+      ['box deleted', () => fleet.emit('cloud-link-escalated', { paneId: o.leadPaneId, kind: 'deleted', detail: '' }), 'late'],
+      ['closed', () => fleet.emit('orchestrator-removed', { id: o.id, name: o.name, workspaceId: 'w2' }), 'routine'],
+      ['commit', () => bash('git commit -m "fix: x"'), 'routine'],
+      ['push', () => bash('git push'), 'routine'],
+      ['tests fail', () => bash('npm test', 'fail 2'), 'late'],
+      ['permission', () => activity.record({ event: 'Notification', paneId: 'w2:p4', message: 'Claude needs your permission' }), 'urgent'],
+      ['waiting', () => activity.record({ event: 'Notification', paneId: 'w2:p4', message: 'Claude is waiting for your input' }), 'normal'],
+    ];
+    for (const [name, emit, route] of cases) {
+      t.reports.clear();
+      emit();
+      await new Promise((r) => setImmediate(r));
+      const seen = () => t.reports.get('w2')?.length ?? 0;
+      if (route !== 'routine') {
+        const ms = WINDOW_MS[route];
+        mock.timers.tick(ms - 1);
+        assert.equal(seen(), 0, `${name}: not before its window`);
+        mock.timers.tick(1);
+        assert.equal(seen(), 1, `${name}: reported`);
+        assert.equal(digest.takeDigest('w2'), '', name);
+        // The last Worker gone reads like any other: only the server knows it was the last (the backtest counts them).
+        if (name !== 'last worker gone') assert.equal(routeOf(kindOfText(t.reports.get('w2')![0]!)!), route, name);
+      } else {
+        mock.timers.tick(60_000);
+        assert.equal(seen(), 0, `${name}: wakes nobody`);
+        const held = digest.takeDigest('w2').split('\n').at(-1)!.replace(/^- \d+m ago: /, '');
+        assert.equal(routeOf(kindOfText(held)!), 'routine', `${name}: ${held}`);
+        digest.settle('w2', true);
+      }
+    }
+    // The box goes while its Session is being closed: the echo of that close, not news.
+    t.reports.clear();
+    fleet.emit('cloud-link-escalated', { paneId: o.leadPaneId, kind: 'deleted', detail: '' });
+    mock.timers.tick(9_000);
+    fleet.emit('orchestrator-removed', { id: o.id, name: o.name, workspaceId: 'w2' });
+    mock.timers.tick(60_000);
+    assert.equal(t.reports.get('w2'), undefined);
+    assert.match(digest.takeDigest('w2'), /was deleted[\s\S]*was closed/);
+  } finally {
+    t.done();
     mock.timers.reset();
   }
 });

@@ -1320,7 +1320,12 @@ export function workspaceAgentRouter(fleet: Fleet, prompts: PromptParser) {
       attention.recoveryReported(o.id, { status: typeof status === 'string' ? status : '', summary: summary.trim(), needs: typeof needs === 'string' ? needs : null, askCard: decisionCard });
       const text = `"${o.name}" (${o.id}) reports [${typeof status === 'string' ? status : 'update'}]: ${summary.trim()}${typeof needs === 'string' && needs.trim() ? ` — needs: ${needs.trim()}` : ''}${delivered}${asked}`;
       remember({ kind: 'report', ref: o.id, workspaceId: o.workspaceId, text });
-      agents.get(o.workspaceId).report(`${text}${reqRec ? ` (request ${reqRec.id})` : ''}`);
+      agents.ownReport(o.workspaceId, {
+        ref: o.id,
+        status: typeof status === 'string' ? status : null,
+        text: `${text}${reqRec ? ` (request ${reqRec.id})` : ''}`,
+        carriesRequest: !!(typeof needs === 'string' && needs.trim()) || !!delivered || !!asked,
+      });
       res.json({ ok: true, delivered: 'workspace agent', ...(decisionCard ? { decision: decisionCard } : {}), ...(cardResult ? { card: cardResult } : {}), ...(media.length ? { media: media.length } : {}), ...(skipped.length ? { mediaSkipped: skipped } : {}), ...(mediaMissing ? { warning: mediaMissing } : {}), ...(reqRec?.delivery && status === 'delivered' ? { outcome: reqRec.delivery.outcome, artifactId: reqRec.delivery.artifactId ?? null } : {}) });
     } catch (err) {
       const code = err instanceof ScopeError || err instanceof OutcomeError ? err.status : (err as { status?: number }).status ?? 500;

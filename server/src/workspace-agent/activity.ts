@@ -2,6 +2,7 @@ import type { Orchestrator } from '@shephrd/shared';
 import type { Fleet } from '../fleet.ts';
 import { redact } from '../redact.ts';
 import type { Note } from './reports.ts';
+import { waitingKind } from './report-router.ts';
 
 /**
  * Live activity from inside each Claude Code session, pushed by the shephrd plugin's hooks (plugins/claude-code/hooks/
@@ -10,8 +11,8 @@ import type { Note } from './reports.ts';
  * - Every hook refreshes the fleet at once, so a session going working / blocked / idle shows without the poll delay.
  * - Each Project keeps a short rolling log (`recent`), which the Workspace agent sees in its per-turn context and in
  *   `list_sessions`, so it always knows what each Session is doing right now.
- * - Notable events become report facts straight away: commits, pushes, failing tests, a permission or input prompt, and
- *   a Worker (subagent) stopping. Routine tool calls only go in the log.
+ * - Notable events become report facts straight away: commits and pushes (bookkeeping, report-router.ts), failing tests, a
+ *   permission or input prompt, and a Worker (subagent) stopping. Routine tool calls only go in the log.
  */
 
 export interface HookEvent {
@@ -139,19 +140,19 @@ export class Activity {
   private notable(o: Orchestrator, who: 'lead' | 'worker', e: HookEvent) {
     const name = `${o.session ? 'Session' : 'Project'} "${o.name}" [${o.id}]${who === 'worker' ? ` (Worker ${e.paneId})` : ''}`;
     if (e.event === 'Notification' && e.message) {
-      this.note(o.workspaceId, o.id, `${name} is waiting: ${one(e.message, 200)}.`);
+      this.note(o.workspaceId, o.id, `${name} is waiting: ${one(e.message, 200)}.`, o.id, waitingKind(e.message));
       return;
     }
     if (e.event !== 'PostToolUse' || e.tool !== 'Bash' || !e.input) return;
     const cmd = e.input;
     const commit = cmd.match(/\bgit\s+(?:-C\s+\S+\s+)?commit\b.*?-m\s+["']([^"']+)/);
-    if (commit) this.note(o.workspaceId, o.id, `${name} committed: "${one(commit[1], 120)}".`);
-    else if (/\bgit\s+(?:-C\s+\S+\s+)?push\b/.test(cmd)) this.note(o.workspaceId, o.id, `${name} pushed its branch.`);
+    if (commit) this.note(o.workspaceId, o.id, `${name} committed: "${one(commit[1], 120)}".`, o.id, 'committed');
+    else if (/\bgit\s+(?:-C\s+\S+\s+)?push\b/.test(cmd)) this.note(o.workspaceId, o.id, `${name} pushed its branch.`, o.id, 'pushed');
     const failed = TEST_COMMAND.test(cmd) ? testFailure(e.output) : null;
     if (failed) {
       const list = (this.failures.get(o.id) ?? []).concat(Date.now()).slice(-KEEP);
       this.failures.set(o.id, list);
-      this.note(o.workspaceId, o.id, `${name} ran tests and they fail (${one(cmd, 80)}, ${failed}): ${one(e.output!.slice(-300), 300)}`);
+      this.note(o.workspaceId, o.id, `${name} ran tests and they fail (${one(cmd, 80)}, ${failed}): ${one(e.output!.slice(-300), 300)}`, o.id, 'tests-failed');
     }
   }
 }
