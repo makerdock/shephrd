@@ -9,7 +9,7 @@ import path from 'node:path';
 import type { RunnerChosenBy, ClosePreview, ClosedSession, CloseSessionResult, Orchestrator, RequestRecord, SessionOutcome, SessionRunner, TabAgentKind, TriageDecision, WorkKind, Workspace } from '@shephrd/shared';
 import { config } from '../config.ts';
 import type { Fleet } from '../fleet.ts';
-import { closePane, closeTab, createTab, deliverWhenReady, getSnapshot, readPane, removeWorktree, sendKeys, stampPane, startAgent, type HerdrError } from '../herdr/client.ts';
+import { HerdrError, type PromptDelivery, closePane, closeTab, createTab, deliverWhenReady, getPane, getSnapshot, readPane, removeWorktree, sendKeys, stampPane, startAgent } from '../herdr/client.ts';
 import { TOOL_LAUNCH_WAIT_MS, promptPane } from '../cloud/prompt.ts';
 import { locateOptions } from '../prompts/answer.ts';
 import { BRANCH_TOKEN, KIND_TOKEN, OUTCOME_TOKEN, PARENT_TOKEN, REQUEST_TOKEN, RUNNER_BY_TOKEN, RUNNER_REASON_TOKEN, SHORT_NAME_TOKEN } from '../herdr/model.ts';
@@ -19,13 +19,15 @@ import { SECRET_LINE } from '../secrets/help.ts';
 import { freeAgentName } from '../tabs/new-tab.ts';
 import { type UnsavedFacts, describeUnsaved, previewFacts, summaryPrompt, withSummary } from '../tabs/close-preview.ts';
 import { getRequest, listRequests, newRequest, remember, saveRequest } from './ledger.ts';
+import { openWork } from './background-work.ts';
+import { pendingSend, pendingSends, queueSend } from './session-sends.ts';
 import { PLAN_FIRST_NOTE, intakeGate, markDispatched } from './intake.ts';
 import { finishPlan } from './plan-registry.ts';
 import { enrichPrompt, withEnrichment } from './enrich.ts';
 import { sessionMemoryBlock } from '../memory/inject.ts';
 import { markActed, stillRunning } from './phase.ts';
-import { recordClosed, setWorktreeKept } from './archive.ts';
-import { isUnder, linkedWorktree, real } from '../worktrees/git.ts';
+import { recordClosed, setWorktreeKept, unrecordClosed } from './archive.ts';
+import { isUnder, linkedWorktree, oneWorktreeAdd, real } from '../worktrees/git.ts';
 import { isSessionWorktree, retire, withWorktrees } from '../worktrees/retire.ts';
 import { readHarnessSettings } from '../settings.ts';
 import type { Activity } from './activity.ts';
@@ -59,7 +61,12 @@ import { READ_BYTES, untrustedBlock } from '../untrusted.ts';
  * Older Sessions were their own herdr worktree workspaces (`herdr worktree create`); closing one still removes that.
  */
 
-const run = promisify(execFile);
+const exec = promisify(execFile);
+/** `exec`, with every `git worktree add` waiting its turn (worktrees/git.ts). */
+const run = (cmd: string, args: string[], opts: { timeout?: number } = {}) => {
+  const go = () => exec(cmd, args, { ...opts, encoding: 'utf8' });
+  return args.includes('worktree') && args.includes('add') ? oneWorktreeAdd(go) : go();
+};
 
 /** What each Session's first prompt ends with, so it reports back. (The `pr` outcome's footer; `outcomeFooter` in outcomes.ts has every outcome's.) */
 export const REPORTING_FOOTER = [
@@ -119,15 +126,41 @@ async function baseRef(root: string): Promise<string> {
   return 'HEAD';
 }
 
-/** A new workspace's shell takes a moment to come up; herdr refuses `agent.start` until it has (`agent_pane_busy`, "not an available shell"). */
+/** Agent names a start is using right now: herdr's snapshot shows one only once its agent is up. */
+const startingNames = new Set<string>();
+
+/**
+ * `name`, or the next free one when a start running beside this one has it: both read the same snapshot, and herdr refuses
+ * a name that is taken. No await between the look and the claim.
+ */
+async function claimName(name: string): Promise<string> {
+  let free = name;
+  if (startingNames.has(name)) {
+    const snap = await getSnapshot();
+    const beside = [...startingNames].map((n) => ({ name: n }) as (typeof snap.agents)[number]);
+    free = freeAgentName(name.replace(/-\d+$/, ''), { ...snap, agents: [...snap.agents, ...beside] });
+  }
+  startingNames.add(free);
+  return free;
+}
+
+/**
+ * A new workspace's shell takes a moment to come up; herdr refuses `agent.start` until it has (`agent_pane_busy`, "not an
+ * available shell"). `name` is changed when another start is using it (`claimName`).
+ */
 export async function startWhenShellReady(paneId: string, kind: TabAgentKind | string, name: string, args: string[] = []) {
-  for (let i = 0; ; i++) {
-    try {
-      return await startAgent(paneId, kind, name, 60_000, args);
-    } catch (err) {
-      if (i >= 20 || (err as HerdrError).code !== 'agent_pane_busy') throw err;
-      await new Promise((r) => setTimeout(r, 500));
+  const mine = await claimName(name);
+  try {
+    for (let i = 0; ; i++) {
+      try {
+        return await startAgent(paneId, kind, mine, 60_000, args);
+      } catch (err) {
+        if (i >= 20 || (err as HerdrError).code !== 'agent_pane_busy') throw err;
+        await new Promise((r) => setTimeout(r, 500));
+      }
     }
+  } finally {
+    startingNames.delete(mine);
   }
 }
 
@@ -173,9 +206,9 @@ export function acceptOwnWorktreeTrust(paneId: string, worktreePath: string) {
         return;
       }
     }
-    if (Date.now() < deadline) setTimeout(() => void tick(), 1000);
+    if (Date.now() < deadline) setTimeout(() => void tick(), 1000).unref();
   };
-  setTimeout(() => void tick(), 1000);
+  setTimeout(() => void tick(), 1000).unref();
 }
 
 /**
@@ -309,7 +342,8 @@ export async function resolveRunner(ws: Workspace, opts: { runner?: SessionRunne
   // The repo facts matter only when a box is a candidate: nothing asked for, and Instabox on or the Workspace pinned to it.
   if (opts.runner || (!enabled && pin !== 'cloud') || pin === 'local') return chooseRunner({ ...rest, reason, pin, enabled, repo: null, committed: false });
   const root = ws.root ?? '';
-  return chooseRunner({ ...rest, reason, pin, enabled, repo: await originRepo(root), committed: !!root && (await hasCommits(root)) });
+  const [repo, committed] = await Promise.all([originRepo(root), root ? hasCommits(root) : false]);
+  return chooseRunner({ ...rest, reason, pin, enabled, repo, committed });
 }
 
 /** Where a Session's worktree goes: `<dataDir>/worktrees/<repo>/<branch>`, outside the repo so it stays clean. */
@@ -500,17 +534,90 @@ async function spawnCloudSession(ws: Workspace, opts: { title: string; shortName
 /** In a cloud box `publish_artifact` works with a `path`: the page (and its assets) is uploaded to Shephrd. Inline `content` is capped. */
 const CLOUD_DOC_NOTE = '\nIn a cloud box `publish_artifact` works: pass `path` to an HTML or Markdown file, or a folder with index.html and its assets (a plan-lens page), and it is uploaded to Shephrd; then deliver with its `artifactId`. Do not inline a long page as `content`: from a box an inline string is capped at about 32 KB.';
 
-/** Route a refined prompt to an existing Session (or any Project of the Workspace) and log it on the request. */
-export async function sendToSession(o: Orchestrator, prompt: string, request: { text: string; requestId?: string } | null): Promise<string | null> {
-  await promptPane(o.leadPaneId, systemTurn('from the Workspace agent', prompt), { launchWaitMs: TOOL_LAUNCH_WAIT_MS });
+type SendRequest = { text: string; requestId?: string } | null;
+
+/** Route a refined prompt to an existing Session (or any Project of the Workspace) and log it on the request. Waits for the delivery. */
+export async function sendToSession(o: Orchestrator, prompt: string, request: SendRequest): Promise<string | null> {
+  await deliverTo(o, prompt);
+  if (!request) return null;
+  const req = requestOf(o, prompt, request).req;
+  linkSend(req, o);
+  return req.id;
+}
+
+async function deliverTo(o: Orchestrator, prompt: string): Promise<PromptDelivery> {
+  const delivery = await promptPane(o.leadPaneId, systemTurn('from the Workspace agent', prompt), { launchWaitMs: TOOL_LAUNCH_WAIT_MS });
   markActed(o.id, Date.now(), false);
   cloudActed(o.leadPaneId);
-  if (!request) return null;
-  const req = (request.requestId && getRequest(request.requestId)) || newRequest(o.workspaceId, request.text, prompt);
+  return delivery;
+}
+
+function requestOf(o: Orchestrator, prompt: string, request: NonNullable<SendRequest>): { req: RequestRecord; created: boolean } {
+  const known = request.requestId ? getRequest(request.requestId) : null;
+  return known ? { req: known, created: false } : { req: newRequest(o.workspaceId, request.text, prompt), created: true };
+}
+
+function linkSend(req: RequestRecord, o: Orchestrator) {
+  // Cancelled before any Session had it: the message that opened it wasn't delivered, and here it is again.
+  if (req.status === 'open' || (req.status === 'cancelled' && !req.sessions.length)) req.status = 'in-progress';
   if (!req.sessions.some((s) => s.orchestratorId === o.id)) req.sessions.push({ orchestratorId: o.id, paneId: o.leadPaneId, label: o.name });
-  if (req.status === 'open') req.status = 'in-progress';
   saveRequest(req);
-  return req.id;
+}
+
+export type QueuedSend = { ok: true; id: string; requestId: string | null; ahead: number; duplicate?: true } | { ok: false; reason: string };
+
+/**
+ * `sendToSession` that answers before the message is delivered (`session-sends.ts`: in order per Session, failures
+ * reported). Refused now: an empty message, a Session being closed, one whose agent is blocked on a prompt. The ledger
+ * request exists, and its id is returned, at once; the Session is linked to it when the message is there, and a request
+ * made for a message that surely never arrived is cancelled.
+ */
+export async function sendInBackground(
+  o: Orchestrator,
+  prompt: string,
+  request: SendRequest,
+  /** `current`: the Session as it is when its turn comes (its lead's pane can change). */
+  deps: { report: (message: string) => void; current?: () => Orchestrator | undefined; deliver?: typeof deliverTo; limitMs?: number },
+): Promise<QueuedSend> {
+  if (!prompt.trim()) return { ok: false, reason: 'The message is empty; nothing was sent.' };
+  // The fleet state can be a moment behind: herdr is asked before a message is refused over it (it refuses a blocked agent too).
+  const lead = o.agents.find((a) => a.paneId === o.leadPaneId);
+  if (lead?.status === 'blocked' && (await getPane(o.leadPaneId).catch(() => null))?.agent_status === 'blocked') {
+    return { ok: false, reason: `"${o.name}" is blocked, waiting on a prompt of its own; that has to be answered first. Nothing was sent.` };
+  }
+  if (isClosing(o.id)) return { ok: false, reason: `"${o.name}" is being closed. Nothing was sent.` };
+  // No await from here on: a second call with the same text sees the first.
+  const waiting = pendingSend(o.id, prompt);
+  if (waiting) return { ok: true, ...waiting, ahead: 0, duplicate: true };
+  const ledger = request ? requestOf(o, prompt, request) : null;
+  const requestId = ledger?.req.id ?? null;
+  const deliver = deps.deliver ?? deliverTo;
+  const { id, ahead } = queueSend({
+    workspaceId: o.workspaceId,
+    sessionId: o.id,
+    sessionName: o.name,
+    prompt,
+    requestId,
+    report: deps.report,
+    limitMs: deps.limitMs,
+    deliver: async () => {
+      // Closed from the app meanwhile: wait for how that ends. A close that was refused leaves the Session, and the message goes.
+      await closingRuns.get(o.id);
+      if (isClosing(o.id)) throw new HerdrError('session_closed', 'the Session was closed first');
+      return deliver(deps.current?.() ?? o, prompt);
+    },
+    settled: (arrived) => {
+      // Read again: it may have changed while the message waited.
+      const req = requestId ? getRequest(requestId) : null;
+      if (!req) return;
+      if (arrived) linkSend(req, deps.current?.() ?? o);
+      else if (ledger!.created && req.status === 'open' && !req.sessions.length) {
+        req.status = 'cancelled';
+        saveRequest(req);
+      }
+    },
+  });
+  return { ok: true, id, requestId, ahead };
 }
 
 export type CloseOutcome =
@@ -529,10 +636,9 @@ export async function unsaved(checkout: string): Promise<string[]> {
 /** `unsaved` as numbers, for the close button's facts (`tabs/close-preview.ts`). */
 export async function unsavedFacts(checkout: string): Promise<UnsavedFacts> {
   const git = (...args: string[]) => run('git', ['-C', checkout, ...args], { timeout: 15_000 }).then((r) => r.stdout.trim(), () => null);
-  const status = await git('status', '--porcelain');
+  const [status, ahead] = await Promise.all([git('status', '--porcelain'), git('rev-list', '--count', '@{u}..HEAD')]);
   if (status === null) return { readable: false, uncommitted: 0, unpushed: 0, noUpstream: false };
   const uncommitted = status ? status.split('\n').length : 0;
-  const ahead = await git('rev-list', '--count', '@{u}..HEAD');
   if (ahead !== null) return { readable: true, uncommitted, unpushed: Number(ahead) || 0, noUpstream: false };
   const branch = await git('rev-parse', '--abbrev-ref', 'HEAD');
   // `--exclude` before `--branches` takes the short branch name (not `refs/heads/…`).
@@ -578,39 +684,125 @@ export async function closeTarget(fleet: Fleet, o: Orchestrator) {
  * first; any `warn` finding (uncommitted or unpushed work, an open PR, a working agent) stops it unless `force`. A
  * Session's worktree is removed too (git refuses a dirty one unless forced); a plain Project tab is just closed."
  */
-export async function closeSession(
-  fleet: Fleet,
-  o: Orchestrator,
-  opts: { reason: string; auto?: boolean; prs?: ClosedSession['prs']; discard?: boolean; stop?: boolean },
-): Promise<CloseOutcome> {
-  // One close per tab: a second caller (the auto-close sweep and the Workspace agent, or two sweeps) while it runs, or
-  // moments after, gets a refusal instead of writing a second record and report.
-  const busy = closing.get(o.id);
-  if (busy && Date.now() - busy < CLOSE_SETTLE_MS) return { closed: false, reason: `"${o.name}" is already being closed.` };
-  closing.set(o.id, Infinity);
-  try {
-    const out = await closeNow(fleet, o, opts);
-    if (!out.closed) closing.delete(o.id);
-    else closing.set(o.id, Date.now());
-    return out;
-  } catch (err) {
-    closing.delete(o.id);
-    throw err;
-  }
+export async function closeSession(fleet: Fleet, o: Orchestrator, opts: CloseOpts): Promise<CloseOutcome> {
+  return closeOnce(o, async (finish) => {
+    const step = await prepareClose(fleet, o, opts, false);
+    if (!step.closed) return step;
+    const removedWorktree = await step.teardown();
+    finish(true);
+    return { closed: true, closedId: step.closedId, removedWorktree, kept: step.kept };
+  });
 }
+
+export type BackgroundClose = { closed: true; closedId: string; teardown: 'background'; kept: string[] } | { closed: false; reason: string };
+
+/**
+ * `closeSession` that answers once the decision is made and the closed record exists. Every refusal is still an answer:
+ * working, unsaved or unpushed work (a cloud box is looked into), an upload in flight, messages not delivered yet. What
+ * goes on behind the answer is the teardown, and nothing in it trusts that first look:
+ *
+ * - a cloud box goes through the whole `closeCloud` again, so it is looked at right before it is deleted. If it is refused
+ *   then, or can't be deleted, the tab stays open, the closed record is taken back and the Workspace agent is told;
+ * - a worktree is checked again after it is out of the way (`removeOwnWorktree`) and put back if anything is unsaved.
+ *
+ * Until it ends the tab counts as closing: no second close, no message to it, and a reopen waits for it (`closeSettled`).
+ */
+export async function closeInBackground(fleet: Fleet, o: Orchestrator, opts: CloseOpts, report: (message: string) => void): Promise<BackgroundClose> {
+  return closeOnce(o, async (finish) => {
+    const step = await prepareClose(fleet, o, opts, true);
+    if (!step.closed) return step;
+    const { closedId, kept } = step;
+    const answered = [...kept];
+    const work = openWork({ workspaceId: o.workspaceId, kind: 'close', key: `close:${o.id}`, what: `"${o.name}" [${o.id}]`, ref: closedId, report });
+    const settled = (closingRuns.get(o.id) ?? Promise.resolve()).finally(() => tearingDown.delete(closedId));
+    tearingDown.set(closedId, settled);
+    void step
+      .teardown()
+      .then(
+        () => {
+          finish(true);
+          const stayed = kept.filter((k) => !answered.includes(k));
+          work.end(stayed.length ? `"${o.name}" [${o.id}] is closed (${closedId}), but its worktree stays on disk: ${stayed.join(', ')}.` : null);
+        },
+        (err: Error) => {
+          if (err instanceof BoxStays) {
+            unrecordClosed(closedId);
+            finish(false);
+            work.end(`"${o.name}" [${o.id}] was not closed after all, and its tab and box are still there (${closedId} is gone): ${err.message}`);
+            return;
+          }
+          finish(false);
+          work.end(`Closing "${o.name}" [${o.id}] (${closedId}) did not finish: ${err.message}. If list_sessions still shows it, close_session it again.`);
+        },
+      )
+      .finally(() => fleet.refreshNow?.());
+    return { closed: true, closedId, teardown: 'background', kept: answered };
+  });
+}
+
+type CloseOpts = { reason: string; auto?: boolean; prs?: ClosedSession['prs']; discard?: boolean; stop?: boolean };
+
+/** The box was refused, or could not be deleted, when the teardown came to it: nothing of the Session is gone. */
+class BoxStays extends Error {}
 
 /** Tabs `closeSession` is closing or just closed, by when; a stale herdr snapshot may list one a moment longer. */
 const closing = new Map<string, number>();
 const CLOSE_SETTLE_MS = 60_000;
+/** Settles when the close of this tab has ended, teardown included, whichever way. */
+const closingRuns = new Map<string, Promise<void>>();
+/** The same, by closed record, while a teardown runs in the background. */
+const tearingDown = new Map<string, Promise<void>>();
 
-async function closeNow(
+const isClosing = (id: string) => Date.now() - (closing.get(id) ?? 0) < CLOSE_SETTLE_MS;
+
+/** Wait until the close recorded as `closedId` is over (it may have been taken back). At once when nothing runs. */
+export const closeSettled = async (closedId: string): Promise<void> => tearingDown.get(closedId);
+
+/**
+ * One close per tab: a second caller (the auto-close sweep and the Workspace agent, or two sweeps) while it runs, or
+ * moments after, gets a refusal instead of writing a second record and report. `run` calls `finish` when the close is
+ * over; a refusal or an error ends it here.
+ */
+async function closeOnce<T extends { closed: boolean }>(o: Orchestrator, run: (finish: (closed: boolean) => void) => Promise<T>): Promise<T | { closed: false; reason: string }> {
+  if (isClosing(o.id)) return { closed: false, reason: `"${o.name}" is already being closed.` };
+  closing.set(o.id, Infinity);
+  let settle!: () => void;
+  closingRuns.set(o.id, new Promise<void>((r) => (settle = r)));
+  const finish = (closed: boolean) => {
+    if (closed) closing.set(o.id, Date.now());
+    else closing.delete(o.id);
+    closingRuns.delete(o.id);
+    settle();
+  };
+  try {
+    const out = await run(finish);
+    if (!out.closed) finish(false);
+    return out;
+  } catch (err) {
+    finish(false);
+    throw err;
+  }
+}
+
+/**
+ * Everything of a close before its teardown: the refusals, then the closed record. `later`: the teardown runs after the
+ * caller has answered, so a cloud box is only looked at here and deleted there; otherwise the box goes here, before the record.
+ */
+async function prepareClose(
   fleet: Fleet,
   o: Orchestrator,
-  opts: { reason: string; auto?: boolean; prs?: ClosedSession['prs']; discard?: boolean; stop?: boolean },
-): Promise<CloseOutcome> {
+  opts: CloseOpts,
+  later: boolean,
+): Promise<{ closed: false; reason: string } | { closed: true; closedId: string; kept: string[]; teardown: () => Promise<boolean> }> {
+  // Messages the Workspace agent sent that are not there yet would be lost. Only the user's own close goes ahead (they are reported).
+  const unsent = opts.stop ? 0 : pendingSends(o.id);
+  if (unsent) return { closed: false, reason: `"${o.name}" has ${unsent} message${unsent === 1 ? '' : 's'} from you still being delivered; closing would lose ${unsent === 1 ? 'it' : 'them'}. Try again in a moment.` };
   // A file the Session is handing to Shephrd (upload_artifact) must land first, `discard` or not.
   const uploading = inFlightFor({ orchestratorId: o.id, boxId: o.session?.cloud?.box });
   if (uploading.length) return { closed: false, reason: `"${o.name}": ${inFlightNote(uploading)}.` };
+  // A close from the app or the agent passes no PRs (only auto-close does): keep the ones it raised, from its request,
+  // its last plan and the PRs its harness opened, so the closed Session still links to them. Read beside the checks.
+  const raised = opts.prs ? Promise.resolve(opts.prs) : closingPrs(fleet, o).catch(() => []);
   const { lead, cwd, isWorktree, main, branch, shared } = await closeTarget(fleet, o);
   if (lead?.status === 'working' && !opts.stop) return { closed: false, reason: `"${o.name}" is working right now; closing would cut it off.` };
   // A worktree another tab is in stays, so closing this tab loses nothing in it.
@@ -621,13 +813,11 @@ async function closeNow(
   }
   // A cloud Session's work is in its box: check it there (unless discarding), then delete the box before the tab goes.
   if (o.session?.cloud) {
-    const box = await closeCloud(o, { discard: !!opts.discard });
+    const box = await closeCloud(o, { discard: !!opts.discard, check: later });
     if (!box.closed) return { closed: false, reason: `"${o.name}": ${box.reason}` };
   }
   const kept: string[] = shared ? ['another tab is in it'] : [];
-  // A close from the app or the agent passes no PRs (only auto-close does): keep the ones it raised, from its request,
-  // its last plan and the PRs its harness opened, so the closed Session still links to them.
-  const prs = opts.prs ?? (await closingPrs(fleet, o).catch(() => []));
+  const prs = await raised;
   const closedId = recordClosed({
     workspaceId: o.workspaceId,
     name: o.name,
@@ -648,37 +838,46 @@ async function closeNow(
     auto: !!opts.auto,
   });
   recordClosedAs({ id: o.id, workspaceId: o.workspaceId, title: o.name, shortName: o.session?.shortName, branch: o.session?.branch ?? branch ?? null, requestId: o.session?.requestId ?? null, closedId, closedAt: Date.now(), prs: (opts.prs ?? []).map((p) => ({ url: p.url, number: p.number, title: null })) });
-  let removedWorktree = false;
-  const ownWorkspace = o.session && !o.session.inTab ? o.session.herdrWorkspaceId : undefined;
-  const freeScratch = closingScratch(fleet, { tab: o.id, workspace: ownWorkspace }, o.agents.map((a) => a.sessionId));
-  if (o.session && !o.session.inTab) {
-    // An older Session: its own herdr worktree workspace.
-    await removeWorktree(o.session.herdrWorkspaceId, !!opts.discard);
-    removedWorktree = true;
-  } else {
-    await closeTab(o.id);
-    if (isWorktree && main && !shared) {
-      const why = await removeOwnWorktree(cwd, main, !!opts.discard);
-      removedWorktree = !why;
-      if (why) {
-        console.error(`[sessions] worktree remove ${cwd} failed:`, why);
-        setWorktreeKept(closedId, [why]);
-        kept.push(why);
+
+  /** Whether its worktree was removed; why not goes on `kept`. */
+  const teardown = async (): Promise<boolean> => {
+    if (later && o.session?.cloud) {
+      const box = await closeCloud(o, { discard: !!opts.discard }).catch((err: Error) => ({ closed: false as const, reason: `its box could not be deleted: ${err.message}` }));
+      if (!box.closed) throw new BoxStays(box.reason);
+    }
+    let removedWorktree = false;
+    const ownWorkspace = o.session && !o.session.inTab ? o.session.herdrWorkspaceId : undefined;
+    const freeScratch = closingScratch(fleet, { tab: o.id, workspace: ownWorkspace }, o.agents.map((a) => a.sessionId));
+    if (o.session && !o.session.inTab) {
+      // An older Session: its own herdr worktree workspace.
+      await removeWorktree(o.session.herdrWorkspaceId, !!opts.discard);
+      removedWorktree = true;
+    } else {
+      await closeTab(o.id);
+      if (isWorktree && main && !shared) {
+        const why = await removeOwnWorktree(cwd, main, !!opts.discard);
+        removedWorktree = !why;
+        if (why) {
+          console.error(`[sessions] worktree remove ${cwd} failed:`, why);
+          setWorktreeKept(closedId, [why]);
+          kept.push(why);
+        }
       }
     }
-  }
-  freeScratch();
-  const req = o.session?.requestId ? getRequest(o.session.requestId) : null;
-  if (req) {
-    const open = req.sessions.filter((s) => s.orchestratorId !== o.id && fleet.orchestrators().some((x) => x.id === s.orchestratorId));
-    if (!open.length && req.status !== 'cancelled') {
-      req.status = 'done';
-      finishPlan(req.id);
+    freeScratch();
+    const req = o.session?.requestId ? getRequest(o.session.requestId) : null;
+    if (req) {
+      const open = req.sessions.filter((s) => s.orchestratorId !== o.id && fleet.orchestrators().some((x) => x.id === s.orchestratorId));
+      if (!open.length && req.status !== 'cancelled') {
+        req.status = 'done';
+        finishPlan(req.id);
+      }
+      saveRequest(req);
+      remember({ kind: 'note', ref: req.id, workspaceId: req.workspaceId, text: `Session "${o.name}" closed${opts.auto ? ' automatically' : ''} (${opts.reason}); request ${req.id} is ${req.status}.` });
     }
-    saveRequest(req);
-    remember({ kind: 'note', ref: req.id, workspaceId: req.workspaceId, text: `Session "${o.name}" closed${opts.auto ? ' automatically' : ''} (${opts.reason}); request ${req.id} is ${req.status}.` });
-  }
-  return { closed: true, closedId, removedWorktree, kept };
+    return removedWorktree;
+  };
+  return { closed: true, closedId, kept, teardown };
 }
 
 /** The PRs a Session raised, as its closed record keeps them: request, last plan, opened by its lead or Workers; this repo only. */

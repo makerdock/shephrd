@@ -32,11 +32,12 @@ import { warmCheapModel } from './workspace-agent/cheap-model.ts';
 import { setupPath } from './setup/exec.ts';
 import { startLoadGuard } from './system/live.ts';
 import { registerLaunchers } from './system/launchers.ts';
+import { startInterruptedReports } from './workspace-agent/background-work.ts';
 import { sweepUploads } from './handoff/store.ts';
 import { startWorktreeSweep } from './worktrees/live.ts';
 import { scratch, startScratchCleanup } from './scratch/live.ts';
 import { migrationsFor } from './workspace-agent/migration.ts';
-import { startAutoUpdate } from './update/auto-live.ts';
+import { idleSources, startAutoUpdate } from './update/auto-live.ts';
 import { registryOf } from './skills/routes.ts';
 import { SkillsService } from './skills/service.ts';
 import { createUpdates, startUpdateTimer } from './skills/updates.ts';
@@ -61,6 +62,8 @@ startCloud(fleet);
 startLoadGuard(fleet);
 // The hard local-agent limit's queue (system/slots.ts): launches left waiting by the last run start again from here.
 registerLaunchers(fleet);
+// What the Workspace agents' tools had accepted when the last run ended (workspace-agent/background-work.ts): said once, as a [report].
+startInterruptedReports(fleet, () => idleSources.agents);
 // Session worktrees whose work is over (worktrees/): removed on start and hourly; unsure ones go on a Needs-you card.
 startWorktreeSweep(fleet);
 // Self-update and housekeeping (update/auto.ts): only while the idle gate says nothing is happening; settings in <dataDir>/auto-update.json.

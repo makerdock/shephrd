@@ -104,6 +104,11 @@ export function recordClosedAs(o: { id: string; workspaceId: string; title: stri
   markClosed.run(o.closedId, o.closedAt, JSON.stringify(o.prs), o.id);
 }
 
+/** The close recorded as `closedId` did not happen: its Session is open again. */
+export function clearClosed(closedId: string): void {
+  db.prepare(`UPDATE session_records SET closed_id = NULL, closed_at = NULL, prs = '[]' WHERE closed_id = ?`).run(closedId);
+}
+
 /** The record for a tab id or a closed-session id (`cs_…`); null when there is none. */
 export function getRecord(id: string): SessionRecord | null {
   const row = (byId.get(id) ?? byClosed.get(id)) as Row | undefined;

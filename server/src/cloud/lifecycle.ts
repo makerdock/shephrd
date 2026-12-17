@@ -296,29 +296,37 @@ export class CloudBoxes {
   }
 
   /**
-   * Close a Session's box. Without `discard`, refuses while the checkout has uncommitted or unpushed work, or can't be
-   * read (a box that's gone has nothing to lose). With `discard`, deletes regardless.
+   * Whether `close` would delete this box now: nothing is changed. `deleted`: there is a box to delete (one that's gone has
+   * nothing to lose). Without `discard`, refuses while the checkout has uncommitted or unpushed work, or can't be read.
    */
-  async close(boxId: string, repo: string | undefined, opts: { discard: boolean }): Promise<CloseBoxOutcome> {
+  async closable(boxId: string, repo: string | undefined, opts: { discard: boolean }): Promise<CloseBoxOutcome> {
+    const look = () => this.provider.exec(boxId, unpushedScript(repo), { timeoutMs: 60_000 }).catch(() => null);
+    // Two CLI calls: a box this instance recorded as its own is looked into while the list is read. Any other waits for the list.
+    const early = !opts.discard && this.recorded().has(boxId) ? look() : null;
     // Only a box this instance made is ever deleted: a foreign or untagged one (or an unreadable list) is left alone.
     const mine = await this.alive().catch(() => null);
     if (!mine) return { closed: false, reason: "the provider's box list can't be read, so it can't be checked that the box is this instance's" };
     const box = mine.find((b) => b.id === boxId);
-    if (!box) {
-      this.forgetRecord(boxId);
-      return { closed: true, deleted: false };
-    }
+    if (!box) return { closed: true, deleted: false };
     if (!this.owns(box)) return { closed: false, reason: `the box ${boxId} was not made by this Shephrd instance, so it is left alone` };
     // Never under an upload: the file is still being read out of the box (with or without `discard`).
     const uploading = inFlightFor({ boxId });
     if (uploading.length) return { closed: false, reason: `the box is ${inFlightNote(uploading).replace(/^it is /, '')}` };
     if (!opts.discard) {
-      const out = await this.provider.exec(boxId, unpushedScript(repo), { timeoutMs: 60_000 }).catch(() => null);
+      const out = await (early ?? look());
       const facts = parseUnpushed(out?.code === 0 ? out.stdout : '');
       const lost = describeUnpushed(facts);
       if (lost.length) return { closed: false, branch: facts.branch, reason: `the cloud box has ${lost.join(', ')}. Have it commit, push and open a PR, or close with discard: true to drop it.` };
     }
-    await this.removeBox(boxId);
     return { closed: true, deleted: true };
+  }
+
+  /** Close a Session's box: `closable`, looked at right before the box is deleted. With `discard`, its work is dropped. */
+  async close(boxId: string, repo: string | undefined, opts: { discard: boolean }): Promise<CloseBoxOutcome> {
+    const out = await this.closable(boxId, repo, opts);
+    if (!out.closed) return out;
+    if (out.deleted) await this.removeBox(boxId);
+    else this.forgetRecord(boxId);
+    return out;
   }
 }
