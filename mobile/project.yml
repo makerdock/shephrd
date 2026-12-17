@@ -137,6 +137,10 @@ targets:
       # The load guard's reading (`SystemLoad`, the SSE `load` event), Foundation only: the Overview's overloaded banner.
       - path: ../mac/Sources/Shephrd/Models/SystemLoad.swift
         group: Shared
+      # Agent config drift (`AgentConfigState`, `AgentConfigReport`, `SessionConfigRow`): Wire.swift's
+      # `WorkspaceAgentState.config` needs it (Foundation only; `LenientEnum` is in Wire.swift).
+      - path: ../mac/Sources/Shephrd/Models/AgentConfig.swift
+        group: Shared
       # Certificate pinning for the LAN listener (`PinningDelegate`), Foundation + CryptoKit + Security only.
       - path: ../mac/Sources/Shephrd/Networking/Pinning.swift
       - path: ../mac/Sources/Shephrd/Models/Composio.swift
