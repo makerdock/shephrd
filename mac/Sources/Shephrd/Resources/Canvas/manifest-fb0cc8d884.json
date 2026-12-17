@@ -1,0 +1,125 @@
+{
+ "entry": "canvas-1ZODSMR3G.js",
+ "assets": {
+  "canvaskit.wasm": "canvaskit-068a1bddc4.wasm",
+  "harfbuzz.wasm": "harfbuzz-6eeed8e1bc.wasm",
+  "taffy.wasm": "taffy-dc3fdc9c96.wasm",
+  "InterVariable.ttf": "InterVariable-4989b12592.ttf",
+  "Inter-SemiBold.ttf": "Inter_SemiBold-e7a1aaf7ed.ttf",
+  "OpenPencilEmojiMetrics-Regular.ttf": "OpenPencilEmojiMetrics_Regular-cc2da572f0.ttf"
+ },
+ "files": [
+  {
+   "file": "InterVariable-4989b12592.ttf",
+   "bytes": 879708
+  },
+  {
+   "file": "Inter_SemiBold-e7a1aaf7ed.ttf",
+   "bytes": 326048
+  },
+  {
+   "file": "LICENSES_runtime-abb4c1f08f.md",
+   "bytes": 1090
+  },
+  {
+   "file": "OpenPencil.LICENSE-38ac54d3b4.md",
+   "bytes": 1100
+  },
+  {
+   "file": "OpenPencilEmojiMetrics_Regular-cc2da572f0.ttf",
+   "bytes": 303220
+  },
+  {
+   "file": "canvas-1ZODSMR3G.js",
+   "bytes": 5103
+  },
+  {
+   "file": "canvaskit-068a1bddc4.wasm",
+   "bytes": 9961010
+  },
+  {
+   "file": "chunk-12TR4EBO7.js",
+   "bytes": 254441
+  },
+  {
+   "file": "chunk-13K3562WB.js",
+   "bytes": 791
+  },
+  {
+   "file": "chunk-157JHO3RV.js",
+   "bytes": 190431
+  },
+  {
+   "file": "chunk-15VMGJR4K.js",
+   "bytes": 137
+  },
+  {
+   "file": "chunk-1BMLZ2I6I.js",
+   "bytes": 137
+  },
+  {
+   "file": "chunk-1DA5RYSKH.js",
+   "bytes": 80145
+  },
+  {
+   "file": "chunk-1DW4HTRNC.js",
+   "bytes": 109939
+  },
+  {
+   "file": "chunk-1FUARIMU2.js",
+   "bytes": 137
+  },
+  {
+   "file": "chunk-1MKPWY3IB.js",
+   "bytes": 789691
+  },
+  {
+   "file": "chunk-1MOOOWTFB.js",
+   "bytes": 806225
+  },
+  {
+   "file": "chunk-1N7RSYFDS.js",
+   "bytes": 842
+  },
+  {
+   "file": "chunk-1OLMER67C.js",
+   "bytes": 399
+  },
+  {
+   "file": "chunk-1T5SZ6J36.js",
+   "bytes": 43119
+  },
+  {
+   "file": "chunk-1TRKYK3AC.js",
+   "bytes": 153559
+  },
+  {
+   "file": "chunk-1UVHBYLE6.js",
+   "bytes": 137
+  },
+  {
+   "file": "chunk-1WDUPFSRF.js",
+   "bytes": 137
+  },
+  {
+   "file": "chunk-1WZ4QZT5M.js",
+   "bytes": 8303
+  },
+  {
+   "file": "chunk-1YWSWRO73.js",
+   "bytes": 114
+  },
+  {
+   "file": "harfbuzz-6eeed8e1bc.wasm",
+   "bytes": 444394
+  },
+  {
+   "file": "index.html",
+   "bytes": 6562
+  },
+  {
+   "file": "taffy-dc3fdc9c96.wasm",
+   "bytes": 258643
+  }
+ ]
+}
