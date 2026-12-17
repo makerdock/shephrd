@@ -58,6 +58,11 @@ done
 const npmCiCommand = (ok = '', failed = '') =>
   `{ npm ci --no-audit --no-fund --loglevel=error >&2${ok}; } || { echo 'prework: npm ci failed; the agent must rerun it (check df /tmp and df /data)' >&2${failed}; }`;
 
+/**
+ * The longest the background `npm ci` gets (about what the setup exec's own 10 minutes gave it in the foreground). Then it is
+ * stopped and counts as failed, so an install that hangs never keeps the agent out of its shell. Shorter than `DEPS_WAIT_S`.
+ */
+export const DEPS_INSTALL_S = 500;
 /** The longest `deps-wait` / the Bash gate hold a command while `npm ci` runs; under the hook's own timeout, which would let the command through. */
 export const DEPS_WAIT_S = 540;
 export const DEPS_HOOK_TIMEOUT_S = 600;
@@ -117,7 +122,7 @@ exit 2
  * Script part: the clone's `npm ci` in the background, so a long install doesn't hold up the agent's first token. The
  * installer holds `~/.shephrd/deps.lock` from before this part returns until its result is in `deps-status`
  * (`installing` → `ok` / `failed`), and `deps-gate` (registered as a hook by prework) keeps the agent's shell off the
- * half-installed tree. `setsid` and redirected stdio let it outlive the exec. A box without `flock` or `setsid`, or a
+ * half-installed tree. `setsid` and redirected stdio let it outlive the exec. A box without `flock`, `setsid` or `timeout`, or a
  * failure to take the lock's file, installs in the foreground as before.
  */
 export function depsScript(background = true): string {
@@ -129,11 +134,11 @@ ${DEPS_GATE}SHEPHRD_DEPS_GATE
 chmod 0755 "$HOME/.shephrd/deps-wait" "$HOME/.shephrd/deps-gate"
 if [ ! -f package-lock.json ]; then
   set_deps none
-elif [ ${background ? 1 : 0} = 1 ] && command -v flock >/dev/null 2>&1 && command -v setsid >/dev/null 2>&1 && : >> "$HOME/.shephrd/deps.lock"; then
+elif [ ${background ? 1 : 0} = 1 ] && command -v flock >/dev/null 2>&1 && command -v setsid >/dev/null 2>&1 && command -v timeout >/dev/null 2>&1 && : >> "$HOME/.shephrd/deps.lock"; then
   exec 8>>"$HOME/.shephrd/deps.lock"
   if flock -n 8; then
     set_deps installing
-    setsid bash -c 'nice -n 10 npm ci --no-audit --no-fund --loglevel=error 8>&- && r=ok || r=failed
+    setsid bash -c 'nice -n 10 timeout -k 10 ${DEPS_INSTALL_S} npm ci --no-audit --no-fund --loglevel=error 8>&- && r=ok || r=failed
 echo "$r" > "$HOME/.shephrd/.deps-status.tmp" && mv -f "$HOME/.shephrd/.deps-status.tmp" "$HOME/.shephrd/deps-status"' </dev/null >"$HOME/.shephrd/deps.log" 2>&1 &
   else
     echo 'prework: npm ci is already running in this box' >&2

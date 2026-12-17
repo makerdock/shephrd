@@ -84,6 +84,18 @@ test('critical path (simulated): the brief no longer stands in front of the box'
   assert.deepEqual(now.timer.stages.map((s) => [s.name, s.at, Math.round(s.ms! * 100) / 100]), [['create', 0, 8], ['setup', 8, 9.55], ['launch', 20, 1.55]]);
 });
 
+test('critical path (simulated): triage still stands in front of the box, so past 2.45 it adds to the total', async () => {
+  // Enrichment begins with the spawn, the box only once the intake gate has answered (a model call, 8 at most).
+  const at = async (triage: number) => {
+    const clock = new VirtualClock();
+    const { boxes, seen } = world(clock);
+    const brief = clock.sleep(COST.enrich).then(() => 'brief');
+    await clock.run(clock.sleep(triage).then(() => boxes.start(input(brief))));
+    return Math.round(seen.launchedAt * 100) / 100;
+  };
+  assert.deepEqual([await at(2), await at(5), await at(8)], [21.55, 24.1, 27.1]);
+});
+
 test('critical path (simulated): when the brief is the fast part, the extra exec is all it can cost', async () => {
   const quick = { ...COST, enrich: 9 };
   assert.equal((await launchTime('serial', quick)).at, 26.55);

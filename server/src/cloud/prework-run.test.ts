@@ -4,7 +4,7 @@ import { execFileSync, spawn, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { launchScript, parseStages, prepareScript, preworkScript } from './prework.ts';
+import { DEPS_HOOK_TIMEOUT_S, DEPS_INSTALL_S, DEPS_WAIT_S, launchScript, parseStages, prepareScript, preworkScript } from './prework.ts';
 
 /**
  * The setup scripts run for real by bash, in a pretend box: `/data` and `$HOME` are temp folders, GitHub is a local repo, and
@@ -43,7 +43,7 @@ function box(opts: { lock?: boolean; cloned?: boolean; without?: string[] } = {}
   fake('claude', 'exit 0');
   fake('nomac', '# nomac_started\nexit 0');
   fake('tmux', `[ "$1" = has-session ] && exit 1\n[ "$1" = new-session ] && { env > '${p('tmux.env')}'; cp "$HOME/.shephrd/brief.md" '${p('brief.seen')}'; cp "$HOME/.shephrd/deps-status" '${p('deps.at-launch')}'; }\nexit 0`);
-  fake('npm', `mkdir -p node_modules; echo half > node_modules/state\nwhile [ ! -f '${p('release')}' ]; do sleep 0.02; done\nrc=$(cat '${p('release')}'); [ "$rc" = 0 ] && echo whole > node_modules/state || echo 'npm error ENOSPC'\nexit "$rc"`);
+  fake('npm', `mkdir -p node_modules; echo half > node_modules/state\nwhile [ ! -f '${p('release')}' ]; do [ -d '${root}' ] || exit 1; sleep 0.02; done\nrc=$(cat '${p('release')}'); [ "$rc" = 0 ] && echo whole > node_modules/state || echo 'npm error ENOSPC'\nexit "$rc"`);
   let PATH = `${p('bin')}:${process.env.PATH}`;
   if (opts.without) {
     // A PATH with everything but the named tools.
@@ -128,6 +128,19 @@ describe('prework run in a pretend box', { skip }, () => {
     assert.equal(b.read('home/.shephrd/deps-status'), 'installing');
     assert.equal(b.wait().status, 1);
     assert.equal((await b.gate('npm test').exit).code, 2);
+  });
+
+  it('an install that never ends is stopped, told once, and gives the agent its shell back', async () => {
+    const b = box();
+    // The limit, in a test's time.
+    const script = preworkScript({ ...INPUT, brief: BRIEF }).replace(/timeout -k \d+ \d+ /, 'timeout -k 1 1 ');
+    assert.equal(b.run(script).status, 0);
+    assert.equal(b.wait(15).status, 1, 'not "still running" for ever');
+    const told = await b.gate('npm test').exit;
+    assert.equal(told.code, 2);
+    assert.match(told.err, /did not finish/);
+    assert.equal((await b.gate('ps aux').exit).code, 0, 'the shell is free again');
+    assert.ok(DEPS_INSTALL_S + 10 < DEPS_WAIT_S && DEPS_WAIT_S < DEPS_HOOK_TIMEOUT_S, 'one wait always sees the end of the install');
   });
 
   it('prepare + launch leave the same box as the single script: same calls, same env for tmux', () => {

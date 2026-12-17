@@ -10,7 +10,8 @@ What was done to make a new Session reach its agent's first token sooner, and wh
   `launchScript` (brief, Claude Code). `CloudBoxes.start` uses both when the brief is still being written, which costs one
   more exec (~1.55 s), and the single `preworkScript` when it is already there.
 - **`npm ci` runs in the background in the box.** A lock the kernel frees when the installer dies, a status file, and a
-  `PreToolUse` hook on Bash keep the agent's commands off a half-installed tree; a failed install is told to it once.
+  `PreToolUse` hook on Bash keep the agent's commands off a half-installed tree; a failed install is told to it once, and one
+  still going after 500 s is stopped and counts as failed, so a hung install never keeps the agent out of its shell.
   `SHEPHRD_CLOUD_DEPS=foreground` on the server puts it back in front of the agent.
 - **Creates overlap.** The cap check is still one at a time and counts the creates under way; the creates are not serial.
 - **One `[spawn]` log line per start** with each stage's time, the box's own stages included.
@@ -24,6 +25,10 @@ Virtual clock (`cloud/spawn-critical-path.test.ts`), seconds until Claude Code i
 |---|---|---|
 | Cloud start, enrichment on | 53.55 | 21.55 |
 | The same without `npm ci` (no lock file) | 39.55 | 21.55 |
+
+Both columns leave out what comes before the box: intake triage (a model call, 8 s at most) and, before, the server's fetch.
+The box waits for triage, so in the new order a triage over 2.45 s adds to the total: 24.1 s with 5 s, 27.1 s with 8 s. The
+setup's stages are also modelled without `npm ci` competing for the box's 2 vCPUs.
 
 Enrichment is now the critical path: 20 of the 21.55 s. The next gain is a faster or smaller pass, or starting the agent
 without it and delivering the addendum as a follow-up message.
