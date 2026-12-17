@@ -159,6 +159,16 @@ export function specFiles(root: string, spec: Pick<IdeaItemSpec, 'outputs'>, rel
   return spec.outputs.flatMap((o) => itemFiles(root, `${base}/${o}`));
 }
 
+/**
+ * The one file an item produced, among its existing `files`: the doc itself, the landing page's `LANDING.md`, the
+ * brand's `DESIGN.md` (an older idea's brand has only `CHOSEN.md`). Null when it is not there.
+ */
+export function outputOf(spec: Pick<IdeaItemSpec, 'id' | 'outputs'>, rel: string, files: readonly string[]): string | null {
+  const base = rel.replace(/\/+$/, '');
+  const candidates = spec.outputs ? spec.outputs.filter((o) => /\.md$/i.test(o)).map((o) => `${base}/${o}`) : spec.id === 'brand' ? [`${base}/DESIGN.md`, `${base}/CHOSEN.md`] : [base];
+  return candidates.find((c) => files.includes(c)) ?? null;
+}
+
 /** The URL `GET /api/ideas/:id/files/<path>` serves a file at. */
 export const ideaFileUrl = (id: string, rel: string) => `/api/ideas/${encodeURIComponent(id)}/files/${rel.split('/').map(encodeURIComponent).join('/')}`;
 
@@ -206,6 +216,10 @@ export function buildIdea(root: string, id: string, stored: StoredIdea | null, a
       detail: s?.detail ?? null,
       progress: s?.progress ?? null,
       paneId: s?.paneId ?? null,
+      startedAt: s?.startedAt ? new Date(s.startedAt).toISOString() : null,
+      // Only the brand's logos are drawn by a Codex tab (all of an older idea's brand step); every other item runs on the planning agent.
+      agent: s?.paneId ? (spec.id === 'brand' && (legacyBrand || s.phase === 'logos') ? 'codex' : 'planning') : null,
+      output: outputOf(spec, p.path, files),
       ...(media.length ? { media } : {}),
       ...(preview ? { preview } : {}),
       // Its agent is stuck on a terminal prompt: "Needs you", not "Working".

@@ -10,6 +10,8 @@ struct IdeaView: View {
     var idea: Idea
     /// An idea file open in the in-app viewer (a Markdown doc or an image).
     @State private var viewingFile: IdeaFileRef?
+    /// A stage's agent chat in a sheet (a Codex tab, or the planning agent before it was restarted).
+    @State private var stageChat: IdeaStageChatRef?
     /// Off-screen renders (`--render-ideas`): `ImageRenderer` draws no `ScrollView` content, so the column is laid out flat.
     @Environment(\.renderingSnapshot) private var snapshot
 
@@ -40,6 +42,7 @@ struct IdeaView: View {
                 .frame(maxHeight: .infinity)
         }
         .sheet(item: $viewingFile) { ref in IdeaFileSheet(ref: ref).environment(store) }
+        .sheet(item: $stageChat) { ref in IdeaStageChatSheet(ref: ref).environment(store) }
     }
 
     static let chatWidth: CGFloat = 440
@@ -55,7 +58,7 @@ struct IdeaView: View {
             // (Aqua redesign: a card for a checklist step is answered in that step's aqua block; only the others,
             // like a stuck agent's prompt, still show here.)
             IdeaCardsBlock(idea: idea, inChecklist: false).padding(.top, 20)
-            IdeaChecklist(idea: idea, open: open, openPreview: { viewingFile = IdeaFileRef(ideaId: idea.id, url: $0) })
+            IdeaChecklist(idea: idea, open: open, openPreview: { viewingFile = IdeaFileRef(ideaId: idea.id, url: $0) }, openStage: openStage)
                 .padding(.top, 14)
             if !idea.brandOptions.isEmpty { IdeaBrandOptions(idea: idea).motionTransition(Motion.item) }
             // The landing page's screenshots (desktop and phone), from its Landing page step.
@@ -80,6 +83,14 @@ struct IdeaView: View {
 
     /// The idea page's side margin (the mock's 40 px).
     static let margin: CGFloat = 40
+
+    /// A stage row: the agent that worked on it, where the stage began. The idea's own planning chat (the right column)
+    /// scrolls in place; any other pane opens its chat in a sheet.
+    private func openStage(_ item: IdeaItem) {
+        guard let target = IdeaStageLink.target(item, agentPaneId: idea.agentPaneId) else { return }
+        store.focusIdeaStage(target)
+        if case .sheet = target { stageChat = IdeaStageChatRef(paneId: target.pane, title: item.label, agent: item.agent) }
+    }
 
     /// A checklist file link: the item's artifact in the artifact viewer, else the file itself (Markdown or image).
     private func open(_ item: IdeaItem, _ file: String?) {
@@ -366,6 +377,8 @@ struct IdeaChecklist: View {
     var open: (IdeaItem, String?) -> Void
     /// A step's preview image (`IdeaItem.preview`) to open in the file viewer.
     var openPreview: (String) -> Void = { _ in }
+    /// A started stage's row was pressed: open the agent that worked on it (`IdeaStageLink`).
+    var openStage: (IdeaItem) -> Void = { _ in }
 
     @Environment(AppStore.self) private var store
 
@@ -380,6 +393,7 @@ struct IdeaChecklist: View {
                 let card = cards.first { $0.ideaItem == item.id.rawValue }
                 let needs = IdeaChecklistRow.needsUser(item, card: card)
                 IdeaChecklistRow(item: item, ideaId: idea.id, derivedBrand: idea.items.contains { $0.id == .landing }, mockupsRunning: idea.items.contains { $0.id == .screens && $0.progress != nil && ($0.progress?.done ?? 0) < ($0.progress?.total ?? 0) }, open: { open(item, $0) }, openPreview: openPreview,
+                                 stage: IdeaStageLink.target(item, agentPaneId: idea.agentPaneId), openStage: { openStage(item) },
                                  card: card, brandOptions: item.id == .brand ? idea.brandOptions : [], brandChoice: idea.brandChoice,
                                  waitingOn: Self.waitingOn(idea.items, at: i))
                 // A hairline under every row but the aqua block, which is its own shape.
@@ -399,6 +413,50 @@ struct IdeaChecklist: View {
     }
 }
 
+/// A stage's name as the button that opens its agent: a hover wash and a `›` that slides in (nothing at all for a stage
+/// that has not started, which opens nothing), and a quick press.
+struct IdeaStageTitle: View {
+    var item: IdeaItem
+    var stage: IdeaStageLink.Target?
+    var onField: Bool
+    var action: () -> Void
+    @State private var hovering = false
+    private var enabled: Bool { stage != nil }
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 4) {
+                Text(item.label).font(Theme.font(16, .semibold)).tracking(-0.24).lineLimit(2)
+                    .foregroundStyle(onField ? Theme.onField : Theme.textStrong)
+                if enabled {
+                    Image(systemName: "chevron.right").font(.system(size: 10, weight: .bold))
+                        .foregroundStyle(onField ? Theme.onField : Theme.icon)
+                        .opacity(hovering ? 1 : 0).offset(x: hovering ? 0 : -3)
+                        .motion(Motion.standard, value: hovering)
+                }
+            }
+            .padding(.horizontal, 6).padding(.vertical, 2)
+            .background(RoundedRectangle(cornerRadius: 7, style: .continuous).fill(hovering && enabled ? (onField ? Theme.onFieldLine : Theme.raised) : .clear))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(IdeaStagePressStyle())
+        .disabled(!enabled)
+        .padding(.leading, -6)
+        .onHover { hovering = $0 }
+        .help(IdeaStageLink.help(item, target: stage))
+        .accessibilityHint(enabled ? "Opens the agent's chat where this stage began" : "")
+    }
+}
+
+/// Emil's press: a button answers the finger at once, with a 0.97 scale that eases back.
+struct IdeaStagePressStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .scaleEffect(configuration.isPressed ? 0.97 : 1, anchor: .leading)
+            .animation(.easeOut(duration: 0.12), value: configuration.isPressed)
+    }
+}
+
 struct IdeaChecklistRow: View {
     @Environment(AppStore.self) private var store
     var item: IdeaItem
@@ -413,6 +471,9 @@ struct IdeaChecklistRow: View {
     var open: (String?) -> Void
     /// Its preview image (`item.preview`) to open in the file viewer.
     var openPreview: (String) -> Void = { _ in }
+    /// What the row opens (`IdeaStageLink.target`); nil for a stage that has not started, or whose agent is gone.
+    var stage: IdeaStageLink.Target? = nil
+    var openStage: () -> Void = {}
     /// This step's open card (#90), answered in the aqua block (`IdeaStepAsk`); nil when it has none.
     var card: AttentionItem? = nil
     /// The logo directions, for the brand step's option tiles.
@@ -444,8 +505,7 @@ struct IdeaChecklistRow: View {
             IdeaItemStatusIcon(status: item.status, needsYou: needs, onField: needs).padding(.top, 3)
             VStack(alignment: .leading, spacing: 6) {
                 HStack(alignment: .firstTextBaseline, spacing: 6) {
-                    Text(item.label).font(Theme.font(16, .semibold)).tracking(-0.24)
-                        .foregroundStyle(needs ? Theme.onField : Theme.textStrong)
+                    IdeaStageTitle(item: item, stage: stage, onField: needs, action: openStage)
                     Spacer(minLength: 8)
                     // Its agent is stuck on a terminal prompt: "Needs you", not "Working" (the card above answers it).
                     tag
@@ -455,7 +515,10 @@ struct IdeaChecklistRow: View {
                             .help("Open it in the artifact viewer")
                     }
                 }
-                if stuck {
+                if item.status == .todo, let waitingOn {
+                    // The row says "Not started"; what it is waiting on is the quiet line under it.
+                    Text("Waiting on \(waitingOn)").font(Theme.font(13)).foregroundStyle(Theme.text)
+                } else if stuck {
                     Text("Its agent is stuck on a prompt in its terminal. Answer it on the card above.")
                         .font(Theme.font(13)).foregroundStyle(needs ? Theme.onField : Theme.text).fixedSize(horizontal: false, vertical: true)
                 } else if let detail = item.detail, !detail.isEmpty {
@@ -470,7 +533,9 @@ struct IdeaChecklistRow: View {
                         .padding(.top, 2)
                         .motionTransition(.opacity)
                 }
-                let docs = item.files.filter(Self.isViewable)
+                // The stage's own file first (RESEARCH.md, LANDING.md…), then the rest of what it wrote.
+                let output = IdeaStageLink.outputFile(item)
+                let docs = item.files.filter(Self.isViewable).sorted { ($0 == output ? 0 : 1) < ($1 == output ? 0 : 1) }
                 let canRerun = ideaId != nil && (item.status == .done || item.status == .failed)
                 if !docs.isEmpty || canRerun || (ideaId != nil && item.id == .screens && item.status == .done && !mockupsRunning) {
                     FlowRow(spacing: 2) {
@@ -495,6 +560,10 @@ struct IdeaChecklistRow: View {
                     }
                     .buttonStyle(PageCapsuleStyle(kind: needs ? .quietOnField : .quiet, height: 24, horizontal: 9, size: 11.5))
                     .padding(.leading, -9)
+                }
+                if let note = IdeaStageLink.missingOutputNote(item) {
+                    Label(note, systemImage: "doc.badge.ellipsis").font(Theme.font(12)).foregroundStyle(Theme.text)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
                 if needs, let card {
                     IdeaStepAsk(card: card, brandOptions: brandOptions, brandChoice: brandChoice)
@@ -521,7 +590,7 @@ struct IdeaChecklistRow: View {
     }
 
     /// The tag at the row's right: "Needs you" (ink, on the aqua block), "Done", a run's "2 of 5 · Onboarding",
-    /// "Waiting on Brand" for a step that has not started, "Failed" in the destructive colour.
+    /// "Not started" for a step that has not started (what it waits on is the line under its name), "Failed" in the destructive colour.
     @ViewBuilder private var tag: some View {
         if needs {
             PageTag(text: "Needs you", kind: .ink)
@@ -540,7 +609,7 @@ struct IdeaChecklistRow: View {
         case .working:
             guard let p = item.progress else { return "Working" }
             return "\(p.done) of \(p.total)" + (p.current.map { " · \($0)" } ?? "")
-        case .todo: return waitingOn.map { "Waiting on \($0)" } ?? statusLabel(item.status)
+        case .todo: return "Not started"
         default: return statusLabel(item.status)
         }
     }

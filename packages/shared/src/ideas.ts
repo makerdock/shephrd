@@ -43,8 +43,20 @@ export interface IdeaItem {
   /** One line about the item's state ("Waiting on your pick", the failure). */
   detail?: string | null;
   progress?: IdeaProgress | null;
-  /** The herdr pane of the agent working on this item now. */
+  /**
+   * The herdr pane of the agent working on this item now, kept once it is done so the row can still open that agent's
+   * transcript (a pane that left is served from Shephrd's persisted copy). Several items share the planning agent's pane.
+   */
   paneId?: string | null;
+  /** ISO 8601: when this item's current or last run was asked for. Where in `paneId`'s chat the item began; re-runs overwrite it. */
+  startedAt?: string | null;
+  /** Which kind of agent `paneId` is: the idea's `planning` agent (Claude Code), or a `codex` job tab (the brand's logos). */
+  agent?: 'planning' | 'codex' | null;
+  /**
+   * Idea-relative path of the file this item produced and that exists now (`research/RESEARCH.md`, `docs/PRD.md`,
+   * `landing/LANDING.md`, `design/brand/DESIGN.md`; IDEA.md can move it). Null when it was never written or was deleted.
+   */
+  output?: string | null;
   /** Image URLs among `files` (`/api/ideas/:id/files/<path>`): logos, mockups, the landing page's screenshots. */
   media?: string[];
   /**
