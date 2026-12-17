@@ -2,6 +2,7 @@
  * The box provider: the only place that knows how boxes are made. `instabox.ts` is the real one (the `instabox` CLI);
  * `FakeProvider` below backs the tests. Another provider would be one more implementation of this interface.
  */
+import type { RelayProcess } from './channel.ts';
 
 export type BoxState = 'creating' | 'running' | 'paused' | 'stopped' | 'gone' | 'unknown';
 
@@ -71,6 +72,11 @@ export interface BoxProvider {
   /** argv for an interactive terminal on the box running `command` (the mirror pane). No secrets in it. */
   attachArgv(boxId: string, command: string[]): string[];
   /**
+   * Start `command` in the box with piped stdio and no tty, and keep it running: the push channel (`channel.ts`). No
+   * secrets in the command. Optional: without it the bridge only polls over `exec`.
+   */
+  openRelay?(boxId: string, command: string[]): RelayProcess;
+  /**
    * Save an account Secret `name` = `value`, usable only on requests to `hosts` (the value goes to the provider on stdin,
    * never argv, and is not kept). Optional: a provider without it can't carry NoMac's key into boxes.
    */
@@ -90,6 +96,8 @@ export class FakeProvider implements BoxProvider {
   /** Answer an exec: first handler whose `match` is in the script wins; default exit 0, empty output. */
   handlers: { match: string; reply: (boxId: string, script: string) => ExecResult | Promise<ExecResult> }[] = [];
   failCreate: Error | null = null;
+  /** None unless a test gives one: the bridge then only polls. */
+  openRelay?: BoxProvider['openRelay'];
 
   async create(opts: CreateBoxOptions): Promise<Box> {
     this.calls.push({ op: 'create', args: [opts] });

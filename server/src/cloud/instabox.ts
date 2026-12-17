@@ -16,6 +16,7 @@ import path from 'node:path';
 import { promisify } from 'node:util';
 import { config } from '../config.ts';
 import { type Box, type BoxProvider, type BoxState, BoxNameConflictError, type CreateBoxOptions, type ExecResult, isNameConflict } from './provider.ts';
+import type { RelayProcess } from './channel.ts';
 import { redact } from './secrets.ts';
 import { keyValue, loginFileText } from '../secrets/registry.ts';
 import { ownChild } from '../shutdown.ts';
@@ -239,6 +240,37 @@ export function secretCovers(items: { name?: string; delivery?: string; hosts?: 
   return items.some((i) => i.name === name && (i.delivery === undefined || i.delivery === 'proxy') && hosts.every((h) => i.hosts?.some((p) => covers(p, h))));
 }
 
+/**
+ * ssh options for the push channel (`openRelay`): no tty and never a question on stdin, which carries the relay. Not
+ * shared with the mirror's connection, so ending one never ends the other.
+ */
+const RELAY_OPTIONS = ['-T', '-o', 'BatchMode=yes', '-o', 'ConnectTimeout=20', '-o', 'ControlMaster=no', '-o', 'ControlPath=none'];
+
+/**
+ * A long-lived process with piped stdio, joined to the server's shutdown. It leads its own process group, so `kill` also
+ * reaches the ssh the CLI starts.
+ */
+export function spawnRelay(argv: string[], env: NodeJS.ProcessEnv): RelayProcess {
+  const child = ownChild(spawn(argv[0]!, argv.slice(1), { stdio: ['pipe', 'pipe', 'pipe'], env, detached: true }));
+  return {
+    pid: child.pid,
+    stdin: child.stdin,
+    stdout: child.stdout,
+    stderr: child.stderr,
+    onExit: (fn) => {
+      child.once('error', (err) => fn(err.message));
+      child.once('exit', (code, signal) => fn(signal ?? `exit ${code}`));
+    },
+    kill: (signal) => {
+      try {
+        if (child.pid) process.kill(-child.pid, signal);
+      } catch {
+        // Already gone.
+      }
+    },
+  };
+}
+
 export class InstaboxProvider implements BoxProvider {
   readonly name = 'instabox';
 
@@ -327,6 +359,18 @@ export class InstaboxProvider implements BoxProvider {
     // Keepalives: a probe every 15 s keeps an idle session's NAT mapping alive, and ssh rides out up to 2 minutes of
     // lost replies (8 probes) before it gives up, so a short network drop doesn't end the mirror.
     return [findCli() ?? 'instabox', 'ssh', checkId(boxId), '--', '-t', '-o', 'ForwardAgent=no', '-o', 'ClearAllForwardings=yes', ...KEEPALIVE_OPTIONS, ...command];
+  }
+
+  /** The channel's argv: the mirror's line without its tty. */
+  relayArgv(boxId: string, command: string[]): string[] {
+    const argv = this.attachArgv(boxId, command);
+    const tty = argv.indexOf('-t', argv.indexOf('--'));
+    return [...argv.slice(0, tty), ...RELAY_OPTIONS, ...argv.slice(tty + 1)];
+  }
+
+  openRelay(boxId: string, command: string[]): RelayProcess {
+    requireCli();
+    return spawnRelay(this.relayArgv(boxId, command), cliEnv());
   }
 }
 

@@ -167,7 +167,7 @@ script (`server/src/cloud/envwrite.ts`: `umask 077`, folder 0700, file 0600, a s
 inbox or a log. A failed box write answers the app 502 (redacted, the value cut out) and the request stays open; a
 request whose handler is gone answers 409. The box gets `{saved: true, name, path: "~/.config/shephrd/env"}` or
 `{cancelled: true, name, reason?}`. The plugin waits up to 18 minutes for this tool (the server's 15 plus grace), and the
-bridge keeps the box on the 1 s poll and holds its lease while the handler runs.
+bridge keeps the box on the 1 s poll (with no push channel up) and holds its lease while the handler runs.
 
 ## Credits and quota
 
@@ -1945,12 +1945,14 @@ CloudChatState { source: 'transcript' | 'screen' | 'none'; reason?: 'mirror-down
   `message_project`, `add_routine`, `add_reminder`, `cancel_reminder`, `snooze_reminder`, `book_meeting`,
   `ask_alignment_question`, `finish_alignment`, `start_idea_from_description`, `graduate_idea`, `report_to_workspace`,
   `report_plan`, `close_worker`, `message_worker`, and as detached handlers that may take minutes `start_project` and `spawn_worker`), and writes `CloudReply {id, v, ok, status, result | error}` into the box at
-  `~/.shephrd/inbox/<id>.json` (tmp then rename, over exec stdin). Path and query params are built from validated args;
+  `~/.shephrd/inbox/<id>.json` (tmp then rename, over the channel or exec stdin). Path and query params are built from validated args;
   a line with any other key (a route, method, header), an unknown tool, bad args or another `v` gets an `ok: false`
   reply (400/404) and runs nothing (a tool in `NOT_YET` would answer 501; none is left). `request_secret` runs a
   handler (open → poll → close; the value goes into the box only: "Secret requests" above). Args
   strings are capped at 32 KB, lines at 64 KB, replies at 256 KB (413). At most once per id. The box is read every 1 s
-  while a call is open or was made in the last 10 s, else 3 s. The plugin waits up to 60 s (15 s for reports) and then
+  while a call is open or was made in the last 10 s, else 3 s; while its push channel is up (working or blocked boxes:
+  one ssh process whose relay sends new outbox lines at once and writes the replies, `server/src/cloud/channel.ts`) the
+  read is a 30 s safety net. The plugin waits up to 60 s (15 s for reports) and then
   returns `{pending: true, id, note}`. Old `report` / `plan` lines still work (run as those tools, no reply).
 - **File pull (#189).** `publish_artifact` and `report_to_workspace` `media` paths from a box are the box's paths: the
   plugin adds the box's `cwd` and the server pulls the files over `instabox exec` (`server/src/cloud/pull.ts`), never
@@ -2029,7 +2031,7 @@ CloudChatState { source: 'transcript' | 'screen' | 'none'; reason?: 'mirror-down
 - **Config.** `SHEPHRD_CLOUD_SNAPSHOT` (from `npm run cloud:snapshot -w @shephrd/server -- <owner/repo>`),
   `SHEPHRD_CLOUD_TEMPLATE` (`agent-browser` when no snapshot), `SHEPHRD_CLOUD_VCPUS` / `_MEM_MIB` (2 / 4096),
   `SHEPHRD_CLOUD_AUTO_SUSPEND_MIN` (10), `SHEPHRD_CLOUD_CLAUDE_SECRET` / `SHEPHRD_CLOUD_GH_SECRET` (Instabox Secret names,
-  `CLAUDE_CODE_OAUTH_TOKEN` / `GH_TOKEN`). Token values are never passed by Shephrd.
+  `CLAUDE_CODE_OAUTH_TOKEN` / `GH_TOKEN`), `SHEPHRD_CLOUD_CHANNEL=0` (no push channel, polling only). Token values are never passed by Shephrd.
 
 ## Server setup
 

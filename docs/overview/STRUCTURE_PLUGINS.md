@@ -99,12 +99,12 @@ protocol error. Outside herdr (no `$HERDR_PANE_ID`), every tool says so.
 Inside a cloud Session's box there is no herdr pane and no Shephrd to call. `shephrd-mcp.mjs` then queues
 `report_to_workspace` and `report_plan` as lines in `~/.shephrd/outbox.jsonl` (`{id, ts, kind, body}`) and answers every
 other tool with an `isError` saying it isn't available in a box; `activity.mjs` appends each hook event the same way
-(`kind: 'hook'`). The server's bridge (`server/src/cloud/bridge.ts`) reads the file over exec. The format is mirrored in
+(`kind: 'hook'`). The server's bridge (`server/src/cloud/bridge.ts`) reads the file (pushed by `channel.ts`'s relay, else over exec). The format is mirrored in
 `server/src/cloud/outbox.ts`; change both together.
 
 **Return channel (`mcp/cloud-call.mjs`).** That was before the `call` kind. Now every tool in a box goes through
 `cloudCall(tool, args, {timeoutMs, pollMs, home, pendingNote})`: it appends `{id, v, ts, kind: 'call', tool, args}` to
-the outbox and waits (every 250 ms) for `~/.shephrd/inbox/<id>.json`, which the bridge writes atomically after running
+the outbox and waits (`fs.watch`, with a look every 100 ms as backup) for `~/.shephrd/inbox/<id>.json`, which the bridge writes atomically after running
 the tool's one fixed route (`server/src/cloud/calls.ts`); it deletes the file after reading and returns the reply
 `{id, v, ok, status, result | error}`. With no reply by `timeoutMs` (default 60 s; 15 s for `report_to_workspace` and
 `report_plan`, whose note says they are queued) it returns `{pending: true, id, note}` instead of throwing.
