@@ -1,0 +1,72 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="light">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self'">
+<meta name="color-scheme" content="light dark">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<link rel="icon" href="data:,">
+<title>Canvas</title>
+<style>
+  /* The app's palette (mac/Sources/Shephrd/Theme/Theme.swift), as in the PR viewer's page. */
+  /* The editing textarea uses the same Inter the renderer draws with; the file is content-hashed by the build. */
+  @font-face { font-family: Inter; font-weight: 100 900; src: url("InterVariable-4989b12592.ttf") format("truetype"); font-display: swap; }
+  :root {
+    --bg: #F7F9F9; --sheet: #FFFFFF; --line: #DDE3E3; --ink2: rgba(10,17,18,.06); --ink3: rgba(10,17,18,.10);
+    --text: #5F6A6B; --strong: #0A1112; --faint: #6F7A7B; --accent: #1B7B80; --on-accent: #FFFFFF;
+    --shadow: 0 1px 2px rgba(10,17,18,.06), 0 6px 20px rgba(10,17,18,.10);
+    --ease: cubic-bezier(.23, 1, .32, 1);
+  }
+  html[data-theme="dark"] {
+    --bg: #090C0D; --sheet: #131A1B; --line: #252E2F; --ink2: rgba(255,255,255,.07); --ink3: rgba(255,255,255,.12);
+    --text: #94A0A1; --strong: #F0F4F4; --faint: #6F7B7C; --accent: #85CED1; --on-accent: #06181A;
+    --shadow: 0 1px 2px rgba(0,0,0,.4), 0 6px 20px rgba(0,0,0,.45);
+  }
+  html, body { margin: 0; height: 100%; overflow: hidden; background: var(--bg); color: var(--strong); font: 13px/1.4 -apple-system, BlinkMacSystemFont, "Helvetica Neue", sans-serif; -webkit-font-smoothing: antialiased; overscroll-behavior: none; }
+  #wrap { position: fixed; inset: 0; touch-action: none; -webkit-user-select: none; user-select: none; }
+  #overlay { position: absolute; left: 0; top: 0; pointer-events: none; }
+  #stage { display: block; outline: none; touch-action: none; -webkit-tap-highlight-color: transparent; }
+  #wrap.dropping::after { content: ""; position: absolute; inset: 8px; border: 2px dashed var(--accent); border-radius: 14px; background: color-mix(in srgb, var(--accent) 8%, transparent); pointer-events: none; }
+  #empty { position: absolute; left: 50%; top: 44%; transform: translate(-50%, -50%); text-align: center; color: var(--faint); pointer-events: none; max-width: 320px; }
+  #empty b { display: block; color: var(--text); font-size: 15px; font-weight: 600; margin-bottom: 4px; }
+  #empty[hidden] { display: none; }
+  kbd { font: 500 11px ui-monospace, SFMono-Regular, Menlo, monospace; padding: 1px 5px; border-radius: 4px; background: var(--ink2); color: var(--text); }
+  #edit { position: absolute; margin: 0; padding: 0; border: 0; outline: 1.5px solid var(--accent); outline-offset: 2px; border-radius: 1px; background: transparent; resize: none; overflow: hidden; transform-origin: 0 0; caret-color: var(--accent); }
+  #edit[hidden] { display: none; }
+  #bar { position: absolute; left: 50%; bottom: 18px; transform: translateX(-50%); display: flex; align-items: center; gap: 2px; padding: 4px; background: color-mix(in srgb, var(--sheet) 88%, transparent); -webkit-backdrop-filter: saturate(1.6) blur(14px); backdrop-filter: saturate(1.6) blur(14px); border: 1px solid var(--line); border-radius: 14px; box-shadow: var(--shadow); animation: rise .28s var(--ease) both; }
+  @keyframes rise { from { opacity: 0; transform: translate(-50%, 8px); } }
+  #bar button { all: unset; box-sizing: border-box; display: grid; place-items: center; min-width: 32px; height: 32px; border-radius: 10px; color: var(--text); cursor: default; transition: background-color .12s var(--ease), color .12s var(--ease), transform .12s var(--ease); }
+  #bar button svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
+  @media (hover: hover) { #bar button:hover:not(:disabled) { background: var(--ink2); color: var(--strong); } }
+  #bar button:active:not(:disabled) { transform: scale(.94); }
+  #bar button[aria-pressed="true"] { background: var(--accent); color: var(--on-accent); }
+  #bar button:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+  #bar button:disabled { opacity: .35; }
+  #bar .sep { width: 1px; height: 18px; background: var(--line); margin: 0 4px; }
+  #bar #zoom { padding: 0 8px; font-variant-numeric: tabular-nums; font-size: 12px; min-width: 44px; }
+  @media (prefers-reduced-motion: reduce) { #bar { animation: none; } #bar button { transition: none; } }
+</style>
+</head>
+<body>
+<div id="wrap">
+  <canvas id="stage" aria-label="Design canvas"></canvas>
+  <canvas id="overlay" aria-hidden="true"></canvas>
+  <textarea id="edit" hidden spellcheck="false" aria-label="Edit text"></textarea>
+  <div id="empty"><b>Empty canvas</b>Press <kbd>F</kbd> and drag to draw a frame, <kbd>T</kbd> for text, or drop, paste or <kbd>I</kbd> to add an image.</div>
+  <div id="bar" role="toolbar" aria-label="Canvas tools">
+    <button data-tool="select" title="Select (V)" aria-label="Select"><svg viewBox="0 0 24 24"><path d="M5 3l14 8-6.2 1.6L10 19z"/></svg></button>
+    <button data-tool="frame" title="Frame (F)" aria-label="Frame"><svg viewBox="0 0 24 24"><path d="M7 3v18M17 3v18M3 7h18M3 17h18"/></svg></button>
+    <button data-tool="text" title="Text (T)" aria-label="Text"><svg viewBox="0 0 24 24"><path d="M5 6V4h14v2M12 4v16M9 20h6"/></svg></button>
+    <button data-tool="image" title="Image (I)" aria-label="Image"><svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="3"/><circle cx="9" cy="10" r="1.6"/><path d="M21 16l-5-5-8 9"/></svg></button>
+    <span class="sep"></span>
+    <button id="undo" title="Undo (⌘Z)" aria-label="Undo"><svg viewBox="0 0 24 24"><path d="M9 14L4 9l5-5"/><path d="M4 9h10a6 6 0 010 12h-3"/></svg></button>
+    <button id="redo" title="Redo (⇧⌘Z)" aria-label="Redo"><svg viewBox="0 0 24 24"><path d="M15 14l5-5-5-5"/><path d="M20 9H10a6 6 0 000 12h3"/></svg></button>
+    <span class="sep"></span>
+    <button id="zoom" title="Reset to 100% (⌘0)" aria-label="Zoom">100%</button>
+    <button id="fit" title="Fit everything (⇧1)" aria-label="Fit"><svg viewBox="0 0 24 24"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg></button>
+  </div>
+  <input id="file" type="file" accept="image/png,image/jpeg,image/gif,image/webp,image/svg+xml" multiple hidden>
+</div>
+<script type="module" src="canvas-1ZODSMR3G.js"></script>
+</body>
+</html>

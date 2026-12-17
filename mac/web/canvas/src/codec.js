@@ -1,0 +1,69 @@
+// The scene format (schemaVersion 1) and its strict codec. The same shape is the server's `CanvasScene`
+// (packages/shared): { schemaVersion: 1, version?, nodes: [{ id, type, name, x, y, w, h, parentId, props }] }.
+// Array order is z-order (and sibling order): a later node draws above an earlier one. Coordinates are relative to the
+// parent (root nodes: the canvas). `props` is open: known keys are drawn, unknown keys round-trip untouched.
+export const SCHEMA_VERSION = 1;
+export const TYPES = ['FRAME', 'TEXT', 'IMAGE', 'RECT', 'VECTOR', 'GROUP'];
+export const MAX_NODES = 20000;
+
+export class SceneError extends Error {}
+
+const isObj = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
+const num = (v, d, what) => {
+  if (v === undefined || v === null) return d;
+  if (typeof v !== 'number' || !Number.isFinite(v)) throw new SceneError(`${what} must be a finite number`);
+  return v;
+};
+
+/** Parses scene JSON (a string or an object) into `{ nodes, version }`; throws `SceneError` on anything malformed. */
+export function parseScene(input) {
+  let raw = input;
+  if (typeof input === 'string') {
+    try { raw = JSON.parse(input); } catch { throw new SceneError('scene is not valid JSON'); }
+  }
+  if (!isObj(raw)) throw new SceneError('scene must be an object');
+  if (raw.schemaVersion !== SCHEMA_VERSION) throw new SceneError(`unsupported schemaVersion ${JSON.stringify(raw.schemaVersion)}`);
+  if (!Array.isArray(raw.nodes)) throw new SceneError('nodes must be an array');
+  if (raw.nodes.length > MAX_NODES) throw new SceneError(`too many nodes (${raw.nodes.length})`);
+  const version = raw.version === undefined ? 0 : num(raw.version, 0, 'version');
+  const seen = new Set();
+  const nodes = raw.nodes.map((n, i) => {
+    const at = `nodes[${i}]`;
+    if (!isObj(n)) throw new SceneError(`${at} must be an object`);
+    if (typeof n.id !== 'string' || !n.id) throw new SceneError(`${at}.id must be a non-empty string`);
+    if (seen.has(n.id)) throw new SceneError(`duplicate id ${n.id}`);
+    seen.add(n.id);
+    if (!TYPES.includes(n.type)) throw new SceneError(`${at}.type ${JSON.stringify(n.type)} is not one of ${TYPES.join(', ')}`);
+    if (n.parentId !== undefined && n.parentId !== null && typeof n.parentId !== 'string') throw new SceneError(`${at}.parentId must be a string or null`);
+    if (n.props !== undefined && !isObj(n.props)) throw new SceneError(`${at}.props must be an object`);
+    return {
+      id: n.id, type: n.type, name: typeof n.name === 'string' ? n.name : n.type.toLowerCase(),
+      x: num(n.x, 0, `${at}.x`), y: num(n.y, 0, `${at}.y`),
+      w: Math.max(0, num(n.w, 0, `${at}.w`)), h: Math.max(0, num(n.h, 0, `${at}.h`)),
+      parentId: n.parentId ?? null, props: n.props ? { ...n.props } : {},
+    };
+  });
+  // Orphans (a parent that is missing) and cycles become root nodes rather than losing the node.
+  const byId = new Map(nodes.map((n) => [n.id, n]));
+  for (const n of nodes) {
+    if (n.parentId !== null && !byId.has(n.parentId)) n.parentId = null;
+    if (n.parentId === n.id) n.parentId = null;
+  }
+  for (const n of nodes) {
+    const trail = new Set([n.id]);
+    for (let p = n.parentId === null ? null : byId.get(n.parentId); p; p = p.parentId === null ? null : byId.get(p.parentId)) {
+      if (trail.has(p.id)) { n.parentId = null; break; }
+      trail.add(p.id);
+    }
+  }
+  return { nodes, version };
+}
+
+/** The wire object for a node list (key order fixed so two saves of the same scene are byte-identical). */
+export function serializeScene(nodes, version = 0) {
+  const out = { schemaVersion: SCHEMA_VERSION, nodes: nodes.map((n) => ({
+    id: n.id, type: n.type, name: n.name, x: n.x, y: n.y, w: n.w, h: n.h, parentId: n.parentId, props: n.props,
+  })) };
+  if (version) out.version = version;
+  return out;
+}

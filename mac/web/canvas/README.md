@@ -1,0 +1,127 @@
+# Design canvas page
+
+The page behind the Mac app's per-Workspace design canvas: one `index.html` + `canvas.js` that a `WKWebView` loads from
+`mac/Sources/Shephrd/Resources/Canvas/` (built output, committed; the Mac build never runs npm). The page loads nothing
+from the network and runs under `default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:`.
+
+```
+npm run dev     # http://localhost:4950 (PORT=…): live rebuild + a stand-in host (dev-host.js). ?empty=1  ?stress=1000  ?theme=dark
+npm test        # node --test: codec, auto-layout, hit-testing, edits/undo, text wrapping, SVG export
+npm run e2e     # Playwright (system Chromium, headless): every tool, pan/zoom, save, copy, break-ui. Rewrites screenshots/
+./build.sh      # npm ci + node build.mjs → ../../Sources/Shephrd/Resources/Canvas/ (commit the output)
+```
+
+## Engine: OpenPencil
+
+The page runs on [OpenPencil](https://github.com/open-pencil/open-pencil) (MIT) 0.18.0, from npm, versions pinned in
+`package.json` / `package-lock.json` (nothing is vendored):
+
+| need | OpenPencil piece |
+|---|---|
+| scene graph, node model, hit-testing (`hitTestDeep`) | `@open-pencil/scene-graph` |
+| renderer: Skia (CanvasKit, WebAssembly) on a WebGL surface, text shaping with HarfBuzz, bundled Inter | `@open-pencil/core/canvas`, `@open-pencil/canvaskit` |
+| auto-layout | `@open-pencil/core/layout` on `@open-pencil/taffy` (flexbox in WebAssembly) |
+| selection PNG / SVG | `core/io/formats/raster` (`headlessRenderNodes`), `core/io/formats/svg` |
+| Figma paste (later; reachable, unused) | `@open-pencil/core/clipboard` |
+
+Not used: the editor, inspector, AI, collaboration, plugins, code export, `.fig`/HTML/CSS importers. The build stubs the packages only
+those need (`tailwindcss`, `css-tree`, `kiwi`, zstd, `woff2-encoder`, …; see `build.mjs`), about 1.4 MB of JS.
+
+Our code is small: `src/adapter.js` (graph ⇄ CanvasScene, no DOM, reusable from Node), `src/scene.js` (the editor's document on
+the graph: edits, layout, history, hit/marquee), `src/engine.js` (renderer glue), `src/editor.js` (tools, gestures), `src/main.js`
+(host contract).
+
+### Lazy and cached
+`canvas.js` is a 5 KB entry. The renderer, the editor and every `.wasm` load through `import('./boot.js')` the first time the page
+has something to draw (the host's `load()`, a paste, or the first pointer/key event), never at script load.
+Every runtime file has a **content-hashed name** (`manifest.json` lists them) so the host can serve them with
+`Cache-Control: public, max-age=31536000, immutable`: after the first open they come from disk.
+Names are referenced only inside the page's own files; no other web view references them.
+
+### Serving (the app side, ticket T3)
+Same origin, from this folder. `.wasm` must be `Content-Type: application/wasm` (CanvasKit and taffy use streaming compile; a wrong
+type falls back to a slower path and CanvasKit's own check names the problem). CSP for this page:
+
+```
+default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self'
+```
+`index.html` carries the same policy in a `<meta>`. `serve.mjs` is a reference implementation of the headers.
+
+## Scene format (schemaVersion 1)
+
+```json
+{ "schemaVersion": 1, "version": 12,
+  "nodes": [{ "id": "n_a1", "type": "FRAME", "name": "Card", "x": 0, "y": 0, "w": 320, "h": 200, "parentId": null, "props": {} }] }
+```
+
+- `type`: `FRAME | TEXT | IMAGE | RECT | VECTOR | GROUP`. **Array order is z-order** (later draws on top) and sibling order; the page writes it
+  canonically (parents before children, depth first), so `load(getScene())` is the identity.
+  `x`,`y` are relative to the parent (root nodes: the canvas); `w`,`h` ≥ 0. `parentId` null for root nodes.
+- `version` is the server's scene version (optional, default 0); the page never changes it.
+- `props` is open; unknown keys round-trip untouched. Known keys: `fill`, `stroke`, `strokeWidth`, `radius`, `opacity`,
+  `visible` (false hides), `locked` (not selectable), FRAME `clip` (false: no clipping), TEXT `text fontSize fontWeight color align lineHeight autoW`
+  (`autoW`: width follows the text, else it wraps at `w`), IMAGE `src` (a `data:image/png|jpeg|gif|webp;base64,…` URL; pasted SVG is rasterised to PNG) `fit` (`cover|contain|fill`),
+  VECTOR `d` (SVG path) `viewBox` `[w,h]`.
+- Colours are `#RGB`, `#RRGGBB` or `#RRGGBBAA`; anything else is ignored for drawing and kept in `props`.
+- **OpenPencil mapping** (`src/adapter.js`): `props` stays the source of truth and is stored verbatim beside the graph; OpenPencil's own fields
+  (fills, strokes, `layoutMode`, `itemSpacing`, `textAutoResize`, vector network, image fills …) are *derived* from it by `nativeFields`,
+  so nothing OpenPencil-specific needs to be persisted and unknown keys survive. Geometry (x, y, w, h) lives in the graph (layout rewrites it).
+  `props` objects are treated as immutable (an edit replaces them), which lets history share nodes.
+- **Auto-layout**: FRAME `props.layout = { mode: "HORIZONTAL"|"VERTICAL", gap, padding (n or [t,r,b,l]), primary: START|CENTER|END|SPACE_BETWEEN, counter: START|CENTER|END|STRETCH, hugW, hugH }`;
+  a child's `props.grow` takes a share of free space, `props.absolute` opts it out. The page writes the laid-out x/y/w/h
+  into the nodes, so the scene it saves is the laid-out one and re-loading it is the identity. A child of an auto-layout
+  frame cannot be dragged (the layout owns it).
+- Invalid scenes (bad schemaVersion, unknown type, duplicate id, non-finite number) are rejected whole with an `error` message; an
+  orphaned `parentId` or a cycle is repaired to a root node.
+
+## Host contract
+
+Swift → page (`window.shephrdCanvas`):
+
+| call | |
+|---|---|
+| `load(sceneJson, version?)` | JSON string or object. Returns `true`/`false` (on `false` an `error` is posted and the canvas is untouched). Replaces the scene and history, drops an unsent save, keeps the view after the first load (the first load fits the content). `version` (else the scene's `version`) becomes the `baseVersion` of later saves. |
+| `saved(version)` | The host stored the last `save`; later saves carry `baseVersion = version`. (Not in the original brief: without it a second save would reuse a stale base.) |
+| `paste({html?, svg?, png?})` | `png` (base64 or data URL) wins over `svg` (markup) over `html` (its text). Adds the node at the viewport centre, selects it. Resolves to whether something was added. |
+| `setTheme('light'|'dark')` | |
+| `getSelectionSvg()` | SVG string of the selection (relative to its bounds), or `null`. Hostile colours and non-data image URLs are dropped. |
+| `getSelectionPng()` | `Promise<string|null>`: base64 PNG (no prefix) of the selection at 2x, longest side ≤ 4096. |
+| `getScene()` | The current wire object (dev/tests). |
+
+Page → Swift (`webkit.messageHandlers.canvas.postMessage`), always one of:
+
+```
+{type:'ready', schemaVersion:1}                              once, after window.shephrdCanvas exists
+{type:'save', baseVersion:Int, scene:{schemaVersion,nodes}}  600 ms after the last edit (and on pagehide / hidden); never from load()
+{type:'selection', count:Int, ids:[String]}                  ids capped at 200
+{type:'copy', svg:String, png?:String(base64)}               ⌘C / ⌘X in the page; the host puts them on the pasteboard
+{type:'error', message:String}                               ≤ 300 chars, at most 5 per page life
+```
+
+Pasting from the system pasteboard on ⌘V reaches the page's own `paste` event (images, SVG, plain text); a host that
+intercepts ⌘V can call `paste(...)` instead.
+
+## Interaction
+
+Pan: space+drag, middle/right drag, two-finger scroll. Zoom (2%–6400%, anchored to the cursor): pinch (ctrl-wheel, or WebKit
+`gesture*` events, or two touches), ⌘-scroll, ⌘+ / ⌘−, ⌘0 = 100%, ⇧1 = fit all, ⇧2 = fit selection. Select: click, shift-click,
+marquee, ⌘A, Esc. Move: drag (shift locks an axis; a non-frame node dropped over another frame moves into it, outside
+every frame to the top level), arrows nudge 1 px (⇧ 10 px), merged into one undo step. Tools: V select, F frame (drag, or click for
+240×160), T text (click, or drag a fixed-width box; Esc/⌘↩ ends, double-click or ↩ edits), I image (file picker; files
+can also be dropped or pasted; rasters over 2048 px are scaled down). ⌫ delete, ⌘Z / ⇧⌘Z undo/redo (200 steps).
+
+## Size and timing (Linux Chromium, software GL; `npm run perf`)
+
+| | raw | gzip |
+|---|---|---|
+| JS (entry 5 KB + lazy chunks) | 2.3 MB | 0.56 MB |
+| `canvaskit-<hash>.wasm` (Skia) | 9.5 MB | 3.6 MB |
+| `harfbuzz-<hash>.wasm` + `taffy-<hash>.wasm` | 0.67 MB | 0.26 MB |
+| fonts (Inter ×2, emoji metrics) | 1.4 MB | 0.62 MB |
+| **total** | **13.9 MB** | **5.1 MB** |
+
+That is far above the 3 MB the page was first budgeted: the Skia WebAssembly build alone is 9.5 MB. The cost is paid once: files are
+content-hashed and immutable, and nothing loads until the canvas first draws. Measured on localhost (no network latency), headless
+Chromium with software GL, page navigation to the first drawn frame: **first open ≈ 0.75 s, reopen with a warm disk cache ≈ 0.38 s,
+zero requests for the hashed files on reopen**. A real WKWebView over the `shephrd-canvas://` scheme is owed (see the PR).
+
