@@ -105,7 +105,7 @@ extension AppStore {
         do {
             let r = try await api.slotAction(action, id: item.id)
             systemLoad?.slots = r.slots
-            toast = r.ok ? (action == "cancel" ? "Cancelled \(item.label)" : "Moved \(item.label) to the cloud") : (r.error ?? "Couldn't do that")
+            toast = r.ok ? (action == "cancel" ? "Cancelled \(item.label)" : "Moving \(item.label) to the cloud… the Workspace agent is told when it is done") : (r.error ?? "Couldn't do that")
         } catch {
             toast = "Couldn't update the queue: \(error.localizedDescription)"
         }

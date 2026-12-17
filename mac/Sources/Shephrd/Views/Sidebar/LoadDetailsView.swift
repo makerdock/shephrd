@@ -60,8 +60,12 @@ struct LoadDetailsView: View {
                         Label("#\(q.position) \(q.label)", systemImage: q.kind == "project" ? "folder" : "rectangle.stack")
                             .font(Theme.font(12)).foregroundStyle(Theme.textStrong).lineLimit(1)
                         Spacer(minLength: 0)
-                        if q.canMoveToCloud { Button("Move to cloud") { Task { await store.slotQueueAction("move-to-cloud", q) } }.controlSize(.small) }
-                        Button("Cancel") { Task { await store.slotQueueAction("cancel", q) } }.controlSize(.small)
+                        if q.moving == true {
+                            Label("Moving to the cloud…", systemImage: "icloud.and.arrow.up").font(Theme.font(11)).foregroundStyle(Theme.textFaint)
+                        } else {
+                            if q.canMoveToCloud { Button("Move to cloud") { Task { await store.slotQueueAction("move-to-cloud", q) } }.controlSize(.small) }
+                            Button("Cancel") { Task { await store.slotQueueAction("cancel", q) } }.controlSize(.small)
+                        }
                     }
                     Text(q.reason).font(Theme.font(11)).foregroundStyle(Theme.textFaint).lineLimit(2)
                 }

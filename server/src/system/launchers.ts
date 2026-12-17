@@ -7,6 +7,7 @@ import { startProject } from '../hierarchy/projects.ts';
 import { assertCanSpawnWorker, spawnWorker, type WorkerArgs } from '../hierarchy/workers.ts';
 import { resolveCaller } from '../hierarchy/scope.ts';
 import { promptPane } from '../cloud/prompt.ts';
+import { idleSources } from '../update/auto-live.ts';
 import { systemTurn } from '../transcripts/notice.ts';
 
 /**
@@ -56,6 +57,16 @@ export function registerLaunchers(fleet: Fleet) {
   const after = (rec: QueueRecord, r: unknown, err: Error | null) => {
     if ((r as GuardOut | null)?.queued) return; // the load guard holds it; it calls `tell` itself when it starts
     tell(rec, text(rec, (r as { result?: unknown } | null)?.result ?? null, err));
+  };
+
+  // A move to the cloud runs in the background (slots.ts `moveToCloud`): its outcome reaches the Workspace agent as a [report].
+  localSlots.onMove = (rec, out, err) => {
+    const what = `Queued ${rec.kind} "${rec.label}"`;
+    const text = err ? `${what} could not move to the cloud: ${err.message}. It is still queued locally.` : `${what} moved to the cloud: ${JSON.stringify(out)}`;
+    const agents = idleSources.agents;
+    if (rec.workspaceId && agents) agents.get(rec.workspaceId).report(text);
+    else if (rec.callerPaneId) tell(rec, text);
+    else console.log(`[slots] ${text}`);
   };
 
   type SessionPayload = Parameters<typeof spawnSession>[1];

@@ -132,13 +132,18 @@ test('cancel and move-to-cloud act on the queue', async () => {
   q.register('session', { start: async () => 'x', notify: () => {}, toCloud: async (r) => `cloud:${r.label}` });
   await q.admit(launch(q, agents, 'a'));
   const done: Array<string | null> = [];
+  const moved: string[] = [];
+  q.onMove = (rec, out, err) => void moved.push(err ? `err:${err.message}` : `${rec.label}:${String(out)}`);
   await q.admit({ ...launch(q, agents, 'b'), onStart: (r) => void done.push(r) });
   await q.admit({ ...launch(q, agents, 'c'), onStart: (_r, e) => void done.push(e?.message ?? null) });
   assert.equal(q.snapshot().queue[0]!.canMoveToCloud, true);
-  assert.equal(await q.moveToCloud(q.snapshot().queue[0]!.id), 'cloud:b');
+  const id = q.snapshot().queue[0]!.id;
+  assert.deepEqual(q.moveToCloud(id), { accepted: true, id });
+  await new Promise((r) => setImmediate(r));
+  assert.deepEqual(moved, ['b:cloud:b']);
   assert.equal(q.cancel(q.snapshot().queue[0]!.id), true);
   assert.equal(q.snapshot().queue.length, 0);
-  assert.deepEqual(done, ['cloud:b', 'cancelled by the user']);
+  assert.deepEqual(done, ['cancelled by the user']);
   assert.equal(q.cancel('nope'), false);
 });
 
@@ -149,4 +154,71 @@ test('the context line names the limit and the queue', async () => {
   const line = q.contextLine();
   assert.match(line, /1 of 1 slots used, 1 queued/);
   assert.match(line, /#1 session "Share links"/);
+});
+
+function gated() {
+  const { q, agents } = rig(1, undefined, true);
+  let release!: (v: string | Error) => void;
+  let starts = 0;
+  q.register('session', {
+    start: async () => 'local',
+    notify: () => {},
+    toCloud: (r) => {
+      starts++;
+      return new Promise((res, rej) => { release = (v) => (v instanceof Error ? rej(v) : res(`cloud:${r.label}`)); });
+    },
+  });
+  const moved: string[] = [];
+  q.onMove = (_rec, out, err) => void moved.push(err ? `err:${err.message}` : String(out));
+  return { q, agents, moved, release: (v: string | Error = 'ok') => release(v), starts: () => starts };
+}
+
+test('move-to-cloud returns before the box exists, and a second call for the same id starts nothing', async () => {
+  const { q, agents, moved, release, starts } = gated();
+  await q.admit(launch(q, agents, 'a'));
+  await q.admit(launch(q, agents, 'b'));
+  const id = q.snapshot().queue[0]!.id;
+  assert.deepEqual(q.moveToCloud(id), { accepted: true, id });
+  assert.throws(() => q.moveToCloud(id), /already being moved/);
+  assert.equal(starts(), 1, 'two calls start one Session');
+  assert.equal(q.snapshot().queue[0]!.moving, true);
+  assert.equal(q.snapshot().queue[0]!.canMoveToCloud, false);
+  assert.equal(q.cancel(id), false, 'a claimed launch cannot be cancelled under the move');
+  agents.length = 0; // a slot frees: kick must not start the claimed launch locally
+  await q.kick();
+  assert.equal(q.snapshot().queue.length, 1);
+  release();
+  await new Promise((r) => setImmediate(r));
+  assert.equal(q.snapshot().queue.length, 0);
+  assert.deepEqual(moved, ['cloud:b']);
+});
+
+test('a failed move puts the launch back, says why, and lets it start locally', async () => {
+  const { q, agents, moved, release } = gated();
+  await q.admit(launch(q, agents, 'a'));
+  await q.admit(launch(q, agents, 'b'));
+  const id = q.snapshot().queue[0]!.id;
+  q.moveToCloud(id);
+  release(new Error('no box available'));
+  await new Promise((r) => setImmediate(r));
+  assert.deepEqual(moved, ['err:no box available']);
+  assert.equal(q.snapshot().queue.length, 1);
+  assert.equal(q.snapshot().queue[0]!.moving, undefined);
+  assert.equal(q.snapshot().queue[0]!.canMoveToCloud, true);
+});
+
+test('a move report that throws never escapes', async () => {
+  const { q, agents, release } = gated();
+  q.onMove = () => { throw new Error('report broke'); };
+  await q.admit(launch(q, agents, 'a'));
+  await q.admit(launch(q, agents, 'b'));
+  q.moveToCloud(q.snapshot().queue[0]!.id);
+  release();
+  await new Promise((r) => setImmediate(r));
+  assert.equal(q.snapshot().queue.length, 0);
+});
+
+test('moving an id that is not queued is refused', () => {
+  const { q } = gated();
+  assert.throws(() => q.moveToCloud('nope'), /no longer queued/);
 });

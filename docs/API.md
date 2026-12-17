@@ -1653,8 +1653,12 @@ softer signal and still pauses builds):
   stays local and queued. A start the limit admits still passes the load guard.
 - `GET /system/slots` → `LocalSlots {limit, defaultLimit, custom, used, agents[], queue[]}` (also `SystemLoad.slots`, SSE
   `load`). `PUT /system/slots/limit {limit: 1…64 | null}` (Mac only). `POST /system/slots/cancel {id}` and
-  `/system/slots/move-to-cloud {id}` → `SlotActionResult {ok, error, result?, slots}` (409 when refused; both also on the
-  phone's allowlist).
+  `/system/slots/move-to-cloud {id}` → `SlotActionResult {ok, error, accepted?, id?, slots}` (409 when refused; both also on
+  the phone's allowlist). **`move-to-cloud` returns at once** with `{ok: true, accepted: true, id}`: the launch is claimed
+  synchronously (`SlotQueueItem.moving: true`; a second call for it, `cancel` and the queue's own start all refuse or skip
+  it, so one launch makes one Session), and the box is made in the background. The outcome reaches the Workspace agent as
+  a `[report]` ("… moved to the cloud: {Session}" or "… could not move to the cloud: {why}. It is still queued locally."); a
+  failure puts the launch back in the queue. A server restart mid-move leaves it queued (the claim is in memory).
 - The Workspace agent's context has a `## Local agents: N of M slots used` block listing the queue.
 - Fleets must launch through `spawn_worker` / `start_project` (the queue), never raw `herdr tab create`: raw tabs bypass the
   queue, although their agents still count against the limit.

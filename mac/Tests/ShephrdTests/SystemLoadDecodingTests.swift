@@ -67,6 +67,16 @@ final class SystemLoadDecodingTests: XCTestCase {
         XCTAssertEqual(try JSONDecoder().decode(SystemLoad.self, from: Data(#"{"level": "ok"}"#.utf8)).orphans, [], "an older server has none")
     }
 
+    func testMoveToCloudAcceptedAndMovingDecode() throws {
+        let r = try JSONDecoder().decode(SlotActionResult.self, from: Data(#"{"ok": true, "error": null, "accepted": true, "id": "sq_1", "slots": {"limit": 3, "queue": [{"id": "sq_1", "kind": "session", "label": "x", "moving": true}]}}"#.utf8))
+        XCTAssertTrue(r.ok)
+        XCTAssertEqual(r.accepted, true)
+        XCTAssertEqual(r.id, "sq_1")
+        XCTAssertEqual(r.slots.queue.first?.moving, true)
+        let old = try JSONDecoder().decode(SlotActionResult.self, from: Data(#"{"ok": false, "error": "no", "slots": {}}"#.utf8))
+        XCTAssertNil(old.accepted, "an older server sends neither field")
+    }
+
     func testThermalStateMapping() {
         XCTAssertEqual(ThermalLevel(.serious).rawValue, "serious")
         XCTAssertEqual(ThermalLevel(.nominal), .nominal)
