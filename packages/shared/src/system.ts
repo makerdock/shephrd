@@ -168,6 +168,8 @@ export interface SlotQueueItem {
   canMoveToCloud: boolean;
   /** The user (or the agent) asked for `runner: 'local'`: it stays local and queued. */
   explicitLocal: boolean;
+  /** A move to the cloud is running for it: not movable or cancellable until it ends (it goes, or comes back). */
+  moving?: boolean;
 }
 
 /** One local agent process that holds a slot (Shephrd started it, or herdr shows it). */
@@ -197,8 +199,10 @@ export interface LocalSlots {
 export interface SlotActionResult {
   ok: boolean;
   error: string | null;
-  /** `move-to-cloud`: what the cloud start returned. */
-  result?: unknown;
+  /** `move-to-cloud`: the move was claimed and runs in the background; its outcome arrives as a `[report]`. */
+  accepted?: boolean;
+  /** `move-to-cloud`: the queue id that is moving. */
+  id?: string;
   slots: LocalSlots;
 }
 
