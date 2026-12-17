@@ -20,8 +20,8 @@ final class WorkspaceArchiveTests: XCTestCase {
     // MARK: The store
 
     /// An open Workspace is never auto-archived, so select another one; every fixture agent is idle and 4 days quiet.
-    @MainActor private func quietStore() -> (AppStore, Workspace) {
-        let store = AppStore(demo: true)
+    @MainActor private func quietStore(prefs: UserDefaults = UserDefaults(suiteName: "dev.shephrd.test.archive")!) -> (AppStore, Workspace) {
+        let store = AppStore(demo: true, prefs: prefs)
         DemoData.load(into: store)
         store.archivedWorkspaceKeys = []
         store.clock = { [now] in now }
@@ -120,6 +120,27 @@ final class WorkspaceArchiveTests: XCTestCase {
         let (store, ws) = quietStore()
         store.unarchive(current(store, ws.id))
         XCTAssertFalse(store.isArchived(current(store, ws.id)))
+    }
+
+    // MARK: The one-time restore
+
+    @MainActor func testRestoreUnarchivesBusyAndRecentOnceAndLeavesIdleOnes() {
+        let (store, _) = quietStore(prefs: UserDefaults(suiteName: "dev.shephrd.test.restore-\(UUID().uuidString)")!)
+        let ids = store.state!.workspaces.map(\.id)
+        let (recent, busy, idle) = (ids[1], ids[2], ids[0])
+        setActivity(store, recent, ago: 71 * hour)
+        let bi = store.state!.workspaces.firstIndex { $0.id == busy }!
+        store.state!.workspaces[bi].agentSessions = [session(.running, cloud: true)]
+        for id in [recent, busy, idle] { store.archivedWorkspaceKeys.insert(AppStore.archiveKey(current(store, id))) }
+        let restored = store.restoreWronglyArchivedOnce()
+        XCTAssertEqual(Set(restored), Set([recent, busy].map { id in current(store, id).name }))
+        XCTAssertFalse(store.isManuallyArchived(current(store, recent)))
+        XCTAssertFalse(store.isManuallyArchived(current(store, busy)))
+        XCTAssertTrue(store.isManuallyArchived(current(store, idle)))
+        // One time only: a second pass restores nothing, even for a Workspace archived since.
+        store.archivedWorkspaceKeys.insert(AppStore.archiveKey(current(store, recent)))
+        XCTAssertEqual(store.restoreWronglyArchivedOnce(), [])
+        XCTAssertTrue(store.isManuallyArchived(current(store, recent)))
     }
 
     private func session(_ state: AgentSessionState, cloud: Bool) -> AgentSessionRow {

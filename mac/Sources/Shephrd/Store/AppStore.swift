@@ -746,6 +746,7 @@ final class AppStore {
             selectedWorkspaceId = (s.workspaces.first { !isArchived($0) } ?? s.workspaces.first)?.id
         }
         openOnOverviewOnce()
+        restoreWronglyArchivedOnce()
         refreshBlockedPrompts()
         selfCheck = Coverage.check(rawCounts: rawWorkspaceCounts.map { Coverage.total($0.map { (id: $0.key, counts: $0.value) }) },
                                    decoded: s, decodeFailures: decodeFailures)
@@ -994,9 +995,33 @@ final class AppStore {
 
     func unarchive(_ ws: Workspace) {
         setArchived(ws, false)
-        keptAt[Self.archiveKey(ws)] = Date().timeIntervalSince1970 * 1000
+        keptAt[Self.archiveKey(ws)] = clock()
         prefs.set(keptAt, forKey: "workspaceKeptAt")
     }
+
+    /// One-time restore (per Mac, `workspaceArchiveRestoreDone` in `prefs`), on the first state: un-archives every Workspace
+    /// in `archivedWorkspaceKeys` that is busy (`isBusy`) or has had activity within `WorkspaceArchive.idleLimit`, since the
+    /// old rule archived those too eagerly. Logs each one. Workspaces not in the state yet keep their archive (and the
+    /// pass is not marked done until a state with Workspaces arrived). Returns the restored Workspace names.
+    @discardableResult
+    func restoreWronglyArchivedOnce() -> [String] {
+        guard !prefs.bool(forKey: Self.archiveRestoreKey), let s = state, !s.workspaces.isEmpty else { return [] }
+        prefs.set(true, forKey: Self.archiveRestoreKey)
+        var restored: [String] = []
+        for ws in s.workspaces where isManuallyArchived(ws) {
+            let busy = isBusy(ws)
+            let idle = WorkspaceArchive.isIdleLongEnough(lastActivity: max(ws.lastActivityAt ?? 0, latestActivity(ws)), now: clock())
+            guard busy || !idle else { continue }
+            unarchive(ws)
+            keptAt[Self.archiveKey(ws)] = nil // A restore is not "kept by hand": normal rules apply from here.
+            prefs.set(keptAt, forKey: "workspaceKeptAt")
+            NSLog("[shephrd] archive restore: %@ (%@)", ws.name, busy ? "queued or running work" : "active within 3 days")
+            restored.append(ws.name)
+        }
+        return restored
+    }
+
+    static let archiveRestoreKey = "workspaceArchiveRestoreDone"
 
     private func setArchived(_ ws: Workspace, _ archived: Bool) {
         let key = Self.archiveKey(ws)
