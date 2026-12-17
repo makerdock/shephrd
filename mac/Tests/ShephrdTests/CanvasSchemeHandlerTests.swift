@@ -32,6 +32,9 @@ final class CanvasSchemeHandlerTests: XCTestCase {
         try "<html>page</html>".write(to: dir.appendingPathComponent("index.html"), atomically: true, encoding: .utf8)
         try "console.log(1)".write(to: dir.appendingPathComponent("canvas-3fa9c1d2.js"), atomically: true, encoding: .utf8)
         try Data([0, 0x61, 0x73, 0x6d]).write(to: dir.appendingPathComponent("assets/engine-9b8c7d6e5f.wasm"))
+        for f in ["assets/InterVariable-4989b12592.ttf", "assets/Mono-0a1b2c3d4e.otf", "assets/Inter-9f8e7d6c5b.woff2", "assets/Inter.ttf"] {
+            try Data([0, 1, 0, 0]).write(to: dir.appendingPathComponent(f))
+        }
         try "plain".write(to: dir.appendingPathComponent("canvas.js"), atomically: true, encoding: .utf8)
         try "SECRET".write(to: outside, atomically: true, encoding: .utf8)
         try FileManager.default.createSymbolicLink(at: dir.appendingPathComponent("link.txt"), withDestinationURL: outside)
@@ -122,11 +125,22 @@ final class CanvasSchemeHandlerTests: XCTestCase {
         XCTAssertEqual(serve("shephrd-canvas://page/canvas.js").response?.value(forHTTPHeaderField: "Cache-Control"), "no-store", "an unhashed name can change under it")
     }
 
+    func testHashedFontsAreImmutableAndTypedAndUnhashedOnesAreNot() {
+        let immutable = "public, max-age=31536000, immutable"
+        for (file, mime) in [("InterVariable-4989b12592.ttf", "font/ttf"), ("Mono-0a1b2c3d4e.otf", "font/otf"), ("Inter-9f8e7d6c5b.woff2", "font/woff2")] {
+            let t = serve("shephrd-canvas://page/assets/\(file)")
+            XCTAssertEqual(t.response?.value(forHTTPHeaderField: "Cache-Control"), immutable, file)
+            XCTAssertEqual(t.response?.value(forHTTPHeaderField: "Content-Type"), mime, file)
+        }
+        XCTAssertEqual(serve("shephrd-canvas://page/assets/Inter.ttf").response?.value(forHTTPHeaderField: "Cache-Control"), "no-store")
+        XCTAssertEqual(serve("shephrd-canvas://page/index.html").response?.value(forHTTPHeaderField: "Cache-Control"), "no-store")
+    }
+
     func testWhatCountsAsContentHashed() {
-        for hashed in ["canvas-3fa9c1d2.js", "engine.9b8c7d6e5f.wasm", "index-Ab12Cd34.mjs", "chunk_0a1b2c3d4e.js"] {
+        for hashed in ["canvas-3fa9c1d2.js", "engine.9b8c7d6e5f.wasm", "index-Ab12Cd34.mjs", "chunk_0a1b2c3d4e.js", "InterVariable-4989b12592.ttf", "Mono-0a1b2c3d4e.otf", "Inter-9f8e7d6c5b.woff2"] {
             XCTAssertTrue(CanvasResources.isContentHashed(hashed), hashed)
         }
-        for plain in ["index.html", "canvas.js", "engine.wasm", "canvas-rendering.js", "canvas-1234.js", "style-3fa9c1d2.css", "3fa9c1d2.js", "x-3fa9c1d2.json"] {
+        for plain in ["index.html", "canvas.js", "engine.wasm", "canvas-rendering.js", "canvas-1234.js", "style-3fa9c1d2.css", "3fa9c1d2.js", "x-3fa9c1d2.json", "Inter.ttf", "Inter-Variable.woff2"] {
             XCTAssertFalse(CanvasResources.isContentHashed(plain), plain)
         }
     }

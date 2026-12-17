@@ -33,7 +33,7 @@ enum CanvasResources {
     /// other web view (artifacts and the PR diff keep non-persistent stores), so the canvas origin never shares storage with them.
     static let dataStoreID = UUID(uuidString: "5C1A0CA4-7E5D-4B7E-9D0A-0C4A5E00C1A5")!
 
-    /// `Cache-Control` per file. A content-hashed `.js` / `.mjs` / `.wasm` (`engine-3fa9c1d2.wasm`: the last `-`/`.`/`_` part of
+    /// `Cache-Control` per file. A content-hashed `.js` / `.mjs` / `.wasm` / `.ttf` / `.otf` / `.woff2` (`engine-3fa9c1d2.wasm`, `InterVariable-4989b12592.ttf`: the last `-`/`.`/`_` part of
     /// the name is 8+ letters and digits with a digit in it) never changes under its name: long-lived and immutable, so
     /// the wasm is fetched and compiled once. Everything else (`index.html`, which names the hashed files) is `no-store`.
     static func cacheControl(forFile name: String) -> String {
@@ -42,7 +42,7 @@ enum CanvasResources {
 
     static func isContentHashed(_ name: String) -> Bool {
         let parts = name.split(separator: ".", omittingEmptySubsequences: false).map(String.init)
-        guard parts.count >= 2, ["js", "mjs", "wasm"].contains(parts.last!.lowercased()) else { return false }
+        guard parts.count >= 2, ["js", "mjs", "wasm", "ttf", "otf", "woff2"].contains(parts.last!.lowercased()) else { return false }
         let stem = parts.dropLast().joined(separator: ".")
         guard let tail = stem.split(whereSeparator: { "-._".contains($0) }).last, stem.count > tail.count else { return false }
         return tail.count >= 8 && tail.allSatisfy { $0.isASCII && ($0.isLetter || $0.isNumber) } && tail.contains { $0.isNumber }
@@ -61,6 +61,7 @@ enum CanvasResources {
         case "woff2": return "font/woff2"
         case "woff": return "font/woff"
         case "ttf": return "font/ttf"
+        case "otf": return "font/otf"
         default: return "application/octet-stream"
         }
     }
