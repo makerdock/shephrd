@@ -15,3 +15,8 @@ export function recordMergedPr(url: string, mergedAt: number): void {
 }
 
 export const wasMerged = (url: string): boolean => !!has.get(url);
+
+const at = db.prepare(`SELECT merged_at FROM merged_prs WHERE url = ?`);
+
+/** When the PR was read as merged (ms), or null. */
+export const mergedAtOf = (url: string): number | null => (at.get(url) as { merged_at: number } | undefined)?.merged_at ?? null;

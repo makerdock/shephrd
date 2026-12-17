@@ -53,6 +53,36 @@ final class ShortcutCatalogTests: XCTestCase {
         XCTAssertFalse(mac.contains(.find))
     }
 
+    /// ⌃⌘S stays the left sidebar's, ⌘\\ the side chat's; the screenshot key is not one macOS keeps (⇧⌘3/4/5, ⌘Space...).
+    func testSidebarKeysAndTheScreenshotKey() {
+        XCTAssertEqual(ShortcutCatalog.for(.toggleSidebar).label, "⌃⌘S")
+        XCTAssertEqual(ShortcutCatalog.for(.toggleSideChat).label, "⌘\\")
+        XCTAssertEqual(ShortcutCatalog.for(.attachScreenshot).label, "⇧⌘2")
+        XCTAssertEqual(ShortcutCatalog.for(.showShortcuts).label, "⌘/")
+        let system: [(KeyEquivalent, EventModifiers)] = [("3", [.command, .shift]), ("4", [.command, .shift]), ("5", [.command, .shift]),
+                                                        ("6", [.command, .shift]), (" ", .command), ("\t", .command), ("q", .command)]
+        for s in ShortcutCatalog.on(.mac) {
+            XCTAssertFalse(system.contains { $0.0 == s.key && $0.1 == s.modifiers }, "\(s.action) uses a system key \(s.label)")
+        }
+        XCTAssertFalse(ShortcutCatalog.on(.phone).contains { $0.action == .attachScreenshot || $0.action == .showShortcuts })
+    }
+
+    /// The help sheet lists every Mac shortcut, once.
+    func testHelpListsEveryMacShortcutOnce() {
+        let listed = ShortcutsHelp.sections.flatMap(\.actions)
+        XCTAssertEqual(listed.count, Set(listed).count, "an action is in two groups")
+        XCTAssertEqual(Set(listed), Set(ShortcutCatalog.on(.mac).map(\.action)))
+    }
+
+    /// The toolbar buttons' tooltips read the catalog; none spells a glyph out.
+    func testTooltipsReadTheCatalog() throws {
+        let source = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+            .appendingPathComponent("Sources/Shephrd/Views/Shell/ShellChrome.swift")
+        let text = try String(contentsOf: source, encoding: .utf8)
+        XCTAssertFalse(text.contains("(⌃⌘S)") || text.contains("(⌘\\)"), "a tooltip hard-codes a shortcut")
+    }
+
     func testReturnRule() {
         XCTAssertTrue(ShortcutCatalog.returnSends([]))
         XCTAssertTrue(ShortcutCatalog.returnSends(.command))

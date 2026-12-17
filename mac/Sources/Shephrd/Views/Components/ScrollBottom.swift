@@ -42,6 +42,10 @@ struct ScrollBottomState {
     /// A fold was just opened at the end: the marker is still about at the end for a moment, which must not resume
     /// following (`unfolded`, `foldSettled`).
     var unfolding = false
+    /// The chat is jumping to the end by itself (the ↓ button, a send from further up) and the content is still settling
+    /// under it: the offset and the lazy stack's extent move in separate steps, and that is not a jump away from the end
+    /// (`jumped`). Ends when the jump has landed (`ChatScroll`), or at once when a hand takes the scroll view.
+    var landing = false
     /// Within `slack` of the scroll view's bottom edge counts as the bottom.
     func atBottom(slack: CGFloat = 24) -> Bool { markerBuilt && markerTop <= height + slack }
 
@@ -64,6 +68,7 @@ struct ScrollBottomState {
         tracksIntent = true
         jumping = nil
         unfolding = false
+        landing = false
         if up {
             following = false
             movedDown = false
@@ -123,7 +128,7 @@ struct ScrollBottomState {
     @discardableResult
     mutating func jumped(from old: CGFloat, to new: CGFloat, extentDelta: CGFloat) -> Bool {
         let up = old - new
-        guard following, !userScrolling, up > Self.followSlack, up > abs(extentDelta) + Self.followSlack else { return false }
+        guard following, !userScrolling, !landing, up > Self.followSlack, up > abs(extentDelta) + Self.followSlack else { return false }
         stopFollowing()
         return true
     }

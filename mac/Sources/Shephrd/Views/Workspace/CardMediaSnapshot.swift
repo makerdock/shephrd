@@ -44,8 +44,25 @@ enum CardMediaSnapshot {
             ChatMediaCache.shared.preload(m, maxPixel: 4096)
         }
         var ok = write(NeedsYouCard(item: card, index: 0, count: 1), store: store, to: url.appendingPathComponent("card-media.png"), width: renderWidth)
-        let viewer = ChatMediaViewer(state: ChatMediaViewerState(items: images, index: 0), close: {}, move: { _ in })
-        ok = write(viewer.frame(width: 760, height: 540), store: store, to: url.appendingPathComponent("card-media-viewer.png"), width: 760) && ok
+        // The maximised viewer, in the card's one bar (`ViewerHeaderBar`) and the break-ui cases: a title and subtitle far too long
+        // with six actions, a single image (no counter), and the chat's viewer with no card.
+        func act(_ id: String, _ title: String, _ symbol: String) -> ViewerBarAction { ViewerBarAction(id: id, title: title, symbol: symbol) {} }
+        let cardContext = ChatMediaViewerContext(title: store.cardTitle(card), subtitle: card.cardHeadline,
+                                                 actions: [act("open", "Open session", "arrow.up.forward.square"), act("pr", "PR #112", "arrow.triangle.pull")])
+        let longContext = ChatMediaViewerContext(
+            title: "Merge #112 (voice calls with the Workspace agent, on both the Mac and the iPhone, with a very long name that keeps going)",
+            subtitle: "Two short plain lines would be the server's headline, but this one is long on purpose to see whether the bar holds its buttons in place",
+            actions: [act("a", "Open session", "arrow.up.forward.square"), act("b", "PR #112", "arrow.triangle.pull"), act("c", "Open transcript", "doc.text"),
+                      act("d", "Open the branch", "arrow.triangle.branch"), act("e", "Copy link", "link"), act("f", "Share", "square.and.arrow.up")])
+        func shot(_ name: String, _ items: [ChatMedia], _ context: ChatMediaViewerContext?, width: CGFloat = 760) {
+            let v = ChatMediaViewer(state: ChatMediaViewerState(items: items, index: 0, context: context), close: {}, move: { _ in })
+            ok = write(v.frame(width: width, height: 540), store: store, to: url.appendingPathComponent(name), width: width) && ok
+        }
+        shot("card-media-viewer.png", images, cardContext)
+        shot("card-media-viewer-long.png", images, longContext)
+        shot("card-media-viewer-narrow.png", images, longContext, width: 520)
+        shot("card-media-viewer-single.png", Array(images.prefix(1)), cardContext)
+        shot("card-media-viewer-plain.png", images, nil)
         // Gone for real: the same names, at paths that don't exist and were never stored.
         var gone = card
         gone.media = images.prefix(4).map { m in

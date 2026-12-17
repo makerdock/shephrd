@@ -138,6 +138,7 @@ struct ShephrdApp: App {
         if let i = args.firstIndex(of: "--render-overview"), i + 1 < args.count { OverviewSnapshot.renderAndExit(to: args[i + 1]) }
         if let i = args.firstIndex(of: "--render-overview-tabs"), i + 1 < args.count { OverviewSnapshot.renderTabsAndExit(to: args[i + 1]) }
         if let i = args.firstIndex(of: "--render-command-palette"), i + 1 < args.count { CommandPaletteSnapshot.renderAndExit(to: args[i + 1]) }
+        if let i = args.firstIndex(of: "--render-shortcuts"), i + 1 < args.count { ShortcutsSnapshot.renderAndExit(to: args[i + 1]) }
         if let i = args.firstIndex(of: "--render-workspace-standup"), i + 1 < args.count { WorkspaceStandupSnapshot.renderAndExit(to: args[i + 1]) }
         if let i = args.firstIndex(of: "--render-outcome-cards"), i + 1 < args.count { OutcomeCardsSnapshot.renderAndExit(to: args[i + 1]) }
         if let i = args.firstIndex(of: "--render-load"), i + 1 < args.count { LoadSnapshot.renderAndExit(to: args[i + 1]) }
@@ -314,6 +315,10 @@ struct ShephrdCommands: Commands {
             Button("Toggle Side Chat") { layout?.toggleSideChat() }
                 .shortcut(.toggleSideChat)
                 .disabled(layout == nil)
+            // Shephrd's window as a pending image in the side chat's composer (`WindowCapture`); opens the panel.
+            Button("Attach Screenshot") { if let store { WindowCapture.attach(NSApp.keyWindow, to: store) } }
+                .shortcut(.attachScreenshot)
+                .disabled(store?.selectedWorkspace == nil)
             // A taken-over Session's details column, floating over its full-bleed terminal (`TakeoverStage`).
             Button("Toggle Details") { layout?.toggleTakeoverDetail() }
                 .shortcut(.toggleDetails)
@@ -347,6 +352,11 @@ struct ShephrdCommands: Commands {
                 .disabled(store == nil)
             Button("Playbook…") { store?.showPlaybook = true }
                 .shortcut(.playbook)
+                .disabled(store == nil)
+        }
+        CommandGroup(after: .help) {
+            Button("Keyboard Shortcuts") { store?.showShortcuts = true }
+                .shortcut(.showShortcuts)
                 .disabled(store == nil)
         }
         // ⌘-arrows navigate when the composer is empty or no text field has focus; with text in the composer they

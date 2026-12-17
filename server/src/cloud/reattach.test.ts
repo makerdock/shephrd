@@ -1108,10 +1108,10 @@ test('a box that is still starting says so, and a skip reason is written again a
   const log = captureLog();
   try {
     const h = harness();
-    h.p.boxes.get(BOX)!.state = 'starting';
+    h.p.boxes.get(BOX)!.state = 'creating';
     for (let t = 0; t < 130_000; t += 5000) await h.pass(5000);
     assert.equal(h.w.attempts(PANE), 0);
-    const mine = log.lines.filter((l) => l.includes(PANE) && /no attempt: the box is starting, not running yet|still no attempt: the box is starting/.test(l));
+    const mine = log.lines.filter((l) => l.includes(PANE) && /no attempt: the box is creating, not running yet|still no attempt: the box is creating/.test(l));
     assert.ok(mine.length >= 2 && mine.length <= 3, `rate-limited, got ${mine.length}`);
     assert.ok(log.lines.some((l) => l.includes('WARNING down')));
   } finally {

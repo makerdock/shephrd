@@ -56,6 +56,29 @@ final class ArtifactReaderPaneTests: XCTestCase {
         XCTAssertNil(store.viewingArtifact)
     }
 
+    /// `SNAPSHOT_DIR=… swift test --filter ArtifactReaderPaneTests/testApprovalRenders`: the reader open over the page, then the
+    /// state `ArtifactViewer`'s `onApproved` leaves (reader closed, toast up). Off-screen, so the transition is set by hand.
+    func testApprovalRenders() throws {
+        guard let dir = ProcessInfo.processInfo.environment["SNAPSHOT_DIR"] else { throw XCTSkip("no SNAPSHOT_DIR") }
+        let out = URL(fileURLWithPath: dir, isDirectory: true)
+        try FileManager.default.createDirectory(at: out, withIntermediateDirectories: true)
+        let (store, layout, a) = fixture(chat: false)
+        let window = TestWindow.make(RootView().environment(store).environment(layout).environment(\.renderingSnapshot, true), size: NSSize(width: 1100, height: 700), styleMask: [.borderless])
+        func shot(_ name: String) throws {
+            settle(window, 2)
+            let host = try XCTUnwrap(window.contentView)
+            let rep = try XCTUnwrap(host.bitmapImageRepForCachingDisplay(in: host.bounds))
+            host.cacheDisplay(in: host.bounds, to: rep)
+            try XCTUnwrap(rep.representation(using: .png, properties: [:])).write(to: out.appending(path: name))
+        }
+        settle(window)
+        store.viewingArtifact = a
+        try shot("1-plan-open.png")
+        store.toast = "Plan approved"
+        store.viewingArtifact = nil
+        try shot("2-after-approve.png")
+    }
+
     // MARK: - Renders
 
     private static let planId = "art-a1b2c3d4e5f6", longId = "art-b2c3d4e5f6a7"

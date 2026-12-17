@@ -130,6 +130,62 @@ final class ArtifactBridgeTests: XCTestCase {
             }), confirm: confirm)
     }
 
+    // MARK: Closing the viewer
+
+    /// A host whose server answers with `result` (or throws), counting how often the viewer was told to close.
+    @MainActor private func closing(_ closed: Counter, result: ArtifactDecisionResult? = ArtifactDecisionResult(ok: true, status: "approved"),
+                                    confirm: Bool = true) -> ArtifactBridgeHost {
+        let h = ArtifactBridgeHost(artifactId: id, version: 3, platform: "mac", backend: .init(
+            state: { ArtifactDecisionState(planId: "plan_1", requestId: "req_1", title: "T", status: "draft", decidable: true, deliveredAt: 1) },
+            decide: { _ in
+                guard let result else { throw URLError(.cannotConnectToHost) }
+                return result
+            }), confirm: { _ in confirm })
+        h.onApproved = { closed.n += 1 }
+        return h
+    }
+
+    @MainActor private final class Counter { var n = 0 }
+
+    @MainActor func testApprovingTheWholePlanClosesTheViewerOnceTheServerAccepts() async throws {
+        let closed = Counter()
+        let h = closing(closed)
+        await h.receive(.ready)
+        await h.receive(.decision(nonce: try XCTUnwrap(h.nonce), choice: "approve", note: nil,
+                                  answers: [.init(id: "Q1", question: "Scope?", answer: "Mac only")]))
+        XCTAssertEqual(closed.n, 1)
+    }
+
+    @MainActor func testRequestChangesAnAnswerOnlyOrACancelledSheetLeaveTheViewerOpen() async throws {
+        let closed = Counter()
+        let h = closing(closed, result: ArtifactDecisionResult(ok: true, status: "draft"))
+        await h.receive(.ready)
+        // Request changes: the plan stays a draft.
+        await h.receive(.decision(nonce: try XCTUnwrap(h.nonce), choice: "request-changes", note: "split T3", answers: []))
+        // Answers to single questions send no message at all (the page keeps them until Approve); the one that is
+        // sent with them is Request changes again.
+        await h.receive(.decision(nonce: try XCTUnwrap(h.nonce), choice: "request-changes", note: nil,
+                                  answers: [.init(id: "Q1", question: "Scope?", answer: "Mac only")]))
+        XCTAssertEqual(closed.n, 0)
+        // Approve that the user cancels in the sheet never reaches the server.
+        let c2 = Counter(), h2 = closing(c2, confirm: false)
+        await h2.receive(.ready)
+        await h2.receive(.decision(nonce: try XCTUnwrap(h2.nonce), choice: "approve", note: nil, answers: []))
+        XCTAssertEqual(c2.n, 0)
+    }
+
+    @MainActor func testAFailedApprovalLeavesTheViewerOpen() async throws {
+        let closed = Counter()
+        let h = closing(closed, result: nil)
+        await h.receive(.ready)
+        await h.receive(.decision(nonce: try XCTUnwrap(h.nonce), choice: "approve", note: nil, answers: []))
+        XCTAssertEqual(closed.n, 0, "the page gets the error and stays up")
+        let h2 = closing(closed, result: ArtifactDecisionResult(ok: false, status: "draft"))
+        await h2.receive(.ready)
+        await h2.receive(.decision(nonce: try XCTUnwrap(h2.nonce), choice: "approve", note: nil, answers: []))
+        XCTAssertEqual(closed.n, 0)
+    }
+
     @MainActor func testAnUnconfirmedDecisionNeverReachesTheBackend() async throws {
         let sent = Sent()
         var asked: [ArtifactDecisionPrompt] = []

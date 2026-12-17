@@ -262,6 +262,14 @@ final class ScrollFollowTests: XCTestCase {
         var h = atEnd()
         h.userScrolling = true
         XCTAssertFalse(h.jumped(from: 6_000, to: 0, extentDelta: 0), "a hand scroll is userScrolled's to judge")
+        // The chat's own jump to the end (a send from further up): the offset drops in a step of its own while the content
+        // shrinks in another, and following must survive it (ChatScrollHangTests).
+        var l = ScrollBottomState()
+        l.landing = true
+        XCTAssertFalse(l.jumped(from: 4_529, to: 836, extentDelta: -300), "landing is not a jump away")
+        XCTAssertTrue(l.following)
+        l.userScrolled(up: true)
+        XCTAssertFalse(l.landing, "a hand ends the landing")
     }
 
     /// A hard flick down to the end bounces past it; the way back moves the offset up, and counted as scrolling up.

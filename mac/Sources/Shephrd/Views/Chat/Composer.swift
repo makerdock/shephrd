@@ -64,7 +64,7 @@ struct Composer: View {
     /// Where this box's unsent text and attachments are kept (`AppStore.drafts`): the chat it shows, and apart from it
     /// the side panel's box on the same chat. Nil for a box with no chat.
     private var draftKey: String? { draftKey(pasteChat) }
-    private func draftKey(_ chat: String?) -> String? { chat.map { compact ? $0 + "#side" : $0 } }
+    private func draftKey(_ chat: String?) -> String? { chat.map { compact ? SideChatState.draftKey($0) : $0 } }
 
     /// The `@word` being typed at the end of the text, if any.
     private var mentionQuery: String? {
@@ -166,8 +166,19 @@ struct Composer: View {
         .onChange(of: text) { uploadLocalFiles() }
     }
 
-    var body: some View {
+    /// How many queued images wait for this box (`AppStore.queueSideChatImage`).
+    private var queuedCount: Int { draftKey.flatMap { store.sideChat.pending[$0]?.count } ?? 0 }
+
+    /// `pasteAware` that takes queued images (a separate step: `pasteAware`'s chain is as long as the compiler takes).
+    private var queueAware: some View {
         pasteAware
+            .onAppear { takeQueued() }
+            .onChange(of: pasteChat) { takeQueued() }
+            .onChange(of: queuedCount) { takeQueued() }
+    }
+
+    var body: some View {
+        queueAware
         .onAppear {
             usePrefill()
             if focusRequest == nil { takeFocus() } else { takeRequestedFocus() }
@@ -299,6 +310,15 @@ struct Composer: View {
             text = LocalFiles.removing(found.raw, from: text)
             addAttachment(AttachmentList.make(file: URL(fileURLWithPath: found.path)), workspaceId: ws)
         }
+    }
+
+    /// The images `AppStore.queueSideChatImage` left for this box (the side panel's only): they join the attachments, upload and
+    /// can be removed like any other.
+    private func takeQueued() {
+        guard compact, !renderingSnapshot, let key = draftKey, loadedKey == key, let ws = uploadWorkspaceId,
+              let queued = store.sideChat.pending[key], !queued.isEmpty else { return }
+        store.sideChat.pending[key] = nil
+        for a in queued { addAttachment(a, workspaceId: ws) }
     }
 
     private func addAttachment(_ a: ComposerAttachment?, workspaceId: String) {
