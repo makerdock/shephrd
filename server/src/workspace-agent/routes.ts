@@ -85,6 +85,7 @@ import { openaiKey, openaiProvider } from '../calls/openai.ts';
 import { Standups, byPriority, projectFacts, summarizeWithHaiku, workspaceAgentActive, workspaceAgentFacts, workspaceRequests } from './standups.ts';
 import { claimClientId, claimedAt, clientIdOf, releaseClientId } from '../http/client-ids.ts';
 import { logSendFailure } from '../devlog/request-log.ts';
+import { idleSources } from '../update/auto-live.ts';
 
 /**
  * Routes for the headless Workspace agent, the ledger, local recall and the "Needs you" feed (docs/API.md), plus the
@@ -113,6 +114,7 @@ export function workspaceAgentRouter(fleet: Fleet, prompts: PromptParser) {
   const r = express.Router();
   const emit = (ev: ServerEvent) => fleet.emit('event', ev);
   const agents = new WorkspaceAgents(fleet, emit);
+  idleSources.agents = agents;
   // Comments left on public artifact pages reach the artifact's Workspace agent as a `[report]` (public-host/).
   setCommentDelivery((workspaceId, text) => {
     if (!fleet.state.workspaces.some((w) => w.id === workspaceId)) return false;
@@ -857,7 +859,7 @@ export function workspaceAgentRouter(fleet: Fleet, prompts: PromptParser) {
   const ownSessions = (id: string) => fleet.state.workspaces.find((w) => w.id === id)?.orchestrators.filter((o) => o.level === 'project' && o.workspaceId === id) ?? [];
   r.use(
     callsRouter(
-      new Calls({
+      (idleSources.calls = new Calls({
         workspace: (id) => {
           const w = fleet.state.workspaces.find((x) => x.id === id);
           return w ? { id: w.id, name: w.name } : null;
@@ -893,7 +895,7 @@ export function workspaceAgentRouter(fleet: Fleet, prompts: PromptParser) {
         },
         apiKey: () => openaiKey(),
         provider: openaiProvider(),
-      }),
+      })),
     ),
   );
 
