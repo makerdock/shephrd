@@ -1,0 +1,24 @@
+{
+  "name": "shephrd-canvas",
+  "private": true,
+  "version": "1.0.0",
+  "description": "Builds the Mac design canvas page (Sources/Shephrd/Resources/Canvas): OpenPencil's scene graph, CanvasKit (Skia/WASM) renderer and taffy layout in one offline bundle (not a workspace; run build.sh).",
+  "type": "module",
+  "scripts": {
+    "build": "node build.mjs",
+    "dev": "node dev.mjs",
+    "test": "node --test test/*.test.js",
+    "e2e": "node e2e/run.mjs",
+    "perf": "node e2e/perf.mjs"
+  },
+  "dependencies": {
+    "@open-pencil/canvaskit": "0.18.0",
+    "@open-pencil/core": "0.18.0",
+    "@open-pencil/scene-graph": "0.18.0",
+    "@open-pencil/taffy": "0.18.0"
+  },
+  "devDependencies": {
+    "esbuild": "0.25.12",
+    "playwright-core": "1.57.0"
+  }
+}

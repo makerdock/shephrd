@@ -597,6 +597,24 @@ POST body is an index, never text); `lan.test.ts` covers it. The headless Worksp
 has `publish_artifact` / `list_artifacts` in its in-process MCP (`workspace-agent/agent.ts`; roots: the Workspace root, every
 Session checkout, the temp dir) and a line about them in `role()`.
 
+## Design canvases (canvases/)
+
+Per-Workspace versioned design scenes (docs/API.md "Canvases"). Server + shared + Swift mirror only; no page or viewer yet.
+
+| File | Purpose |
+|---|---|
+| `src/canvases/store.ts` | Tables `canvases` (`id`, `workspace_id`, `name`, `version`, `updated_at`, JSON summary) and `canvas_versions` (`canvas_id`, `version`, `created_at`, `author`, `bytes`), both inline `CREATE TABLE IF NOT EXISTS`. `validateScene` (canonical form; unknown fields, bad shapes, cycles, `LIMITS` nodes/bytes from `SHEPHRD_CANVAS_MAX_*`), `createCanvas` / `saveCanvas` (CAS on `baseVersion`: `CanvasError(409)` carries `currentVersion`; the row update is `WHERE version = ?` inside a transaction) / `restoreCanvas` / `deleteCanvas`, `getSummary`/`getCanvas`/`listCanvases`/`listVersions` (all take the Workspace id: another Workspace's canvas is null), `prune` (keeps 50), staged writes (`v<N>` built in a hidden folder, then renamed), `canvasFile` (refuses `..`, dotfiles, backslashes, and any real path outside the canvas folder or the canvases root), assets (`putAsset` sniffs png/jpeg/gif/webp, checks the sha256, never writes through a symlink; `assetFile`). Never interprets node text. |
+| `src/canvases/routes.ts` | `canvasRouter(fleet)` (mounted in `http/routes.ts` after `artifactRouter`; `CANVAS_JSON_LIMIT` is applied to `/workspaces/:id/canvases` before the global 256 kb parser): the routes under `/workspaces/:id/canvases`, the Workspace check, `X-Shephrd-Pane` callers must belong to the Workspace (403), author from the caller, 409 body, body-too-large → JSON 413, `CANVAS_ASSET_HEADERS`. |
+| `src/canvases/canvases.test.ts` | Validation, versions/409, prune at 50, caps, assets, path confinement incl. symlinks, cross-Workspace denial, routes with a stand-in Fleet. |
+| `src/canvases/resolve.ts` | `resolveChip`, `subtreeText`, `parseChips`, `loadCanvas`, `renderCanvas`, `exportSvg`, `CHIP_LIMITS`, `ChipError`: a canvas part → a capped (200 nodes, 24 KB, 300-char strings) JSON subtree in an untrusted-data fence (`prodwatch/research-brief.ts` `fenceData`: one backtick longer than anything inside) + a PNG. Always scoped by Workspace id. |
+| `src/canvases/chips.ts` | `withCanvasChips(workspaceId, text, canvasChips)`: used by the send routes (`workspace-agent/routes.ts`, `http/session-chat.ts`); appends the fenced blocks, stores each PNG as an upload and returns its path for `withAttachments`. The Supervisor route refuses chips. |
+| `src/canvases/render.ts` | The seam: `renderPng(scene, nodeIds, opts)` (+ `RenderOpts`, `PngResult`); the engine is the last line. Swap the OpenPencil WASM engine in by changing that line (and re-pointing the `sceneToSvg`/`subtree` re-exports if it has no SVG). |
+| `src/canvases/render-resvg.ts` | Interim engine: scene → SVG (strict colour/path patterns, escaped text, assets as data: URIs) → PNG with `@resvg/resvg-js` in a worker thread killed at the time cap. |
+| `src/canvases/mcp-routes.ts` | `canvasMcpRouter(fleet)`: `GET /mcp/canvases/:cid[/export]` for `canvas_read` / `canvas_export`; `canvasRead` / `canvasExport` are also called by the Workspace agent's in-process tools (`workspace-agent/orchestrator-tools.ts`). |
+| `src/canvases/resolve.test.ts` | Cross-Workspace denial, caps, the fence cannot be closed, hostile node text, renderer PNG size, time cap, exports. |
+
+`lan/app.ts` allows only the four canvas reads (`GET` list, one canvas, versions, an asset); `lan.test.ts` checks the writes are refused.
+
 ## Ideas (ideas/)
 
 Product ideas that are not repos yet (docs/API.md "Ideas"): each is a direct child folder of the ideas folder

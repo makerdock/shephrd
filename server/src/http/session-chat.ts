@@ -9,6 +9,7 @@ import { closedContent, closedOne, legacyRecord } from '../workspace-agent/archi
 import { recordsFor } from '../store/session-records.ts';
 import { markActed } from '../workspace-agent/phase.ts';
 import { replyToDecision } from '../workspace-agent/chat-ask.ts';
+import { ChipError, hasChips, withCanvasChips } from '../canvases/chips.ts';
 import { UploadError, attachmentPaths, withAttachments } from '../uploads/uploads.ts';
 import { logSendFailure } from '../devlog/request-log.ts';
 import { claimClientId, clientIdOf, releaseClientId } from './client-ids.ts';
@@ -72,7 +73,7 @@ export function sessionChatRouter(fleet: Fleet) {
    */
   r.post('/sessions/:id/messages', async (req, res) => {
     const text = typeof req.body?.text === 'string' ? req.body.text.trim() : '';
-    const hasAttachments = Array.isArray(req.body?.attachments) && req.body.attachments.length > 0;
+    const hasAttachments = (Array.isArray(req.body?.attachments) && req.body.attachments.length > 0) || hasChips(req.body?.canvasChips);
     if (!text && !hasAttachments) return void res.status(400).json({ error: 'text is required' });
     const o = sessionTab(fleet, req.params.id);
     if (!o) return void res.status(404).json({ error: 'Session not found' });
@@ -82,12 +83,20 @@ export function sessionChatRouter(fleet: Fleet) {
     } catch (err) {
       return void res.status(err instanceof UploadError ? err.status : 400).json({ error: (err as Error).message });
     }
+    let body = text;
+    try {
+      const chips = await withCanvasChips(o.workspaceId, text, req.body?.canvasChips);
+      body = chips.text;
+      images = [...images, ...chips.images];
+    } catch (err) {
+      return void res.status(err instanceof ChipError || err instanceof UploadError ? err.status : 500).json({ error: (err as Error).message });
+    }
     // Retry of a message that did go through: answer as sent, don't send it twice (client-ids.ts).
     const clientId = clientIdOf(req.body);
     const scope = `session:${o.id}`;
     if (!claimClientId(scope, clientId)) return void res.json({ ok: true, duplicate: true });
     try {
-      await messageLead(fleet, o, withAttachments(text, images));
+      await messageLead(fleet, o, withAttachments(body, images));
       res.json({ ok: true });
     } catch (err) {
       releaseClientId(scope, clientId);

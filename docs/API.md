@@ -717,6 +717,53 @@ Worker in its Workspace; a Project agent can reach its own Workers.
 | POST | `/mcp/reminders/:id/cancel` | Workspace agent only: cancels it (the built-in is paused). The compact reminder; 404 when it isn't one of its Workspace's. |
 | POST | `/mcp/reminders/:id/snooze` `{for}` | Workspace agent only: pushes the next run (a duration or a moment). The compact reminder; 400 like `/reminders/:id/snooze`; 404 when it isn't one of its Workspace's. |
 
+## Canvases (design canvas scenes)
+
+A lightweight, versioned design canvas per Workspace: a scene of nodes (`FRAME`, `TEXT`, `IMAGE`, `RECT`, `VECTOR`, `GROUP`) plus
+content-addressed images. Types: `packages/shared/src/canvases.ts` (`Canvas`, `CanvasSummary`, `CanvasScene`, `CanvasNode`,
+`CreateCanvasRequest`, `SaveCanvasRequest`, `RestoreCanvasRequest`, `CanvasConflict`, `CanvasVersion`, `CanvasAsset`; the Mac's
+mirror calls `Canvas` `DesignCanvas`). Code: `server/src/canvases/`. Files: `<dataDir>/canvases/<workspaceId, ':' → '_'>/<id>/v<N>/scene.json`
+and `assets/<sha256>.<ext>`. Ids are `cnv-` + 12 hex. Every route is under one Workspace: another Workspace's canvas id is a 404 (an agent
+request with `X-Shephrd-Pane` from another Workspace is a 403). Node `name` and `props` are untrusted data (agents read them later): stored
+verbatim, never interpreted.
+
+| Method | Path | Does |
+|---|---|---|
+| GET | `/workspaces/:id/canvases` | `CanvasSummary[]`, newest first. 404 for an unknown Workspace. Also on the LAN. |
+| POST | `/workspaces/:id/canvases` `{name, scene?}` | 201 `Canvas` at version 1 (empty scene by default). 400 for a bad name or scene, 413 over the caps. |
+| GET | `/workspaces/:id/canvases/:cid[?version=N]` | `Canvas` with its scene (current, or a kept version). 404 when unknown or pruned. Also on the LAN. |
+| PUT | `/workspaces/:id/canvases/:cid` `{baseVersion, scene, name?}` | Compare-and-swap save: `baseVersion` must be the current version, else **409** `{error, currentVersion}` and nothing changes. Returns the new `Canvas` (version + 1). |
+| DELETE | `/workspaces/:id/canvases/:cid` | 204; removes the rows and the folder. |
+| GET | `/workspaces/:id/canvases/:cid/versions` | `CanvasVersion[]`, newest first (the last 50 are kept; older ones are pruned on save). Also on the LAN. |
+| POST | `/workspaces/:id/canvases/:cid/restore` `{version, baseVersion}` | Saves that version's scene as a new version (409 like a save, 404 if pruned). |
+| PUT | `/workspaces/:id/canvases/:cid/assets/:hash` | The body is the image (`image/*`); `:hash` is its sha256 (hex) and must match. png, jpeg, gif, webp by magic bytes (415 otherwise, SVG included). 200 `CanvasAsset`; storing it twice is a no-op. |
+| GET | `/workspaces/:id/canvases/:cid/assets/:hash` | The image, with `nosniff`, `default-src 'none'; sandbox` and an immutable cache. 404 otherwise. Also on the LAN. |
+
+A scene is `{schemaVersion: 1, nodes: [{id, type, name, x, y, w, h, parentId, props}]}`; unknown fields at the top level or on a node are 400,
+as are duplicate ids, a `parentId` that is missing or makes a cycle, non-finite or out-of-range numbers (±1e7, `w`/`h` ≥ 0) and non-JSON `props`.
+Limits (env, read at start): `SHEPHRD_CANVAS_MAX_SCENE_BYTES` (5 MB), `SHEPHRD_CANVAS_MAX_ASSET_BYTES` (10 MB), `SHEPHRD_CANVAS_MAX_NODES` (5000) → 413.
+Assets belong to the canvas and are not pruned with versions. Only the reads are on the LAN allowlist (the phone will need to show canvases;
+artifacts allow only their quick-action and decision writes, and canvases have none yet); every write is localhost only.
+
+### Canvas chips and canvas tools
+
+`CanvasChip` `{canvasId, version, nodeIds[]}` (`packages/shared/src/canvases.ts`; its native mirror is still owed, with the composer chip ticket) names part of a saved version of a canvas. It rides on a message as the additive, optional
+`canvasChips` (at most 5, each at most 100 `nodeIds`; empty `nodeIds` = the whole canvas) on `POST /workspaces/:id/agent/messages` and `POST /sessions/:id/messages`. The server resolves each chip against the **sender's own
+Workspace** (another Workspace's canvas, a pruned version and an unknown node are all 404; a malformed chip or list is 400), then appends to the text, after the user's own words, one block per chip: a line saying the block is
+untrusted DATA, then a fenced JSON block (one node per line: the nodes asked for and their descendants, capped at 200 nodes / 24 KB, strings cut at 300 characters, control and bidi characters removed, the fence one backtick longer than anything
+inside, `TRUNCATED` in its header when capped). A PNG of the same nodes is stored as an upload of the Workspace and goes after the text as an attachment path, like an image the user attached (a failed render leaves a note instead). `text` may be empty
+when there are chips. `POST /supervisor/messages` refuses `canvasChips` (400): the Supervisor spans Workspaces and a canvas belongs to one. Nothing in node text is ever interpreted.
+
+The PNG is drawn on the server by `canvases/render.ts` `renderPng(scene, nodeIds, opts)`; the interim engine is resvg over a generated SVG (frames, rects, text, images from the canvas's asset store, vectors; no gradients, shadows, blurs or text wrapping; node
+coordinates are absolute; the long side is at most 1600 px; 10 s cap). The OpenPencil WASM engine replaces it behind the same function.
+
+Agent tools (read-only, scoped to the caller's Workspace, same fencing; plugin tools `canvas_read` / `canvas_export`, also in a cloud box, and in the Workspace agent's in-process MCP):
+
+| Method | Path | Notes |
+| --- | --- | --- |
+| GET | `/mcp/canvases/:cid[?nodeIds=a,b]` | `canvas_read`: `{canvasId, version, nodes, truncated, text}` for the current version. 404 for another Workspace's canvas. |
+| GET | `/mcp/canvases/:cid/export[?nodeIds=a,b&format=png\|svg]` | `canvas_export`: svg → `{format, width, height, text}` (the SVG in a data fence, at most 256 KB); png (default) → `{format, width, height, bytes, base64}` (at most 3 MB); the plugin writes it to a temp file and returns `{path, …}`. |
+
 ## Artifacts (HTML pages agents publish)
 
 Self-contained pages an agent publishes for you to open in the in-app browser (Mac and iPhone): a rich report, a visual

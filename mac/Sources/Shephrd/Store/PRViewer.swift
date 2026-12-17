@@ -55,8 +55,8 @@ extension AppStore {
         return given ?? selectedWorkspace?.id
     }
 
-    /// The artifact reader or the PR viewer covers the page (and hides the side chat).
-    var readerOpen: Bool { viewingArtifact != nil || viewingPR != nil }
+    /// The artifact reader, the PR viewer or the canvas viewer covers the page (and hides the side chat).
+    var readerOpen: Bool { viewingArtifact != nil || viewingPR != nil || viewingCanvas != nil }
 }
 
 // MARK: - Routes (docs/API.md "PR viewer")

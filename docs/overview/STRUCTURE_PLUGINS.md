@@ -82,6 +82,8 @@ Sessions. The server decides the caller's level and scope from the herdr snapsho
 | `publish_artifact` | POST `/mcp/artifacts` | anyone: a self-contained HTML (or Markdown) page from its checkout or inline; sends its `cwd` |
 | `list_artifacts` | GET `/mcp/artifacts[?scope=workspace]` | anyone: a Project agent its own (or the Workspace's with `scope: 'workspace'`), the Workspace agent its Workspace's |
 | `read_artifact` | GET `/mcp/artifacts/:id[?file=]` | anyone, artifacts of their own Workspace only: the Markdown source or page as text (works from a cloud box) |
+| `canvas_read` | GET `/mcp/canvases/:cid[?nodeIds=]` | anyone, canvases of their own Workspace only: the nodes (and descendants) as capped JSON in an untrusted-data fence |
+| `canvas_export` | GET `/mcp/canvases/:cid/export[?nodeIds=&format=]` | as `canvas_read`: svg as fenced text, png written by the plugin to a temp file (`{path, width, height}`; works from a cloud box) |
 | `list_open_cards` | GET `/mcp/cards` | anyone: the caller's Workspace's open "Needs you" cards and recently answered decisions, so `updates` / `supersedes` can be passed on purpose |
 | `pr_list` | GET `/mcp/prs` | anyone: every PR of the caller's Workspace repo (state, author, checks, mergeable, ready, draft, query, limit), from the server's cached `gh pr list`; a box's call is allowlisted in `cloud/calls.ts` |
 | `resolve_card` | POST `/mcp/cards/resolve` | Workspace agent: take an open card of its Workspace off "Needs you" with a reason (Cleared history, `resolved`); it stays gone until something new happens on it. The headless agent has the same tool |
