@@ -264,6 +264,43 @@ describe('nomac-run.sh: Sessions share one Mac by lease (fake NoMac account)', (
     assert.equal(w2.count('stop'), 1);
   });
 
+  it('NOMAC_OUT is absolute: a `cd mac` before writing to it still lands in ./nomac-out', () => {
+    const w = world();
+    const b = w.box('fix/abs');
+    fs.mkdirSync(path.join(b.repo, 'mac'), { recursive: true });
+    const r = b.run(['cd mac && echo hi > $NOMAC_OUT/x.txt && echo "$NOMAC_OUT" > $NOMAC_OUT/v.txt']);
+    assert.equal(r.status, 0, r.stderr);
+    assert.equal(fs.readFileSync(path.join(b.repo, 'nomac-out', 'x.txt'), 'utf8'), 'hi\n');
+    assert.ok(!fs.existsSync(path.join(b.repo, 'mac', 'nomac-out')));
+    const v = fs.readFileSync(path.join(b.repo, 'nomac-out', 'v.txt'), 'utf8').trim();
+    assert.match(v, /^\/.*\/shephrd-fix-abs\/nomac-out$|^\/.*\/nomac-out$/);
+    const r2 = b.run(['--out', 'shots', 'cd mac && echo s > $NOMAC_OUT/s.txt']);
+    assert.equal(r2.status, 0, r2.stderr);
+    assert.equal(fs.readFileSync(path.join(b.repo, 'shots', 's.txt'), 'utf8'), 's\n');
+  });
+
+  it('the out dir is emptied on the Mac at the start of every call', () => {
+    const w = world();
+    const b = w.box('fix/wipe');
+    b.run(['echo a > $NOMAC_OUT/old.txt']);
+    assert.ok(fs.existsSync(path.join(b.repo, 'nomac-out', 'old.txt')));
+    b.run(['echo b > $NOMAC_OUT/new.txt']);
+    assert.ok(!fs.existsSync(path.join(b.repo, 'nomac-out', 'old.txt')));
+    assert.ok(fs.existsSync(path.join(b.repo, 'nomac-out', 'new.txt')));
+  });
+
+  it('the old `$PWD/$NOMAC_OUT` habit is rescued into ./nomac-out with a warning, from the root and from mac/, and keeps the exit code', () => {
+    const w = world();
+    const b = w.box('fix/stray');
+    fs.mkdirSync(path.join(b.repo, 'mac'), { recursive: true });
+    for (const cd of ['', 'cd mac && ']) {
+      const r = b.run([`${cd}o=$PWD/$NOMAC_OUT; mkdir -p $o; echo y > $o/y${cd ? 'm' : 'r'}.txt; exit 3`]);
+      assert.equal(r.status, 3);
+      assert.match(r.stderr, /WARNING: files were written to .*doubles the path/);
+      assert.equal(fs.readFileSync(path.join(b.repo, 'nomac-out', `y${cd ? 'm' : 'r'}.txt`), 'utf8'), 'y\n');
+    }
+  });
+
   it('--out picks another dir; an absolute or escaping dir is refused before anything runs', () => {
     const w = world();
     assert.match(w.box('fix/a').run(['--out', 'shots', 'true']).stderr, /pulled shots\//);
