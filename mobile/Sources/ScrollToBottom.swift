@@ -38,3 +38,27 @@ extension EnvironmentValues {
     /// sends the chat to its newest message, like re-tapping the current tab in an iOS app (ChatView.swift).
     @Entry var chatRetap = 0
 }
+
+/// The phone chat's `ScrollBottomState`, held so that only what the chat draws from is observed: whether it follows and
+/// whether a hand is on it. The measured positions (the end marker, the viewport) are kept but redraw nothing, as in the
+/// Mac's `ChatScroll`. As plain `@State` every measurement redrew the chat, and in a viewport shorter than a message
+/// (the Supervisor's chat under the Needs-you deck) the lazy stack answered each redraw with another estimate of its
+/// rows: the marker went 209 → 169 → 266 → 209 without end and the app froze on opening.
+@MainActor @Observable final class PhoneChatScroll {
+    @ObservationIgnored private var stored = ScrollBottomState()
+    private var following = true
+    private var userScrolling = false
+
+    var state: ScrollBottomState {
+        get {
+            // Read so that a view using the state is redrawn by these two, and only by them.
+            _ = (following, userScrolling)
+            return stored
+        }
+        set {
+            stored = newValue
+            if following != newValue.following { following = newValue.following }
+            if userScrolling != newValue.userScrolling { userScrolling = newValue.userScrolling }
+        }
+    }
+}

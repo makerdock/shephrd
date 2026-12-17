@@ -369,6 +369,7 @@ struct NeedsField<Trailing: View, Content: View>: View {
                         .lineSpacing(-4)
                         .fixedSize()
                 }
+                .fixedSize()
                 .accessibilityElement(children: .ignore)
                 .accessibilityLabel(count == 1 ? "1 needs you" : "\(count) need you")
                 .accessibilityAddTraits(.isHeader)
