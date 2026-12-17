@@ -74,7 +74,7 @@ final class InboxModalUITests: XCTestCase {
         card.press(forDuration: 0.05, thenDragTo: card.withOffset(CGVector(dx: -w * 0.6, dy: 0)))
         sleep(1)
         // Open its Details so the card is taller than the page.
-        let details = app.buttons.matching(NSPredicate(format: "label CONTAINS 'Details'")).firstMatch
+        let details = app.descendants(matching: .any).matching(NSPredicate(format: "label == 'Details'")).firstMatch
         XCTAssertTrue(details.waitForExistence(timeout: 3), "no Details on the second card")
         details.tap()
         sleep(1)
