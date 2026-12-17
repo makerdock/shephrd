@@ -26,17 +26,27 @@ struct SupervisorSegment: View {
     /// A tapped notification's card: the deck swipes to it, as on the Standup segment.
     var focus: CardFocus? = nil
     @State private var deckShown = true
+    /// The deck's card, shared with the pager on the field's header line.
+    @State private var position = DeckPosition()
+
+    /// The deck's share of the segment: this page doesn't scroll, so a taller card scrolls inside the deck and the chat
+    /// always keeps the rest: at least 230 pt for the status line, the field's header and the composer with a few lines
+    /// over it. With the keyboard up there is little to share, so the deck shrinks to 120.
+    static func deckHeight(in height: CGFloat) -> CGFloat { max(120, min(height * 0.55, height - 230)) }
 
     var body: some View {
         let items = store.supervisorCards + InboxView.groups(store, only: nil).flatMap(\.items) + store.ideaCards
-        VStack(alignment: .leading, spacing: 10) {
-            statusLine
-            deck(items)
-            // On the aqua field's own edge no rule is needed; with nothing waiting the hairline parts the chat.
-            if items.isEmpty { Divider().overlay(Theme.line) }
-            ChatView(workspaceId: Supervisor.id, target: .supervisor, agentName: "the Supervisor", placeholder: "Message the Supervisor")
+        // A GeometryReader, not a measured height: it is the space the page gives, whatever the cards want.
+        GeometryReader { geo in
+            VStack(alignment: .leading, spacing: 10) {
+                statusLine
+                deck(items, maxHeight: Self.deckHeight(in: geo.size.height))
+                // On the aqua field's own edge no rule is needed; with nothing waiting the hairline parts the chat.
+                if items.isEmpty { Divider().overlay(Theme.line) }
+                ChatView(workspaceId: Supervisor.id, target: .supervisor, agentName: "the Supervisor", placeholder: "Message the Supervisor")
+            }
+            .frame(width: geo.size.width, height: geo.size.height, alignment: .top)
         }
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         // The field folds, appears with the first card and leaves with the last.
         .motion(value: items.isEmpty)
         .motion(value: deckShown)
@@ -71,16 +81,14 @@ struct SupervisorSegment: View {
 
     /// Aqua: with something waiting, the compact aqua field (`NeedsField`, Inbox.swift): "3 need you" with a fold
     /// button and See all, and the deck of paper cards on it. With nothing waiting: one quiet line, no aqua.
-    @ViewBuilder private func deck(_ items: [AttentionItem]) -> some View {
+    @ViewBuilder private func deck(_ items: [AttentionItem], maxHeight: CGFloat) -> some View {
         if items.isEmpty {
             NothingNeedsYouRow(padding: 12)
                 .padding(.horizontal, Theme.Space.margin)
                 .motionTransition(Motion.item)
         } else {
             NeedsField(count: items.count, compact: true) {
-                HStack(spacing: 8) {
-                    NavigationLink(value: OverviewRoute.needsYou) { Text("See all") }
-                        .buttonStyle(OnNeedsButtonStyle(height: 30))
+                DeckHeaderControls(items: deckShown ? items : [], position: position, height: 30) {
                     Button {
                         withAnimation(Motion.standard) { deckShown.toggle() }
                     } label: {
@@ -96,11 +104,38 @@ struct SupervisorSegment: View {
                 }
             } content: {
                 if deckShown {
-                    NeedsYouDeck(items: items, showsProject: true, focusId: focus?.cardId)
+                    NeedsYouDeck(items: items, showsProject: true, focusId: focus?.cardId, position: position, maxHeight: maxHeight)
                         .motionTransition(Motion.item)
                 }
             }
             .motionTransition(Motion.item)
+        }
+    }
+}
+
+/// The Overview's controls on the aqua field's header line: the deck's pager, "See all", then `extra` (the Supervisor
+/// segment's fold button). Where the line is too narrow the pager drops its numbers.
+struct DeckHeaderControls<Extra: View>: View {
+    let items: [AttentionItem]
+    let position: DeckPosition
+    var height: CGFloat = 32
+    @ViewBuilder var extra: () -> Extra
+
+    var body: some View {
+        ViewThatFits(in: .horizontal) {
+            row(showsCount: true)
+            row(showsCount: false)
+        }
+        // Offered the line's whole rest, not a share of it with the Spacer.
+        .layoutPriority(1)
+    }
+
+    private func row(showsCount: Bool) -> some View {
+        HStack(spacing: 8) {
+            if items.count > 1 { DeckPager(items: items, position: position, showsCount: showsCount) }
+            NavigationLink(value: OverviewRoute.needsYou) { Text("See all").lineLimit(1).fixedSize() }
+                .buttonStyle(OnNeedsButtonStyle(height: height))
+            extra()
         }
     }
 }

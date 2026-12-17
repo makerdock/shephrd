@@ -26,6 +26,8 @@ struct OverviewPage: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     /// Supervisor (the Needs-you deck above a chat with it, SupervisorOverview.swift) or Standup (today's page, as before).
     @State private var segment = OverviewSegment.launch
+    /// The Standup deck's card, shared with the pager on the aqua field's header line.
+    @State private var deckPosition = DeckPosition()
 
     /// The pager's id for this page (next to the Workspace ids).
     static let id = "__overview__"
@@ -179,13 +181,12 @@ struct OverviewPage: View {
                     .motionTransition(Motion.item)
             } else {
                 NeedsField(count: total) {
-                    NavigationLink(value: OverviewRoute.needsYou) { Text("See all") }
-                        .buttonStyle(OnNeedsButtonStyle())
+                    DeckHeaderControls(items: supervisorCards + groups.flatMap(\.items) + ideaCards, position: deckPosition) { EmptyView() }
                 } content: {
                     // The inbox's own grouping (InboxView.groups): the project with the newest item first.
                     // One deck of the Mac's cards across every project, each card naming its project; "See all" lists them
                     // by project.
-                    NeedsYouDeck(items: supervisorCards + groups.flatMap(\.items) + ideaCards, showsProject: true, focusId: focus?.cardId, showsQueue: true)
+                    NeedsYouDeck(items: supervisorCards + groups.flatMap(\.items) + ideaCards, showsProject: true, focusId: focus?.cardId, showsQueue: true, position: deckPosition)
                 }
                 .motionTransition(Motion.item)
             }

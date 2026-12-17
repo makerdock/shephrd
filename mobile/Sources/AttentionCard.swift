@@ -382,6 +382,72 @@ struct PRSummary: View {
 /// Aqua: the deck always sits on the aqua field (`NeedsField`), so its pager and its queue are drawn in `onNeeds`.
 /// `showsQueue` adds the queue under the card, as in the Mac's column: up to `queueLimit` items as one line each
 /// (title, how long it has waited), the one on screen marked; tapping a line swipes the deck to that card.
+/// Which card a `NeedsYouDeck` is on, shared with a pager drawn outside it (`DeckPager`, on the aqua field's header line).
+@MainActor @Observable final class DeckPosition {
+    /// The card on screen, written by the deck.
+    fileprivate(set) var current: String?
+    /// The card a pager's arrow asked for; the deck swipes to it and clears this.
+    fileprivate(set) var target: String?
+}
+
+/// "‹ 3 / 8 ›": the arrows swipe to the neighbour, and the swipe itself stays. Drawn in `onNeeds` on the aqua field:
+/// above the cards by the deck itself, or on the field's header line (`position` given to the deck, `compact`).
+struct DeckPager: View {
+    let items: [AttentionItem]
+    let current: String?
+    /// On a shared line: narrower arrows, no Spacer.
+    var compact = false
+    /// False where the line is too narrow for the numbers: only the arrows.
+    var showsCount = true
+    var go: (String) -> Void
+
+    init(items: [AttentionItem], current: String?, go: @escaping (String) -> Void) {
+        self.items = items
+        self.current = current
+        self.go = go
+    }
+
+    init(items: [AttentionItem], position: DeckPosition, showsCount: Bool = true) {
+        self.items = items
+        self.current = position.current
+        self.compact = true
+        self.showsCount = showsCount
+        self.go = { position.target = $0 }
+    }
+
+    var body: some View {
+        let i = items.firstIndex { $0.id == current } ?? 0
+        HStack(spacing: 0) {
+            if !compact { Spacer(minLength: 0) }
+            step(i - 1, "chevron.left", "Previous card")
+            if showsCount {
+                Text("\(i + 1) / \(items.count)").font(.subheadline.weight(.semibold).monospacedDigit())
+                    .lineLimit(1).fixedSize()
+                    .contentTransition(.numericText(value: Double(i)))
+                    .accessibilityLabel("Card \(i + 1) of \(items.count)")
+            }
+            step(i + 1, "chevron.right", "Next card")
+        }
+        .foregroundStyle(Theme.onNeeds)
+        .padding(.vertical, -8)
+        .motion(Motion.quick, value: i)
+    }
+
+    private func step(_ to: Int, _ symbol: String, _ label: String) -> some View {
+        Button {
+            guard items.indices.contains(to) else { return }
+            go(items[to].id)
+        } label: {
+            Image(systemName: symbol).font(.system(size: 14, weight: .semibold))
+                .frame(width: compact ? 32 : 44, height: 44).contentShape(Rectangle())
+        }
+        .buttonStyle(PressFadeButtonStyle())
+        .disabled(!items.indices.contains(to))
+        .opacity(items.indices.contains(to) ? 1 : 0.35)
+        .accessibilityLabel(label)
+    }
+}
+
 struct NeedsYouDeck: View {
     @Environment(MobileStore.self) private var store
     let items: [AttentionItem]
@@ -392,6 +458,11 @@ struct NeedsYouDeck: View {
     var onGo: (String) -> Void = { _ in }
     /// The queue under the card (the Overview's Standup page and a Workspace's Todo).
     var showsQueue = false
+    /// Given when the pager sits on the field's header line (`DeckPager(items:position:)`): the deck draws none itself.
+    var position: DeckPosition? = nil
+    /// The most the deck may take on a page that doesn't scroll (the Supervisor segment): a taller card scrolls
+    /// vertically inside it. Nil: as tall as the card, and the page scrolls.
+    var maxHeight: CGFloat? = nil
     static let queueLimit = 5
     /// Each card's measured height, so the deck is as tall as the card on screen (and animates as you swipe).
     @State private var heights: [String: CGFloat] = [:]
@@ -399,6 +470,11 @@ struct NeedsYouDeck: View {
     /// opened on the Overview it reported the last card while the first was showing, so the dots and the deck's height
     /// followed the wrong card (the dots landed on top of it).
     @State private var lefts: [String: CGFloat] = [:]
+    /// The deck's width, measured, and each card's from it. Not `containerRelativeFrame`: the first layout runs before the
+    /// page has its width, which gave the cards a negative one, and the animation out of it left the first card drawn off
+    /// its place (Standup opened with it 14 pt, or most of the screen, too far right).
+    @State private var width: CGFloat = 0
+    private var cardWidth: CGFloat { max(0, width - Self.margin - trailingMargin) }
     /// The card outlined right now (`focusId`, until the outline fades).
     @State private var flashing: String?
 
@@ -418,7 +494,7 @@ struct NeedsYouDeck: View {
     var body: some View {
         ScrollViewReader { proxy in
             VStack(spacing: 10) {
-                if items.count > 1 { pager(proxy).motionTransition(Motion.item) }
+                if items.count > 1, position == nil { pager(proxy).motionTransition(Motion.item) }
                 ScrollView(.horizontal) {
                     // Not lazy: a lazy stack measured only the card on screen, so a taller card further on spilled out of
                     // the deck over what's under it. There are only ever a few cards.
@@ -426,12 +502,15 @@ struct NeedsYouDeck: View {
                     // sliver of it shows on the left.
                     HStack(alignment: .top, spacing: Self.margin) {
                         ForEach(Array(items.enumerated()), id: \.element.id) { i, item in
-                            AttentionCard(item: item, index: i, count: items.count, showsProject: showsProject) {
-                                store.jump(to: item)
-                                onGo(item.workspaceId)
-                            } onReply: {
-                                store.reply(to: item)
-                                onGo(item.workspaceId)
+                            fitted(item) {
+                                AttentionCard(item: item, index: i, count: items.count, showsProject: showsProject) {
+                                    store.jump(to: item)
+                                    onGo(item.workspaceId)
+                                } onReply: {
+                                    store.reply(to: item)
+                                    onGo(item.workspaceId)
+                                }
+                                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { heights[item.id] = $0 }
                             }
                             .overlay {
                                 RoundedRectangle(cornerRadius: Theme.Radius.card, style: .continuous)
@@ -439,8 +518,7 @@ struct NeedsYouDeck: View {
                                     .opacity(flashing == item.id ? 1 : 0)
                                     .allowsHitTesting(false)
                             }
-                            .containerRelativeFrame(.horizontal)
-                            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { heights[item.id] = $0 }
+                            .frame(width: cardWidth)
                             .onGeometryChange(for: CGFloat.self) { $0.frame(in: .named("needsYouDeck")).minX } action: { lefts[item.id] = $0 }
                             .id(item.id)
                             .motionTransition(Motion.item)
@@ -460,16 +538,23 @@ struct NeedsYouDeck: View {
                 .coordinateSpace(name: "needsYouDeck")
                 .scrollIndicators(.hidden)
                 // The card on screen sets the height; until it's measured, the tallest card does (the stack's own height).
-                .frame(height: current.flatMap { heights[$0] }, alignment: .top)
+                .frame(height: current.flatMap(shownHeight), alignment: .top)
                 // A taller card next to it stops at the deck's foot instead of drawing over what's under it. Clipped
                 // before the padding, so the clip is the field's full width.
                 .clipped()
+                .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
                 .padding(.horizontal, -Self.margin)
                 .motion(value: current)
                 .sensoryFeedback(.selection, trigger: current)
                 if showsQueue, items.count > 1 { queue(proxy).motionTransition(Motion.item) }
             }
             .motion(value: items.count > 1)
+            .onChange(of: current, initial: true) { _, id in position?.current = id }
+            .onChange(of: position?.target) { _, id in
+                guard let id else { return }
+                position?.target = nil
+                withAnimation(Motion.page) { proxy.scrollTo(id, anchor: .leading) }
+            }
             // An item that's gone (decided on the Mac) shouldn't leave the deck on nothing.
             // (`current` falls back to the first card; here only the gone cards' measurements are dropped.)
             .onChange(of: items.map(\.id), initial: true) { _, ids in
@@ -485,6 +570,26 @@ struct NeedsYouDeck: View {
                 try? await Task.sleep(for: .seconds(2.4))
                 withAnimation(Motion.page) { flashing = nil }
             }
+        }
+    }
+
+    /// A card's height in the deck: its own, up to `maxHeight`.
+    private func shownHeight(_ id: String) -> CGFloat? {
+        guard let maxHeight else { return heights[id] }
+        return min(heights[id] ?? maxHeight, maxHeight)
+    }
+
+    /// With a `maxHeight`, the card in a vertical scroll of its shown height (one that fits doesn't bounce, so a drag on
+    /// it only turns the page); without, the card as it is.
+    @ViewBuilder private func fitted(_ item: AttentionItem, @ViewBuilder card: () -> some View) -> some View {
+        if maxHeight != nil {
+            ScrollView(.vertical) { card() }
+                .scrollBounceBehavior(.basedOnSize)
+                .scrollIndicatorsFlash(trigger: current == item.id)
+                .frame(height: shownHeight(item.id))
+                .clipShape(RoundedRectangle(cornerRadius: Theme.Radius.card, style: .continuous))
+        } else {
+            card()
         }
     }
 
@@ -536,31 +641,8 @@ struct NeedsYouDeck: View {
     /// "‹ 3 / 8 ›", top right above the card as on the Mac's Needs-you field: the arrows swipe to the neighbour, and the
     /// swipe itself stays. Drawn in `onNeeds` on the aqua field.
     private func pager(_ proxy: ScrollViewProxy) -> some View {
-        let i = items.firstIndex { $0.id == current } ?? 0
-        func step(_ d: Int, _ symbol: String, _ label: String) -> some View {
-            let to = i + d
-            return Button {
-                guard items.indices.contains(to) else { return }
-                withAnimation(Motion.page) { proxy.scrollTo(items[to].id, anchor: .leading) }
-            } label: {
-                Image(systemName: symbol).font(.system(size: 14, weight: .semibold))
-                    .frame(width: 44, height: 44).contentShape(Rectangle())
-            }
-            .buttonStyle(PressFadeButtonStyle())
-            .disabled(!items.indices.contains(to))
-            .opacity(items.indices.contains(to) ? 1 : 0.35)
-            .accessibilityLabel(label)
+        DeckPager(items: items, current: current) { id in
+            withAnimation(Motion.page) { proxy.scrollTo(id, anchor: .leading) }
         }
-        return HStack(spacing: 0) {
-            Spacer(minLength: 0)
-            step(-1, "chevron.left", "Previous card")
-            Text("\(i + 1) / \(items.count)").font(.subheadline.weight(.semibold).monospacedDigit())
-                .contentTransition(.numericText(value: Double(i)))
-                .accessibilityLabel("Card \(i + 1) of \(items.count)")
-            step(1, "chevron.right", "Next card")
-        }
-        .foregroundStyle(Theme.onNeeds)
-        .padding(.vertical, -8)
-        .motion(Motion.quick, value: i)
     }
 }

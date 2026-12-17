@@ -26,7 +26,11 @@ struct ChatView: View {
     @State private var scrollAnchor: String?
     /// Showing (about) the newest message. Off once you scroll up: the ↓ button shows and new messages stop pulling
     /// the transcript down.
-    @State private var bottom = ScrollBottomState()
+    @State private var scroll = PhoneChatScroll()
+    private var bottom: ScrollBottomState {
+        get { scroll.state }
+        nonmutating set { scroll.state = newValue }
+    }
     /// Following the newest message (ScrollBottom.swift): off from your first scroll up, even mid-reply, until you scroll
     /// back to the end, tap ↓ or send.
     private var atBottom: Bool { bottom.following }
@@ -229,7 +233,7 @@ struct ChatView: View {
                     }
                     Color.clear.frame(height: 1).id("bottom")
                         // Where the end of the transcript is, for the ↓ button (ScrollToBottom.swift).
-                        .marksScrollBottom($bottom)
+                        .marksScrollBottom($scroll.state)
                 }
                 .scrollTargetLayout()
                 .padding(.horizontal, Theme.Space.margin)
@@ -239,9 +243,9 @@ struct ChatView: View {
                 .motion(value: working)
             }
             .scrollPosition(id: $scrollAnchor)
-            .measuresScrollViewport($bottom)
+            .measuresScrollViewport($scroll.state)
             // While following, a streaming reply growing the content keeps the end in view; scrolled up, nothing moves.
-            .followsScrollBottom($bottom) { proxy.scrollTo("bottom", anchor: .bottom) }
+            .followsScrollBottom($scroll.state) { proxy.scrollTo("bottom", anchor: .bottom) }
             .background(Theme.bg)
             // Scrolled up: a round ↓ over the bottom of the transcript (above the composer) with the count of new
             // messages; tap it to go to the newest.
