@@ -28,9 +28,9 @@ import { ideaAgentPanes } from './herdr/model.ts';
 import { ideasHome } from './ideas/home.ts';
 import { ideasRouter } from './ideas/routes.ts';
 import { IdeaArchiver, fleetArchiveDeps, liveIdeaActivity } from './ideas/archive.ts';
-import { warmCheapModel } from './workspace-agent/cheap-model.ts';
+import { enableWarmCheapModel, warmCheapModel } from './workspace-agent/cheap-model.ts';
 import { setupPath } from './setup/exec.ts';
-import { startLoadGuard } from './system/live.ts';
+import { loadGuard, startLoadGuard } from './system/live.ts';
 import { registerLaunchers } from './system/launchers.ts';
 import { sweepUploads } from './handoff/store.ts';
 import { startWorktreeSweep } from './worktrees/live.ts';
@@ -169,7 +169,12 @@ const listener = app.listen(config.port, config.host, () => {
   void publicHost.init().catch((err) => console.error('[shephrd] public host:', (err as Error).message));
   registerServer({ id: serverIdentity().id, pid: process.pid, port: config.port, dataDir: config.dataDir, startedAt: Date.now() });
   // The first launch of a new Claude CLI binary is slow; pay it now, not on the first unnamed idea (ideas/naming.ts).
-  void warmCheapModel().then((ms) => ms !== null && console.log(`[shephrd] cheap model warmed in ${ms} ms`));
+  // Then keep one started process for the cheap calls (a warm pool of 1), unless the machine is busy.
+  void warmCheapModel().then((ms) => {
+    if (ms === null) return;
+    console.log(`[shephrd] cheap model warmed in ${ms} ms`);
+    enableWarmCheapModel(() => loadGuard.level !== 'ok');
+  });
 });
 
 // Another process holds the port (a second server, or the old one still going away): say so in one line and leave,
