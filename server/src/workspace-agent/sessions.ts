@@ -22,6 +22,7 @@ import { getRequest, listRequests, newRequest, remember, saveRequest } from './l
 import { PLAN_FIRST_NOTE, intakeGate, markDispatched } from './intake.ts';
 import { finishPlan } from './plan-registry.ts';
 import { enrichPrompt, withEnrichment } from './enrich.ts';
+import { SpawnTimer } from './spawn-timing.ts';
 import { sessionMemoryBlock } from '../memory/inject.ts';
 import { markActed, stillRunning } from './phase.ts';
 import { recordClosed, setWorktreeKept } from './archive.ts';
@@ -331,48 +332,98 @@ export async function repoFolder(root: string, fallback: string): Promise<string
   return fallback;
 }
 
-/**
- * The prompt a new Session gets: the Workspace agent's prompt verbatim, plus the read-only enrichment pass's advisory
- * addendum (`enrich.ts`) unless `enrich: false` or it is off in settings. The addendum is saved on the ledger request.
- * Never throws: on any trouble it is the prompt alone.
- */
-async function enrichForSpawn(ws: Workspace, root: string, opts: { prompt: string; kind: WorkKind; enrich?: boolean }, outcome: SessionOutcome, req: RequestRecord): Promise<string> {
-  if (opts.enrich === false) return opts.prompt;
-  const addendum = await enrichPrompt({ prompt: opts.prompt, kind: opts.kind, outcome, workspaceName: ws.name, cwd: root, recent: listRequests(ws.id, 10).filter((r) => r.id !== req.id) }).catch(() => null);
-  if (addendum) {
-    req.enrichment = addendum;
-    saveRequest(req);
-  }
-  return withEnrichment(opts.prompt, addendum);
-}
-
 /** `needsMac`: the caller's own call on whether it builds Swift (`macVerdict`); unset, judged from its title, request and prompt. */
 type SpawnOpts = { title: string; shortName?: string; prompt: string; request: string; kind: WorkKind; outcome?: SessionOutcome; enrich?: boolean; requestId?: string; harness?: TabAgentKind; runner?: SessionRunner; runnerReason?: string; runnerBy?: RunnerChosenBy; needsMac?: boolean };
+
+/** What a spawn calls out to; tests pass their own. */
+export interface SpawnDeps {
+  enrich: typeof enrichPrompt;
+  triage?: Parameters<typeof intakeGate>[2];
+  cloud: typeof spawnCloud;
+  log: (line: string) => void;
+}
+const realDeps: SpawnDeps = { enrich: enrichPrompt, cloud: spawnCloud, log: (l) => console.log(l) };
+
+/** What one spawn carries along: its clock, its calls, and the enrichment already running beside it. */
+interface SpawnRun {
+  timer: SpawnTimer;
+  deps: SpawnDeps;
+  /** The enrichment addendum, or null. Never rejects. */
+  addendum: Promise<string | null>;
+  /** Aborted when the spawn failed: the enrichment pass stops and nothing more is saved. */
+  failed: AbortSignal;
+}
+
+/**
+ * Start the read-only enrichment pass (`enrich.ts`) unless `enrich: false` or it is off in settings. It runs from the first
+ * moment of the spawn beside triage, fetch, worktree, tab and box, so it sees the prompt and outcome as the Workspace agent
+ * gave them (before a planner-first note). Never rejects: on any trouble it is null and the Session gets the prompt alone.
+ */
+function startEnrichment(ws: Workspace, opts: SpawnOpts, run: Omit<SpawnRun, 'addendum'>): Promise<string | null> {
+  if (opts.enrich === false || !ws.root) return Promise.resolve(null);
+  const cwd = ws.root;
+  return run.timer
+    .stage('enrich', async () => run.deps.enrich({ prompt: opts.prompt, kind: opts.kind, outcome: opts.outcome ?? 'pr', workspaceName: ws.name, cwd, recent: listRequests(ws.id, 10).filter((r) => r.id !== opts.requestId) }, { signal: run.failed }))
+    .catch(() => null);
+}
+
+/**
+ * The prompt and what is known around it, once both are there: the Workspace agent's prompt verbatim, then the enrichment
+ * addendum (saved on the ledger request), then related earlier work from long-term memory (memory/inject.ts; never the
+ * request itself, '' when nothing clears the bar). Never rejects.
+ */
+async function promptWithContext(ws: Workspace, opts: SpawnOpts, req: RequestRecord, run: SpawnRun): Promise<string> {
+  const [addendum, memory] = await Promise.all([run.addendum, run.timer.stage('memory', () => sessionMemoryBlock(`${opts.request}\n${opts.prompt}`, ws.id, [req.id])).catch(() => '')]);
+  if (addendum && !run.failed.aborted) {
+    req.enrichment = addendum;
+    try {
+      saveRequest(req);
+    } catch (err) {
+      console.error('[enrich] saving the addendum on the request:', (err as Error).message);
+    }
+  }
+  return `${withEnrichment(opts.prompt, addendum)}${memory}`;
+}
 
 /**
  * Every Session starts here: the intake gate (intake.ts) triages the request and records it on the ledger, a `planned`
  * request with no approved plan is spawned as a planner (`plan` outcome, brief led by `PLAN_FIRST_NOTE`), then the
- * Session itself starts (`startSession`).
+ * Session itself starts (`startSession`). Enrichment starts first and runs beside all of it; only the brief waits for it.
+ * Logs one `[spawn]` line with every stage's time (spawn-timing.ts).
  */
-export async function spawnSession(ws: Workspace, opts: SpawnOpts): Promise<Spawned> {
-  const gate = await intakeGate(ws.id, opts);
+export async function spawnSession(ws: Workspace, opts: SpawnOpts, deps: Partial<SpawnDeps> = {}): Promise<Spawned> {
+  const failure = new AbortController();
+  const base = { timer: new SpawnTimer(), deps: { ...realDeps, ...deps }, failed: failure.signal };
+  const run: SpawnRun = { ...base, addendum: startEnrichment(ws, opts, base) };
+  let ref = opts.requestId;
+  let ok = false;
   try {
-    const out = await startSession(ws, { ...opts, outcome: gate.outcome, requestId: gate.req.id, prompt: gate.planFirst ? `${PLAN_FIRST_NOTE}${opts.prompt}` : opts.prompt });
-    markDispatched(gate);
-    return { ...out, triage: gate.triage, planFirst: gate.planFirst };
-  } catch (err) {
-    if (gate.created) {
-      gate.req.status = 'cancelled';
-      saveRequest(gate.req);
+    const gate = await run.timer.stage('intake', () => intakeGate(ws.id, opts, run.deps.triage));
+    ref = gate.req.id;
+    try {
+      const out = await startSession(ws, { ...opts, outcome: gate.outcome, requestId: gate.req.id, prompt: gate.planFirst ? `${PLAN_FIRST_NOTE}${opts.prompt}` : opts.prompt }, run);
+      ok = true;
+      markDispatched(gate);
+      return { ...out, triage: gate.triage, planFirst: gate.planFirst };
+    } catch (err) {
+      if (gate.created) {
+        gate.req.status = 'cancelled';
+        saveRequest(gate.req);
+      }
+      throw err;
     }
+  } catch (err) {
+    failure.abort();
     throw err;
+  } finally {
+    run.deps.log(run.timer.line(opts.runner === 'cloud' ? 'cloud' : 'local', ok, ref));
   }
 }
 
-async function startSession(ws: Workspace, opts: SpawnOpts): Promise<Spawned> {
+async function startSession(ws: Workspace, opts: SpawnOpts, spawn: SpawnRun): Promise<Spawned> {
   if (!ws.root) throw new Error(`${ws.name} has no folder`);
   const outcome = opts.outcome ?? 'pr';
-  if (opts.runner === 'cloud') return spawnCloudSession(ws, opts);
+  if (opts.runner === 'cloud') return spawnCloudSession(ws, opts, spawn);
   const root = ws.root;
   const existing = opts.requestId ? getRequest(opts.requestId) : null;
   // The ledger entry is written only once the Session is up; until then the branch carries a random suffix.
@@ -383,7 +434,8 @@ async function startSession(ws: Workspace, opts: SpawnOpts): Promise<Spawned> {
   if (branch) {
     cwd = worktreeDir(await repoFolder(root, ws.name), branch);
     await mkdir(path.dirname(cwd), { recursive: true });
-    await run('git', ['-C', root, 'worktree', 'add', '-b', branch, cwd, await baseRef(root)], { timeout: 60_000 });
+    const base = await spawn.timer.stage('fetch', () => baseRef(root));
+    await spawn.timer.stage('worktree', () => run('git', ['-C', root, 'worktree', 'add', '-b', branch, cwd, base], { timeout: 60_000 }));
   }
   const kind = opts.harness ?? readHarnessSettings().orchestrator;
   let req: RequestRecord | null = null;
@@ -395,12 +447,11 @@ async function startSession(ws: Workspace, opts: SpawnOpts): Promise<Spawned> {
   let launch: string[] | null = null;
   try {
     req = existing ?? newRequest(ws.id, opts.request, opts.prompt);
-    tab = await createTab(ws.id, cwd, opts.title.slice(0, 48));
+    tab = await spawn.timer.stage('tab', () => createTab(ws.id, cwd, opts.title.slice(0, 48)));
     await stampPane(tab.paneId, { [PARENT_TOKEN]: ws.id, [REQUEST_TOKEN]: req.id, [KIND_TOKEN]: opts.kind, [OUTCOME_TOKEN]: outcome, [SHORT_NAME_TOKEN]: resolveShortName(opts.title, opts.shortName), ...(branch ? { [BRANCH_TOKEN]: branch } : {}), ...(opts.runnerReason ? { [RUNNER_REASON_TOKEN]: opts.runnerReason.slice(0, 300) } : {}), ...(opts.runnerBy ? { [RUNNER_BY_TOKEN]: opts.runnerBy } : {}) });
-    // Related earlier work from long-term memory (memory/inject.ts), never the request itself; '' when nothing clears the bar.
-    const memory = await sessionMemoryBlock(`${opts.request}\n${opts.prompt}`, ws.id, [req.id]).catch(() => '');
-    const enriched = await enrichForSpawn(ws, root, opts, outcome, req);
-    first = `${rolePreamble(kind, ws.name)}${briefFor(opts.kind, outcome)}\n\n${enriched}${memory}${branch ? outcomeFooter(outcome) : `${NO_COMMITS_FOOTER}${deliverNote(outcome)}`}`;
+    // The worktree and the tab are up: only now wait for the enrichment that has been running since the spawn began.
+    const prompt = await promptWithContext(ws, opts, req, spawn);
+    first = `${rolePreamble(kind, ws.name)}${briefFor(opts.kind, outcome)}\n\n${prompt}${branch ? outcomeFooter(outcome) : `${NO_COMMITS_FOOTER}${deliverNote(outcome)}`}`;
     try {
       launch = firstMessageArgs(kind, writePromptFile(req.id, first));
     } catch {
@@ -410,7 +461,8 @@ async function startSession(ws: Workspace, opts: SpawnOpts): Promise<Spawned> {
     // folder-trust and allow/deny prompts never appear; the liveness check below relays whatever still slips through.
     trustWorktreeFolder(kind, cwd);
     await refuseWorkspaceRoot(cwd, root, branch);
-    await startWhenShellReady(tab.paneId, kind, freeAgentName(kind, await getSnapshot()), [...launchArgs(kind, ws.id, { cwd, paneId: tab.paneId }), ...unattendedArgs(kind), ...(launch ?? [])]);
+    const paneId = tab.paneId;
+    await spawn.timer.stage('launch', async () => startWhenShellReady(paneId, kind, freeAgentName(kind, await getSnapshot()), [...launchArgs(kind, ws.id, { cwd, paneId }), ...unattendedArgs(kind), ...(launch ?? [])]));
   } catch (err) {
     // Leave nothing half-made behind: the tab and the new (empty) worktree and branch go, and a new request is cancelled.
     if (tab) await closeTab(tab.tabId).catch(() => {});
@@ -453,25 +505,28 @@ async function startSession(ws: Workspace, opts: SpawnOpts): Promise<Spawned> {
  * and Claude Code live in a sandbox box and the tab mirrors it over SSH. Needs a GitHub `origin` (the box clones it) and
  * Claude Code (no other harness runs in the box yet). Caps refuse with a 429 `CloudError`; nothing is left behind.
  */
-async function spawnCloudSession(ws: Workspace, opts: { title: string; shortName?: string; prompt: string; request: string; kind: WorkKind; outcome?: SessionOutcome; enrich?: boolean; requestId?: string; harness?: TabAgentKind; runnerReason?: string; runnerBy?: RunnerChosenBy; needsMac?: boolean }): Promise<Spawned> {
+async function spawnCloudSession(ws: Workspace, opts: SpawnOpts, spawn: SpawnRun): Promise<Spawned> {
   const root = ws.root!;
   const outcome = opts.outcome ?? 'pr';
   if (opts.harness && opts.harness !== 'claude') throw new Error('A cloud Session runs Claude Code only; drop `harness` or use runner: local.');
   const repo = await originRepo(root);
   if (!repo) throw new Error(`${ws.name} has no GitHub origin remote, so a cloud box has nothing to clone. Use runner: local.`);
   if (!(await hasCommits(root))) throw new Error(`${ws.name} has no commits yet, so there is no branch to push from a box. Use runner: local.`);
-  await run('git', ['-C', root, 'fetch', '--quiet', 'origin'], { timeout: 30_000 }).catch(() => {});
+  // The box fetches for itself; this fetch only keeps the checkout's refs fresh for the enrichment pass, so it holds nothing
+  // up, unless the base branch isn't known here yet (some gits learn `origin/HEAD` from a fetch).
+  const fetched = spawn.timer.stage('fetch', () => run('git', ['-C', root, 'fetch', '--quiet', 'origin'], { timeout: 30_000 })).catch(() => null);
+  if (!(await run('git', ['-C', root, 'symbolic-ref', '--quiet', 'refs/remotes/origin/HEAD'], { timeout: 5000 }).catch(() => null))) await fetched;
   const base = await originDefault(root);
   const existing = opts.requestId ? getRequest(opts.requestId) : null;
   const req = existing ?? newRequest(ws.id, opts.request, opts.prompt);
   const branch = `${opts.kind === 'bug' ? 'fix' : 'feat'}/${slugify(opts.title)}-${req.id.slice(-4).toLowerCase().replace(/[^a-z0-9]/g, '0')}`;
   let out: Awaited<ReturnType<typeof spawnCloud>>;
-  const memory = await sessionMemoryBlock(`${opts.request}\n${opts.prompt}`, ws.id, [req.id]).catch(() => '');
-  const enriched = await enrichForSpawn(ws, root, opts, outcome, req);
+  // Not awaited: the box is made and prepared while the brief is being written. It never rejects.
+  const brief = promptWithContext(ws, opts, req, spawn).then((prompt) => `${briefFor(opts.kind, outcome)}\n\n${prompt}${CLOUD_FOOTER}${deliverNote(outcome)}${outcome === 'plan' || outcome === 'answer' ? CLOUD_DOC_NOTE : ''}`);
   // Swift work by the title and the user's own words, never the composed brief; a plan or answer Session never needs NoMac.
   const mac = macVerdict(opts.needsMac, opts.title, `${opts.request}\n${opts.prompt}`, outcome);
   try {
-    out = await spawnCloud({ ws, title: opts.title, shortName: resolveShortName(opts.title, opts.shortName), kind: opts.kind, outcome, branch, base, repo, requestId: req.id, needsMac: mac.apple, macEvidence: mac.evidence, runnerReason: opts.runnerReason, runnerBy: opts.runnerBy, brief: `${briefFor(opts.kind, outcome)}\n\n${enriched}${memory}${CLOUD_FOOTER}${deliverNote(outcome)}${outcome === 'plan' || outcome === 'answer' ? CLOUD_DOC_NOTE : ''}` });
+    out = await spawn.deps.cloud({ ws, title: opts.title, shortName: resolveShortName(opts.title, opts.shortName), kind: opts.kind, outcome, branch, base, repo, requestId: req.id, needsMac: mac.apple, macEvidence: mac.evidence, runnerReason: opts.runnerReason, runnerBy: opts.runnerBy, brief, timer: spawn.timer });
   } catch (err) {
     if (!existing) {
       req.status = 'cancelled';

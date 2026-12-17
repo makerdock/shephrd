@@ -6,7 +6,9 @@
  * inside another.
  *
  * start: caps (alive boxes, today's spend) → create from the snapshot with plain env + Secret names → prework over exec
- *        (branch, brief, Claude Code in tmux). Any failure after create deletes the box: nothing half-made is billed.
+ *        (branch, brief, Claude Code in tmux). The brief may still be on its way (a promise: enrichment): then the box is
+ *        made and prepared meanwhile, and a second exec writes the brief and starts Claude Code. Any failure after create
+ *        deletes the box: nothing half-made is billed.
  * close: unless discarding, read uncommitted / unpushed work over exec and refuse if there is any (or if the box can't
  *        be read). Then delete the box.
  */
@@ -17,12 +19,13 @@ import { randomUUID } from 'node:crypto';
 import { type CapDecision, CapGate, type CloudCaps, checkCaps, readCaps } from './caps.ts';
 import { type BoxPlan, readInstaboxPrefs } from './prefs.ts';
 import { enabledCloudSkills } from '../skills/cloud-spec.ts';
-import { type BoxSkillSpec, type PreworkInput, PLUGIN_SKILLS, builtinSkillSpecs, describeUnpushed, parseUnpushed, preworkScript, unpushedScript } from './prework.ts';
-import { type Box, type BoxProvider, BoxNameConflictError } from './provider.ts';
+import { type BoxSkillSpec, type PreworkInput, PLUGIN_SKILLS, builtinSkillSpecs, describeUnpushed, launchScript, parseStages, parseUnpushed, prepareScript, preworkScript, unpushedScript } from './prework.ts';
+import { type Box, type BoxProvider, type ExecResult, BoxNameConflictError } from './provider.ts';
 import { nomacForBox, type NomacVerdict } from './nomac.ts';
 import { spendWatch } from './spend.ts';
 import { type CloudSecretNames, plainEnv, redact, secretNames } from './secrets.ts';
 import { quoteEvidence } from './worker-runner.ts';
+import { SpawnTimer } from '../workspace-agent/spawn-timing.ts';
 
 /** The label every Shephrd box carries, so caps and the reaper find them in the provider's own list. */
 export const SESSION_META = 'shephrd_session';
@@ -78,7 +81,11 @@ export class CloudError extends Error {
   }
 }
 
-export interface StartInput extends PreworkInput {
+export interface StartInput extends Omit<PreworkInput, 'brief'> {
+  /** The first message, or a promise of it: only writing it and launching Claude Code wait for that. A rejection fails the start. */
+  brief: string | Promise<string>;
+  /** Collects this start's stage times for the caller's `[spawn]` line (`workspace-agent/spawn-timing.ts`). */
+  timer?: SpawnTimer;
   /**
    * This Session's own key, unique per Session: the box name, its `shephrd_session` label and `SHEPHRD_SESSION`. NOT the
    * request id (several Sessions can share one request): `spawnCloud` makes `<request id>-<nonce>`, a Worker passes its id.
@@ -110,6 +117,12 @@ export type CloseBoxOutcome = { closed: true; deleted: boolean } | { closed: fal
 export function mergeBoxSkills(registry: readonly BoxSkillSpec[]): BoxSkillSpec[] {
   const builtins = builtinSkillSpecs();
   return [...builtins, ...registry.filter((x) => !PLUGIN_SKILLS.includes(x.name) && !builtins.some((b) => b.name === x.name))];
+}
+
+/** Throws unless the script got to its last line. */
+function setupOk(out: ExecResult): void {
+  if (out.code === 0 && out.stdout.includes('SHEPHRD_PREWORK_OK')) return;
+  throw new CloudError(502, `Setting up the box failed (exit ${out.code}): ${(out.stderr || out.stdout).trim().split('\n').slice(-6).join(' | ')}`);
 }
 
 export class CloudBoxes {
@@ -220,14 +233,21 @@ export class CloudBoxes {
   }
 
   async start(input: StartInput): Promise<Started> {
+    const timer = input.timer ?? new SpawnTimer();
+    // Watched from the start, so a brief that fails while the box is being made is this start's failure, never an unhandled one.
+    let written: string | null = typeof input.brief === 'string' ? input.brief : null;
+    if (typeof input.brief !== 'string') void input.brief.then((b) => (written = b), () => {});
     // The check and the create share one slot, so concurrent spawns can't overshoot the cap.
-    const { box, warning, nomacReason, githubSecret } = await this.gate.run(async () => {
+    const { box, warning, nomacReason, githubSecret } = await timer.stage('create', () => this.gate.run(async () => {
+      const names = this.secrets();
+      // NoMac's key (from Settings / `nomac login`) goes to every box as a Secret, so `nomac` works there with no login.
+      // Read beside the cap check (both are provider calls); a refusal by the caps still comes first.
+      const nomacCall = this.nomac(names.nomac);
+      nomacCall.catch(() => {});
       const decision = await this.check(input.sessionId);
       if (!decision.ok) throw new CloudError(429, decision.reason);
       const s = this.settings();
-      const names = this.secrets();
-      // NoMac's key (from Settings / `nomac login`) goes to every box as a Secret, so `nomac` works there with no login.
-      const got = await this.nomac(names.nomac);
+      const got = await nomacCall;
       const verdict: NomacVerdict = got !== null && typeof got === 'object' ? got : { secret: got, reason: got ? null : 'NoMac is not set up for boxes on this Shephrd server' };
       const nomac = verdict.secret;
       console.log(`[cloud] nomac box=${input.sessionId}: ${nomac ? 'key attached' : `no key (${verdict.reason})`}`);
@@ -276,16 +296,27 @@ export class CloudBoxes {
         created = (await this.resolveConflict(name, input.sessionId)) ?? (await this.provider.create(createOpts));
       }
       return { box: created, warning: decision.warning, githubSecret: names.github, nomacReason: nomac ? null : (verdict.reason ?? 'no NoMac key') };
-    });
+    }));
     const skills = this.safeSkills();
     // One line per box: whether the registry's skills (#328) went along with the setup script. Names only, no content.
     console.log(skills.length ? `[cloud] skills sync box=${box.id}: ${skills.length} skills (${skills.map((k) => k.name).join(', ')})` : `[cloud] skills sync box=${box.id}: skipped, no skills to sync`);
+    const { brief: _brief, timer: _timer, ...rest } = input;
+    const setup = { ...rest, nomacReason, skills, githubSecret, backgroundDeps: process.env.SHEPHRD_CLOUD_DEPS !== 'foreground' };
+    const run = (stage: string, script: string) => timer.stage(stage, async () => {
+      const out = await this.provider.exec(box.id, script, { timeoutMs: 10 * 60_000 });
+      setupOk(out);
+      timer.add(parseStages(out.stdout));
+    });
+    // Uploads the brief names (this server's paths) are copied into the box first, and their paths rewritten.
+    const ship = (brief: string) => shipUploads(this.provider, box.id, brief);
     try {
-      // Uploads the brief names (this server's paths) are copied into the box first, and their paths rewritten.
-      const brief = await shipUploads(this.provider, box.id, input.brief);
-      const out = await this.provider.exec(box.id, preworkScript({ ...input, brief, nomacReason, skills, githubSecret }), { timeoutMs: 10 * 60_000 });
-      if (out.code !== 0 || !out.stdout.includes('SHEPHRD_PREWORK_OK')) {
-        throw new CloudError(502, `Setting up the box failed (exit ${out.code}): ${(out.stderr || out.stdout).trim().split('\n').slice(-6).join(' | ')}`);
+      if (written !== null) {
+        await run('setup', preworkScript({ ...setup, brief: await ship(written) }));
+      } else {
+        // Still being written: prepare the box meanwhile. One more exec (~1.5 s) buys the whole of the setup.
+        const prepare = prepareScript(setup);
+        const [brief] = await Promise.all([Promise.resolve(input.brief).then(ship), run('setup', prepare)]);
+        await run('launch', launchScript(input.repo, brief));
       }
     } catch (err) {
       console.error(`[cloud] box setup box=${box.id} failed (box deleted):`, redact((err as Error).message));
