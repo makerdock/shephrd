@@ -548,7 +548,11 @@ struct ChatMediaViewerState: Equatable {
     var index: Int
     var context: ChatMediaViewerContext?
 
-    var current: ChatMedia { items[min(max(index, 0), items.count - 1)] }
+    /// An empty list (never opened on purpose) yields a blank image instead of indexing `items[-1]`.
+    var current: ChatMedia {
+        guard !items.isEmpty else { return ChatMedia(src: "", alt: "", kind: .image) }
+        return items[min(max(index, 0), items.count - 1)]
+    }
     /// Wraps at both ends; a lone image stays put.
     func step(_ by: Int) -> ChatMediaViewerState {
         guard items.count > 1 else { return self }
@@ -591,6 +595,26 @@ struct ChatMediaViewer: View {
 
     private var media: ChatMedia { state.current }
 
+    /// Return, ⌘O and the Open pill act only on a file on this Mac: not for remote or served media.
+    private var canOpen: Bool { store?.isRemote != true && media.localPath != nil }
+
+    private func openInDefaultApp() {
+        if let p = media.localPath { NSWorkspace.shared.open(URL(fileURLWithPath: p)) }
+    }
+
+    /// The keys the monitor decided on (`ViewerKeyAction`) beyond Esc and ← →. Home / End go by the same `move`.
+    private func perform(_ action: ViewerKeyAction) {
+        let n = state.items.count
+        switch action {
+        case .close: close()
+        case .move(let by): if n > 1 { move(by) }
+        case .first: if n > 1, state.index != 0 { move(-state.index) }
+        case .last: if n > 1, state.index != n - 1 { move(n - 1 - state.index) }
+        case .zoom(let kind): zoom.send(kind)
+        case .open: if canOpen { openInDefaultApp() }
+        }
+    }
+
     var body: some View {
         ZStack {
             // The full-size viewer is always dark (a black scrim under a photo), in light mode too: its text and
@@ -613,16 +637,16 @@ struct ChatMediaViewer: View {
             .motionTransition(Motion.overlay)
             if state.items.count > 1 {
                 HStack {
-                    ViewerButton(symbol: "chevron.left", help: "Previous (←)") { move(-1) }
+                    ViewerButton(symbol: "chevron.left", help: "Previous (←)", key: "←") { move(-1) }
                     Spacer()
-                    ViewerButton(symbol: "chevron.right", help: "Next (→)") { move(1) }
+                    ViewerButton(symbol: "chevron.right", help: "Next (→)", key: "→") { move(1) }
                 }
                 .padding(.horizontal, 16)
             }
             VStack {
                 ViewerHeaderBar(context: state.context, index: state.index, count: state.items.count,
-                                canOpenFile: store?.isRemote != true && media.localPath != nil,
-                                zoom: { zoom.send($0) }, openFile: { if let p = media.localPath { NSWorkspace.shared.open(URL(fileURLWithPath: p)) } },
+                                canOpenFile: canOpen,
+                                zoom: { zoom.send($0) }, openFile: openInDefaultApp,
                                 close: close)
                 Spacer()
             }
@@ -633,9 +657,10 @@ struct ChatMediaViewer: View {
             }
         }
         .motion(Motion.quick, value: image == nil)
-        // Esc, ← and → wherever key focus is (`ViewerKeys`): over a card's web view, while the image is still loading, after a
-        // click on a button, and Esc even in the composer's field. The one path for them: the scroll view no longer takes them.
-        .background(ViewerKeys(count: state.items.count, onClose: close, onMove: move))
+        // The viewer's keys wherever key focus is (`ViewerKeys`): over a card's web view, while the image is still loading, after a
+        // click on a button, and Esc even in the composer's field (a focused field keeps every other key). The one path for
+        // them: the scroll view takes none.
+        .background(ViewerKeys(count: state.items.count, canOpen: canOpen, onClose: close, onMove: move, onAction: perform))
         .task(id: media.src) {
             let api = store?.remoteAPI
             image = ChatMediaCache.shared.cached(media, maxPixel: 4096, api: api)
@@ -667,9 +692,12 @@ struct ViewerHeaderBar: View {
     }
 
     var body: some View {
+        // Widest first: every key cap; then only esc and Open's; then the card's actions folded away; then no caps at all.
         ViewThatFits(in: .horizontal) {
-            row(compact: false)
-            row(compact: true)
+            row(compact: false, caps: .all)
+            row(compact: false, caps: .essential)
+            row(compact: true, caps: .essential)
+            row(compact: true, caps: .bare)
         }
         .padding(.horizontal, 18).padding(.top, 14).padding(.bottom, 12)
         .frame(maxWidth: .infinity)
@@ -679,7 +707,10 @@ struct ViewerHeaderBar: View {
         }
     }
 
-    private func row(compact: Bool) -> some View {
+    /// How many key caps the bar draws: the narrower the bar, the fewer.
+    enum Caps { case all, essential, bare }
+
+    private func row(compact: Bool, caps: Caps) -> some View {
         HStack(spacing: 8) {
             if let context, !context.title.isEmpty {
                 VStack(alignment: .leading, spacing: 1) {
@@ -699,10 +730,13 @@ struct ViewerHeaderBar: View {
                 Spacer(minLength: 0)
             }
             HStack(spacing: 6) {
-                ViewerButton(symbol: "minus.magnifyingglass", help: "Zoom out (⌘−)") { zoom(.out) }
-                ViewerButton(symbol: "plus.magnifyingglass", help: "Zoom in (⌘+)") { zoom(.in) }
-                ViewerButton(symbol: "arrow.up.left.and.arrow.down.right", help: "Fit (⌘0)") { zoom(.fit) }
-                if canOpenFile { ViewerButton(symbol: "arrow.up.forward.app", help: "Open in Default App", action: openFile) }
+                ViewerButton(symbol: "minus.magnifyingglass", help: "Zoom out (⌘−)", key: caps == .all ? "⌘−" : nil) { zoom(.out) }
+                ViewerButton(symbol: "plus.magnifyingglass", help: "Zoom in (⌘+)", key: caps == .all ? "⌘+" : nil) { zoom(.in) }
+                ViewerButton(symbol: "arrow.up.left.and.arrow.down.right", help: "Fit (⌘0)", key: caps == .all ? "⌘0" : nil) { zoom(.fit) }
+                if canOpenFile {
+                    ViewerButton(symbol: "arrow.up.forward.app", help: "Open in Default App (↩ or ⌘O)", label: caps == .bare ? nil : "Open",
+                                 key: caps == .bare ? nil : "↩", action: openFile)
+                }
             }
             .fixedSize()
             if let actions = context?.actions, !actions.isEmpty {
@@ -722,7 +756,7 @@ struct ViewerHeaderBar: View {
                 }
                 .fixedSize()
             }
-            ViewerButton(symbol: "xmark", help: "Close (Esc)", action: close)
+            ViewerButton(symbol: "xmark", help: "Close (Esc)", key: caps == .bare ? nil : "esc", action: close)
         }
     }
 
@@ -808,21 +842,52 @@ struct ViewerCaptionBar: View {
 private struct ViewerButton: View {
     var symbol: String
     var help: String
+    /// A word beside the icon (the primary action), else the icon alone.
+    var label: String?
+    /// The shortcut, drawn as a key cap on the button (the tooltip says it too, but nobody waits for a tooltip).
+    var key: String?
     var action: () -> Void
     @State private var hover = false
 
+    init(symbol: String, help: String, label: String? = nil, key: String? = nil, action: @escaping () -> Void) {
+        self.symbol = symbol
+        self.help = help
+        self.label = label
+        self.key = key
+        self.action = action
+    }
+
     var body: some View {
         Button(action: action) {
-            Image(systemName: symbol).font(.system(size: 13, weight: .medium)).foregroundStyle(ViewerInk.strong)
-                .frame(width: 32, height: 32)
-                .background(Circle().fill(Color.white.opacity(hover ? 0.24 : 0.12)))
-                .contentShape(Circle())
+            HStack(spacing: 6) {
+                Image(systemName: symbol).font(.system(size: 13, weight: .medium)).foregroundStyle(ViewerInk.strong)
+                if let label { Text(label).font(Theme.font(12, .medium)).foregroundStyle(ViewerInk.strong).lineLimit(1).fixedSize() }
+                if let key { ViewerKeyCap(key) }
+            }
+            .padding(.horizontal, key == nil && label == nil ? 0 : 9)
+            .frame(minWidth: 32, minHeight: 32)
+            .background(Capsule().fill(Color.white.opacity(hover ? 0.24 : 0.12)))
+            .contentShape(Capsule())
         }
         .buttonStyle(.plain)
         .onHover { hover = $0 }
         .motion(Motion.quick, value: hover)
         .help(help)
         .accessibilityLabel(help)
+    }
+}
+
+/// A key cap: the shortcut on its button. Hidden from VoiceOver (the button's label already names the key).
+struct ViewerKeyCap: View {
+    var key: String
+    init(_ key: String) { self.key = key }
+
+    var body: some View {
+        Text(key).font(Theme.mono(10, .medium)).foregroundStyle(ViewerInk.muted).lineLimit(1).fixedSize()
+            .padding(.horizontal, 4).frame(minWidth: 18, minHeight: 16)
+            .background(RoundedRectangle(cornerRadius: 4, style: .continuous).fill(Color.white.opacity(0.08)))
+            .overlay(RoundedRectangle(cornerRadius: 4, style: .continuous).strokeBorder(Color.white.opacity(0.22), lineWidth: 1))
+            .accessibilityHidden(true)
     }
 }
 
@@ -847,41 +912,70 @@ struct ZoomCommand: Equatable {
 
 /// What a key does in the viewer.
 enum ViewerKeyAction: Equatable {
-    case close
+    case close, first, last, open
     case move(Int)
+    case zoom(ZoomCommand.Kind)
 
-    /// The one mapping for Esc (53), ← (123) and → (124). Plain keys only (⌘←, ⇧→ are someone else's). ← and → do nothing
-    /// for a lone image, and not while `typing` (a text field has focus: the arrows move its caret); Esc closes even then.
-    static func from(keyCode: UInt16, modifiers: NSEvent.ModifierFlags, count: Int, typing: Bool) -> ViewerKeyAction? {
-        guard modifiers.intersection([.command, .option, .control, .shift]).isEmpty else { return nil }
-        switch keyCode {
-        case 53: return .close
-        case 123 where count > 1 && !typing: return .move(-1)
-        case 124 where count > 1 && !typing: return .move(1)
+    /// The one mapping, apart from any `NSEvent`: Esc (53), ← (123), → (124), Home (115), End (119), Return (36) or keypad Enter
+    /// (76), ⌘O, and ⌘+ ⌘= ⌘− ⌘0 (`characters` is `charactersIgnoringModifiers`). Arrow keys arrive with `.numericPad` and
+    /// `.function` set, so only ⌘ ⌥ ⌃ ⇧ count as modifiers; ⌘← and ⇧→ are someone else's.
+    /// - `typing`: a text field has focus, so every key but Esc stays the field's (Esc closes even then).
+    /// - `count`: ← → Home End do nothing for a lone image.
+    /// - `canOpen`: the image is a local file; Return and ⌘O do nothing, and pass through, when it is not.
+    static func from(keyCode: UInt16, modifiers: NSEvent.ModifierFlags, count: Int, typing: Bool,
+                     characters: String? = nil, canOpen: Bool = false) -> ViewerKeyAction? {
+        let mods = modifiers.intersection([.command, .option, .control, .shift])
+        if mods.isEmpty {
+            if keyCode == 53 { return .close }
+            guard !typing else { return nil }
+            switch keyCode {
+            case 123: return count > 1 ? .move(-1) : nil
+            case 124: return count > 1 ? .move(1) : nil
+            case 115: return count > 1 ? .first : nil
+            case 119: return count > 1 ? .last : nil
+            case 36, 76: return canOpen ? .open : nil
+            default: return nil
+            }
+        }
+        guard !typing, mods == .command || mods == [.command, .shift] else { return nil }
+        switch characters {
+        case "=", "+": return .zoom(.in)
+        case "-": return .zoom(.out)
+        case "0": return .zoom(.fit)
+        case "o" where mods == .command: return canOpen ? .open : nil
         default: return nil
         }
     }
 }
 
-/// Esc, ← and → for the viewer, by a key-down monitor while it is in a window: only that window's keys, and swallowed, so the
-/// field, web view or list under the viewer never sees them. The chat underneath is left as it was (scroll position included).
+/// The viewer's keys (Esc, ← →, Home / End, Return or ⌘O, ⌘+ ⌘− ⌘0), by a key-down monitor while it is in a window: only that
+/// window's keys, and swallowed, so the field, web view or list under the viewer never sees them. The chat underneath is left
+/// as it was (scroll position included). A focused text field keeps everything but Esc.
 struct ViewerKeys: NSViewRepresentable {
     var count: Int
+    var canOpen = false
     var onClose: () -> Void
     var onMove: (Int) -> Void
+    /// Home, End, open and zoom.
+    var onAction: (ViewerKeyAction) -> Void = { _ in }
     func makeNSView(context: Context) -> ViewerKeysView { ViewerKeysView() }
-    func updateNSView(_ v: ViewerKeysView, context: Context) { v.count = count; v.onClose = onClose; v.onMove = onMove }
+    func updateNSView(_ v: ViewerKeysView, context: Context) {
+        v.count = count; v.canOpen = canOpen; v.onClose = onClose; v.onMove = onMove; v.onAction = onAction
+    }
     static func dismantleNSView(_ v: ViewerKeysView, coordinator: ()) {
         v.onClose = nil
         v.onMove = nil
+        v.onAction = nil
         v.stopWatching()
     }
 }
 
 final class ViewerKeysView: NSView {
     var count = 1
+    var canOpen = false
     var onClose: (() -> Void)?
     var onMove: ((Int) -> Void)?
+    var onAction: ((ViewerKeyAction) -> Void)?
     private var monitor: Any?
     var isWatching: Bool { monitor != nil }
 
@@ -905,17 +999,19 @@ final class ViewerKeysView: NSView {
     func handle(_ event: NSEvent) -> NSEvent? {
         guard event.type == .keyDown, let window, event.window === window else { return event }
         let typing = window.firstResponder is NSText
-        guard let action = ViewerKeyAction.from(keyCode: event.keyCode, modifiers: event.modifierFlags, count: count, typing: typing) else { return event }
+        guard let action = ViewerKeyAction.from(keyCode: event.keyCode, modifiers: event.modifierFlags, count: count, typing: typing,
+                                                characters: event.charactersIgnoringModifiers, canOpen: canOpen) else { return event }
         switch action {
         case .close: onClose?()
         case .move(let by): onMove?(by)
+        default: onAction?(action)
         }
         return nil
     }
 }
 
-/// `NSScrollView` magnification: pinch, scroll when zoomed, centred when smaller than the view. Takes key focus for
-/// ⌘+ ⌘− ⌘0 (Esc and ← → are `ViewerKeys`).
+/// `NSScrollView` magnification: pinch, scroll when zoomed, centred when smaller than the view. It has no key handling:
+/// every viewer key (Esc, ← →, ⌘+ ⌘− ⌘0 …) is `ViewerKeys`.
 struct ZoomableImage: NSViewRepresentable {
     var image: NSImage
     var command: ZoomCommand
@@ -994,16 +1090,6 @@ final class ViewerScrollView: NSScrollView {
             }
         } else {
             super.mouseDown(with: event)
-        }
-    }
-
-    override func keyDown(with event: NSEvent) {
-        let cmd = event.modifierFlags.contains(.command)
-        switch (event.keyCode, event.charactersIgnoringModifiers) {
-        case (_, "=" ), (_, "+"): if cmd { zoom(by: 1.25) } else { super.keyDown(with: event) }
-        case (_, "-"): if cmd { zoom(by: 0.8) } else { super.keyDown(with: event) }
-        case (_, "0"): if cmd { fit() } else { super.keyDown(with: event) }
-        default: super.keyDown(with: event)
         }
     }
 
