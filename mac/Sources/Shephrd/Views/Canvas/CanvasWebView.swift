@@ -7,6 +7,7 @@ import WebKit
 /// the bundled folder and adds a CSP with no network; navigation never leaves the page (a clicked link opens in the browser).
 ///
 /// Swift → page: `load`, `saved`, `setTheme` on `window.shephrdCanvas` (JSON through `evaluateJavaScript`).
+/// ⌘V: `CanvasPageWebView` reads the pasteboard in Swift and calls `paste` (CanvasPasteboard.swift).
 /// Page → Swift: `CanvasMessage` through the `canvas` script message handler (a strict allowlist, `CanvasBridge.swift`).
 enum CanvasResources {
     static let scheme = "shephrd-canvas"
@@ -130,8 +131,10 @@ final class CanvasBrowser: NSObject, WKNavigationDelegate, WKUIDelegate {
         c.preferences.javaScriptCanOpenWindowsAutomatically = false
         c.userContentController = WKUserContentController()
         c.userContentController.add(bridge, name: "canvas")
-        webView = WKWebView(frame: .zero, configuration: c)
+        let page = CanvasPageWebView(frame: .zero, configuration: c)
+        webView = page
         super.init()
+        page.pageReady = { [weak self] in self?.ready ?? false }
         bridge.owner = self
         webView.navigationDelegate = self
         webView.uiDelegate = self
