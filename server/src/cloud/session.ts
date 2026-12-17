@@ -24,7 +24,7 @@ import path from 'node:path';
 import { randomBytes } from 'node:crypto';
 import type { AgentStatus, CloudChatState, CloudLink, Orchestrator, RunnerChosenBy, SessionOutcome, WorkKind, Workspace } from '@shephrd/shared';
 import { config } from '../config.ts';
-import { clearPane, closeTab, createTab, getSnapshot, paneProcessInfo, readPane, reportAgent, sendKeys, sendText, stampPane } from '../herdr/client.ts';
+import { RESET_TERMINAL_MODES, clearPane, closeTab, createTab, getSnapshot, paneProcessInfo, readPane, reportAgent, resetPaneModes, sendKeys, sendText, stampPane } from '../herdr/client.ts';
 import { BOX_TOKEN, BRANCH_TOKEN, KIND_TOKEN, OUTCOME_TOKEN, PARENT_TOKEN, REQUEST_TOKEN, RUNNER_BY_TOKEN, RUNNER_REASON_TOKEN, RUNNER_TOKEN, SHORT_NAME_TOKEN, TODO_TOKEN } from '../herdr/model.ts';
 import type { HerdrSnapshot } from '../herdr/types.ts';
 import { CloudBridge, type PaneAgentState } from './bridge.ts';
@@ -374,13 +374,7 @@ export function mirrorPanes(snap: Pick<HerdrSnapshot, 'panes'> | null): MirrorPa
   return out;
 }
 
-/**
- * Puts back what a remote tmux changed in the pane's terminal and a dropped ssh never undid: the mouse and
- * bracketed-paste modes (X10, button, any-motion, SGR, paste), which make every mouse move or wheel scroll type a
- * report at the prompt; the scroll region, which pins tmux's status row to the bottom of the screen; and the alternate
- * screen, which holds tmux's last frame. Prints nothing.
- */
-export const RESET_TERMINAL_MODES = String.raw`printf '\033[?1000l\033[?1002l\033[?1003l\033[?1006l\033[?2004l\033[r\033[?1049l'`;
+export { RESET_TERMINAL_MODES };
 /**
  * The attach line a mirror pane runs: reset the terminal's modes, the provider's argv for `ATTACH_COMMAND`
  * shell-quoted (through `instabox ssh`, which also renews an expired SSH cert), then the same reset again. Only the box
@@ -391,7 +385,7 @@ export const RESET_TERMINAL_MODES = String.raw`printf '\033[?1000l\033[?1002l\03
  * echo check and Enter (`65;60;20M…`) are appended to the reset's `printf`, never to `-s agent`. On 2026-12-15 they
  * were, and `tmux new-session -A -s agent65` opened an empty session instead of the agent's.
  */
-export const attachLine = (provider: Pick<BoxProvider, 'attachArgv'>, boxId: string) => `${RESET_TERMINAL_MODES}; ${shellLine(provider.attachArgv(boxId, ATTACH_COMMAND))}; ${RESET_TERMINAL_MODES}`;
+export const attachLine = (provider: Pick<BoxProvider, 'attachArgv'>, boxId: string) => `${RESET_TERMINAL_MODES}; ${shellLine(['sh', '-c', `trap : INT; "$@"; ${RESET_TERMINAL_MODES}`, 'sh', ...provider.attachArgv(boxId, ATTACH_COMMAND)])}; ${RESET_TERMINAL_MODES}`;
 
 let watch: MirrorReattach | null = null;
 /** The last attached screen of every mirror pane, by box (`last-screen.ts`). */
@@ -421,7 +415,7 @@ export interface MirrorFleet {
 export function mirrorWatch(fleet: MirrorFleet, provider: BoxProvider = instance?.boxes.provider ?? new InstaboxProvider()): MirrorReattach {
   if (watch) return watch;
   watch = new MirrorReattach({
-    herdr: { processInfo: paneProcessInfo, readScreen: (p) => readPane(p, 80), sendText, sendKeys, clear: clearPane },
+    herdr: { processInfo: paneProcessInfo, readScreen: (p) => readPane(p, 80), sendText, sendKeys, clear: clearPane, resetModes: (p) => resetPaneModes(p) },
     provider,
     cpuSeconds: processCpuSeconds,
     signal: signalProcess,
