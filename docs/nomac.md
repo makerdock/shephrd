@@ -20,7 +20,7 @@ other Sessions' Macs). Now `mac/scripts/nomac-run.sh` does all of it. **Never ru
 ```bash
 mac/scripts/nomac-run.sh "cd mac && swift test --filter SideChatMountTests"          # a run
 mac/scripts/nomac-run.sh --done "cd mac && SNAPSHOT_DIR=\$NOMAC_OUT swift test --filter SnapshotTests"   # your last run
-ls nomac-out                                                                          # what the command wrote to $NOMAC_OUT
+ls nomac-out                                                                          # what the command wrote to $NOMAC_OUT (absolute: cd is safe)
 ```
 
 What one call does:
@@ -88,8 +88,12 @@ Rules for spending ($0.90/hour):
    is broad. Build the iPhone app only when `mobile/` or the Mac files it compiles in changed.
 4. **Get your files back before the Mac stops.** Everything on the Mac except `~/drive` is deleted when it stops. Write what you want
    back (snapshots, logs, `.xcresult`) into `nomac-out/` (`$NOMAC_OUT` on the Mac; `--out DIR` picks another, relative to the
-   project folder; one that holds tracked files is refused, exit 64). The helper empties it before the command and pulls it to `./nomac-out` (git-ignored) after, even when the
-   command failed, before any release. Never stop a Mac and start another just to fetch files. The exit code is the command's; a
+   project folder; one that holds tracked files is refused, exit 64). `$NOMAC_OUT` is an **absolute** path (`<project folder on the
+   Mac>/nomac-out`), so `cd mac && … > "$NOMAC_OUT/x.txt"` lands in the right place: use `"$NOMAC_OUT"` as it is and never
+   `$PWD/$NOMAC_OUT` (that doubles the path; the helper still copies what lands in `./` or `mac/` under it into the out dir and
+   warns, but do not rely on it). **The helper wipes the out dir on the Mac at the start of every call, and replaces `./nomac-out`
+   here after every successful pull** (a failed pull leaves the local one as it was), so copy out what you want to keep from an
+   earlier run before the next one. It pulls after the command, even when the command failed, before any release. Never stop a Mac and start another just to fetch files. The exit code is the command's; a
    failed pull only warns.
 
 Shephrd also guards the account: a daily cap (default $2, the Machines page), one "Needs you" card when the credit is
