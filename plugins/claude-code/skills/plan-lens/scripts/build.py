@@ -6,6 +6,7 @@ Usage: python3 build.py <content.html> <out.html>
 content.html is a full page that carries two markers:
   <!-- plan-lens:css -->   inside <head>, replaced by <style>…</style>
   <!-- plan-lens:js -->    last thing in <body>, replaced by <script>…</script>
+Mermaid (assets/vendor) is inlined when the page has a pre.mermaid. Fails on any external script, stylesheet, font or url().
 Exits non-zero when a check fails; prints what to fix.
 """
 import json
@@ -14,6 +15,24 @@ import sys
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent.parent / "assets"
+
+
+EXT = r"(?:https?:)?//[^\s\"')>]+"
+
+
+def external_refs(html: str) -> list[str]:
+    """External script, stylesheet, font or CSS url(): the in-app viewer blocks the network.
+    Inline <script> bodies are not scanned (the Mermaid bundle has URLs in it); <a href> is fine."""
+    found = []
+    for tag in re.findall(r"<(?:script|link)\b[^>]*>", html, re.I):
+        m = re.search(r"\b(?:src|href)\s*=\s*[\"']?(" + EXT + ")", tag, re.I)
+        if m and (tag[:5].lower() == "<scri" or re.search(r"rel\s*=\s*[\"']?[^\"'>]*(stylesheet|preload|prefetch|icon|modulepreload)", tag, re.I)):
+            found.append(m.group(1))
+    css = re.findall(r"<style\b[^>]*>(.*?)</style>", html, re.S | re.I) + re.findall(r'\bstyle\s*=\s*"([^"]*)"', html, re.I)
+    for c in css:
+        found += re.findall(r"@import\s+(?:url\()?\s*[\"']?(" + EXT + ")", c, re.I)
+        found += re.findall(r"url\(\s*[\"']?(" + EXT + ")", c, re.I)
+    return [f"external resource: {u}: inline it or remove it (the in-app viewer blocks the network)" for u in dict.fromkeys(found)]
 
 
 def main() -> int:
@@ -74,16 +93,25 @@ def main() -> int:
             for k in s.get("edges", []):
                 if k.replace(" ", "") not in keys:
                     problems.append(f"lens {i}: step '{s.get('title')}' names unknown edge {k}")
-    for m in re.findall(r'<(?:script|link)[^>]+(?:src|href)="(https?://[^"]+)"', html):
-        if not re.match(r"https://(cdnjs\.cloudflare\.com|cdn\.jsdelivr\.net/npm/|unpkg\.com|fonts\.googleapis\.com)", m):
-            problems.append(f"external resource will be blocked by the artifact CSP: {m}")
+    problems += external_refs(html)
     if problems:
         print("plan-lens build: FAILED")
         for p in problems:
             print(" -", p)
         return 1
     html = html.replace("<!-- plan-lens:css -->", "<style>\n" + css + "\n</style>")
-    html = html.replace("<!-- plan-lens:js -->", "<script>\n" + js + "\n</script>")
+    lib = ""
+    if re.search(r'<pre[^>]*class="[^"]*\bmermaid\b', html):
+        # the in-app viewer blocks the network: ship Mermaid inside the page, only when there are charts
+        mm = (HERE / "vendor" / "mermaid.min.js").read_text(encoding="utf-8")
+        lib = "<script>\n" + mm.replace("</script", "<\\/script") + "\n</script>\n"
+    html = html.replace("<!-- plan-lens:js -->", lib + "<script>\n" + js + "\n</script>")
+    problems = external_refs(html)
+    if problems:
+        print("plan-lens build: FAILED")
+        for p in problems:
+            print(" -", p)
+        return 1
     out.parent.mkdir(parents=True, exist_ok=True)
     out.write_text(html, encoding="utf-8")
     print(f"plan-lens build: ok -> {out} ({len(html):,} bytes)")

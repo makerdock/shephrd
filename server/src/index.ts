@@ -40,6 +40,7 @@ import { startAutoUpdate } from './update/auto-live.ts';
 import { registryOf } from './skills/routes.ts';
 import { SkillsService } from './skills/service.ts';
 import { createUpdates, startUpdateTimer } from './skills/updates.ts';
+import { linkBuiltinSkills } from './skills/builtin-link.ts';
 import { shutdown } from './shutdown.ts';
 import { updates } from './update/service.ts';
 import { listenProblem } from './listen-problem.ts';
@@ -158,6 +159,9 @@ if (fs.existsSync(path.join(config.webDist, 'index.html'))) {
     res.type('text').send('shephrd API is running. Build the web app (npm run build) or use the Vite dev server.'),
   );
 }
+
+// Built-in plugin skills (plan-lens) resolve by their bare name in every Workspace's Sessions (skills/builtin-link.ts).
+linkBuiltinSkills();
 
 const listener = app.listen(config.port, config.host, () => {
   console.log(`[shephrd] listening on http://localhost:${config.port}  (version ${serverIdentity().current().version}, herdr socket: ${config.herdrSocket})`);

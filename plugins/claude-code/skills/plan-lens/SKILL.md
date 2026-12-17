@@ -22,7 +22,7 @@ Reference page: `examples/wallet-follow.html` (source `examples/wallet-follow.co
    5. Phase tickets (when the plan has tickets or phases).
    6. Needs you: the aqua band of decisions and open questions.
    7. Then the supporting detail: exists vs missing, data model and touch list, risks, verification checklist, sources.
-4. **Build**: `python3 <skill>/scripts/build.py content.html index.html`. It inlines the CSS and JS and fails on: a missing marker, missing `claude:search` meta, lens JSON that doesn't parse, an edge or step naming an unknown node, two cards in one lane cell, or a script/stylesheet host the artifact CSP blocks. Fix and rerun until it prints `ok`.
+4. **Build**: `python3 <skill>/scripts/build.py content.html index.html`. It inlines the CSS and JS (and Mermaid, from `assets/vendor`, only when the page has a chart) and fails on: a missing marker, missing `claude:search` meta, lens JSON that doesn't parse, an edge or step naming an unknown node, two cards in one lane cell, or any external script, stylesheet, font or `url()` (the in-app viewer blocks the network). Fix and rerun until it prints `ok`.
 5. **Look at it** in a browser at desktop width in dark and light, and at 375 px. Check that the lens has no card overlaps, no clipped label, and that clicking a step dims the rest. Check that every Mermaid chart rendered (no error text, no raw source showing).
 6. **Publish** the built `index.html` (artifact `publish_files`, title = the plan's name, icon `plan`), or hand over the file if the user wants a file.
 
@@ -81,7 +81,7 @@ Shade **one** key column to show the deciding attribute: `.l3` (best), `.l2`, `.
 - **Tables** (`erDiagram`). If the plan gives no SQL types, use category words (`id`, `text`, `num`, `time`, `flag`) and say so in the caption.
 - **Cost or size** as HTML `.bars`: each `.bar` row is a label, a `.track` holding `.fill` with `style="width:%"`, and the value. Show an uncertainty range as a whisker: `<i class="range" style="left:<bar end>%;width:<range>%">` inside the track, with `range off` when it runs past the scale. Never a second full-height fill: it makes a small bar look as large as the biggest one. Scale from zero. Compute every percentage from the plan's numbers.
 
-Mermaid loads from jsDelivr (11.4.1) and is themed from the page tokens. Don't add `%%{init}%%` blocks, `classDef` lines, inline colours or `click` handlers. Quote any label with `( ) : / { } →` in it.
+Mermaid (11.4.1) is inlined by the build, never loaded from the network, and is themed from the page tokens. Don't add `%%{init}%%` blocks, `classDef` lines, inline colours or `click` handlers. Quote any label with `( ) : / { } →` in it.
 
 ### 4. Phase tickets
 
@@ -118,6 +118,6 @@ The first card is the plan's main ask (approve, choose a scope). Put a link to `
 
 ## Limits
 
-- The page must load under the artifact CSP: inline CSS/JS plus jsDelivr for Mermaid. The build checks this.
+- The page must load under the artifact CSP: inline CSS/JS only, with Mermaid inlined by the build. The build rejects any external resource.
 - Lens layout is a grid, not a force layout. If an edge still looks tangled, move a card to another row or lane before adding labels or offsets (`dx`, `dy` on an edge nudge its label).
 - Don't edit `assets/` per page. Page-specific CSS goes in a small `<style>` after the CSS marker.

@@ -37,6 +37,7 @@ const snapshot = `shephrd-base-${repo.split('/')[1]!.toLowerCase()}-${stamp}`;
 const setup = `set -euo pipefail
 export GIT_TERMINAL_PROMPT=0 DEBIAN_FRONTEND=noninteractive
 command -v tmux >/dev/null || (sudo apt-get update -qq && sudo apt-get install -y -qq tmux >/dev/null)
+command -v python3 >/dev/null || (sudo apt-get update -qq && sudo apt-get install -y -qq python3 >/dev/null)
 command -v claude >/dev/null || npm install -g --silent @anthropic-ai/claude-code
 command -v gh >/dev/null || { echo 'gh is missing from the template' >&2; exit 1; }
 gh auth setup-git
