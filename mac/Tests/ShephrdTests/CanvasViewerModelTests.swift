@@ -1,0 +1,220 @@
+import WebKit
+import XCTest
+@testable import Shephrd
+
+/// A server that keeps one canvas and answers saves like `PUT /workspaces/:id/canvases/:cid` (compare-and-swap).
+@MainActor
+private final class FakeCanvasService: CanvasService {
+    var stored: DesignCanvas
+    var saves: [(base: Int, scene: CanvasScene)] = []
+    var failNext: (any Error)?
+    /// Held saves: each waits until the test releases it (to put edits in flight).
+    var gate: [CheckedContinuation<Void, Never>] = []
+    var holdSaves = false
+
+    init(version: Int = 3, nodes: [CanvasNode] = []) {
+        stored = DesignCanvas(id: "cnv-0123456789ab", workspaceId: "w1", name: "Home", version: version, nodeCount: nodes.count, bytes: 10,
+                              createdAt: 1, updatedAt: 2, scene: CanvasScene(nodes: nodes))
+    }
+
+    func canvas(workspaceId: String, id: String) async throws -> DesignCanvas { stored }
+
+    func save(workspaceId: String, id: String, baseVersion: Int, scene: CanvasScene) async throws -> DesignCanvas {
+        saves.append((baseVersion, scene))
+        if holdSaves { await withCheckedContinuation { gate.append($0) } }
+        if let e = failNext { failNext = nil; throw e }
+        guard baseVersion == stored.version else { throw CanvasSaveError.conflict(currentVersion: stored.version) }
+        stored.version += 1
+        stored.scene = scene
+        stored.nodeCount = scene.nodes.count
+        return stored
+    }
+
+    /// Somebody else saves.
+    func saveElsewhere(_ scene: CanvasScene) { stored.version += 1; stored.scene = scene }
+    func release() { gate.removeFirst().resume() }
+}
+
+@MainActor
+final class CanvasViewerModelTests: XCTestCase {
+    private func scene(_ names: String...) -> CanvasScene {
+        CanvasScene(nodes: names.map { CanvasNode(id: $0, type: .rect, name: $0, x: 0, y: 0, w: 1, h: 1, parentId: nil, props: [:]) })
+    }
+
+    private func make(_ service: FakeCanvasService) -> CanvasViewerModel {
+        CanvasViewerModel(ref: CanvasRef(workspaceId: "w1", id: service.stored.id, name: "Home"), service: service,
+                          browser: CanvasBrowser(directory: nil, persistent: false))
+    }
+
+    private func settle() async { for _ in 0..<20 { await Task.yield() } ; try? await Task.sleep(nanoseconds: 20_000_000) }
+
+    func testLoadsTheCanvasAndItsVersion() async {
+        let s = FakeCanvasService(version: 3, nodes: scene("a").nodes)
+        let m = make(s)
+        XCTAssertEqual(m.status, .loading)
+        await m.load()
+        XCTAssertEqual(m.status, .ready)
+        XCTAssertEqual(m.version, 3)
+    }
+
+    func testAnEditIsSavedAgainstTheHeldVersionAndTheVersionAdvances() async {
+        let s = FakeCanvasService(version: 3)
+        let m = make(s)
+        await m.load()
+        var told: [Int] = []
+        m.onSaved = { told.append($0.version) }
+        m.handle(.save(baseVersion: 3, scene: scene("a")))
+        await settle()
+        XCTAssertEqual(s.saves.map(\.base), [3])
+        XCTAssertEqual(m.status, .saved)
+        XCTAssertEqual(m.version, 4)
+        XCTAssertEqual(told, [4])
+        m.handle(.save(baseVersion: 4, scene: scene("a", "b")))
+        await settle()
+        XCTAssertEqual(s.saves.map(\.base), [3, 4])
+    }
+
+    func testEditsDuringASaveCollapseToTheNewestAndNeverOverlap() async {
+        let s = FakeCanvasService(version: 1)
+        s.holdSaves = true
+        let m = make(s)
+        await m.load()
+        m.handle(.save(baseVersion: 1, scene: scene("a")))
+        await settle()
+        m.handle(.save(baseVersion: 1, scene: scene("a", "b")))
+        m.handle(.save(baseVersion: 1, scene: scene("a", "b", "c")))
+        await settle()
+        XCTAssertEqual(s.saves.count, 1, "one request at a time")
+        XCTAssertEqual(m.status, .saving)
+        s.holdSaves = false
+        s.release()
+        await settle()
+        XCTAssertEqual(s.saves.map(\.base), [1, 2], "the second goes against the version the first stored")
+        XCTAssertEqual(s.saves.last?.scene.nodes.count, 3, "only the newest scene")
+        XCTAssertEqual(m.status, .saved)
+        XCTAssertNil(m.unsaved)
+    }
+
+    // MARK: 409: "changed elsewhere"
+
+    func testAStaleSaveShowsChangedElsewhereAndHoldsAutosave() async {
+        let s = FakeCanvasService(version: 3)
+        let m = make(s)
+        await m.load()
+        s.saveElsewhere(scene("theirs"))
+        m.handle(.save(baseVersion: 3, scene: scene("mine")))
+        await settle()
+        XCTAssertEqual(m.status, .conflict(currentVersion: 4))
+        XCTAssertEqual(s.stored.scene, scene("theirs"), "nothing was overwritten")
+        let before = s.saves.count
+        m.handle(.save(baseVersion: 3, scene: scene("mine", "more")))
+        await settle()
+        XCTAssertEqual(s.saves.count, before, "no autosave while the choice is open")
+        XCTAssertEqual(m.status, .conflict(currentVersion: 4))
+        XCTAssertEqual(CanvasViewer.chip(m.status).text, "Changed elsewhere")
+    }
+
+    func testReloadShowsTheirsAndDropsMine() async {
+        let s = FakeCanvasService(version: 3)
+        let m = make(s)
+        await m.load()
+        s.saveElsewhere(scene("theirs"))
+        m.handle(.save(baseVersion: 3, scene: scene("mine")))
+        await settle()
+        await m.reloadTheirs()
+        XCTAssertEqual(m.status, .ready)
+        XCTAssertEqual(m.version, 4)
+        XCTAssertNil(m.unsaved)
+        XCTAssertEqual(s.stored.scene, scene("theirs"))
+        // Editing works again, against the new version.
+        m.handle(.save(baseVersion: 4, scene: scene("theirs", "next")))
+        await settle()
+        XCTAssertEqual(s.saves.last?.base, 4)
+        XCTAssertEqual(m.status, .saved)
+    }
+
+    func testKeepMineSavesMineOnTopOfTheirs() async {
+        let s = FakeCanvasService(version: 3)
+        let m = make(s)
+        await m.load()
+        s.saveElsewhere(scene("theirs"))
+        m.handle(.save(baseVersion: 3, scene: scene("mine")))
+        await settle()
+        await m.keepMine()
+        XCTAssertEqual(s.saves.last?.base, 4, "against the server's current version")
+        XCTAssertEqual(s.stored.scene, scene("mine"))
+        XCTAssertEqual(s.stored.version, 5)
+        XCTAssertEqual(m.status, .saved)
+        XCTAssertEqual(m.version, 5)
+    }
+
+    func testKeepMineAgainstAnotherNewerVersionIsAConflictAgain() async {
+        let s = FakeCanvasService(version: 3)
+        let m = make(s)
+        await m.load()
+        s.saveElsewhere(scene("theirs"))
+        m.handle(.save(baseVersion: 3, scene: scene("mine")))
+        await settle()
+        s.saveElsewhere(scene("theirs again"))
+        await m.keepMine()
+        XCTAssertEqual(m.status, .conflict(currentVersion: 5))
+    }
+
+    // MARK: Other failures
+
+    func testAFailedSaveKeepsTheSceneAndRetries() async {
+        let s = FakeCanvasService(version: 1)
+        s.failNext = URLError(.notConnectedToInternet)
+        let m = make(s)
+        await m.load()
+        m.handle(.save(baseVersion: 1, scene: scene("a")))
+        await settle()
+        guard case .saveFailed = m.status else { return XCTFail("\(m.status)") }
+        XCTAssertEqual(m.unsaved, scene("a"))
+        m.retrySave()
+        await settle()
+        XCTAssertEqual(m.status, .saved)
+        XCTAssertNil(m.unsaved)
+    }
+
+    func testSelectionAndErrorMessages() {
+        let m = make(FakeCanvasService())
+        m.handle(.selection(count: 3, ids: ["a"]))
+        XCTAssertEqual(m.selectionCount, 3)
+        m.handle(.error("bad"))
+        XCTAssertEqual(m.pageError, "bad")
+    }
+
+    func testCopyPutsSVGAndPNGOnThePasteboard() {
+        let pb = NSPasteboard(name: NSPasteboard.Name("canvas-test-\(UUID().uuidString)"))
+        CanvasViewerModel.copyToPasteboard(svg: "<svg/>", png: Data([1, 2]), pasteboard: pb)
+        XCTAssertEqual(pb.string(forType: .string), "<svg/>")
+        XCTAssertEqual(pb.data(forType: .png), Data([1, 2]))
+        XCTAssertEqual(pb.data(forType: CanvasViewerModel.svgType), Data("<svg/>".utf8))
+        pb.releaseGlobally()
+    }
+
+    // MARK: Closing the viewer, the list
+
+    func testNoWebViewExistsUntilACanvasIsOpened() {
+        let store = AppStore(demo: true)
+        XCTAssertNil(store.viewingCanvas)
+        XCTAssertFalse(store.readerOpen)
+        store.openCanvas(CanvasSummary(id: "cnv-0123456789ab", workspaceId: "w1", name: "Home", version: 1, nodeCount: 0, bytes: 1, createdAt: 1, updatedAt: 2))
+        XCTAssertEqual(store.viewingCanvas?.id, "cnv-0123456789ab")
+        XCTAssertTrue(store.readerOpen, "the page under it is blocked like under the PR viewer")
+    }
+
+    func testTheListFollowsASavedVersionNewestFirst() {
+        let store = AppStore(demo: true)
+        let a = CanvasSummary(id: "cnv-aaaaaaaaaaaa", workspaceId: "w1", name: "A", version: 1, nodeCount: 0, bytes: 1, createdAt: 1, updatedAt: 10)
+        let b = CanvasSummary(id: "cnv-bbbbbbbbbbbb", workspaceId: "w1", name: "B", version: 1, nodeCount: 0, bytes: 1, createdAt: 1, updatedAt: 20)
+        store.canvases["w1"] = [b, a]
+        store.noteCanvasSaved(DesignCanvas(id: a.id, workspaceId: "w1", name: "A", version: 2, nodeCount: 4, bytes: 9, createdAt: 1, updatedAt: 30, scene: CanvasScene(nodes: [])))
+        XCTAssertEqual(store.canvases["w1"]?.map(\.id), [a.id, b.id])
+        XCTAssertEqual(store.canvases["w1"]?.first?.version, 2)
+        XCTAssertEqual(WorkspaceCanvasesSection.newName(existing: []), "Untitled canvas")
+        XCTAssertEqual(WorkspaceCanvasesSection.newName(existing: [CanvasSummary(id: a.id, workspaceId: "w1", name: "Untitled canvas", version: 1, nodeCount: 0, bytes: 1, createdAt: 1, updatedAt: 1)]), "Untitled canvas 2")
+        XCTAssertEqual(WorkspaceCanvasRow.subtitle(a), WorkspaceCanvasRow.subtitle(a))
+    }
+}
