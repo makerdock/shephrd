@@ -1,0 +1,1 @@
+import{a as e}from"./chunk-1OLMER67C.js";e();var o=typeof performance>"u"?0:performance.now(),s=n=>{(window.__stages||=[]).push(`${Math.round(performance.now()-o)}ms ${n}`)},a=()=>(window.__stages||[]).slice(-1)[0]||"none";export{s as a,a as b};

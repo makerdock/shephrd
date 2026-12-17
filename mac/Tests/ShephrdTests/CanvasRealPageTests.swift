@@ -57,7 +57,7 @@ final class CanvasRealPageTests: XCTestCase {
             browser.load(scene, version: 1)
             var drawn = false
             // Kick off the engine and poll a flag (evaluateJavaScript cannot return a Promise).
-            browser.webView.evaluateJavaScript("window.__ready = false; window.__err = ''; window.shephrdCanvas.ready().then(() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)))).then(() => { window.__ready = true }).catch(e => { window.__err = String(e && e.stack || e) }); 0") { _, _ in }
+            browser.webView.evaluateJavaScript("window.__ready = false; window.__err = ''; window.shephrdCanvas.ready().then(() => new Promise(r => { const t = () => { const e = window.shephrdCanvas._editor; (e && e.frames > 0 && !e.dirty) ? r() : setTimeout(t, 20) }; t() })).then(() => { window.__ready = true }).catch(e => { window.__err = String(e && e.stack || e) }); 0") { _, _ in }
             var state = ""
             let deadline = Date().addingTimeInterval(25)
             while !drawn && Date() < deadline {
@@ -69,6 +69,15 @@ final class CanvasRealPageTests: XCTestCase {
                 RunLoop.main.run(until: Date().addingTimeInterval(0.1))
             }
             print("draw state (\(run)): \(state)"); lines.append("draw state \(run): \(state)")
+            let tDrawn = Date()
+            func js(_ code: String, timeout: TimeInterval = 8) -> String {
+                var r = ""; var done = false
+                browser.webView.evaluateJavaScript(code) { v, e in r = (v as? String) ?? (e.map { "ERR \($0)" } ?? ""); done = true }
+                waitFor("js", timeout: timeout) { done }
+                return r
+            }
+            let stages = js("document.visibilityState + ' | ' + (window.__stages || []).join('\\n')")
+            print("STAGES (\(run)):\n\(stages)"); lines.append("STAGES \(run):\n\(stages)")
             XCTAssertTrue(drawn, "first drawn frame (\(run)): \(state)")
             if !drawn {
                 var c = ""; var done = false
@@ -101,7 +110,6 @@ final class CanvasRealPageTests: XCTestCase {
                 }
                 print("PROBE (\(run)):\n\(out)"); lines.append("PROBE \(run):\n\(out)")
             }
-            let tDrawn = Date()
             XCTAssertNil(browser.failure)
             XCTAssertFalse(got.contains { if case .error = $0 { return true } else { return false } }, "the page reported an error: \(got)")
             // a real screenshot, and it must not be blank
@@ -124,5 +132,35 @@ final class CanvasRealPageTests: XCTestCase {
         let text = lines.joined(separator: "\n") + "\n"
         print(text)
         if let out { try text.write(toFile: out + "/canvas-real-timing.txt", atomically: true, encoding: .utf8) }
+    }
+
+    /// A bundle without the Skia wasm: `ready()` must reject (not hang) and the host must get an `error` message.
+    func testMissingWasmRejectsAndReportsToHost() throws {
+        try XCTSkipUnless(ProcessInfo.processInfo.environment["CANVAS_REAL_PAGE"] == "1", "set CANVAS_REAL_PAGE=1")
+        let src = try XCTUnwrap(CanvasResources.directory)
+        let tmp = FileManager.default.temporaryDirectory.appending(path: "canvas-nowasm-\(UUID().uuidString)")
+        try FileManager.default.copyItem(at: src, to: tmp)
+        defer { try? FileManager.default.removeItem(at: tmp) }
+        for f in try FileManager.default.contentsOfDirectory(atPath: tmp.path) where f.hasPrefix("canvaskit-") && f.hasSuffix(".wasm") {
+            try FileManager.default.removeItem(at: tmp.appending(path: f))
+        }
+        let browser = CanvasBrowser(directory: tmp, persistent: false)
+        _ = TestWindow.make(host: browser.webView, size: NSSize(width: 900, height: 600))
+        var got: [CanvasMessage] = []
+        browser.onMessage = { got.append($0) }
+        waitFor("ready") { got.contains(.ready) }
+        browser.webView.evaluateJavaScript("window.__r = 'pending'; window.shephrdCanvas.ready().then(() => { window.__r = 'resolved' }, (e) => { window.__r = 'rejected: ' + e.message }); 0") { _, _ in }
+        var r = "pending"
+        let end = Date().addingTimeInterval(40)
+        while r == "pending" && Date() < end {
+            var d = false
+            browser.webView.evaluateJavaScript("window.__r") { v, _ in r = (v as? String) ?? "pending"; d = true }
+            waitFor("poll", timeout: 5) { d }
+            RunLoop.main.run(until: Date().addingTimeInterval(0.1))
+        }
+        XCTAssertTrue(r.hasPrefix("rejected: "), "ready() rejects: \(r)")
+        XCTAssertTrue(got.contains { if case .error = $0 { return true } else { return false } }, "the host got an error message: \(got)")
+        if let out = ProcessInfo.processInfo.environment["NOMAC_OUT"] { try? "ready(): \(r)\nmessages: \(got)\n".write(toFile: out + "/canvas-missing-wasm.txt", atomically: true, encoding: .utf8) }
+        browser.tearDown()
     }
 }
