@@ -68,6 +68,7 @@ final class CanvasPasteKeyTests: XCTestCase {
     func testWebViewInAWindowButNotFirstResponderNeverTakesTheKey() {
         let src = source()
         let win = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 200, height: 200), styleMask: [.titled], backing: .buffered, defer: true)
+        win.isReleasedWhenClosed = false   // ARC owns it; the default release on close crashes the test process
         let web = CanvasPageWebView(frame: NSRect(x: 0, y: 0, width: 100, height: 100), configuration: .init())
         let other = NSTextField(frame: NSRect(x: 100, y: 0, width: 80, height: 20))
         win.contentView?.addSubview(web); win.contentView?.addSubview(other)
