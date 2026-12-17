@@ -1390,6 +1390,26 @@ Each run that deletes logs one line: `[scratch] removed 2 temp folders of closed
 
 The Workspace agent's tools are `close_session` (no approval) and `reopen_session`. Its context lists "Recently closed".
 
+### Tools that answer before they are done
+
+The Workspace agent's turns are serial, so its Session tools don't hold one for work it doesn't need to see
+(`workspace-agent/background-work.ts`). Accepted means started, not done; what went wrong (and a new Session's id) arrives as a `[report]`.
+
+| Tool | Answers with | Still refused in the answer | Reported later |
+|---|---|---|---|
+| `spawn_session` | `{accepted, id, runner, note}`, or `{queued: true, …}` | bad arguments, no folder | the Session, or why nothing started |
+| `send_to_session` | `{sent, accepted, requestId, ahead?, duplicate?}` | unknown Session, empty message, blocked on a prompt, being closed | only a message that failed or wasn't seen picked up, quoted |
+| `close_session` | `{closed: true, closedId, teardown: "background", kept}` once every check passed and the record exists | `{closed: false, reason}`: working, unsaved or unpushed work, an upload in flight, undelivered messages | only a teardown that failed or a worktree that stayed |
+| `reopen_session` | `{accepted, id, closedId, note}` | unknown, already reopened, its Workspace not open | the `ReopenResult`, or why not |
+
+Messages to one Session are delivered in order, one at a time; when one fails, the ones behind it are not sent and are named in the
+same report. A cloud box is looked at again right before it is deleted: refused then, it and its tab stay and the closed record is
+taken back. A reopen waits for a teardown still running. What was accepted when the server stopped is in `background_work` and is
+reported once on the next start: a message still waiting as never sent, one being delivered as one that may have arrived.
+A delivery is given up on after 5 minutes; if it had begun typing, the next message still waits for it. A `[report]` itself is only in
+memory until the Workspace agent reads it: a crash in between loses it, like any other report.
+The routes, the app's close button and auto-close still wait for the whole thing.
+
 ### The tab close button (× and ⌘W in the app)
 
 | Method | Path | Body | Returns |
@@ -1702,13 +1722,12 @@ softer signal and still pauses builds):
   (`<dataDir>/local-agents.json`). It counts every local herdr agent across all Workspaces: Sessions, Projects, Workers,
   idea agents, fleet tabs, and agents or tabs Shephrd did not start. Not Workspace agents (in-process), not cloud/Instabox
   mirror panes.
-- **A cloud `spawn_session` (`runner: 'cloud'`, or the box taken instead of queueing) returns at once** with
-  `{accepted: true, id: "spawn_…", runner: 'cloud', note}`; the box is made in the background
-  (`workspace-agent/background-spawn.ts`) so the Workspace agent's turn is not held for minutes. How it ended arrives as a
-  `[report]`: the `Spawned` Session (id, branch, request), or why nothing started (cloud caps, no origin, …; the ledger request
-  is cancelled as before). A second call for the same title while it is being made returns the same `id` with
-  `duplicate: true`. Because the cap check now runs in the background, a refusal past the cloud caps in the over-the-limit case
-  is a failure `[report]` rather than a local queue entry.
+- **`spawn_session` returns at once**, for a box and for a local Session, with `{accepted: true, id: "spawn_…", runner, note}`;
+  the start runs in the background (`workspace-agent/background-spawn.ts`) so the Workspace agent's turn is not held. How it
+  ended arrives as a `[report]`: the `Spawned` Session (id, branch, request), or why nothing started (cloud caps, no origin, …;
+  the ledger request is cancelled as before). A second call for the same title while it is being made returns the same `id` with
+  `duplicate: true`. Because the cloud cap check runs in the background, a refusal past the caps in the over-the-limit case
+  is a failure `[report]` rather than a local queue entry. A local launch that is queued is still answered as `queued` (next item).
 - `spawn_session` (local runner), `start_project` and `spawn_worker` (local) over the limit return
   `SlotQueuedResult {queued: true, id, position, reason, limit, used}` instead of starting; FIFO, persisted in
   `<dataDir>/local-queue.json` and restored on restart; a queued launch starts by itself when a slot frees (a [report] to the

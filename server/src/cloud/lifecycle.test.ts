@@ -127,6 +127,38 @@ test('close refuses with unpushed work, deletes when clean, and discard deletes 
   assert.equal(p.boxes.size, 0);
 });
 
+test('closable deletes nothing, and looks into a recorded box while the list is read; any other only after it', async () => {
+  for (const recorded of [true, false]) {
+    const p = new FakeProvider();
+    p.boxes.set('b1', { id: 'b1', name: 'b1', state: 'running', meta: { shephrd: '1', shephrd_instance: 'me' } });
+    p.handlers.push({ match: 'rev-list --count', reply: () => ({ code: 0, stdout: '{"readable":true,"uncommitted":0,"unpushed":0,"upstream":1}', stderr: '' }) });
+    let listed!: () => void;
+    const held = new Promise<void>((r) => (listed = r));
+    const list = p.list.bind(p);
+    p.list = async (meta) => (await held, list(meta));
+    const boxes = new CloudBoxes(p, { instanceId: 'me', recorded: () => new Set(recorded ? ['b1'] : []) });
+    const out = boxes.closable('b1', 'o/r', { discard: false });
+    await new Promise((r) => setImmediate(r));
+    assert.equal(p.calls.filter((c) => c.op === 'exec').length, recorded ? 1 : 0);
+    listed();
+    assert.deepEqual(await out, { closed: true, deleted: true });
+    assert.equal(p.calls.filter((c) => c.op === 'exec').length, 1);
+    assert.ok(p.boxes.has('b1'));
+  }
+});
+
+test('close looks into the box after a slow list, not beside it: work that lands while the list is read is never deleted', async () => {
+  const p = new FakeProvider();
+  p.boxes.set('b1', { id: 'b1', name: 'b1', state: 'running', meta: { shephrd: '1', shephrd_instance: 'me' } });
+  let unpushed = 0;
+  p.handlers.push({ match: 'rev-list --count', reply: () => ({ code: 0, stdout: JSON.stringify({ readable: true, uncommitted: 0, unpushed, upstream: 1 }), stderr: '' }) });
+  const list = p.list.bind(p);
+  p.list = async (meta) => (await new Promise((r) => setTimeout(r, 20)), (unpushed = 1), list(meta));
+  const boxes = new CloudBoxes(p, { instanceId: 'me', recorded: () => new Set(['b1']) });
+  assert.equal((await boxes.close('b1', 'o/r', { discard: false })).closed, false);
+  assert.ok(p.boxes.has('b1'));
+});
+
 test('close refuses when the checkout cannot be read, and a box already gone closes without a delete', async () => {
   const { p, boxes } = setup();
   const { box } = await boxes.start(input());

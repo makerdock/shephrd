@@ -6,6 +6,7 @@ import { loadGuard } from '../system/live.ts';
 import { db } from '../store/db.ts';
 import type { Calls } from '../calls/calls.ts';
 import type { WorkspaceAgents } from '../workspace-agent/agent.ts';
+import { workCount } from '../workspace-agent/background-work.ts';
 import { AutoUpdater } from './auto.ts';
 import { cleanup, liveCleanCtx, loadAutoSettings, updateHerdr } from './housekeeping.ts';
 import { IdleGate, type IdleSignals } from './idle.ts';
@@ -33,6 +34,7 @@ const signals: IdleSignals = {
     });
   },
   runsInFlight: () => Number((db.prepare(`SELECT COUNT(*) AS n FROM scheduler_runs WHERE status = 'fired'`).get() as { n: number }).n),
+  backgroundWork: workCount,
   openCalls: () => idleSources.calls?.openCount() ?? 0,
   load: () => {
     const l = loadGuard.snapshot();

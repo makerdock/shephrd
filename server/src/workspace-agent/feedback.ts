@@ -176,7 +176,7 @@ export function feedbackProgress(
 export function feedbackReportText(report: FeedbackReport, ref: string): string {
   return (
     `Feedback from ${report.reporter} [${ref}] (${report.id}, ${report.category}): ${report.title} — ${report.details.slice(0, 1200)}\n` +
-    `Triage it: read the reporting Session with read_session if you need evidence. If it is a real problem — in the repo, the tooling, or how Sessions run — fix it: spawn_session for it (or send_to_session to the Session that owns the area), then call triage_feedback {id: "${report.id}", verdict: "valid", sessionId: <the Session's id>, note}. ` +
+    `Triage it: read the reporting Session with read_session if you need evidence. If it is a real problem — in the repo, the tooling, or how Sessions run — fix it: spawn_session for it (or send_to_session to the Session that owns the area), then call triage_feedback {id: "${report.id}", verdict: "valid", sessionId: <the Session's id>, note} (a spawned Session's id comes in its [report]: triage it then). ` +
     `If it is noise, not actually a problem, or already covered, call triage_feedback {id: "${report.id}", verdict: "invalid" or "duplicate", note: why}. The user only sees an informational card; don't make a thing of it in chat unless it matters to them.`
   );
 }

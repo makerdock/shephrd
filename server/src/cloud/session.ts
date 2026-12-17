@@ -474,13 +474,17 @@ export async function reconnectMirror(paneId: string, opts: { fresh?: boolean } 
   return watch.reconnect(paneId, opts);
 }
 
-/** Close a cloud Session's box before its tab goes (`sessions.ts closeSession`). */
-export async function closeCloud(o: Orchestrator, opts: { discard: boolean }): Promise<CloseBoxOutcome> {
+/**
+ * Close a cloud Session's box before its tab goes (`sessions.ts closeSession`). `check`: only say whether it could be
+ * closed now, deleting nothing (the tool answers on that; the box is looked at again before it is deleted).
+ */
+export async function closeCloud(o: Orchestrator, opts: { discard: boolean; check?: boolean }): Promise<CloseBoxOutcome> {
   const box = o.session?.cloud?.box;
   if (!box) return { closed: true, deleted: false };
   const repo = (await repoOf(o)) ?? '';
   const { boxes, bridge } = cloud();
   if (!repo && !opts.discard) return { closed: false, reason: "the cloud Session's repo couldn't be worked out, so its unpushed work can't be checked. Close with discard: true to delete the box anyway." };
+  if (opts.check) return boxes.closable(box, repo || 'unknown/unknown', opts);
   const out = await boxes.close(box, repo || 'unknown/unknown', opts);
   if (out.closed) {
     bridge.untrack(box);

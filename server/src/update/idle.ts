@@ -16,6 +16,8 @@ export interface IdleSignals {
   cloudLinks: () => { paneId: string; state: string }[];
   /** Routine and reminder runs still `fired` in the scheduler run log. */
   runsInFlight: () => number;
+  /** What the Workspace agents' tools accepted and have not finished: Session starts, messages, reopens, closes (workspace-agent/background-work.ts). */
+  backgroundWork?: () => number;
   /** Voice calls not ended. */
   openCalls: () => number;
   load: () => { level: string; queued: number; manualPause: boolean };
@@ -37,6 +39,8 @@ export function busyReasons(s: IdleSignals): string[] {
   if (links.length) why.push(`${links.length} cloud Session${links.length === 1 ? '' : 's'} not attached to ${links.length === 1 ? 'its' : 'their'} box (${links.slice(0, 3).map((l) => l.state).join(', ')})`);
   const runs = s.runsInFlight();
   if (runs > 0) why.push(`${runs} routine run${runs === 1 ? '' : 's'} in flight`);
+  const work = s.backgroundWork?.() ?? 0;
+  if (work > 0) why.push(`${work} Session start${work === 1 ? '' : 's'}, message${work === 1 ? '' : 's'} or close${work === 1 ? '' : 's'} in progress`);
   const calls = s.openCalls();
   if (calls > 0) why.push(`${calls} live call${calls === 1 ? '' : 's'}`);
   const load = s.load();
