@@ -1,10 +1,10 @@
-import { appendFileSync, mkdirSync, readFileSync, readdirSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
+import { appendFileSync, mkdirSync, readFileSync, readdirSync, statSync, unlinkSync, watch, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 
 /**
  * The box side of the cloud return channel, for a cloud Session's box (`SHEPHRD_CLOUD=1`), where there is no Shephrd to
  * call. A tool call appends `{id, v, ts, kind: 'call', tool, args}` to `~/.shephrd/outbox.jsonl`; the Mac's bridge
- * (server/src/cloud/bridge.ts) reads it over exec, runs the tool's one fixed route (server/src/cloud/calls.ts) and writes
+ * (server/src/cloud/bridge.ts) reads it (pushed over its channel, else polled over exec), runs the tool's one fixed route (server/src/cloud/calls.ts) and writes
  * the reply `{id, v, ok, status, result | error}` to `~/.shephrd/inbox/<id>.json`, which this waits for.
  *
  * Plain .mjs with no dependencies and nothing that runs on import, so the MCP server and the hooks can both import it.
@@ -14,7 +14,8 @@ import { homedir } from 'node:os';
 export const OUTBOX_PROTOCOL_VERSION = 1;
 
 export const DEFAULT_CALL_TIMEOUT_MS = 60_000;
-export const INBOX_POLL_MS = 250;
+/** The backup look at the inbox: `fs.watch` normally wakes the wait at once. */
+export const INBOX_POLL_MS = 100;
 
 const dir = (home) => `${home ?? homedir()}/.shephrd`;
 
@@ -30,15 +31,54 @@ export function appendOutbox(kind, body, { home } = {}) {
 }
 
 /**
- * Call a Shephrd tool from a box: write the call, then wait for its reply in the inbox (every `pollMs`), read it,
+ * Call a Shephrd tool from a box: write the call, then wait for its reply in the inbox (told by `fs.watch`, and
+ * looking every `pollMs` in case a watch is unavailable or misses it), read it,
  * delete it, and return it as `{ok, status, result | error}`. If no reply comes within `timeoutMs`, returns
  * `{pending: true, id, note}` instead of throwing: Shephrd may still run it later (the Mac was asleep, the box was
  * paused), and a late answer can be picked up by its id: unless `late: false`, the id is marked pending and the hooks
  * hand its reply to the model when it lands (`takeLateNotes`, from UserPromptSubmit and Stop).
  */
-export async function cloudCall(tool, args, { timeoutMs = DEFAULT_CALL_TIMEOUT_MS, pollMs = INBOX_POLL_MS, home, pendingNote, late = true } = {}) {
-  const base = dir(home);
+export async function cloudCall(tool, args, options = {}) {
+  const base = dir(options.home);
   mkdirSync(`${base}/inbox`, { recursive: true });
+  // Watching before the call is written, so even an instant reply is seen.
+  const inbox = watchInbox(`${base}/inbox`);
+  try {
+    return await callAndWait(tool, args, base, inbox, options);
+  } finally {
+    inbox.close();
+  }
+}
+
+/** `changed(ms)` resolves when something landed in `folder` since the last `changed`, or after `ms`. Never throws. */
+function watchInbox(folder) {
+  let seen = false;
+  let wake = () => {};
+  let w = null;
+  try {
+    w = watch(folder, () => {
+      seen = true;
+      wake();
+    });
+    w.on('error', () => {});
+  } catch {}
+  return {
+    async changed(ms) {
+      if (!seen) {
+        let timer;
+        await new Promise((r) => {
+          wake = r;
+          timer = setTimeout(r, ms);
+        });
+        clearTimeout(timer);
+      }
+      seen = false;
+    },
+    close: () => w?.close(),
+  };
+}
+
+async function callAndWait(tool, args, base, inbox, { timeoutMs = DEFAULT_CALL_TIMEOUT_MS, pollMs = INBOX_POLL_MS, pendingNote, late = true }) {
   const id = newCallId();
   const line = { id, v: OUTBOX_PROTOCOL_VERSION, ts: Date.now(), kind: 'call', tool, args: args ?? {} };
   appendFileSync(`${base}/outbox.jsonl`, `${JSON.stringify(line)}\n`);
@@ -57,7 +97,7 @@ export async function cloudCall(tool, args, { timeoutMs = DEFAULT_CALL_TIMEOUT_M
         note: pendingNote ?? `Shephrd hasn't answered ${tool} yet (it reads this box every few seconds while the Mac is awake). Carry on; don't repeat the call.${late ? ' If it answers later, the reply reaches you as a note from Shephrd.' : ''}`,
       };
     }
-    await new Promise((r) => setTimeout(r, pollMs));
+    await inbox.changed(Math.max(1, Math.min(pollMs, deadline - Date.now())));
   }
 }
 

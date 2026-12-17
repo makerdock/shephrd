@@ -66,7 +66,10 @@ provider.handlers.push({
   match: 'SHEPHRD_INBOX_OK',
   reply: (_b, script) => {
     for (const m of script.matchAll(/printf %s '([A-Za-z0-9+/=]*)' \| base64 -d > "\$d\/\.([\w-]+)\.tmp" && mv -f "\$d\/\.\2\.tmp" "\$d\/\2\.json"/g)) {
-      fs.writeFileSync(path.join(home, '.shephrd/inbox', `${m[2]}.json`), Buffer.from(m[1]!, 'base64'));
+      // Whole or not there, as the script's own tmp + mv: the plugin reads the file the moment it appears.
+      const file = path.join(home, '.shephrd/inbox', `${m[2]}.json`);
+      fs.writeFileSync(`${file}.tmp`, Buffer.from(m[1]!, 'base64'));
+      fs.renameSync(`${file}.tmp`, file);
     }
     return { code: 0, stdout: 'SHEPHRD_INBOX_OK\n', stderr: '' };
   },
