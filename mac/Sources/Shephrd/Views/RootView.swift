@@ -251,8 +251,12 @@ struct OverviewHeader: View {
 /// Shown when there is no state yet (connecting) or herdr has no Workspaces.
 /// Aqua redesign: a page title in the set's large tight type over one line, at the page's leading edge like every
 /// other page's head; the three states cross over (`Motion.item`).
+///
+/// Onboarding pass: with the server up and no Workspace, this is first run's last step ("First repo"), so it says what
+/// a Workspace is and offers the one button that makes one (`AddWorkspaceSheet`, the sidebar's own sheet).
 struct EmptyFleetView: View {
     @Environment(AppStore.self) private var store
+    @State private var showAddWorkspace = false
     var body: some View {
         let state = store.connection == .connecting ? 0 : store.state == nil ? 1 : 2
         VStack(alignment: .leading, spacing: 14) {
@@ -269,11 +273,24 @@ struct EmptyFleetView: View {
                     .font(Theme.font(15)).foregroundStyle(Theme.text)
                     .motionTransition(Motion.item)
             } else {
-                title("No workspaces").motionTransition(Motion.item)
-                Text("Open a repo in herdr and it shows up here.").font(Theme.font(15)).foregroundStyle(Theme.text)
+                // (Was "No workspaces" over "Open a repo in herdr and it shows up here.")
+                title("Bring in your first repo").motionTransition(Motion.item)
+                Text("A Workspace is one repo and the agent that runs it. Pick a repo, its agent starts on its own, and you hand it the first task.")
+                    .font(Theme.font(15)).foregroundStyle(Theme.text).lineSpacing(3)
+                    .frame(maxWidth: 520, alignment: .leading)
+                    .fixedSize(horizontal: false, vertical: true)
                     .motionTransition(Motion.item)
+                HStack(spacing: 14) {
+                    Button("Add a workspace…") { showAddWorkspace = true }
+                        .buttonStyle(FolioButtonStyle(kind: .ink, height: 34))
+                        .keyboardShortcut(.defaultAction)
+                    Text("A repo opened in herdr shows up here too.").font(Theme.font(13)).foregroundStyle(Theme.textFaint)
+                }
+                .padding(.top, 8)
+                .motionTransition(Motion.item)
             }
         }
+        .sheet(isPresented: $showAddWorkspace) { AddWorkspaceSheet() }
         .padding(.horizontal, 40).padding(.top, 34)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .motion(value: state)

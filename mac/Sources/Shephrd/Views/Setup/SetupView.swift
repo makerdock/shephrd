@@ -25,78 +25,57 @@ struct SetupView: View {
 
     private var dots: [FoldDot] { FlockLayout.dots(for: store.setup, entering: entering || entered) }
 
+    private var ready: Bool { store.setup?.ready == true }
+    private var arriving: Bool { entering || entered }
+
     var body: some View {
-        HStack(spacing: 0) {
+        // (Was its own two-pane `HStack`; the layout is `OnboardingStage` now, shared with the screens before it.)
+        OnboardingStage {
             picture
-                .frame(width: 460)
-                .frame(maxHeight: .infinity)
-                .background(Theme.canvas)
-            Rectangle().fill(Theme.line).frame(width: 1)
-            VStack(spacing: 0) {
-                if case .offline(let reason) = store.connection { OfflineBanner(reason: reason) }
-                if rendering { groups.frame(maxHeight: .infinity, alignment: .top) } else { ScrollView { groups } }
-                footer
-            }
-            .frame(minWidth: 0, maxWidth: .infinity, maxHeight: .infinity)
-            .background(Theme.surface)
+        } content: {
+            OnboardingRailRow(current: arriving ? .repo : .tools)
+            if case .offline(let reason) = store.connection { OfflineBanner(reason: reason) }
+            if rendering { groups.frame(maxHeight: .infinity, alignment: .top) } else { ScrollView { groups } }
+            footer
         }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(Theme.canvas)
     }
 
-    /// The mark with its flock, and what this is.
+    /// The mark with its flock, and what this is. The words follow the work: what is needed, then that everyone is
+    /// in, then the welcome as the last dot walks under the crook.
     private var picture: some View {
-        VStack(alignment: .leading, spacing: 0) {
+        let name = OnboardingPicture<SetupChrome>.unbroken(store.serverName)
+        let place = store.isRemote ? "server" : "Mac"
+        return OnboardingPicture(
+            dots: dots, hovered: hovered.flatMap { ["github": 0, "harness": 1][$0] },
+            title: arriving ? "Welcome to the fold." : ready ? "Everyone's in." : "Bring \(name) into the fold",
+            detail: arriving ? "Opening Shephrd. Next, bring in your first repo."
+                : ready ? "\(name) has GitHub and a coding agent. Open Shephrd and bring in your first repo."
+                : "Agents need GitHub and one coding agent on this \(place). Shephrd installs them there. You only sign in."
+        ) {
             SetupChrome()
-            Spacer(minLength: 20)
-            FoldView(dots: dots, hovered: hovered.flatMap { ["github": 0, "harness": 1][$0] })
-                // The mark's artboard has 8 units of air on the left: the crook stands on the headline's edge.
-                .padding(.leading, -12)
-            Spacer(minLength: 20)
-            VStack(alignment: .leading, spacing: 12) {
-                Text("Bring \(store.serverName) into the fold")
-                    .font(Theme.font(46, .bold)).tracking(-2.1)
-                    .foregroundStyle(Theme.textStrong)
-                    .lineLimit(3).minimumScaleFactor(0.7)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .accessibilityAddTraits(.isHeader)
-                Text("Agents need GitHub and one coding agent on this \(store.isRemote ? "server" : "Mac"). Shephrd installs them there. You only sign in.")
-                    .font(Theme.font(15)).foregroundStyle(Theme.text).lineSpacing(3)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-            .padding(.bottom, 44)
         }
-        .padding(.horizontal, 40)
     }
 
     private var groups: some View {
-        SetupGroups(instabox: instabox, hovered: $hovered)
+        SetupGroups(instabox: instabox, hovered: $hovered, guided: true)
             .frame(maxWidth: 560, alignment: .leading)
             .padding(.horizontal, 40)
-            .padding(.top, 52)
+            // (Was 52: the rail's row stands over the groups now.)
+            .padding(.top, 28)
             .padding(.bottom, 32)
             .frame(maxWidth: .infinity)
     }
 
     private var footer: some View {
-        HStack(spacing: 12) {
-            Text(store.setup?.missing ?? "Ready. Add the optional tools now or later.")
-                .font(Theme.font(13)).foregroundStyle(Theme.text)
-                .motion(Motion.standard, value: store.setup?.missing)
-            Spacer()
-            let ready = store.setup?.ready == true
+        OnboardingFooter(note: store.setup?.missing ?? "Ready. Add the optional tools now or later.") {
             // (`FolioButtonStyle` dims a disabled button itself; the old 0.35 opacity is gone.)
-            Button("Continue", action: enter)
+            // The button names where it goes once it can go there.
+            Button(ready ? "Open Shephrd" : "Continue", action: enter)
                 .buttonStyle(FolioButtonStyle(kind: .ink, height: 34))
                 .keyboardShortcut(.defaultAction)
                 .disabled(!ready || entering)
                 .motion(Motion.standard, value: ready)
         }
-        .frame(maxWidth: 560)
-        .padding(.horizontal, 40)
-        .frame(maxWidth: .infinity)
-        .padding(.vertical, 16)
-        .overlay(alignment: .top) { Rectangle().fill(Theme.line).frame(height: 1) }
     }
 
     private func enter() {
@@ -113,20 +92,37 @@ struct SetupView: View {
 }
 
 /// The first answer isn't in yet, for a server that wasn't known to be ready.
+/// The same stage as the setup screen it turns into (the flock out on the grass, the rail, the groups' skeleton where
+/// the groups will be), so the answer arriving changes the words and fills the rows instead of swapping the screen.
 struct SetupCheckingView: View {
     @Environment(AppStore.self) private var store
     var body: some View {
-        VStack(spacing: 0) {
-            SetupChrome().padding(.horizontal, 40)
-            VStack(spacing: 12) {
-                Spinner(size: 18)
-                Text(store.connection == .online ? "Checking what's installed on \(store.serverName)…" : "Connecting to \(store.serverName)…")
-                    .font(Theme.font(15)).foregroundStyle(Theme.text)
-                    .motion(Motion.standard, value: store.connection == .online)
+        let name = OnboardingPicture<SetupChrome>.unbroken(store.serverName)
+        OnboardingStage {
+            OnboardingPicture(
+                dots: FlockLayout.dots(all: .out), hovered: nil,
+                title: store.connection == .online ? "Counting heads on \(name)" : "Calling \(name)",
+                // (The right pane says what is happening; this says why.)
+                detail: "Seeing which tools are already there, so you only set up what is missing."
+            ) {
+                SetupChrome()
             }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
+        } content: {
+            OnboardingRailRow(current: .tools)
+            VStack(alignment: .leading, spacing: 34) {
+                HStack(spacing: 10) {
+                    Spinner(size: 14)
+                    Text(store.connection == .online ? "Checking what's installed on \(store.serverName)…" : "Connecting to \(store.serverName)…")
+                        .font(Theme.font(13)).foregroundStyle(Theme.text)
+                        .motion(Motion.standard, value: store.connection == .online)
+                }
+                ForEach(0..<2, id: \.self) { _ in FolioSkeleton(lines: 3) }
+            }
+            .frame(maxWidth: 560, alignment: .leading)
+            .padding(.horizontal, 40)
+            .padding(.top, 28)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         }
-        .background(Theme.surface)
     }
 }
 
@@ -157,8 +153,14 @@ struct SetupGroups: View {
 
     /// The kind of the row under the pointer, for the setup screen's picture.
     @Binding private var hovered: String?
+    /// The onboarding screen (not Settings): the next thing to do is tagged, a finished group says so, and the optional
+    /// tools wait folded behind one row so the two required ones are all there is to read.
+    private var guided: Bool
+    /// Guided: the optional tools are unfolded.
+    @State private var showOptional = false
 
-    init(instabox: InstaboxStatus? = nil, hovered: Binding<String?> = .constant(nil)) {
+    init(instabox: InstaboxStatus? = nil, hovered: Binding<String?> = .constant(nil), guided: Bool = false) {
+        self.guided = guided
         _hovered = hovered
         _instabox = State(initialValue: instabox)
     }
@@ -166,16 +168,20 @@ struct SetupGroups: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 34) {
             if let s = store.setup {
-                group("GitHub", note: "Required") { rows(s.listed("github"), next: s.next) }
+                group("GitHub", note: done(s, "github") ? "Done" : "Required") { rows(s.listed("github"), next: s.next) }
                     .motionTransition(Motion.pageSwap)
-                group("Coding agent", note: "At least one") { rows(s.listed("harness"), next: s.next) }
+                group("Coding agent", note: done(s, "harness") ? "Done" : "At least one") { rows(s.listed("harness"), next: s.next) }
                     .motionTransition(Motion.pageSwap)
-                group("Optional", note: "You can add these later in Settings") {
-                    instaboxRow
-                    // (Each row draws its own hairline now; the separator that stood here is not needed.)
-                    rows(s.listed("extra"), next: nil)
+                if guided && !showOptional {
+                    optionalFold(s).motionTransition(Motion.pageSwap)
+                } else {
+                    group("Optional", note: "You can add these later in Settings") {
+                        instaboxRow
+                        // (Each row draws its own hairline now; the separator that stood here is not needed.)
+                        rows(s.listed("extra"), next: nil)
+                    }
+                    .motionTransition(Motion.pageSwap)
                 }
-                .motionTransition(Motion.pageSwap)
             } else if store.missingRoutes.contains(.setup) {
                 if let mismatch = store.mismatch {
                     VersionMismatchCard(mismatch: mismatch)
@@ -199,6 +205,7 @@ struct SetupGroups: View {
         // Loading → the groups; a problem appearing; a tool starting, asking for a sign-in, turning ready.
         .motion(Motion.page, value: store.setup == nil)
         .motion(Motion.standard, value: problem)
+        .motion(Motion.standard, value: showOptional)
         .motion(Motion.standard, value: store.setup?.tools.map { "\($0.id):\($0.ready):\($0.phase != nil):\($0.login != nil):\($0.error ?? "")" })
         .motion(Motion.standard, value: [instabox?.ready == true, instabox?.installing == true, instabox?.login != nil, instabox?.account != nil])
         .task(id: store.serverId) {
@@ -233,11 +240,38 @@ struct SetupGroups: View {
         }
     }
 
+    /// Guided only: a group that has what it needs says "done" in place of "required".
+    private func done(_ s: SetupStatus, _ kind: String) -> Bool {
+        guided && s.tools.contains { $0.kind == kind && $0.ready }
+    }
+
+    /// Guided: the optional tools as one quiet row, named, that unfolds into the group.
+    private func optionalFold(_ s: SetupStatus) -> some View {
+        let names = (["Instabox"] + s.listed("extra").map(\.name)).joined(separator: ", ")
+        return Button { showOptional = true } label: {
+            HStack(spacing: 10) {
+                Image(systemName: "plus").font(.system(size: 11, weight: .semibold)).foregroundStyle(Theme.text).frame(width: 14)
+                Text("Optional extras").font(Theme.font(14, .semibold)).tracking(-0.14).foregroundStyle(Theme.textStrong)
+                Text("\(names). Now, or later in Settings.").font(Theme.font(12)).foregroundStyle(Theme.text)
+                    .lineLimit(1).truncationMode(.tail)
+                Spacer(minLength: 8)
+                Text("Show").font(Theme.font(12, .medium)).foregroundStyle(Theme.text)
+            }
+            .padding(.horizontal, 2).frame(minHeight: 48)
+            .overlay(alignment: .top) { Rectangle().fill(Theme.line).frame(height: 1) }
+            .overlay(alignment: .bottom) { Rectangle().fill(Theme.line).frame(height: 1) }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(SetupFoldStyle())
+        .accessibilityLabel("Show optional extras: \(names)")
+    }
+
     @ViewBuilder private func rows(_ tools: [SetupTool], next: String?) -> some View {
         ForEach(Array(tools.enumerated()), id: \.element.id) { _, t in
             SetupRow(
                 name: t.name, detail: t.detail, ready: t.ready, running: t.phase != nil, login: t.login, error: t.error,
                 action: t.actionTitle, primary: t.id == next, disabled: busy.contains(t.id),
+                tag: guided && t.id == next && t.phase == nil ? "Next" : nil,
                 start: { opening.insert(t.id); send(t.id) { try await $0.startSetup(t.id) } },
                 cancel: { opening.remove(t.id); send(t.id) { try await $0.cancelSetup(t.id) } },
                 submit: { code in send(t.id) { try await $0.setupCode(t.id, code: code) } }
@@ -373,6 +407,8 @@ struct SetupRow: View {
     var action: String?
     var primary: Bool
     var disabled: Bool
+    /// The onboarding screen's word on the one row to do next ("Next"), in the aqua that marks what waits on you.
+    var tag: String? = nil
     var start: () -> Void
     var cancel: () -> Void
     var submit: (String) -> Void
@@ -384,7 +420,10 @@ struct SetupRow: View {
             HStack(spacing: 14) {
                 state.frame(width: 14)
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(name).font(Theme.font(14, .semibold)).tracking(-0.14).foregroundStyle(Theme.textStrong)
+                    HStack(spacing: 8) {
+                        Text(name).font(Theme.font(14, .semibold)).tracking(-0.14).foregroundStyle(Theme.textStrong)
+                        if let tag { FolioTag(tag, kind: .need).motionTransition(Motion.item) }
+                    }
                     Text(detail).font(Theme.font(12)).foregroundStyle(Theme.text)
                         .fixedSize(horizontal: false, vertical: true)
                 }
@@ -478,6 +517,19 @@ struct SetupRow: View {
         guard !code.isEmpty else { return }
         submit(code)
         pasted = ""
+    }
+}
+
+/// The folded optional row's hover and press: its words lean toward the pointer, like the welcome's steps.
+private struct SetupFoldStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        HoverWrap { hovering in
+            configuration.label
+                .offset(x: hovering ? 4 : 0)
+                .opacity(configuration.isPressed ? 0.7 : 1)
+                .motion(Motion.quick, value: hovering)
+                .motion(Motion.quick, value: configuration.isPressed)
+        }
     }
 }
 
