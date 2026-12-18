@@ -56,10 +56,13 @@ enum SetupSnapshot {
              box { $0.cli = "ok"; $0.account = .init(login: "you@example.com", plan: "pro") }, to: url.appendingPathComponent("5-ready.png"))
         draw(fixture(gh: done("octocat"), codex: done("ChatGPT"), nomac: done("Personal")),
              box { $0.cli = "ok"; $0.account = .init(login: "you@example.com", plan: "pro") }, to: url.appendingPathComponent("6-continue.png"), entered: true)
+        // First run's last step: the app itself, with no Workspace yet (`EmptyFleetView`).
+        draw(fixture(gh: done("octocat"), codex: done("ChatGPT")), box(), to: url.appendingPathComponent("7-first-repo.png"), opened: true)
         exit(0)
     }
 
-    private static func draw(_ status: SetupStatus?, _ instabox: InstaboxStatus?, to file: URL, live: Bool = false, entered: Bool = false) {
+    private static func draw(_ status: SetupStatus?, _ instabox: InstaboxStatus?, to file: URL, live: Bool = false, entered: Bool = false,
+                             opened: Bool = false) {
         let suite = "dev.shephrd.render-setup"
         let defaults = UserDefaults(suiteName: suite)!
         defaults.removePersistentDomain(forName: suite)
@@ -72,6 +75,7 @@ enum SetupSnapshot {
         store.state = FleetState(herdrConnected: true)
         // Blocked first, so a ready status is drawn as the user gets there: on the screen, with Continue on.
         if let status, !live { store.apply(setup: fixture()); store.apply(setup: status) } else if let status { store.apply(setup: status) }
+        if opened { store.finishSetup() }
         let size = NSSize(width: 1280, height: 800)
         let view = RootView(setupInstabox: instabox, setupEntered: entered)
             .environment(store)
