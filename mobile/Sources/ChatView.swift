@@ -467,6 +467,8 @@ struct ChatView: View {
                         .font(.callout)
                         .lineLimit(1...6)
                         .focused($focused)
+                        // Every built page has a composer; UI tests pick the hittable one by this id.
+                        .accessibilityIdentifier("composer.field")
                         .submitLabel(.send)
                         .padding(.vertical, 11)
                         // A hardware keyboard: Return sends, ⇧Return / ⌥Return type a newline (`ShortcutCatalog`).
