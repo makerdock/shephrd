@@ -17,6 +17,17 @@ xcodebuild "${COMMON[@]}" build-for-testing > "$OUT/build.log" 2>&1; BUILD=$?
 echo "build exit $BUILD" | tee -a "$OUT/run.log"
 tail -5 "$OUT/build.log"
 [ $BUILD -eq 0 ] || exit $BUILD
+# Before: the base commit (main, without this change) built in a side worktree, only the screenshots test (copied in).
+BASE=${NOMAC_BASE:-b57ee042}
+BWT=$ROOT/mobile-base-wt
+git -C "$ROOT" worktree add -f "$BWT" "$BASE" > "$OUT/base.log" 2>&1 && {
+  cp UITests/BeforeAfterShotsUITests.swift "$BWT/mobile/UITests/"
+  (cd "$BWT/mobile" && xcodegen generate >/dev/null && TEST_RUNNER_SHOTS_DIR="$OUT/shots" TEST_RUNNER_SHOTS_PREFIX=before xcodebuild -project ShephrdMobile.xcodeproj -scheme ShephrdMobileUITests \
+     -destination "platform=iOS Simulator,id=$D" -derivedDataPath build/dd \
+     -only-testing:ShephrdMobileUITests/BeforeAfterShotsUITests test >> "$OUT/base.log" 2>&1 \
+   ; echo "before exit $?" | tee -a "$OUT/run.log")
+} 
+git -C "$ROOT" worktree remove --force "$BWT" >/dev/null 2>&1
 # The recording: the demo test alone, with the simulator's screen captured around it.
 xcrun simctl io "$D" recordVideo --codec h264 --force "$OUT/inbox-demo.mp4" > /dev/null 2>&1 &
 REC=$!
@@ -24,8 +35,8 @@ sleep 2
 TEST_RUNNER_SHOTS_DIR="$OUT/shots" xcodebuild "${COMMON[@]}" test-without-building -only-testing:ShephrdMobileUITests/InboxModalUITests/testDemoOpenSwipeDismiss > "$OUT/demo-test.log" 2>&1
 echo "demo exit $?" | tee -a "$OUT/run.log"
 kill -INT $REC; wait $REC 2>/dev/null
-# Everything else: the Inbox tests and the existing deck tests.
-TEST_RUNNER_SHOTS_DIR="$OUT/shots" xcodebuild "${COMMON[@]}" test-without-building \
+# Everything else: the Inbox tests and the existing deck tests (and the "after" screenshots).
+TEST_RUNNER_SHOTS_DIR="$OUT/shots" TEST_RUNNER_SHOTS_PREFIX=after xcodebuild "${COMMON[@]}" test-without-building \
   -skip-testing:ShephrdMobileUITests/InboxModalUITests/testDemoOpenSwipeDismiss -resultBundlePath "$OUT/tests.xcresult" > "$OUT/tests.log" 2>&1
 TESTS=$?
 echo "tests exit $TESTS" | tee -a "$OUT/run.log"

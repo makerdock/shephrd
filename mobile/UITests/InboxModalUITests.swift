@@ -87,6 +87,35 @@ final class InboxModalUITests: XCTestCase {
         XCTAssertTrue(isOpen(app), "a drag that began scrolled dismissed the sheet (scrolled by \(scrolledBy))")
     }
 
+    private func page(_ app: XCUIApplication, _ i: Int) -> XCUIElement {
+        app.descendants(matching: .any).matching(identifier: "inboxPage-\(i)").firstMatch
+    }
+
+    /// The white card hugs its content: a short card is shorter than the sheet's deck, a card with six choices is taller than
+    /// a plain one, a pull from the aqua under a short card dismisses and a swipe there pages.
+    func testCardsHugTheirContentAndPullAndSwipeWorkOnTheEmptyAqua() {
+        continueAfterFailure = false
+        let app = launch(["-fixtureCards", "5"])
+        openInbox(app)
+        let h = app.windows.firstMatch.frame.height
+        let w = app.windows.firstMatch.frame.width
+        let first = page(app, 0), choices = page(app, 4)
+        XCTAssertTrue(first.waitForExistence(timeout: 3), "no page identifier")
+        XCTAssertLessThan(first.frame.height, h * 0.8, "the first card fills the sheet (\(first.frame.height) of \(h))")
+        if choices.exists { XCTAssertGreaterThan(choices.frame.height, first.frame.height, "mixed heights: the six-choice card is not taller") }
+        shot("short-card")
+        // Swipe from the aqua under the card.
+        let under = app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: w * 0.8, dy: min(h * 0.93, first.frame.maxY + 40)))
+        under.press(forDuration: 0.05, thenDragTo: under.withOffset(CGVector(dx: -w * 0.6, dy: 0)))
+        sleep(1)
+        XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'Card 2 of'")).firstMatch.waitForExistence(timeout: 3), "a swipe on the aqua did not page")
+        shot("short-card-paged")
+        // Pull down from the aqua under it.
+        pullDown(app, from: min(h * 0.93, page(app, 1).frame.maxY + 40), by: h * 0.5, velocity: .fast)
+        sleep(1)
+        XCTAssertFalse(isOpen(app), "a pull from the aqua under a short card did not dismiss")
+    }
+
     func testCloseButtonDismisses() {
         let app = launch()
         openInbox(app)

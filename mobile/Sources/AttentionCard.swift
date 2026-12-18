@@ -30,15 +30,6 @@ struct AttentionCard: View {
     var mergeArmed = false
     /// An idea card on its own idea's page: no "Open idea".
     var onIdeaPage = false
-    /// At least this tall (the Inbox sheet's pages: the card fills the page, content top-aligned).
-    private(set) var minHeight: CGFloat? = nil
-
-    /// The same card at least this tall.
-    func minimumHeight(_ height: CGFloat?) -> AttentionCard {
-        var card = self
-        card.minHeight = height
-        return card
-    }
     @State private var tapped = 0
     /// "Custom…" on the Snooze menu: the date picker sheet (SnoozeViews.swift).
     @State private var snoozeCustom = false
@@ -119,7 +110,7 @@ struct AttentionCard: View {
                 if !onIdeaPage, let id = item.cardIdeaId { ideaFooter(id) }
             } else if item.delivery == nil && !(item.chat?.isDecision ?? false) && item.secret == nil { footer }
         }
-        .frame(maxWidth: .infinity, minHeight: minHeight, alignment: .topLeading)
+        .frame(maxWidth: .infinity, alignment: .leading)
         // Aqua: a paper card (the page colour, hairline edge) on the aqua field (`NeedsField`, Inbox.swift).
         .card(radius: Theme.Radius.card, fill: Theme.bg)
         .sensoryFeedback(.impact(weight: .light), trigger: tapped)
@@ -412,6 +403,8 @@ struct DeckPager: View {
     /// False where the line is too narrow for the numbers: only the arrows.
     var showsCount = true
     var go: (String) -> Void
+    /// Drawn on paper (the Supervisor segment's header) instead of the aqua field.
+    @Environment(\.needsOnPaper) private var onPaper
 
     init(items: [AttentionItem], current: String?, go: @escaping (String) -> Void) {
         self.items = items
@@ -440,7 +433,7 @@ struct DeckPager: View {
             }
             step(i + 1, "chevron.right", "Next card")
         }
-        .foregroundStyle(Theme.onNeeds)
+        .foregroundStyle(onPaper ? Theme.text : Theme.onNeeds)
         .padding(.vertical, -8)
         .motion(Motion.quick, value: i)
     }
@@ -475,9 +468,10 @@ struct NeedsYouDeck: View {
     /// The most the deck may take on a page that doesn't scroll (the Supervisor segment): a taller card scrolls
     /// vertically inside it. Nil: as tall as the card, and the page scrolls.
     var maxHeight: CGFloat? = nil
-    /// With `maxHeight`: every page is exactly that tall and its card stretches to fill it (the Inbox sheet), instead of
-    /// the page being as tall as its card. A taller card still scrolls inside its page; `position.atTop` says when it
-    /// is at the top.
+    /// With `maxHeight`: the deck itself is exactly that tall (the Inbox sheet) and every card hugs its content, top-aligned,
+    /// up to that height: a short card leaves the field's aqua under it, a taller one scrolls inside its page. The deck's
+    /// height never follows the card on screen, so a swipe between cards of different heights has nothing to resize.
+    /// `position.atTop` says when the card on screen is at its top (a card that fits always is).
     var fillsHeight = false
     static let queueLimit = 5
     /// Each card's measured height, so the deck is as tall as the card on screen (and animates as you swipe).
@@ -520,7 +514,7 @@ struct NeedsYouDeck: View {
                     // sliver of it shows on the left.
                     HStack(alignment: .top, spacing: Self.margin) {
                         ForEach(Array(items.enumerated()), id: \.element.id) { i, item in
-                            fitted(item) {
+                            fitted(item, index: i) {
                                 AttentionCard(item: item, index: i, count: items.count, showsProject: showsProject) {
                                     store.jump(to: item)
                                     onGo(item.workspaceId)
@@ -528,7 +522,6 @@ struct NeedsYouDeck: View {
                                     store.reply(to: item)
                                     onGo(item.workspaceId)
                                 }
-                                .minimumHeight(fillsHeight ? maxHeight : nil)
                                 .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { heights[item.id] = $0 }
                             }
                             .overlay {
@@ -557,7 +550,7 @@ struct NeedsYouDeck: View {
                 .coordinateSpace(name: "needsYouDeck")
                 .scrollIndicators(.hidden)
                 // The card on screen sets the height; until it's measured, the tallest card does (the stack's own height).
-                .frame(height: current.flatMap(shownHeight), alignment: .top)
+                .frame(height: fillsHeight ? maxHeight : current.flatMap(shownHeight), alignment: .top)
                 // A taller card next to it stops at the deck's foot instead of drawing over what's under it. Clipped
                 // before the padding, so the clip is the field's full width.
                 .clipped()
@@ -584,6 +577,10 @@ struct NeedsYouDeck: View {
             .onChange(of: current.flatMap { tops[$0] } ?? 0, initial: true) { _, top in
                 if fillsHeight { position?.atTop = top >= -1 }
             }
+            // A card that fits has nothing to scroll: at its top however its measurement reads (a pulled-in bounce, or none yet).
+            .onChange(of: current.flatMap { id in heights[id].map { $0 < (maxHeight ?? 0) } } ?? true, initial: true) { _, fits in
+                if fillsHeight, fits { position?.atTop = true }
+            }
             // A tapped notification: once the cards are laid out (the sheet is still sliding up), swipe to it and outline it.
             .task(id: focusId) {
                 guard let focusId, items.contains(where: { $0.id == focusId }) else { return }
@@ -599,13 +596,12 @@ struct NeedsYouDeck: View {
     /// A card's height in the deck: its own, up to `maxHeight`.
     private func shownHeight(_ id: String) -> CGFloat? {
         guard let maxHeight else { return heights[id] }
-        if fillsHeight { return maxHeight }
         return min(heights[id] ?? maxHeight, maxHeight)
     }
 
     /// With a `maxHeight`, the card in a vertical scroll of its shown height (one that fits doesn't bounce, so a drag on
     /// it only turns the page); without, the card as it is.
-    @ViewBuilder private func fitted(_ item: AttentionItem, @ViewBuilder card: () -> some View) -> some View {
+    @ViewBuilder private func fitted(_ item: AttentionItem, index: Int, @ViewBuilder card: () -> some View) -> some View {
         if maxHeight != nil {
             ScrollView(.vertical) {
                 card()
@@ -617,6 +613,9 @@ struct NeedsYouDeck: View {
                 .scrollIndicatorsFlash(trigger: current == item.id)
                 .frame(height: shownHeight(item.id))
                 .clipShape(RoundedRectangle(cornerRadius: Theme.Radius.card, style: .continuous))
+                // UI tests read each page's height (hugging its card) through this.
+                .accessibilityElement(children: .contain)
+                .accessibilityIdentifier(fillsHeight ? "inboxPage-\(index)" : "needsYouPage")
         } else {
             card()
         }
