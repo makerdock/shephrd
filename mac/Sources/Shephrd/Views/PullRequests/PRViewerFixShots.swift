@@ -50,8 +50,15 @@ extension PRViewerFixtures {
 
     /// A very long bot report: sixty paragraphs and a table twelve columns wide.
     static func worstCase() -> PullRequestDetail {
-        let wide = "| " + (1...12).map { "Column \($0) heading" }.joined(separator: " | ") + " |\n|" + String(repeating: "---|", count: 12) + "\n"
-            + (1...3).map { r in "| " + (1...12).map { "r\(r)c\($0) a fairly long cell of text" }.joined(separator: " | ") + " |" }.joined(separator: "\n")
+        // Split into typed pieces: one long `+` chain of mixed literals and closures times out the type checker in -O.
+        let headings: [String] = (1...12).map { "Column \($0) heading" }
+        let header: String = "| " + headings.joined(separator: " | ") + " |\n"
+        let rule: String = "|" + String(repeating: "---|", count: 12) + "\n"
+        let rows: [String] = (1...3).map { (r: Int) -> String in
+            let cells: [String] = (1...12).map { "r\(r)c\($0) a fairly long cell of text" }
+            return "| " + cells.joined(separator: " | ") + " |"
+        }
+        let wide: String = header + rule + rows.joined(separator: "\n")
         let paras = (1...60).map { "Finding \($0): the threshold comparison in `alertFor` is evaluated before the null check, so a signal that arrives with no price throws instead of being skipped." }.joined(separator: "\n\n")
         let body = codexComment + "\n\n" + wide + "\n\n<details><summary>Level 1</summary><details><summary>Level 2</summary><details><summary>Level 3 with a rather long summary line that has to wrap when the column is narrow</summary>deep</details></details></details>\n\n" + paras
         return variant { $0["body"] = body }
