@@ -24,7 +24,7 @@ plugins/
                           hooks/late-notes.mjs
                           activity.mjs's body also carries `transcript_path` (the box-side path of the session's JSONL, which the
                           Mac reads over exec) and `last_message` (the last 2000 characters of the agent's reply).
-    skills/shephrd-workspace/SKILL.md   the Workspace agent's role (intake triage, planner-first, approval policy)
+    skills/shephrd-workspace/SKILL.md   the Workspace agent's manager role (runs Sessions, handles failures, approvals, outcomes; the Supervisor shapes requests)
     skills/shephrd-project/SKILL.md     the Project agent's reporting and message protocol, and delivering its outcome
     skills/plan-lens/     plan-lens: plan → one interactive HTML page (SKILL.md, assets/, examples/, scripts/build.py, which is
                           executable and stdlib-only, no network; assets/vendor/ holds Mermaid 11.4.1 (MIT), which build.py inlines only into pages with a chart, and build.py fails on any external script/style/font; scripts/test_build.py loads a built page in headless Chromium from file://). The one source; `.claude/skills/plan-lens` is a symlink to it

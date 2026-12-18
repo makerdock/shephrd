@@ -80,7 +80,7 @@ final class SideChatMountTests: XCTestCase {
         store.workers["wA:share"] = []
         let pane = try XCTUnwrap(store.plan(for: state.workspaces[0].orchestrators[i])?.allTodos.compactMap(\.paneId).first)
         store.openInSideChat(paneId: pane)
-        XCTAssertEqual(store.sideChatTarget(for: state.workspaces[0]).paneId, pane, "not the Workspace agent fallback")
+        XCTAssertEqual(store.sideChatTarget(for: state.workspaces[0]).paneId, pane, "not the Supervisor fallback")
     }
 
     func testTheMainComposerLeavesAPendingSideFocusAlone() {
@@ -301,7 +301,8 @@ final class SideChatMountTests: XCTestCase {
         settle(window, 0.5)
         XCTAssertEqual((ChatContentLoads.grants[pane] ?? 0) - before, 1, "the page's chat loads it")
 
-        // The side panel opens on its default mount, the same chat: it waits rather than loading it again.
+        // The side panel opens on a saved mount of the same chat (the default is the Supervisor now): it waits rather than loading it again.
+        store.setSideChatMount(paneId: pane, workspaceId: "wA")
         layout.showSideChat()
         settle(window, 0.5)
         XCTAssertEqual(store.sideChatTarget(for: store.selectedWorkspace!).paneId, pane)

@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// The right side panel's content: a picker at the top (the Workspace agent, each Session/Project and its Workers in
+/// The right side panel's content: a picker at the top (the Supervisor, the Workspace agent, each Session/Project and its Workers in
 /// the selected Workspace) and the mounted chat under it, drawn by `ChatView` in its `compact` style. Which chat is
 /// mounted is kept per Workspace (`SideChat.swift`). The panel's container and its open/closed state are not this view's.
 struct SideChatPanel: View {
@@ -74,11 +74,14 @@ private struct SideChatChat: View {
             style: .compact,
             composerFocusRequest: Binding(get: { store.sideChat.wantsFocus }, set: { store.sideChat.wantsFocus = $0 })
         )
+        // The Supervisor's transcript is read by `GET /supervisor`, which the Supervisor page does on open; do the same here.
+        .task(id: target.paneId) { if target.kind == .supervisor { await store.loadSupervisor() } }
     }
 
     /// The main page's wording, short enough for the narrow box.
     private func placeholder(_ o: Orchestrator?) -> String {
         switch target.kind {
+        case .supervisor: return "Ask the Supervisor about any Workspace…"
         case .workspaceAgent: return "Ask for anything in \(workspace.displayName)…"
         case .project:
             guard let o, target.paneId == o.leadPaneId else { return "Message this agent…" }
@@ -224,6 +227,7 @@ private struct SideChatIcon: View {
     var body: some View {
         Group {
             switch kind {
+            case .supervisor: Image(systemName: "binoculars").font(.system(size: size * 0.46)).foregroundStyle(onInk ? Theme.onInk : Theme.textStrong)
             case .workspaceAgent: BotIcon(size: size * 0.52, color: onInk ? Theme.onInk : Theme.textStrong)
             case .project: Image(systemName: "square.stack").font(.system(size: size * 0.46)).foregroundStyle(onInk ? Theme.onInk : Theme.icon)
             case .worker: Image(systemName: "hammer").font(.system(size: size * 0.46)).foregroundStyle(onInk ? Theme.onInk : Theme.icon)

@@ -1,4 +1,5 @@
 // First: Node's diagnostic report must never reverse-resolve sockets (the Agent SDK builds one per query on Linux).
+import { raisePlaybookUpdateCard } from './playbook/update-card.ts';
 import './node-report.ts';
 import './devlog/install.ts';
 import fs from 'node:fs';
@@ -35,6 +36,7 @@ import { registerLaunchers } from './system/launchers.ts';
 import { sweepUploads } from './handoff/store.ts';
 import { startWorktreeSweep } from './worktrees/live.ts';
 import { scratch, startScratchCleanup } from './scratch/live.ts';
+import { pinExistingInstall } from './workspace-agent/orchestrator-harness.ts';
 import { migrationsFor } from './workspace-agent/migration.ts';
 import { startAutoUpdate } from './update/auto-live.ts';
 import { registryOf } from './skills/routes.ts';
@@ -48,6 +50,10 @@ import { listenProblem } from './listen-problem.ts';
 // Tools Shephrd installs land in ~/.local/bin (setup/): everything this process spawns must find them there.
 process.env.PATH = setupPath();
 
+// Before any Workspace agent starts: an install with prior state is pinned to the harness it runs today, so the eve default
+// (new installs and new agents only) never reaches it (workspace-agent/orchestrator-harness.ts).
+if (pinExistingInstall()) console.log('[shephrd] pinned the Workspace agent harness of this existing install');
+
 const fleet = new Fleet();
 // No herdr server answering? Start one (detached, outlives this process), and again if it dies, at most every 5 min.
 fleet.herdrAutostart = new HerdrAutostart({ socketPath: config.herdrSocket, bin: config.herdrBin, enabled: config.herdrAutostart });
@@ -55,6 +61,8 @@ fleet.herdrAutostart = new HerdrAutostart({ socketPath: config.herdrSocket, bin:
 setInterval(() => console.log(stats.summary()), 5 * 60_000).unref();
 fleet.setMaxListeners(100);
 fleet.start();
+// A hand-edited global playbook is never upgraded; say once per default version that a new one is available.
+void raisePlaybookUpdateCard(fleet).catch((err) => console.error('[playbook] update card failed:', (err as Error).message));
 // Cloud Sessions: re-attach the bridge to every ☁︎ tab, and reap orphaned boxes (no-op without cloud Sessions).
 startCloud(fleet);
 // The load guard (system/): samples this Mac every 15 s, queues spawns and pauses heavy agents when it is overloaded.

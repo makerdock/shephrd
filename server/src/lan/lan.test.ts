@@ -208,6 +208,8 @@ const FORBIDDEN: [string, string][] = [
   ['POST', '/api/supervisor/approval'],
   ['GET', '/api/supervisor/settings'],
   ['PUT', '/api/supervisor/settings'],
+  ['GET', '/api/supervisor/harness'],
+  ['PUT', '/api/supervisor/harness'],
   ['GET', '/api/supervisor/tools'],
   ['POST', '/api/supervisor/tools'],
   ['POST', '/api/supervisor/tools/call'],

@@ -801,6 +801,11 @@ export class Attention {
     return (await Promise.all((await this.prUrls(o)).map((u) => prInfo(u)))).filter((p): p is AttentionPr => !!p);
   }
 
+  /** One open card by id, retargeted like the list (the card-reply path reads it; undefined for the Supervisor's own cards). */
+  card(id: string): AttentionItem | null {
+    return this.find(id);
+  }
+
   dismiss(id: string): boolean {
     for (const list of this.items.values()) {
       const item = list.find((i) => i.id === id);

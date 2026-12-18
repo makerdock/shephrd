@@ -144,8 +144,13 @@ describe('forward-back correlation', () => {
     await until(() => got.length >= 2);
     await new Promise((r) => setTimeout(r, 200));
     assert.equal(got.length, 2, 'only the two instructions are forwarded');
-    assert.ok(got.includes('[report] Name wFwdA replied: A is done (request sup-A)'), got.join('\n'));
-    assert.ok(got.includes('[report] Name wFwdB replied: B is done (request sup-B)'), got.join('\n'));
+    const a = got.find((t) => t.includes('(request sup-A)'))!;
+    const b = got.find((t) => t.includes('(request sup-B)'))!;
+    assert.ok(a.startsWith('[report] Name wFwdA replied: A is done (request sup-A)\nSubject: do A'), got.join('\n'));
+    assert.ok(b.startsWith('[report] Name wFwdB replied: B is done (request sup-B)\nSubject: do B'), got.join('\n'));
+    // A took a user question into the same acpx batch, so its reply is flagged; B's was its own turn.
+    assert.match(a, /⚠ This reply may not answer request sup-A/);
+    assert.ok(!b.includes('⚠'));
     // What the Supervisor receives is an information chip, never its own instruction channel.
     assert.equal(noticeOf(got[0]!)?.kind, 'report');
     assert.ok(!got.some((t) => t.includes('[from the Supervisor]')));
@@ -170,7 +175,7 @@ describe('forward-back correlation', () => {
 
   it('a failed turn is forwarded as such', () => {
     const text = supervisorReplyReport({ state: { workspaces: [ws('w1')] } } as never, { workspaceId: 'w1', requestId: 'sup-9', text: '', error: 'boom' });
-    assert.equal(text, 'Name w1 replied: (its turn failed: boom) (request sup-9)');
+    assert.equal(text, 'Name w1 replied: (its turn failed: boom) (request sup-9)\nSubject: unknown');
   });
 });
 
@@ -184,12 +189,32 @@ const until = async (fn: () => boolean, ms = 4000) => {
 };
 
 describe('write tools', () => {
+  it('message_workspace_agent kind and subject: plan and ask are headed, build is as given, bad values are refused', async () => {
+    const sent: string[] = [];
+    const ctx = ctxFor({ agents: { get: () => ({ instruct: (t) => void sent.push(t) }) } });
+    await run(ctx, 'message_workspace_agent', { id: 'wA', text: 'map the options', kind: 'plan', subject: ' dark  mode ' });
+    await run(ctx, 'message_workspace_agent', { id: 'wA', text: 'build it', kind: 'build' });
+    await run(ctx, 'message_workspace_agent', { id: 'wA', text: 'what is the port?', kind: 'ask' });
+    await run(ctx, 'message_workspace_agent', { id: 'wA', text: 'with subject', subject: 'T1' });
+    assert.match(sent[0]!, /^\[kind: plan\] Start a READ-ONLY planner Session[^\n]*\n\[subject: dark mode\]\n\nmap the options$/);
+    assert.equal(sent[1], 'build it');
+    assert.match(sent[2]!, /^\[kind: ask\][^\n]*\n\nwhat is the port\?$/);
+    assert.equal(sent[3], '[subject: T1]\n\nwith subject');
+    assert.match(await run(ctx, 'message_workspace_agent', { id: 'wA', text: 'x', kind: 'nuke' as never }), /kind must be one of|Invalid|invalid/);
+    assert.match(await run(ctx, 'message_workspace_agent', { id: 'wA', text: 'x', subject: 'y'.repeat(121) }), /subject may be 120/);
+    assert.equal(sent.length, 4);
+    assert.ok((await listActions()).some((r) => r.what === 'message_workspace_agent' && r.detail.includes('(plan, dark mode)')));
+  });
+
   it('message_workspace_agent instructs the Workspace agent and leaves an audit row', async () => {
     const sent: unknown[][] = [];
     const ctx = ctxFor({ agents: { get: (id) => ({ instruct: (...a) => void sent.push([id, ...a]) }) } });
     const out = JSON.parse(await run(ctx, 'message_workspace_agent', { id: 'wA', text: ' ship the fix ', requestId: 'req-1' }));
-    assert.deepEqual(sent, [['wA', 'ship the fix', 'req-1']]);
+    assert.deepEqual(sent, [['wA', 'ship the fix', 'req-1', undefined]]);
     assert.equal(out.requestId, 'req-1');
+    // An explicit subject reaches instruct() (T8's reply check), not the brief's first line.
+    await run(ctx, 'message_workspace_agent', { id: 'wA', text: 'brief', requestId: 'req-2', subject: ' Fix   login ' });
+    assert.deepEqual(sent[1], ['wA', '[subject: Fix login]\n\nbrief', 'req-2', 'Fix login']);
     assert.match(await run(ctx, 'message_workspace_agent', { id: 'nope', text: 'x' }), /No Workspace nope/);
     assert.match(await run(ctx, 'message_workspace_agent', { id: 'wA', text: 'x', requestId: 'bad id!' }), /requestId may only/);
     const rows = await listActions();
