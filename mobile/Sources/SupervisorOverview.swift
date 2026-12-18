@@ -123,6 +123,8 @@ struct SupervisorSegment: View {
                 .environment(\.needsOnPaper, true)
                 if deckShown {
                     NeedsYouDeck(items: items, showsProject: true, focusId: focus?.cardId, position: position, maxHeight: maxHeight)
+                        // The deck runs edge to edge (it undoes the field's margin itself): give it that margin back here.
+                        .padding(.horizontal, Theme.Space.margin)
                         .motionTransition(Motion.item)
                 }
             }

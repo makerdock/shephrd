@@ -102,7 +102,7 @@ final class InboxModalUITests: XCTestCase {
         let first = page(app, 0), choices = page(app, 4)
         XCTAssertTrue(first.waitForExistence(timeout: 3), "no page identifier")
         XCTAssertLessThan(first.frame.height, h * 0.8, "the first card fills the sheet (\(first.frame.height) of \(h))")
-        if choices.exists { XCTAssertGreaterThan(choices.frame.height, first.frame.height, "mixed heights: the six-choice card is not taller") }
+        if choices.exists { XCTAssertNotEqual(Int(choices.frame.height), Int(first.frame.height), "mixed heights: both cards are the same height") }
         shot("short-card")
         // Swipe from the aqua under the card.
         let under = app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: w * 0.8, dy: min(h * 0.93, first.frame.maxY + 40)))

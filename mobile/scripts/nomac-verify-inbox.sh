@@ -17,17 +17,18 @@ xcodebuild "${COMMON[@]}" build-for-testing > "$OUT/build.log" 2>&1; BUILD=$?
 echo "build exit $BUILD" | tee -a "$OUT/run.log"
 tail -5 "$OUT/build.log"
 [ $BUILD -eq 0 ] || exit $BUILD
-# Before: the base commit (main, without this change) built in a side worktree, only the screenshots test (copied in).
-BASE=${NOMAC_BASE:-b57ee042}
-BWT=$ROOT/mobile-base-wt
-git -C "$ROOT" worktree add -f "$BWT" "$BASE" > "$OUT/base.log" 2>&1 && {
-  cp UITests/BeforeAfterShotsUITests.swift "$BWT/mobile/UITests/"
+# Before: the base (this change reversed, mobile/scripts/before.patch: the Mac has no git) built from a copy of the tree,
+# only the screenshots test.
+BWT=$ROOT-base
+rm -rf "$BWT"; mkdir -p "$BWT"
+rsync -a --exclude build --exclude nomac-out --exclude .build --exclude node_modules --exclude .git "$ROOT/" "$BWT/"
+(cd "$BWT" && patch -R -p1 < mobile/scripts/before.patch > "$OUT/base.log" 2>&1) && {
   (cd "$BWT/mobile" && xcodegen generate >/dev/null && TEST_RUNNER_SHOTS_DIR="$OUT/shots" TEST_RUNNER_SHOTS_PREFIX=before xcodebuild -project ShephrdMobile.xcodeproj -scheme ShephrdMobileUITests \
      -destination "platform=iOS Simulator,id=$D" -derivedDataPath build/dd \
      -only-testing:ShephrdMobileUITests/BeforeAfterShotsUITests test >> "$OUT/base.log" 2>&1 \
    ; echo "before exit $?" | tee -a "$OUT/run.log")
-} 
-git -C "$ROOT" worktree remove --force "$BWT" >/dev/null 2>&1
+}
+rm -rf "$BWT"
 # The recording: the demo test alone, with the simulator's screen captured around it.
 xcrun simctl io "$D" recordVideo --codec h264 --force "$OUT/inbox-demo.mp4" > /dev/null 2>&1 &
 REC=$!
