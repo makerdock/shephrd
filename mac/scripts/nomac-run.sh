@@ -137,6 +137,11 @@ check="$repo/mac/scripts/nomac-check.sh"
 if [ -x "$check" ]; then
   verdict=$("$check"); rc=$?
   [ $rc -eq 0 ] || { say "$verdict (mac/scripts/nomac-check.sh)"; exit $rc; }
+  # A key Shephrd granted this box after the cap reset (nomac-grant.sh) is in the env file: take only that variable.
+  if [ -z "${NOMAC_API_KEY:-}" ] && [ ! -s "$HOME/.nomac/credentials.json" ] && [ -f "$HOME/.config/shephrd/env" ]; then
+    granted=$(. "$HOME/.config/shephrd/env" >/dev/null 2>&1; printf %s "${NOMAC_API_KEY:-}")
+    [ -z "$granted" ] || export NOMAC_API_KEY="$granted"
+  fi
 else
   command -v nomac >/dev/null 2>&1 || { say "the nomac CLI is not on PATH ($PATH): it is not installed on this box, so no Mac can be reached"; exit 69; }
 fi

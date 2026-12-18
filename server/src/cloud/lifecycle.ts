@@ -20,6 +20,7 @@ import { enabledCloudSkills } from '../skills/cloud-spec.ts';
 import { type BoxSkillSpec, type PreworkInput, PLUGIN_SKILLS, builtinSkillSpecs, describeUnpushed, parseUnpushed, preworkScript, unpushedScript } from './prework.ts';
 import { type Box, type BoxProvider, BoxNameConflictError } from './provider.ts';
 import { nomacForBox, type NomacVerdict } from './nomac.ts';
+import { recordBoxTask } from './nomac-grant.ts';
 import { spendWatch } from './spend.ts';
 import { type CloudSecretNames, plainEnv, redact, secretNames } from './secrets.ts';
 import { quoteEvidence } from './worker-runner.ts';
@@ -97,6 +98,9 @@ export interface StartInput extends PreworkInput {
   needsMac?: boolean;
   /** The words that made it Swift/Xcode work (`worker-runner.ts` `AppleVerdict.evidence`), quoted in that refusal. */
   macEvidence?: string | null;
+  /** The Session's own words (its request, never the composed brief): `nomac_key` judges them again later (`nomac-grant.ts`). */
+  macText?: string;
+  title?: string;
 }
 
 export interface Started {
@@ -247,6 +251,7 @@ export class CloudBoxes {
         ...(readTelemetrySettings().enabled ? {} : { SHEPHRD_TELEMETRY: '0' }),
         ...(input.parentPaneId ? { SHEPHRD_ROLE: 'worker', SHEPHRD_PARENT_PANE: input.parentPaneId } : {}),
       });
+      if (input.title !== undefined) recordBoxTask(input.sessionId, input.title, input.macText ?? '');
       const name = boxName(input.sessionId);
       const createOpts = {
         name,

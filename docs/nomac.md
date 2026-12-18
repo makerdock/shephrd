@@ -148,6 +148,25 @@ fails (the server log says `NoMac's key couldn't be saved as the Instabox Secret
 stay local, and the tab's hover says so. Fix it once: run `instabox login` on the server machine, or add the Secret
 `NOMAC_API_KEY` for host `nomac.app` in the Instabox dashboard. Shephrd finds it and attaches it from then on.
 
+## A box made over the daily cap gets its key later
+
+A box created while NoMac spend is at the daily cap (or credit is low) has no key; prework writes the reason to
+`~/.shephrd/nomac-status`. That used to be permanent. Now `mac/scripts/nomac-check.sh` (so `nomac-run.sh` too) asks
+Shephrd for the key through `mac/scripts/nomac-grant.sh` whenever the box has none. A box never connects to the Mac, so
+the ask is the `nomac_key` cloud call (outbox, allowlisted in `cloud/calls.ts`; `guard.ts` is unchanged). Shephrd re-checks, now:
+
+1. this server has a NoMac key, and credit and the daily cap allow it (the same `nomacWithinCap` a new box gets);
+2. the Session's own words are Swift/Xcode work: `appleWork` runs again on the title and request text recorded at spawn
+   (`<dataDir>/cloud/box-tasks.json`, newest 200). The stored `needsMac` flag is not used (a box with no key was started
+   with it false). A pure-server Session, and a box from before this existed, is refused. The classifier's reason is logged
+   with every answer.
+
+On a grant the key is written to the box's `~/.config/shephrd/env` (0600, the file `request_secret` uses; the key never
+goes in a reply or argv) and `nomac-status` becomes `ok`; the scripts read the key from that file. Over the cap the answer
+is a refusal saying when the cap resets (the next 00:00 UTC, with the time left), and `nomac-status` gets that text instead
+of the stale one. A box's repeated asks inside 60 s get the last answer. A refused ask prints `NOMAC_NO_KEY: <why>` (78);
+ask again after the reset, no new Session needed. Bare `nomac` in a shell has no key until `set -a; . ~/.config/shephrd/env; set +a`.
+
 ## Does this box have NoMac?
 
 Run `mac/scripts/nomac-check.sh` (`nomac-run.sh` runs it first). One line, one exit code: `NOMAC_OK <credit>` (0),

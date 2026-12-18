@@ -1799,6 +1799,7 @@ Every machine this server knows about, in one list (`server/src/machines/`, type
     successful `nomac start` / `attach`; the bridge runs it with the pane that box is tracked as and the server keeps
     `<dataDir>/cloud/nomac-starters.json` (newest 50). The Mac's `owner` is that pane's Session (or its Worker's parent). A Mac
     started by hand, from another machine, or before the shim, or whose Session is gone, is `unknown` and has no `owner`.
+    Key refresh: `mac/scripts/nomac-grant.sh` (run by `nomac-check.sh` when a box has no key) appends the cloud call `nomac_key {}`; the reply is `{granted: true, path: '~/.config/shephrd/env'}` (the key was written into the box's env file, `nomac-status` is `ok`) or `{granted: false, reason, resetsAt?}` (`resetsAt` is the next 00:00 UTC when the daily cap refused; the reason says when it resets; also refused: low credit, no key on the server, a Session whose title and request aren't Swift/Xcode work by `appleWork`, a box with no recorded task). The reply never holds the key; a box's asks within 60 s get the last answer. Code: `cloud/nomac-grant.ts`; the task text is recorded at spawn in `<dataDir>/cloud/box-tasks.json`.
     Leases: `mac/scripts/nomac-run.sh` appends `nomac_lease {mac, action: 'acquire'|'release', key}` when a Session takes or
     releases its lease on the shared Mac (the lease book itself lives on the Mac, `docs/nomac.md`); the server keeps
     `<dataDir>/cloud/nomac-leases.json` and the row's `detail` ends " · leased by <Session title>, …" (leases taken in the last hour).

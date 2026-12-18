@@ -310,10 +310,23 @@ export const nomacSpentToday = (creditUsd: number | null, tracker: SpendTracker 
 
 export type NomacCapDecision = { ok: true; warning: string | null } | { ok: false; reason: string };
 
+/** The next 00:00 UTC after `now`: when the daily cap's spend counter starts again. */
+export function nextNomacReset(now: number | Date = Date.now()): Date {
+  const d = new Date(now);
+  return new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate() + 1));
+}
+
+/** "00:00 UTC (2026-12-19T00:00:00.000Z, in 5h 12m)": when the cap resets, for a refusal's text. */
+export function describeNomacReset(now: number | Date = Date.now()): string {
+  const at = nextNomacReset(now);
+  const mins = Math.max(1, Math.ceil((at.getTime() - new Date(now).getTime()) / 60_000));
+  return `00:00 UTC (${at.toISOString()}, in ${Math.floor(mins / 60)}h ${mins % 60}m)`;
+}
+
 /** Pure cap check: at or over the cap refuses, from 80% it warns. Unknown spend isn't blocked (NoMac isn't signed in or unreadable). */
-export function checkNomacCap(capUsd: number, spentToday: number | null): NomacCapDecision {
+export function checkNomacCap(capUsd: number, spentToday: number | null, now: number | Date = Date.now()): NomacCapDecision {
   if (spentToday === null) return { ok: true, warning: null };
-  if (spentToday >= capUsd) return { ok: false, reason: `Today's NoMac spend is about $${spentToday.toFixed(2)}, at the $${capUsd.toFixed(2)} daily cap (SHEPHRD_NOMAC_DAILY_USD, or the Machines page). No new box gets NoMac until tomorrow (UTC) or the cap is raised.` };
+  if (spentToday >= capUsd) return { ok: false, reason: `Today's NoMac spend is about $${spentToday.toFixed(2)}, at the $${capUsd.toFixed(2)} daily cap (SHEPHRD_NOMAC_DAILY_USD, or the Machines page). No new box gets NoMac until tomorrow (UTC) or the cap is raised. The cap resets at ${describeNomacReset(now)}.` };
   return { ok: true, warning: spentToday >= capUsd * 0.8 ? `NoMac spend today is about $${spentToday.toFixed(2)} of the $${capUsd.toFixed(2)} daily cap.` : null };
 }
 
@@ -367,14 +380,14 @@ export async function readNomacCredit(runner: NomacRunner = realNomac): Promise<
 }
 
 /** Whether Shephrd may hand NoMac to one more box: false when today's credit use is at the cap. Never throws. */
-export async function nomacWithinCap(runner: NomacRunner = realNomac, spend: NomacSpendDeps = liveNomacSpend): Promise<NomacCapDecision> {
+export async function nomacWithinCap(runner: NomacRunner = realNomac, spend: NomacSpendDeps = liveNomacSpend, now: number = Date.now()): Promise<NomacCapDecision> {
   const credit = await readNomacCredit(runner);
   const low = checkNomacCredit(credit);
   if (!low.ok) return low;
   const cap = spend.capUsd();
   if (cap == null) return { ok: true, warning: null };
   const spent = await spend.today(credit).catch(() => null);
-  return checkNomacCap(cap, spent);
+  return checkNomacCap(cap, spent, now);
 }
 
 const BUDGET_TTL_MS = 2 * 60_000;
