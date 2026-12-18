@@ -19,7 +19,7 @@
  * and the mirror pane as `X-Shephrd-Pane`), so `guard.ts` and `scope.ts` apply exactly as for a local Session.
  */
 import { appleWork } from './worker-runner.ts';
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { randomBytes } from 'node:crypto';
 import type { AgentStatus, CloudChatState, CloudLink, Orchestrator, RunnerChosenBy, SessionOutcome, WorkKind, Workspace } from '@shephrd/shared';
@@ -33,7 +33,8 @@ import { InstaboxProvider } from './instabox.ts';
 import { instanceId } from './instance-id.ts';
 import { type CloseBoxOutcome, CloudBoxes, CloudError } from './lifecycle.ts';
 import { processCpuSeconds, signalProcess } from './cpu.ts';
-import { ATTACH_COMMAND } from './prework.ts';
+import { ATTACH_COMMAND, DEPS_NOTE } from './prework.ts';
+import { SpawnTimer } from '../workspace-agent/spawn-timing.ts';
 import type { BoxProvider } from './provider.ts';
 import { LastScreens } from './last-screen.ts';
 import { type BoxChat, BoxTranscripts, chatState } from './transcript.ts';
@@ -52,6 +53,7 @@ export const CLOUD_FOOTER = [
   'Report back with the shephrd MCP tool `report_to_workspace` when you start, when you are blocked on a decision, when you open a PR, and when you are done. Every shephrd tool works from a box: each call is queued and answered by Shephrd, and the request/response ones (hierarchy, recall, list_open_cards and the rest) may take a few seconds. If one returns `pending: true`, Shephrd has not answered yet; carry on and do not repeat it. `request_secret` writes the value into `~/.config/shephrd/env` in this box. To hand a slice of the work to a Worker, use `spawn_worker`: Shephrd starts it in its own sibling box on its own branch, under you in the hierarchy.',
   'Tool names are case-sensitive: shell work is `Bash` (capital B; there is no lowercase `bash`), and the shephrd tools are the MCP tools `mcp__plugin_shephrd_shephrd__*` (`report_to_workspace`, `todo_*`, `recall`, `ask_decision`, `publish_artifact` and the rest).',
   'For Railway, Vercel and GitHub Actions, use the `host_cli` tool instead of asking for keys: it runs on the Shephrd server, which is logged in (read-only commands run at once; a change raises an approval card for the user). Do not use `request_secret` for these.',
+  DEPS_NOTE,
   'If `npm run lint` shows a missing tsc or 0-byte package files, check `df /tmp` first: this box sets TMPDIR=/data/tmp, so rerun `npm ci` in a shell that has it.',
   'When the work is delivered, end with a short summary of what changed and where (branch, PR).',
 ].join('\n');
@@ -66,6 +68,7 @@ export const cloudWorkerFooter = (parent: string, base: string) =>
     `Deliver through GitHub: commit, \`git push -u origin HEAD\`, and open the PR with \`gh pr create --base ${base}\`. Nothing on this box is copied back, so unpushed work is lost when the box goes.`,
     'Report progress with the shephrd MCP tool `report_to_workspace` (it is posted on your Project) when you start, when you are blocked, and when your PR is open. Your Project agent can read your pane. Each call is queued and answered by Shephrd; if one returns `pending: true`, carry on and do not repeat it. You cannot spawn Workers yourself.',
     'For Railway, Vercel and GitHub Actions, use the `host_cli` tool instead of asking for keys: it runs on the Shephrd server, which is logged in (read-only commands run at once; a change raises an approval card for the user). Do not use `request_secret` for these.',
+    DEPS_NOTE,
     'If `npm run lint` shows a missing tsc or 0-byte package files, check `df /tmp` first: this box sets TMPDIR=/data/tmp, so rerun `npm ci` in a shell that has it.',
     'When the work is delivered, end with a short summary of what changed and where (branch, PR).',
   ].join('\n');
@@ -113,7 +116,9 @@ export function cloud(provider: BoxProvider = new InstaboxProvider()) {
         offsets[b] = o;
         try {
           mkdirSync(path.dirname(offsetsFile()), { recursive: true });
-          writeFileSync(offsetsFile(), JSON.stringify(offsets));
+          // Whole or not at all: a torn file would load as no offsets, and old calls would run again.
+          writeFileSync(`${offsetsFile()}.tmp`, JSON.stringify(offsets));
+          renameSync(`${offsetsFile()}.tmp`, offsetsFile());
         } catch (err) {
           console.error('[cloud] saving outbox offsets:', (err as Error).message);
         }
@@ -147,7 +152,10 @@ export interface CloudSpawnInput {
   base: string;
   repo: string;
   requestId: string;
-  brief: string;
+  /** The first message, or a promise of it: the box is made and prepared while it is being written (`CloudBoxes.start`). */
+  brief: string | Promise<string>;
+  /** Collects the stage times of the start for the `[spawn]` log line. */
+  timer?: SpawnTimer;
   /**
    * The task itself is Swift/Xcode work (judged from the title and the user's own request, never the composed `brief`, which
    * carries memory and repo notes that mention Swift and `mac/` on any task). Unset: judged from the title alone. With no NoMac
@@ -257,6 +265,7 @@ function macFields(needsMac: boolean | undefined, evidence: string | null | unde
 
 /** Start a cloud Session's box and its mirror tab. On any failure nothing is left behind (box deleted, tab closed). */
 export async function spawnCloud(input: CloudSpawnInput, rt: CloudRuntime = cloud(), herdr: MirrorHerdr = realHerdr): Promise<CloudSpawned> {
+  const timer = input.timer ?? new SpawnTimer();
   // One key per Session, not per request: several Sessions can share a request, and the box name and label come from this.
   const { box, warning } = await rt.boxes.start({
     sessionId: `${input.requestId}-${randomBytes(3).toString('hex')}`,
@@ -266,13 +275,14 @@ export async function spawnCloud(input: CloudSpawnInput, rt: CloudRuntime = clou
     branch: input.branch,
     base: input.base,
     brief: input.brief,
+    timer,
     title: input.title,
     macText: input.macText,
     ...macFields(input.needsMac, input.macEvidence, input.title, input.outcome),
     // ~/.shephrd/context.json in the box: the SessionStart hook's level line (prework.ts contextJson).
     context: { level: 'project', workspace: input.ws.name, parent: input.ws.id, skill: 'shephrd-project' },
   });
-  const tab = await openMirror(
+  const tab = await timer.stage('mirror', () => openMirror(
     rt,
     herdr,
     box.id,
@@ -289,7 +299,7 @@ export async function spawnCloud(input: CloudSpawnInput, rt: CloudRuntime = clou
       ...(input.runnerBy ? { [RUNNER_BY_TOKEN]: input.runnerBy } : {}),
     },
     'the cloud Session',
-  );
+  ));
   return { tabId: tab.tabId, paneId: tab.paneId, box: box.id, warning };
 }
 
@@ -474,13 +484,17 @@ export async function reconnectMirror(paneId: string, opts: { fresh?: boolean } 
   return watch.reconnect(paneId, opts);
 }
 
-/** Close a cloud Session's box before its tab goes (`sessions.ts closeSession`). */
-export async function closeCloud(o: Orchestrator, opts: { discard: boolean }): Promise<CloseBoxOutcome> {
+/**
+ * Close a cloud Session's box before its tab goes (`sessions.ts closeSession`). `check`: only say whether it could be
+ * closed now, deleting nothing (the tool answers on that; the box is looked at again before it is deleted).
+ */
+export async function closeCloud(o: Orchestrator, opts: { discard: boolean; check?: boolean }): Promise<CloseBoxOutcome> {
   const box = o.session?.cloud?.box;
   if (!box) return { closed: true, deleted: false };
   const repo = (await repoOf(o)) ?? '';
   const { boxes, bridge } = cloud();
   if (!repo && !opts.discard) return { closed: false, reason: "the cloud Session's repo couldn't be worked out, so its unpushed work can't be checked. Close with discard: true to delete the box anyway." };
+  if (opts.check) return boxes.closable(box, repo || 'unknown/unknown', opts);
   const out = await boxes.close(box, repo || 'unknown/unknown', opts);
   if (out.closed) {
     bridge.untrack(box);

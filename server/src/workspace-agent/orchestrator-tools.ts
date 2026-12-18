@@ -11,8 +11,8 @@ import { getRequest, recallAsync, remember, saveRequest } from './ledger.ts';
 import { attachReleaseAsset } from '../handoff/release.ts';
 import { NEEDS } from '@shephrd/shared';
 import { parseNeeds, needsNote } from '../machines/caps.ts';
-import { closeSession, readAgentText, sendToSession, resolveRunner, spawnSession } from './sessions.ts';
-import { reopenSession } from './archive.ts';
+import { closeInBackground, readAgentText, resolveRunner, sendInBackground, spawnSession } from './sessions.ts';
+import { reopenSession, reopenable } from './archive.ts';
 import { mergePr } from './attention.ts';
 import { PR_LIST_HELP, listPrs, parsePrFilter } from './repo-prs.ts';
 import { planPrInScope, workspaceRepos } from './scope.ts';
@@ -36,7 +36,8 @@ import { writeTodos } from '../hierarchy/todos.ts';
 import { TodoError, getTodos, openTodos } from '../store/session-todos.ts';
 import { SKILL_TOOL_HELP, skillGet, skillList, skillPublish, skillSave } from '../taught-skills/tools.ts';
 import { redact } from '../redact.ts';
-import { spawnInBackground } from './background-spawn.ts';
+import { admitInBackground, spawnInBackground } from './background-spawn.ts';
+import { openWork, workById, workFor } from './background-work.ts';
 import { runShellCommand } from './shell-rules.ts';
 import type { Activity } from './activity.ts';
 
@@ -112,11 +113,28 @@ export function parseToolArgs(schema: unknown, args: unknown): { ok: true; value
   return { ok: true, value: parsed.data as Record<string, unknown> };
 }
 
+/** The slow work behind the tools that answer before it is done, so a test can hold it. */
+export interface SessionOps {
+  resolveRunner: typeof resolveRunner;
+  spawn: typeof spawnSession;
+  admit: typeof admitLocal;
+  send: typeof sendInBackground;
+  close: typeof closeInBackground;
+  reopen: typeof reopenSession;
+}
+const realOps: SessionOps = { resolveRunner, spawn: spawnSession, admit: admitLocal, send: sendInBackground, close: closeInBackground, reopen: reopenSession };
+
 /** Every tool the Workspace agent gets, whoever drives it. */
-export function orchestratorTools(ctx: OrchestratorToolContext): OrchestratorToolDef[] {
+export function orchestratorTools(ctx: OrchestratorToolContext, ops: SessionOps = realOps): OrchestratorToolDef[] {
   const ref = z.string().describe('The Session or Project: its tab id, branch, request id, or name (from list_sessions).');
+  const report = (m: string) => ctx.report(m);
   const startInBackground = (opts: Parameters<typeof spawnSession>[1]) =>
-    spawnInBackground({ key: `${ctx.workspaceId}:${opts.title}`, title: opts.title, run: () => spawnSession(ctx.ws(), opts), report: (m) => ctx.report(m) });
+    spawnInBackground({ workspaceId: ctx.workspaceId, title: opts.title, run: () => ops.spawn(ctx.ws(), opts), report });
+  /** No such Session: it may be one whose start was accepted and that isn't there yet. */
+  const noSession = (session: string) => {
+    const w = workById(session);
+    return text(w ? `${w.what} (${w.id}) is still being worked on. Its [report] brings the Session id; use that.` : `No Session "${session}". Call list_sessions.`);
+  };
   return [
         // Composio (composio/agent-tools.ts): a sign-in link for any app, and what is connected.
         def('connect_app', connectAppTool.description, connectAppTool.schema, async (a) => text(await connectAppTool.run(composio, a))),
@@ -160,7 +178,7 @@ export function orchestratorTools(ctx: OrchestratorToolContext): OrchestratorToo
         }),
         def(
           'spawn_session',
-          'Start a new Session for a new feature, bug, plan, ops task or question: a new herdr tab in this Workspace running Claude Code (or another harness) in its own git worktree on a `feat/…` or `fix/…` branch from origin\'s default branch, given your refined prompt and its `outcome`. In a repo with no commits it runs in the primary checkout instead (`worktree: false`). Returns its id, short name, branch, outcome and request id. While the Mac is overloaded (the `## Mac load` line in your context) or when the local agent limit is full (the `## Local agents` line), a local Session is not started (with Instabox on and no explicit local runner it goes to a box instead): it returns `{queued: true, id, position, reason}` and starts by itself when a slot frees or load drops, with a [report] to you then; tell the user it is queued.',
+          'Start a new Session for a new feature, bug, plan, ops task or question: a new herdr tab in this Workspace running Claude Code (or another harness) in its own git worktree on a `feat/…` or `fix/…` branch from origin\'s default branch, given your refined prompt and its `outcome`. In a repo with no commits it runs in the primary checkout instead (`worktree: false`). Answers at once with `{accepted: true, id: "spawn_…"}`: the start has begun, it is not done. Never call it again for the same Session; a [report] brings its Session id, short name, branch, outcome and request id, or why nothing started. Tell the user it is starting and end your turn; don\'t wait or poll for it. While the Mac is overloaded (the `## Mac load` line in your context) or when the local agent limit is full (the `## Local agents` line), a local Session is not started (with Instabox on and no explicit local runner it goes to a box instead): it returns `{queued: true, id, position, reason}` and starts by itself when a slot frees or load drops, with a [report] to you then; tell the user it is queued.',
           {
             title: z.string().describe('Short name for the Session tab, e.g. "Share links staging".'),
             shortName: z.string().max(40).optional().describe('Its name in 2–4 words for chat rows and lists, e.g. "Image viewer", "Pager top right", "Draft persistence". Leave it out and Shephrd shortens `title`.'),
@@ -190,26 +208,35 @@ export function orchestratorTools(ctx: OrchestratorToolContext): OrchestratorToo
             // (system/load-guard.ts): `{queued: true, …}` now, and a [report] here once it has started.
             const parsed = parseNeeds(a.needs);
             if (!parsed.ok) throw new Error(parsed.error);
-            const { runner, note, reason: choiceReason, chosenBy: runnerBy } = await resolveRunner(ctx.ws(), a);
+            if (!ctx.ws().root) throw new Error(`${ctx.ws().name} has no folder`);
+            const { runner, note, reason: choiceReason, chosenBy: runnerBy } = await ops.resolveRunner(ctx.ws(), a);
             // `needs` is audit only (placement phase 0): it joins the stored reason after the choice is made.
             const runnerReason = choiceReason + needsNote(parsed.needs);
             const { needs: _needs, ...rest } = a;
             const placed = { ...rest, runner, runnerReason, runnerBy };
-            // A cloud Session makes a box (minutes): answer at once, report how it went (background-spawn.ts).
+            // Either way: answer at once, report how it went (background-spawn.ts).
             if (runner === 'cloud') return text(JSON.stringify({ ...startInBackground(placed), ...(note ? { runnerNote: note } : {}) }));
             // Local on purpose (the agent asked, or the Workspace is pinned to this machine) never moves to a box, and neither
             // does a Session that fell back here because a box can't run it (no GitHub origin, no commit, another harness).
             const deliberate = a.runner === 'local' || runnerBy === 'workspace-default' || runnerBy === 'server-fallback';
-            const out = await admitLocal(
-              { kind: 'session', label: a.title, workspaceId: ctx.workspaceId, payload: placed, callerPaneId: null, explicitLocal: deliberate },
-              () => spawnSession(ctx.ws(), placed),
-              (s, err) => ctx.report(err ? `Queued Session "${a.title}" could not start: ${err.message}` : `Queued Session "${a.title}" started now that a local slot is free: ${JSON.stringify(s)}`),
-              // The limit is full and Instabox is on: a box instead of waiting, unless it is local on purpose (above).
-              readInstaboxPrefs().enabled && !deliberate && (a.harness ?? 'claude') === 'claude'
-                ? async () => startInBackground({ ...rest, runner: 'cloud', runnerReason: 'the local-agent limit was full, so a box instead of waiting', runnerBy: 'server-fallback' })
-                : undefined,
-            );
-            return text(JSON.stringify({ ...(out.queued ? out : out.result), ...(note ? { runnerNote: note } : {}) }));
+            const out = await admitInBackground({
+              workspaceId: ctx.workspaceId,
+              title: a.title,
+              report,
+              run: () => ops.spawn(ctx.ws(), placed),
+              admit: (start) =>
+                ops.admit(
+                  { kind: 'session', label: a.title, workspaceId: ctx.workspaceId, payload: placed, callerPaneId: null, explicitLocal: deliberate },
+                  start,
+                  (s, err) => report(err ? `Queued Session "${a.title}" could not start: ${err.message}` : `Queued Session "${a.title}" started now that a local slot is free: ${JSON.stringify(s)}`),
+                  // The limit is full and Instabox is on: a box instead of waiting, unless it is local on purpose (above).
+                  readInstaboxPrefs().enabled && !deliberate && (a.harness ?? 'claude') === 'claude'
+                    ? async () => startInBackground({ ...rest, runner: 'cloud', runnerReason: 'the local-agent limit was full, so a box instead of waiting', runnerBy: 'server-fallback' })
+                    : undefined,
+                ),
+            });
+            const answer = 'accepted' in out || out.queued ? out : out.result;
+            return text(JSON.stringify({ ...answer, ...(note ? { runnerNote: note } : {}) }));
           },
         ),
         def(
@@ -254,13 +281,14 @@ export function orchestratorTools(ctx: OrchestratorToolContext): OrchestratorToo
         }),
         def(
           'send_to_session',
-          'Send a refined prompt to an existing Session or Project agent (it is typed into its pane, prefixed "[from the Workspace agent]").',
+          'Send a refined prompt to an existing Session or Project agent (it is typed into its pane, prefixed "[from the Workspace agent]"). Answers at once with `{sent, accepted: true, requestId}`: the message is on its way, not yet there. Messages to one Session arrive in the order you sent them. Delivery is silent; only a message that did not arrive, or was not seen being picked up, comes back as a [report] quoting it. So never send the same message again without such a [report]. Refused at once when the Session is unknown, blocked on a prompt of its own, or being closed.',
           { session: ref, prompt: z.string(), request: z.string().optional().describe("The user's request in one line, when this is a new ask."), requestId: z.string().optional() },
           async (a) => {
             const o = ctx.findSession(a.session);
-            if (!o) return text(`No Session "${a.session}". Call list_sessions.`);
-            const requestId = await sendToSession(o, a.prompt, a.request || a.requestId ? { text: a.request ?? '', requestId: a.requestId } : null);
-            return text(JSON.stringify({ sent: o.id, requestId }));
+            if (!o) return noSession(a.session);
+            const out = await ops.send(o, a.prompt, a.request || a.requestId ? { text: a.request ?? '', requestId: a.requestId } : null, { report, current: () => ctx.findSession(o.id) });
+            if (!out.ok) return text(out.reason);
+            return text(JSON.stringify({ sent: o.id, accepted: true, requestId: out.requestId, ...(out.ahead ? { ahead: out.ahead } : {}), ...(out.duplicate ? { duplicate: true, note: 'This message is already on its way; it was not sent twice.' } : {}) }));
           },
         ),
         def(
@@ -269,7 +297,7 @@ export function orchestratorTools(ctx: OrchestratorToolContext): OrchestratorToo
           { session: ref, messages: z.number().int().min(5).max(200).optional(), workerPaneId: z.string().optional() },
           async (a) => {
             const o = ctx.findSession(a.session);
-            if (!o) return text(`No Session "${a.session}". Call list_sessions.`);
+            if (!o) return noSession(a.session);
             const pane = a.workerPaneId && o.spawned.some((w) => w.paneId === a.workerPaneId) ? a.workerPaneId : o.leadPaneId;
             return text(await readAgentText(ctx.fleet, pane, a.messages ?? 40));
           },
@@ -281,7 +309,7 @@ export function orchestratorTools(ctx: OrchestratorToolContext): OrchestratorToo
           { session: ref },
           async (a) => {
             const o = ctx.findSession(a.session);
-            if (!o) return text(`No Session "${a.session}". Call list_sessions.`);
+            if (!o) return noSession(a.session);
             const todos = getTodos(o.id);
             return text(JSON.stringify({ session: o.id, name: o.name, open: openTodos(todos).length, todos }));
           },
@@ -302,7 +330,7 @@ export function orchestratorTools(ctx: OrchestratorToolContext): OrchestratorToo
           };
           return def(`todo_${op}`, what[op], { session: ref, ...shapes[op] }, async (a) => {
             const o = ctx.findSession(a.session);
-            if (!o) return text(`No Session "${a.session}". Call list_sessions.`);
+            if (!o) return noSession(a.session);
             try {
               return text(JSON.stringify(writeTodos(ctx.fleet, o, op, a as Record<string, unknown>, a.fromUser ? 'user' : 'orchestrator', undefined, true)));
             } catch (err) {
@@ -313,7 +341,7 @@ export function orchestratorTools(ctx: OrchestratorToolContext): OrchestratorToo
         }),
         def(
           'close_session',
-          "Close a Project or Session. Work is never parked: if its worktree has uncommitted or unpushed changes this refuses and says what — either get the Session to commit, push and open a PR first, or pass `discard: true` to drop that work (for abandoned or superseded work). The conversation is recorded so `reopen_session` can bring it back. Refuses while the agent is mid-turn. Sessions whose PR merged to main are closed automatically.",
+          "Close a Project or Session. Work is never parked: if its worktree has uncommitted or unpushed changes this refuses and says what — either get the Session to commit, push and open a PR first, or pass `discard: true` to drop that work (for abandoned or superseded work). The conversation is recorded so `reopen_session` can bring it back. Refuses while the agent is mid-turn, while a file it hands over is uploading, and while a message you sent it is still being delivered. A refusal is this call's answer (`closed: false` with the reason). `closed: true` means every check passed and it is recorded; its tab, worktree or cloud box are then removed in the background (`teardown: \"background\"`), so it may still be listed for a moment: don't call again. Only a teardown that fails comes back, as a [report]. Sessions whose PR merged to main are closed automatically.",
           {
             session: ref,
             reason: z.string().describe('Why it is done or dropped, for the ledger.'),
@@ -321,10 +349,8 @@ export function orchestratorTools(ctx: OrchestratorToolContext): OrchestratorToo
           },
           async (a) => {
             const o = ctx.findSession(a.session);
-            if (!o) return text(`No Session "${a.session}". Call list_sessions.`);
-            const outcome = await closeSession(ctx.fleet, o, { reason: a.reason, discard: !!a.discard });
-            if (outcome.closed) ctx.fleet.refreshNow();
-            return text(JSON.stringify(outcome));
+            if (!o) return noSession(a.session);
+            return text(JSON.stringify(await ops.close(ctx.fleet, o, { reason: a.reason, discard: !!a.discard }, report)));
           },
         ),
         def(
@@ -350,9 +376,22 @@ export function orchestratorTools(ctx: OrchestratorToolContext): OrchestratorToo
         ),
         def(
           'reopen_session',
-          'Bring back a closed Project or Session: a new tab running the same agent conversation, in its worktree (re-added from the branch if it was removed). A closed cloud Session gets a new box on its branch (its old box and conversation are gone, so `resumed` is false), or, when no box can be made (caps, Instabox off), a git worktree on this Mac with a `warning`. Never the Workspace root. The result says `where` it ran (`cloud` / `worktree` / `folder`), its `cwd` or `box`, and whether `resumed`. Use the id from the "Recently closed" list in your context.',
+          'Bring back a closed Project or Session: a new tab running the same agent conversation, in its worktree (re-added from the branch if it was removed). A closed cloud Session gets a new box on its branch (its old box and conversation are gone, so `resumed` is false), or, when no box can be made (caps, Instabox off), a git worktree on this Mac with a `warning`. Never the Workspace root. Answers at once with `{accepted: true, id: "reopen_…"}`: it has begun, it is not done; don\'t call again for it. A [report] brings the new tab id (or why it could not be reopened) and says `where` it ran (`cloud` / `worktree` / `folder`), its `cwd` or `box`, and whether `resumed`. Use the id from the "Recently closed" list in your context.',
           { id: z.string().describe('The closed session id, e.g. cs_1a2b3c4d.') },
-          async (a) => text(JSON.stringify(await reopenSession(ctx.fleet, a.id))),
+          async (a) => {
+            const id = a.id.trim();
+            const key = `reopen:${id}`;
+            const note = 'Started, not done. The new tab id arrives as a [report], or why it failed. Do not call reopen_session again for it.';
+            const running = workFor(key);
+            if (running) return text(JSON.stringify({ accepted: true, id: running.id, closedId: id, note, duplicate: true }));
+            const cs = reopenable(ctx.fleet, id);
+            const work = openWork({ workspaceId: ctx.workspaceId, kind: 'reopen', key, what: `"${cs.name}" (${id})`, ref: id, report });
+            void (async () => ops.reopen(ctx.fleet, id))().then(
+              (out) => work.end(`"${cs.name}" (${id}) is reopened as ${out.tabId}: ${JSON.stringify(out)}`),
+              (err: Error) => work.end(`"${cs.name}" (${id}) could not be reopened: ${err.message}`),
+            );
+            return text(JSON.stringify({ accepted: true, id: work.id, closedId: id, note }));
+          },
         ),
         def(
           'recall',

@@ -167,7 +167,7 @@ script (`server/src/cloud/envwrite.ts`: `umask 077`, folder 0700, file 0600, a s
 inbox or a log. A failed box write answers the app 502 (redacted, the value cut out) and the request stays open; a
 request whose handler is gone answers 409. The box gets `{saved: true, name, path: "~/.config/shephrd/env"}` or
 `{cancelled: true, name, reason?}`. The plugin waits up to 18 minutes for this tool (the server's 15 plus grace), and the
-bridge keeps the box on the 1 s poll and holds its lease while the handler runs.
+bridge keeps the box on the 1 s poll (with no push channel up) and holds its lease while the handler runs.
 
 ## Credits and quota
 
@@ -292,7 +292,8 @@ The prompt itself is never changed. `EnrichSettings` `{enabled, model, timeoutSe
 `claude-sonnet-5-5`, 75 s; kept in `<dataDir>/enrich.json`); `PUT` takes any field alone. `spawn_session` takes
 `enrich: false` to skip it for one call. The block (≤ 4000 chars) is stored on the ledger request as
 `RequestRecord.enrichment`, so `GET` of a request and `read_session` show it. A timeout, error or missing SDK logs one
-`[enrich]` line and the Session starts with the original prompt.
+`[enrich]` line and the Session starts with the original prompt. The pass runs beside the rest of the spawn (triage, fetch,
+worktree, tab or box); only the first message waits for it. Every spawn logs one `[spawn]` line with its stage times.
 
 ### Phone settings (`GET`/`PUT /api/settings/phone`)
 
@@ -1170,6 +1171,16 @@ receives (the skills and `typedByUser` key on it). Both apps draw a relay as one
 `message_project` calls as the same line ("Sent a message to …"), from the call's input. Older apps ignore `relay`; a newer app reading an
 older server falls back to the tag.
 
+### When a fact reaches the Workspace agent
+
+What Shephrd sees itself (`workspace-agent/report-router.ts`) is sent as a `[report]` by kind: after 1 s when somebody waits
+(a blocked agent, a question, a permission, a Worker blocked, a tab that won't reattach), 5 s for a turn end or a PR, 45 s for
+failing tests or a deleted box. Bookkeeping (tabs, Workers, commits, pushes) starts no turn: the next turn reads it in its
+context, or it comes as one `[report]` after 10 minutes. It waits in SQLite, so a restart loses none.
+Agents' own reports, reminders, routines and the user's actions are always sent at once. `<dataDir>/report-router.json`
+`{"decider": "off" | "shadow" | "on"}` (or `SHEPHRD_REPORT_DECIDER`) asks a small model about a `progress` / `started` /
+`update` report that asks for nothing: `shadow` (the default) only logs the answer, `on` lets a clear `digest` within 3 s wait for the next turn.
+
 ### Message acks (`ChatMessage.ack`, Workspace agent chat only)
 
 Every message you send to the Workspace agent carries `ack: MessageAck` (`server/src/transcripts/ack.ts`), so a turn that
@@ -1398,6 +1409,26 @@ Each run that deletes logs one line: `[scratch] removed 2 temp folders of closed
 | POST | `/api/closed-sessions/:id/reopen` | | `{ ok, ...ReopenResult }` = `{ ok, tabId, paneId, resumed, where, cwd, box?, branch, warning }`. `where`: `cloud` (a Session that ran in a box gets a new box on its branch, under the Instabox caps; `resumed` is false: the old box and its conversation went when it closed), `worktree` (a cloud Session when no box can be made — caps, Instabox off, no GitHub origin — or any Session recorded on a branch in the primary checkout: a git worktree on its branch, `warning` says why) or `folder` (a Project, or a repo with no commits). It never opens an agent for a branch in the Workspace root (`worktrees/primary-guard.ts`); with no way onto the branch it fails (400). Otherwise opens a new tab in the same folder, re-adding the worktree from its branch if needed, and runs `claude --resume <id>` / `opencode --session <id>` / `codex resume <id>` / `devin --resume <id>`. |
 
 The Workspace agent's tools are `close_session` (no approval) and `reopen_session`. Its context lists "Recently closed".
+
+### Tools that answer before they are done
+
+The Workspace agent's turns are serial, so its Session tools don't hold one for work it doesn't need to see
+(`workspace-agent/background-work.ts`). Accepted means started, not done; what went wrong (and a new Session's id) arrives as a `[report]`.
+
+| Tool | Answers with | Still refused in the answer | Reported later |
+|---|---|---|---|
+| `spawn_session` | `{accepted, id, runner, note}`, or `{queued: true, …}` | bad arguments, no folder | the Session, or why nothing started |
+| `send_to_session` | `{sent, accepted, requestId, ahead?, duplicate?}` | unknown Session, empty message, blocked on a prompt, being closed | only a message that failed or wasn't seen picked up, quoted |
+| `close_session` | `{closed: true, closedId, teardown: "background", kept}` once every check passed and the record exists | `{closed: false, reason}`: working, unsaved or unpushed work, an upload in flight, undelivered messages | only a teardown that failed or a worktree that stayed |
+| `reopen_session` | `{accepted, id, closedId, note}` | unknown, already reopened, its Workspace not open | the `ReopenResult`, or why not |
+
+Messages to one Session are delivered in order, one at a time; when one fails, the ones behind it are not sent and are named in the
+same report. A cloud box is looked at again right before it is deleted: refused then, it and its tab stay and the closed record is
+taken back. A reopen waits for a teardown still running. What was accepted when the server stopped is in `background_work` and is
+reported once on the next start: a message still waiting as never sent, one being delivered as one that may have arrived.
+A delivery is given up on after 5 minutes; if it had begun typing, the next message still waits for it. A `[report]` itself is only in
+memory until the Workspace agent reads it: a crash in between loses it, like any other report.
+The routes, the app's close button and auto-close still wait for the whole thing.
 
 ### The tab close button (× and ⌘W in the app)
 
@@ -1711,13 +1742,12 @@ softer signal and still pauses builds):
   (`<dataDir>/local-agents.json`). It counts every local herdr agent across all Workspaces: Sessions, Projects, Workers,
   idea agents, fleet tabs, and agents or tabs Shephrd did not start. Not Workspace agents (in-process), not cloud/Instabox
   mirror panes.
-- **A cloud `spawn_session` (`runner: 'cloud'`, or the box taken instead of queueing) returns at once** with
-  `{accepted: true, id: "spawn_…", runner: 'cloud', note}`; the box is made in the background
-  (`workspace-agent/background-spawn.ts`) so the Workspace agent's turn is not held for minutes. How it ended arrives as a
-  `[report]`: the `Spawned` Session (id, branch, request), or why nothing started (cloud caps, no origin, …; the ledger request
-  is cancelled as before). A second call for the same title while it is being made returns the same `id` with
-  `duplicate: true`. Because the cap check now runs in the background, a refusal past the cloud caps in the over-the-limit case
-  is a failure `[report]` rather than a local queue entry.
+- **`spawn_session` returns at once**, for a box and for a local Session, with `{accepted: true, id: "spawn_…", runner, note}`;
+  the start runs in the background (`workspace-agent/background-spawn.ts`) so the Workspace agent's turn is not held. How it
+  ended arrives as a `[report]`: the `Spawned` Session (id, branch, request), or why nothing started (cloud caps, no origin, …;
+  the ledger request is cancelled as before). A second call for the same title while it is being made returns the same `id` with
+  `duplicate: true`. Because the cloud cap check runs in the background, a refusal past the caps in the over-the-limit case
+  is a failure `[report]` rather than a local queue entry. A local launch that is queued is still answered as `queued` (next item).
 - `spawn_session` (local runner), `start_project` and `spawn_worker` (local) over the limit return
   `SlotQueuedResult {queued: true, id, position, reason, limit, used}` instead of starting; FIFO, persisted in
   `<dataDir>/local-queue.json` and restored on restart; a queued launch starts by itself when a slot frees (a [report] to the
@@ -1956,12 +1986,14 @@ CloudChatState { source: 'transcript' | 'screen' | 'none'; reason?: 'mirror-down
   `message_project`, `add_routine`, `add_reminder`, `cancel_reminder`, `snooze_reminder`, `book_meeting`,
   `ask_alignment_question`, `finish_alignment`, `start_idea_from_description`, `graduate_idea`, `report_to_workspace`,
   `report_plan`, `close_worker`, `message_worker`, and as detached handlers that may take minutes `start_project` and `spawn_worker`), and writes `CloudReply {id, v, ok, status, result | error}` into the box at
-  `~/.shephrd/inbox/<id>.json` (tmp then rename, over exec stdin). Path and query params are built from validated args;
+  `~/.shephrd/inbox/<id>.json` (tmp then rename, over the channel or exec stdin). Path and query params are built from validated args;
   a line with any other key (a route, method, header), an unknown tool, bad args or another `v` gets an `ok: false`
   reply (400/404) and runs nothing (a tool in `NOT_YET` would answer 501; none is left). `request_secret` runs a
   handler (open → poll → close; the value goes into the box only: "Secret requests" above). Args
   strings are capped at 32 KB, lines at 64 KB, replies at 256 KB (413). At most once per id. The box is read every 1 s
-  while a call is open or was made in the last 10 s, else 3 s. The plugin waits up to 60 s (15 s for reports) and then
+  while a call is open or was made in the last 10 s, else 3 s; while its push channel is up (working or blocked boxes:
+  one ssh process whose relay sends new outbox lines at once and writes the replies, `server/src/cloud/channel.ts`) the
+  read is a 30 s safety net. The plugin waits up to 60 s (15 s for reports) and then
   returns `{pending: true, id, note}`. Old `report` / `plan` lines still work (run as those tools, no reply).
 - **File pull (#189).** `publish_artifact` and `report_to_workspace` `media` paths from a box are the box's paths: the
   plugin adds the box's `cwd` and the server pulls the files over `instabox exec` (`server/src/cloud/pull.ts`), never
@@ -2039,8 +2071,10 @@ CloudChatState { source: 'transcript' | 'screen' | 'none'; reason?: 'mirror-down
   reason (leased Macs on the account don't count; Settings → Instabox overrides both) (the agent then runs it locally), and `spawn_worker` / `start_project` from a box the same way; at 80% of the daily cap the spawn result carries a `warning`.
 - **Config.** `SHEPHRD_CLOUD_SNAPSHOT` (from `npm run cloud:snapshot -w @shephrd/server -- <owner/repo>`),
   `SHEPHRD_CLOUD_TEMPLATE` (`agent-browser` when no snapshot), `SHEPHRD_CLOUD_VCPUS` / `_MEM_MIB` (2 / 4096),
+  `SHEPHRD_CLOUD_DEPS` (`foreground` makes a new box finish `npm ci` before its agent starts; by default it runs in the
+  background and the agent's shell waits for it when a command needs it),
   `SHEPHRD_CLOUD_AUTO_SUSPEND_MIN` (10), `SHEPHRD_CLOUD_CLAUDE_SECRET` / `SHEPHRD_CLOUD_GH_SECRET` (Instabox Secret names,
-  `CLAUDE_CODE_OAUTH_TOKEN` / `GH_TOKEN`). Token values are never passed by Shephrd.
+  `CLAUDE_CODE_OAUTH_TOKEN` / `GH_TOKEN`), `SHEPHRD_CLOUD_CHANNEL=0` (no push channel, polling only). Token values are never passed by Shephrd.
 
 ## Server setup
 

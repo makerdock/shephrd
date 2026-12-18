@@ -43,6 +43,19 @@ test('a hung run times out and aborts the runner', async () => {
   assert.match(lines[0] ?? "", /timed out/);
 });
 
+test('a spawn that failed stops the pass: the runner is aborted, nothing is salvaged, null', async () => {
+  const ac = new AbortController();
+  const lines: string[] = [];
+  let aborted = false;
+  let salvaged = false;
+  const runner: EnrichRunner = ({ signal, notes }) => (notes.push('found'), new Promise(() => signal.addEventListener('abort', () => (aborted = true))));
+  const pass = enrichPrompt(input, { runner, salvager: async () => ((salvaged = true), 'x'), signal: ac.signal, log: (l) => lines.push(l) });
+  ac.abort();
+  assert.equal(await pass, null);
+  assert.deepEqual([aborted, salvaged], [true, false]);
+  assert.match(lines[0] ?? '', /\[enrich\] stopped after .*cancelled/);
+});
+
 test('disabled in settings never runs the runner', async () => {
   let ran = false;
   const add = await enrichPrompt(input, { settings: { ...DEFAULT_ENRICH_SETTINGS, enabled: false }, runner: async () => ((ran = true), 'x'), ...quiet });

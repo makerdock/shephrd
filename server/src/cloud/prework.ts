@@ -54,13 +54,98 @@ done
 `;
 }
 
+/** `npm ci` in the foreground, with the box env. A failure warns and carries on (the agent can retry; the brief footer says to check `df /tmp`). */
+const npmCiCommand = (ok = '', failed = '') =>
+  `{ npm ci --no-audit --no-fund --loglevel=error >&2${ok}; } || { echo 'prework: npm ci failed; the agent must rerun it (check df /tmp and df /data)' >&2${failed}; }`;
+
 /**
- * Script part: the clone's first `npm ci`, with the box env, so node_modules is complete before the agent starts. A
- * failure warns and carries on (the agent can retry; the brief footer says to check `df /tmp`).
+ * The longest the background `npm ci` gets (about what the setup exec's own 10 minutes gave it in the foreground). Then it is
+ * stopped and counts as failed, so an install that hangs never keeps the agent out of its shell. Shorter than `DEPS_WAIT_S`.
  */
-export function npmCiScript(): string {
-  return `if [ -f package-lock.json ]; then
-  npm ci --no-audit --no-fund --loglevel=error >&2 || echo 'prework: npm ci failed; the agent must rerun it (check df /tmp and df /data)' >&2
+export const DEPS_INSTALL_S = 500;
+/** The longest `deps-wait` / the Bash gate hold a command while `npm ci` runs; under the hook's own timeout, which would let the command through. */
+export const DEPS_WAIT_S = 540;
+export const DEPS_HOOK_TIMEOUT_S = 600;
+/** What a box's brief says about the background install. */
+export const DEPS_NOTE =
+  'Dependencies: if the repo has a package-lock.json, Shephrd runs `npm ci` in the background while you start reading. A shell command that needs the install (npm, npx, node, tests, git commit, anything in node_modules) waits for it by itself, so just run it; to wait explicitly, run `~/.shephrd/deps-wait` (exit 0 = installed). Never start a second `npm ci` while it runs, and do not judge node_modules from a file listing before it is done. If you are told the install failed, read `~/.shephrd/deps.log` and rerun `npm ci` yourself.';
+
+/**
+ * Is this Bash command safe on a half-installed tree? Exit 0: yes, every part of it only reads (git, grep, ls, …). Exit 1:
+ * wait. Quotes are not parsed: a separator inside a string only makes a command wait that needn't, never the reverse.
+ * No single quote in it: it travels inside bash's single quotes.
+ */
+const DEPS_FREE_JS = `let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{
+let c="";try{c=String(JSON.parse(s).tool_input.command||"")}catch{}
+if(!c.trim()||/node_modules|\`|\\$\\(|[<>]\\(/.test(c))process.exit(1);
+const free=/^(cat|cd|cut|date|echo|gh|grep|head|jq|ls|mkdir|printf|pwd|rg|sed|sort|stat|tail|tr|tree|true|uniq|wc|which)$/;
+const git=/^git( -C [^ ]+)?( --no-pager)? (blame|branch|diff|fetch|grep|log|ls-files|remote|rev-parse|show|status)( |$)/;
+const parts=c.replace(/[0-9]?>&[0-9]/g,"").replace(/&>/g,">").split(/[|;&\\n]+/).map(x=>x.trim()).filter(Boolean);
+process.exit(parts.every(x=>{const w=x.split(/\\s+/)[0];
+if(w==="find")return !/ -(exec|ok|delete|fprint)/.test(x);
+if(w==="sed")return !/ (-[a-zA-Z]*i|--in-place)/.test(x);
+return free.test(w)||git.test(x)})?0:1)})`;
+
+/** `~/.shephrd/deps-wait [seconds]`: 0 installed (or nothing to install), 1 the install failed or died, 75 still running. The lock is the truth: the kernel drops it when the installer dies. */
+const DEPS_WAIT = `#!/bin/bash
+d="$HOME/.shephrd"
+st() { cat "$d/deps-status" 2>/dev/null || echo none; }
+if [ "$(st)" = installing ]; then
+  flock -s -w "\${1:-${DEPS_WAIT_S}}" "$d/deps.lock" true || { echo "npm ci is still running in this box; run the command again to keep waiting" >&2; exit 75; }
+fi
+case "$(st)" in ok|none) exit 0 ;; esac
+echo "The background npm ci did not finish, so node_modules is missing or incomplete. Last lines of ~/.shephrd/deps.log:" >&2
+tail -n 5 "$d/deps.log" >&2 2>/dev/null
+echo "Run npm ci yourself before any test, lint or build (check df /tmp and df /data first)." >&2
+exit 1
+`;
+
+/**
+ * The box's `PreToolUse` hook for Bash (`~/.claude/settings.json`): while `npm ci` runs, a command that may touch the
+ * install waits here; after a failed install the first such command is refused once with the reason (exit 2), so the agent
+ * always knows. Reading commands, and every command once the install is in, pass at once.
+ */
+const DEPS_GATE = `#!/bin/bash
+d="$HOME/.shephrd"
+case "$(cat "$d/deps-status" 2>/dev/null)" in installing|failed) ;; *) exit 0 ;; esac
+in=$(cat)
+printf %s "$in" | node -e '${DEPS_FREE_JS}' 2>/dev/null && exit 0
+"$d/deps-wait" ${DEPS_WAIT_S} && exit 0
+rc=$?
+[ "$rc" = 75 ] && exit 2
+echo reported > "$d/.deps-status.tmp" && mv -f "$d/.deps-status.tmp" "$d/deps-status"
+printf %s "$in" | grep -qE 'npm (ci|i|install)' && exit 0
+exit 2
+`;
+
+/**
+ * Script part: the clone's `npm ci` in the background, so a long install doesn't hold up the agent's first token. The
+ * installer holds `~/.shephrd/deps.lock` from before this part returns until its result is in `deps-status`
+ * (`installing` → `ok` / `failed`), and `deps-gate` (registered as a hook by prework) keeps the agent's shell off the
+ * half-installed tree. `setsid` and redirected stdio let it outlive the exec. A box without `flock`, `setsid` or `timeout`, or a
+ * failure to take the lock's file, installs in the foreground as before.
+ */
+export function depsScript(background = true): string {
+  return `set_deps() { echo "$1" > "$HOME/.shephrd/.deps-status.tmp" && mv -f "$HOME/.shephrd/.deps-status.tmp" "$HOME/.shephrd/deps-status"; }
+cat > "$HOME/.shephrd/deps-wait" <<'SHEPHRD_DEPS_WAIT'
+${DEPS_WAIT}SHEPHRD_DEPS_WAIT
+cat > "$HOME/.shephrd/deps-gate" <<'SHEPHRD_DEPS_GATE'
+${DEPS_GATE}SHEPHRD_DEPS_GATE
+chmod 0755 "$HOME/.shephrd/deps-wait" "$HOME/.shephrd/deps-gate"
+if [ ! -f package-lock.json ]; then
+  set_deps none
+elif [ ${background ? 1 : 0} = 1 ] && command -v flock >/dev/null 2>&1 && command -v setsid >/dev/null 2>&1 && command -v timeout >/dev/null 2>&1 && : >> "$HOME/.shephrd/deps.lock"; then
+  exec 8>>"$HOME/.shephrd/deps.lock"
+  if flock -n 8; then
+    set_deps installing
+    setsid bash -c 'nice -n 10 timeout -k 10 ${DEPS_INSTALL_S} npm ci --no-audit --no-fund --loglevel=error 8>&- && r=ok || r=failed
+echo "$r" > "$HOME/.shephrd/.deps-status.tmp" && mv -f "$HOME/.shephrd/.deps-status.tmp" "$HOME/.shephrd/deps-status"' </dev/null >"$HOME/.shephrd/deps.log" 2>&1 &
+  else
+    echo 'prework: npm ci is already running in this box' >&2
+  fi
+  exec 8>&-
+else
+  ${npmCiCommand(' && set_deps ok', ' && set_deps failed')}
 fi
 `;
 }
@@ -87,6 +172,8 @@ export interface PreworkInput {
   nomacReason?: string | null;
   /** Name (never the value) of the Instabox Secret holding the GitHub token, for the auth failure message. Default `GH_TOKEN`. */
   githubSecret?: string;
+  /** `npm ci` in the background (default), or before the agent starts (`SHEPHRD_CLOUD_DEPS=foreground`). */
+  backgroundDeps?: boolean;
   /** What the registry says every box gets (`skills/cloud-spec.ts enabledCloudSkills` plus the built-ins). Default: the built-ins. */
   skills?: readonly BoxSkillSpec[];
 }
@@ -443,27 +530,39 @@ export function nomacStatusScript(reason: string | null | undefined): string {
   return `echo '${b64(line)}' | base64 -d > "$HOME/.shephrd/nomac-status"\n`;
 }
 
-/**
- * Prepare the box for a Session and start Claude Code: make sure tmux and Claude Code are there (`ensureToolsScript`),
- * clone the repo if the snapshot didn't, fetch, create the branch
- * from `origin/<base>`, write the brief and `context.json`, reinstall the shephrd plugin from the base branch and check
- * the pinned skills (`pluginRefreshScript`, `pluginSkillsInstallScript`, `skillsInstallScript`), trust the folder for Claude Code, and start Claude
- * Code in tmux with the brief as its first message. Idempotent enough to re-run after a failed step: an existing branch is checked out, an existing
- * tmux session is left alone.
- */
-export function preworkScript(input: PreworkInput): string {
+/** A start's setup without its brief: everything `prepareScript` can do while the brief is still being written. */
+export type PrepareInput = Omit<PreworkInput, 'brief'>;
+
+/** Bash: `mark <name>` prints `SHEPHRD_STAGE <name> <ms since the last mark>` (0 on a bash without EPOCHREALTIME). Read by `parseStages`. */
+const MARK = `now_us() { local n=\${EPOCHREALTIME:-0}; echo "\${n/[.,]/}"; }
+mark() { local n; n=$(now_us); echo "SHEPHRD_STAGE $1 $(( (n - last_mark) / 1000 ))"; last_mark=$n; }
+last_mark=$(now_us)
+`;
+
+/** The setup script's own timings, from its stdout. */
+export function parseStages(stdout: string): { name: string; ms: number }[] {
+  return [...stdout.matchAll(/^SHEPHRD_STAGE ([a-z-]{1,20}) (\d{1,9})$/gm)].map((m) => ({ name: `box.${m[1]}`, ms: Number(m[2]) }));
+}
+
+/** The setup body: tools, repo and branch, dependencies, plugin, skills, settings. Needs no brief and starts no agent. */
+function prepareBody(input: PrepareInput): string {
   const dir = repoDir(input.repo);
   if (!BRANCH_RE.test(input.branch)) throw new PreworkInputError(`bad branch ${JSON.stringify(input.branch)}`);
   if (!REF_RE.test(input.base) || input.base.startsWith('-')) throw new PreworkInputError(`bad base ${JSON.stringify(input.base)}`);
   return `set -euo pipefail
 export GIT_TERMINAL_PROMPT=0
-${ensureToolsScript()}${ensureNomacScript()}mkdir -p "$HOME/.shephrd" ${WORK_ROOT}
-${nomacStatusScript(input.nomacReason)}${boxEnvScript()}${ensureGitAuthScript()}${ensureGitTlsScript(input.repo, input.githubSecret)}if [ ! -d '${dir}/.git' ]; then
+${MARK}${ensureToolsScript()}${ensureNomacScript()}mkdir -p "$HOME/.shephrd" ${WORK_ROOT}
+${nomacStatusScript(input.nomacReason)}${boxEnvScript()}${ensureGitAuthScript()}mark tools
+# The snapshot's clone: a fetch that works is the proof that git reaches GitHub, so the probe runs only when it doesn't.
+if ! { [ -d '${dir}/.git' ] && git -C '${dir}' fetch --quiet origin 2>/dev/null; }; then
+${ensureGitTlsScript(input.repo, input.githubSecret)}if [ ! -d '${dir}/.git' ]; then
   gh auth setup-git >/dev/null 2>&1 || true
   git clone --quiet 'https://github.com/${input.repo}.git' '${dir}'
+else
+  ( cd '${dir}' && git fetch --quiet origin )
+fi
 fi
 cd '${dir}'
-git fetch --quiet origin
 # A fresh box has no git identity; commits are authored as the agent, repo-local (nothing global changes).
 git config user.name >/dev/null || git config user.name 'Claude (Shephrd cloud Session)'
 git config user.email >/dev/null || git config user.email 'noreply@anthropic.com'
@@ -474,11 +573,19 @@ elif git show-ref --verify --quiet 'refs/remotes/origin/${input.branch}'; then
 else
   git switch --quiet -c '${input.branch}' 'origin/${input.base}'
 fi
-${npmCiScript()}echo '${b64(input.brief)}' | base64 -d > "$HOME/.shephrd/brief.md"
+mark git
+${depsScript(input.backgroundDeps !== false)}mark deps
 echo '${b64(contextJson(input.context))}' | base64 -d > "$HOME/.shephrd/context.json"
 : > "$HOME/.shephrd/outbox.jsonl"
 rm -rf "$HOME/.shephrd/inbox" "$HOME/.shephrd/pending" && mkdir -p "$HOME/.shephrd/inbox"
-${pluginRefreshScript(input.base)}${pluginSkillsInstallScript()}${skillsInstallScript(input.skills)}node -e '
+# The plugin (four claude CLI runs) and the pinned skills write different folders, so they go side by side.
+{
+${pluginRefreshScript(input.base)}${pluginSkillsInstallScript()}} &
+plugin_job=$!
+${skillsInstallScript(input.skills)}wait "$plugin_job" || true
+mark plugin-skills
+# After the plugin: \`claude plugin\` writes these two files as well.
+node -e '
 const fs = require("fs"), p = require("os").homedir() + "/.claude.json";
 let j = {}; try { j = JSON.parse(fs.readFileSync(p, "utf8")); } catch {}
 j.hasCompletedOnboarding = true;
@@ -492,8 +599,20 @@ fs.mkdirSync(sd, { recursive: true });
 let t = {}; try { t = JSON.parse(fs.readFileSync(s, "utf8")); } catch {}
 t.skipDangerousModePermissionPrompt = true;
 t.env = Object.assign({}, t.env, { CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1", DISABLE_AUTOUPDATER: "1" }, JSON.parse(process.argv[2]));
+// The gate that keeps the agent shell off a half-installed node_modules (depsScript).
+const gate = require("os").homedir() + "/.shephrd/deps-gate";
+t.hooks = t.hooks || {};
+t.hooks.PreToolUse = (t.hooks.PreToolUse || []).filter((x) => !JSON.stringify(x).includes("/.shephrd/deps-gate")).concat({ matcher: "Bash|Monitor", hooks: [{ type: "command", command: JSON.stringify(gate), timeout: ${DEPS_HOOK_TIMEOUT_S} }] });
 fs.writeFileSync(s, JSON.stringify(t, null, 2));
 ' '${dir}' '${JSON.stringify(BOX_ENV)}'
+mark settings
+`;
+}
+
+/** The last step: write the brief and start Claude Code in tmux with it as the first message. An existing tmux session is left alone. */
+function launchBody(repo: string, brief: string): string {
+  const dir = repoDir(repo);
+  return `echo '${b64(brief)}' | base64 -d > "$HOME/.shephrd/brief.md"
 if ! tmux has-session -t ${TMUX_SESSION} 2>/dev/null; then
   tmux new-session -d -s ${TMUX_SESSION} -x 200 -y 50 -c '${dir}' \\
     -e SHEPHRD_CLOUD=1 ${Object.entries(BOX_ENV).map(([k, v]) => `-e ${k}=${v}`).join(' ')} -e CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1 -e DISABLE_TELEMETRY=1 -e DISABLE_ERROR_REPORTING=1 \\
@@ -501,6 +620,35 @@ if ! tmux has-session -t ${TMUX_SESSION} 2>/dev/null; then
 fi
 echo SHEPHRD_PREWORK_OK
 `;
+}
+
+/**
+ * Prepare the box for a Session and start Claude Code, in one exec: make sure tmux and Claude Code are there
+ * (`ensureToolsScript`), fetch (or clone, when the snapshot didn't), create the branch from `origin/<base>`, start
+ * `npm ci` in the background (`depsScript`), write `context.json`, reinstall the shephrd plugin from the base branch beside
+ * the pinned skills (`pluginRefreshScript`, `pluginSkillsInstallScript`, `skillsInstallScript`), trust the folder for Claude
+ * Code, then write the brief and start Claude Code in tmux with it as its first message. Idempotent enough to re-run after a
+ * failed step: an existing branch is checked out, an existing tmux session is left alone.
+ *
+ * When the brief isn't written yet (enrichment is still running), `lifecycle.ts` sends the same two halves as two execs
+ * instead: `prepareScript` at once, `launchScript` when the brief is there.
+ */
+export function preworkScript(input: PreworkInput): string {
+  return `${prepareBody(input)}${launchBody(input.repo, input.brief)}`;
+}
+
+/** `preworkScript` up to, but not including, the brief and Claude Code. */
+export function prepareScript(input: PrepareInput): string {
+  return `${prepareBody(input)}echo SHEPHRD_PREWORK_OK
+`;
+}
+
+/** The rest, for a box `prepareScript` finished in: the same shell env (tmux's server inherits it), the brief, Claude Code. */
+export function launchScript(repo: string, brief: string): string {
+  return `set -euo pipefail
+export GIT_TERMINAL_PROMPT=0 PATH="$HOME/.local/bin:$PATH"
+. "${BOX_ENV_FILE}"
+${launchBody(repo, brief)}`;
 }
 
 /** Read the outbox from a byte offset: first line is the file's size, then at most `max` bytes from `offset`. */

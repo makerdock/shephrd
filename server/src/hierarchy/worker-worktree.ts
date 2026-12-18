@@ -1,12 +1,18 @@
 import { execFile } from 'node:child_process';
 import { mkdir } from 'node:fs/promises';
 import path from 'node:path';
+import { oneWorktreeAdd } from '../worktrees/git.ts';
 import { promisify } from 'node:util';
 import { closeTab, createTab, createWorktree, removeWorktree } from '../herdr/client.ts';
 import { repoFolder, worktreeDir } from '../workspace-agent/sessions.ts';
 import { isLinkedWorktree } from './auto-start.ts';
 
-const run = promisify(execFile);
+const exec = promisify(execFile);
+/** `exec`, with every `git worktree add` waiting its turn (worktrees/git.ts). */
+const run = (cmd: string, args: string[], opts: { timeout?: number } = {}) => {
+  const go = () => exec(cmd, args, { ...opts, encoding: 'utf8' });
+  return args.includes('worktree') && args.includes('add') ? oneWorktreeAdd(go) : go();
+};
 
 /** A Worker's checkout and where it runs; `remove` undoes both (the failure path of a spawn). */
 export interface WorkerWorktree {

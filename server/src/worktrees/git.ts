@@ -14,6 +14,17 @@ export async function git(cwd: string, args: string[], timeout = 30_000): Promis
   return stdout;
 }
 
+let adding: Promise<unknown> = Promise.resolve();
+/**
+ * Run a `git worktree add` after the ones before it. With `-b` from a remote branch it writes the upstream to the repo's
+ * config, and git doesn't wait for that lock: of two at once (two Sessions starting), one fails.
+ */
+export function oneWorktreeAdd<T>(add: () => Promise<T>): Promise<T> {
+  const next = adding.then(add, add);
+  adding = next.catch(() => {});
+  return next;
+}
+
 export interface LinkedWorktree {
   /** The worktree's top folder (git's own, so a subfolder resolves to it). */
   top: string;

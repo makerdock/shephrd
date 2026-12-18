@@ -10,7 +10,8 @@ import { headlessEnv, spawnHeadless } from './scope.ts';
  * Prompt enrichment: a short, read-only Agent SDK pass over the Workspace's repo between the Workspace agent's refined
  * prompt and a new Session, so the Session starts with the files, docs, PRs and pitfalls already found instead of
  * rediscovering them. It only ever APPENDS an advisory `## Context Shephrd found` block; the prompt itself is never
- * changed. One query per spawn, no subagents, few turns, a time-box and an output cap. Anything that goes wrong
+ * changed. It runs beside the rest of the spawn (fetch, worktree, box), which waits for it only to write the brief
+ * (`sessions.ts`). One query per spawn, no subagents, few turns, a time-box and an output cap. Anything that goes wrong
  * (timeout, SDK missing, an empty answer) yields `null` and the Session starts with the original prompt: spawning never
  * fails because of enrichment.
  */
@@ -182,10 +183,10 @@ export function cleanAddendum(raw: string, max = ENRICH_MAX_CHARS): string | nul
  */
 export async function enrichPrompt(
   input: EnrichInput,
-  opts: { settings?: EnrichSettings; runner?: EnrichRunner; salvager?: EnrichSalvager; log?: (line: string) => void } = {},
+  opts: { settings?: EnrichSettings; runner?: EnrichRunner; salvager?: EnrichSalvager; log?: (line: string) => void; /** The spawn failed: stop the pass, no salvage, null. */ signal?: AbortSignal } = {},
 ): Promise<string | null> {
   const settings = opts.settings ?? readEnrichSettings();
-  if (!settings.enabled) return null;
+  if (!settings.enabled || opts.signal?.aborted) return null;
   const log = opts.log ?? ((l: string) => console.warn(l));
   const started = Date.now();
   const took = () => `${((Date.now() - started) / 1000).toFixed(1)}s`;
@@ -193,7 +194,13 @@ export async function enrichPrompt(
   const notes: string[] = [];
   const ac = new AbortController();
   let timer: NodeJS.Timeout | undefined;
+  let cancel = () => {};
   const timeout = new Promise<never>((_, reject) => {
+    cancel = () => {
+      ac.abort();
+      reject(new Error('the spawn was cancelled'));
+    };
+    opts.signal?.addEventListener('abort', cancel, { once: true });
     timer = setTimeout(() => {
       ac.abort();
       reject(new Error(`timed out after ${settings.timeoutSeconds}s`));
@@ -210,6 +217,10 @@ export async function enrichPrompt(
     return done(raw, '');
   } catch (err) {
     const reason = (err as Error).message;
+    if (opts.signal?.aborted) {
+      log(`[enrich] stopped after ${took()}: ${reason}`);
+      return null;
+    }
     if (!notes.length) {
       log(`[enrich] skipped (${reason}); spawning with the original prompt`);
       return null;
@@ -217,6 +228,7 @@ export async function enrichPrompt(
     try {
       const sc = new AbortController();
       const t = setTimeout(() => sc.abort(), ENRICH_SALVAGE_SECONDS * 1000);
+      opts.signal?.addEventListener('abort', () => sc.abort(), { once: true });
       try {
         const raw = await (opts.salvager ?? sdkSalvager)({ system: SYSTEM, user, notes, cwd: input.cwd, model: settings.model, signal: sc.signal });
         return done(raw, ` (salvaged after: ${reason})`);
@@ -229,6 +241,7 @@ export async function enrichPrompt(
     }
   } finally {
     clearTimeout(timer);
+    opts.signal?.removeEventListener('abort', cancel);
   }
 }
 

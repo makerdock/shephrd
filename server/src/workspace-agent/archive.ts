@@ -1,6 +1,7 @@
 import { execFile } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { existsSync } from 'node:fs';
+import { oneWorktreeAdd } from '../worktrees/git.ts';
 import { promisify } from 'node:util';
 import type { ChannelContent, ClosedSession, ReopenResult, RequestRecord, SessionOutcome, SessionRecord, WorkKind, Workspace } from '@shephrd/shared';
 import type { Fleet } from '../fleet.ts';
@@ -24,10 +25,10 @@ import { inPrimaryCheckout, refuseWorkspaceRoot } from '../worktrees/primary-gua
 import { mkdir } from 'node:fs/promises';
 import path from 'node:path';
 import { withWorktrees } from '../worktrees/retire.ts';
-import { acceptOwnWorktreeTrust, briefFor, repoFolder, startWhenShellReady, worktreeDir } from './sessions.ts';
+import { acceptOwnWorktreeTrust, briefFor, closeSettled, repoFolder, startWhenShellReady, worktreeDir } from './sessions.ts';
 import { deliverNote } from './outcomes.ts';
 import { carryTodos } from '../store/session-todos.ts';
-import { getRecord, recordOpened, shortenTitle } from '../store/session-records.ts';
+import { clearClosed, getRecord, recordOpened, shortenTitle } from '../store/session-records.ts';
 import { appleWork } from '../cloud/worker-runner.ts';
 
 /**
@@ -37,7 +38,12 @@ import { appleWork } from '../cloud/worker-runner.ts';
  * `opencode --session <id>`). Kept in `shephrd.db`; a reopened one leaves the list.
  */
 
-const run = promisify(execFile);
+const exec = promisify(execFile);
+/** `exec`, with every `git worktree add` waiting its turn (worktrees/git.ts). */
+const run = (cmd: string, args: string[], opts: { timeout?: number } = {}) => {
+  const go = () => exec(cmd, args, { ...opts, encoding: 'utf8' });
+  return args.includes('worktree') && args.includes('add') ? oneWorktreeAdd(go) : go();
+};
 
 db.exec(`
   CREATE TABLE IF NOT EXISTS closed_sessions (
@@ -113,6 +119,17 @@ export function recordClosed(c: Omit<ClosedSession, 'id' | 'closedAt'>): string 
   db.prepare(`INSERT INTO closed_sessions (id, workspace_id, closed_at, json) VALUES (?, ?, ?, ?)`).run(cs.id, cs.workspaceId, cs.closedAt, JSON.stringify(cs));
   remember({ kind: 'note', ref: cs.id, workspaceId: cs.workspaceId, text: `Closed "${cs.name}"${cs.branch ? ` (${cs.branch})` : ''}: ${cs.reason}. Reopen with ${cs.id}.` });
   return cs.id;
+}
+
+/**
+ * A close that was recorded and then did not happen (its box was refused at the last look, a restart came first): the
+ * record goes, so the open tab isn't listed as closed too. Never one that was reopened.
+ */
+export function unrecordClosed(id: string): void {
+  const cs = getClosed(id);
+  if (!cs || !db.prepare(`DELETE FROM closed_sessions WHERE id = ? AND reopened_at IS NULL`).run(id).changes) return;
+  clearClosed(id);
+  remember({ kind: 'note', ref: id, workspaceId: cs.workspaceId, text: `"${cs.name}" was not closed after all: it is still open, and ${id} is gone.` });
 }
 
 /** The worktree stayed after all (git refused to remove it). */
@@ -292,18 +309,28 @@ async function worktreeFor(ws: Workspace, branch: string): Promise<string> {
 /** Closed records being reopened right now: a second reopen of one would start its conversation twice in one folder. */
 const reopening = new Set<string>();
 
-/**
- * Reopen a closed Session in a new tab. Refused while the same record is already being reopened, and for a record that
- * was reopened already (its tab, or what that tab became, is where it lives now; `card-targets.ts` `follow`).
- */
-export async function reopenSession(fleet: Fleet, id: string, deps: ReopenDeps = realReopenDeps): Promise<ReopenResult> {
+/** The closed record `id`, when it can be reopened now; throws why not. Reads only the database and the fleet state. */
+export function reopenable(fleet: Pick<Fleet, 'state'>, id: string): ClosedSession {
   const cs = getClosed(id);
   if (!cs) throw new Error(`No closed session ${id}`);
   if (reopening.has(id)) throw new Error(`"${cs.name}" is already being reopened`);
   const done = db.prepare(`SELECT reopened_as FROM closed_sessions WHERE id = ? AND reopened_at IS NOT NULL`).get(id) as { reopened_as: string | null } | undefined;
   if (done) throw new Error(`"${cs.name}" was already reopened${done.reopened_as ? ` as ${done.reopened_as}` : ''}`);
+  if (!fleet.state.workspaces.some((w) => w.id === cs.workspaceId)) throw new Error(`Its Workspace (${cs.workspaceId}) isn't open in herdr`);
+  return cs;
+}
+
+/**
+ * Reopen a closed Session in a new tab. Refused while the same record is already being reopened, and for a record that
+ * was reopened already (its tab, or what that tab became, is where it lives now; `card-targets.ts` `follow`).
+ */
+export async function reopenSession(fleet: Fleet, id: string, deps: ReopenDeps = realReopenDeps): Promise<ReopenResult> {
+  const cs = reopenable(fleet, id);
   reopening.add(id);
   try {
+    // Closed a moment ago and still being torn down: its worktree must not go from under the new tab.
+    await closeSettled(id);
+    if (!getClosed(id)) throw new Error(`"${cs.name}" was not closed after all: its tab is still open`);
     return await reopenClosed(fleet, cs, deps);
   } finally {
     reopening.delete(id);
