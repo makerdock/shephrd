@@ -22,7 +22,7 @@ tail -5 "$OUT/build.log"
 BWT=$ROOT-base
 rm -rf "$BWT"; mkdir -p "$BWT"
 rsync -a --exclude build --exclude nomac-out --exclude .build --exclude node_modules --exclude .git "$ROOT/" "$BWT/"
-(cd "$BWT" && patch -R -p1 < mobile/scripts/before.patch > "$OUT/base.log" 2>&1) && {
+[ -f "$BWT/mobile/scripts/before.patch" ] && (cd "$BWT" && patch -R -p1 < mobile/scripts/before.patch > "$OUT/base.log" 2>&1) && {
   (cd "$BWT/mobile" && xcodegen generate >/dev/null && TEST_RUNNER_SHOTS_DIR="$OUT/shots" TEST_RUNNER_SHOTS_PREFIX=before xcodebuild -project ShephrdMobile.xcodeproj -scheme ShephrdMobileUITests \
      -destination "platform=iOS Simulator,id=$D" -derivedDataPath build/dd \
      -only-testing:ShephrdMobileUITests/BeforeAfterShotsUITests test >> "$OUT/base.log" 2>&1 \
