@@ -57,9 +57,12 @@ final class KeyboardShortcutsUITests: XCTestCase {
         shot("page-orbit-web-chat")
         // ⌘→: Chat → Todo.
         app.typeKey(XCUIKeyboardKey.rightArrow.rawValue, modifierFlags: .command)
-        let todo = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Todo'")).firstMatch
-        XCTAssertTrue(todo.waitForExistence(timeout: 5))
-        sleep(1)
+        // Every built pager page has its own Todo tab, so take the one on screen, not a neighbour's.
+        attachTree("tabs-after-cmd-right")
+        let todo = onScreenTodoTab()
+        XCTAssertTrue(todo.waitForExistence(timeout: 5), "no hittable Todo tab on screen")
+        let selected = NSPredicate(format: "isSelected == true")
+        wait(for: [XCTNSPredicateExpectation(predicate: selected, object: todo)], timeout: 5)
         XCTAssertTrue(todo.isSelected, "⌘→ should select Todo")
         shot("page-orbit-web-todo")
         app.typeKey(XCUIKeyboardKey.leftArrow.rawValue, modifierFlags: .command)
@@ -120,6 +123,16 @@ final class KeyboardShortcutsUITests: XCTestCase {
             usleep(500_000)
         }
         return app.textFields["composer.field"].firstMatch
+    }
+
+    /// The Todo tab of the page on screen: the hittable one (the pager builds neighbours' tabs too).
+    private func onScreenTodoTab() -> XCUIElement {
+        let query = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Todo'"))
+        for _ in 0..<10 {
+            if let tab = query.allElementsBoundByIndex.first(where: \.isHittable) { return tab }
+            usleep(500_000)
+        }
+        return query.firstMatch
     }
 
     private func attachTree(_ name: String) {
