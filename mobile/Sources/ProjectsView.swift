@@ -89,6 +89,8 @@ struct ProjectsHome: View {
                 }
             }
         }
+        // The Overview's Inbox tab: a full-screen sheet over the page and the bar (InboxModal.swift).
+        .inboxModalHost()
         .motion(Motion.quick, value: keyboard)
         // Connecting → the pages (or the error, or "No Workspaces").
         .motion(value: list.isEmpty)

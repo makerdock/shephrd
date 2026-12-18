@@ -560,7 +560,7 @@ async function spawnCloudSession(ws: Workspace, opts: SpawnOpts, spawn: SpawnRun
   // Swift work by the title and the user's own words, never the composed brief; a plan or answer Session never needs NoMac.
   const mac = macVerdict(opts.needsMac, opts.title, `${opts.request}\n${opts.prompt}`, outcome);
   try {
-    out = await spawn.deps.cloud({ ws, title: opts.title, shortName: resolveShortName(opts.title, opts.shortName), kind: opts.kind, outcome, branch, base, repo, requestId: req.id, needsMac: mac.apple, macEvidence: mac.evidence, runnerReason: opts.runnerReason, runnerBy: opts.runnerBy, brief, timer: spawn.timer });
+    out = await spawn.deps.cloud({ ws, title: opts.title, shortName: resolveShortName(opts.title, opts.shortName), kind: opts.kind, outcome, branch, base, repo, requestId: req.id, needsMac: mac.apple, macEvidence: mac.evidence, macText: `${opts.request}\n${opts.prompt}`, runnerReason: opts.runnerReason, runnerBy: opts.runnerBy, brief, timer: spawn.timer });
   } catch (err) {
     if (!existing) {
       req.status = 'cancelled';

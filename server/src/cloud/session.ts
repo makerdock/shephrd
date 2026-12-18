@@ -164,6 +164,8 @@ export interface CloudSpawnInput {
   needsMac?: boolean;
   /** The words that made it Swift/Xcode work, quoted in a refusal (`AppleVerdict.evidence`). */
   macEvidence?: string | null;
+  /** The user's own request text (not the composed `brief`), kept for a later `nomac_key` ask. */
+  macText?: string;
   /** Why it runs in a box and who chose it (`shephrd_runner_reason` / `shephrd_runner_by`). */
   runnerReason?: string;
   runnerBy?: RunnerChosenBy;
@@ -274,6 +276,8 @@ export async function spawnCloud(input: CloudSpawnInput, rt: CloudRuntime = clou
     base: input.base,
     brief: input.brief,
     timer,
+    title: input.title,
+    macText: input.macText,
     ...macFields(input.needsMac, input.macEvidence, input.title, input.outcome),
     // ~/.shephrd/context.json in the box: the SessionStart hook's level line (prework.ts contextJson).
     context: { level: 'project', workspace: input.ws.name, parent: input.ws.id, skill: 'shephrd-project' },
@@ -324,6 +328,8 @@ export interface CloudWorkerInput {
   /** Judged by the caller from the Project's own brief (`hierarchy/workers.ts`); unset, from the title alone, never this composed brief. */
   needsMac?: boolean;
   macEvidence?: string | null;
+  /** The Project's own brief for the task (not the composed footer), kept for a later `nomac_key` ask. */
+  macText?: string;
 }
 
 /**
@@ -339,6 +345,8 @@ export async function startCloudWorker(input: CloudWorkerInput, rt: CloudRuntime
     base: input.base,
     brief: input.brief,
     parentPaneId: input.parentPaneId,
+    title: input.title,
+    macText: input.macText,
     ...macFields(input.needsMac, input.macEvidence, input.title),
     // #191 adds `context` to the prework input: a Worker's is {level: 'worker', parent: input.parentPaneId, …}.
     context: { level: 'worker', workspace: input.ws.name, parent: input.parentPaneId, skill: 'shephrd-project' },
