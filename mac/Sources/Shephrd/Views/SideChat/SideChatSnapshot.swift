@@ -4,9 +4,10 @@ import SwiftUI
 /// `--render-side-chat <dir>`: the right side chat panel (`SideChatPanel`) off screen at 380 pt, on the demo fixtures,
 /// drawn in an `NSHostingView` inside a borderless window that is never shown (so the scroll view and composer draw as
 /// in the app). Nothing is read from or written to a server; the mounts go to a scratch prefs suite, not the app's.
-/// - `side-chat-workspace-agent.png`: the Workspace agent's chat (the default mount).
+/// - `side-chat-supervisor.png`: the Supervisor's chat (the default mount, the Overview page's transcript).
+/// - `side-chat-workspace-agent.png`: the Workspace agent's chat (a saved choice).
 /// - `side-chat-worker.png`: a Worker's chat ("Show scan details on the shared signal", under Share links staging).
-/// - `side-chat-picker.png`: the picker open over the Workspace agent's chat.
+/// - `side-chat-picker.png`: the picker open over the Workspace agent's chat (Supervisor listed first).
 /// - `side-chat-wide-table.png` (#172): a Worker's reply with an 8-column table, a long diff line and a callout: every
 ///   block stays inside the 380 pt panel (the table and the code scroll in their own card, faded at the trailing edge).
 @MainActor
@@ -26,6 +27,8 @@ enum SideChatSnapshot {
         loadWorkerChats(into: store)
         guard let ws = store.selectedWorkspace else { exit(1) }
         var ok = true
+        ok = write(SideChatPanel(), store: store, to: url.appendingPathComponent("side-chat-supervisor.png")) && ok
+        store.setSideChatMount(paneId: AppStore.agentPane(ws.id), workspaceId: ws.id)
         ok = write(SideChatPanel(), store: store, to: url.appendingPathComponent("side-chat-workspace-agent.png")) && ok
         store.setSideChatMount(paneId: workerPane, workspaceId: ws.id)
         ok = write(SideChatPanel(), store: store, to: url.appendingPathComponent("side-chat-worker.png")) && ok

@@ -51,6 +51,9 @@ struct RootView: View {
         return store.showOverview ? "overview" : "tabs"
     }
 
+    /// The side chat's panel is shown unless a reader covers it, or the Overview's Supervisor page (the same chat) is open.
+    private var sideChatShown: Bool { layout.sideChatOpen && !store.readerOpen && !store.supervisorPageShowing }
+
     @ViewBuilder private var shell: some View {
         let _ = RenderProbe.hit("root")
         @Bindable var store = store
@@ -115,7 +118,7 @@ struct RootView: View {
             .background(Theme.surface)
             .motion(Motion.standard, value: bannerKey)
             // A reader (artifact or PR) covers the side chat too; the preference is untouched, so it comes back on close.
-            if layout.sideChatOpen && !store.readerOpen {
+            if sideChatShown {
                 // The side chat's slot, now holding the real panel: the selected Workspace's chats (`SideChatPanel`).
                 // On the Overview or an idea page it keeps showing the last selected Workspace's.
                 SideChatContainer { SideChatPanel() }
@@ -125,7 +128,7 @@ struct RootView: View {
         .background(Theme.canvas)
         // The panels open and close at the pace of a page (`Motion.page`), whatever animation asked for it.
         .motion(Motion.page, value: layout.sidebarCollapsed)
-        .motion(Motion.page, value: layout.sideChatOpen && !store.readerOpen)
+        .motion(Motion.page, value: sideChatShown)
         // Collapsed: the left edge peeks the sidebar in over the page (its own hover state; the page never relayouts).
         .overlay(alignment: .topLeading) {
             if layout.sidebarCollapsed { SidebarPeek() }

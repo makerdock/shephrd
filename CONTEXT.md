@@ -11,19 +11,31 @@ feature/bug the user is working on, and then there are workers."
 **Supervisor** (server level):
 The one agent per Shephrd server, above the Workspace agents: Supervisor → Workspace agent → Project → Worker. It sees
 every Workspace, opens or clones existing repos (never creates one) and sends **Supervisor instructions** to Workspace
-agents (docs/adr/0006-supervisor-agent.md). It is not the old **PA**: the PA is Fleet HQ's retired assistant outside herdr.
+agents (docs/adr/0006-supervisor-agent.md, 0008-supervisor-own-harness-and-role-split.md). It runs on its own harness
+(default `claude-fable-5-2`, not eve), shapes the user's asks and asks a **planner Session** when it lacks context. It is not the old **PA**: the PA is Fleet HQ's retired assistant outside herdr.
 _Avoid_: PA, HQ agent, master agent
 
 **Supervisor instruction**:
-A message the Supervisor sends to one Workspace agent, shown there marked `[from the Supervisor]`. The Workspace agent
-decides what to do with it; capped per turn, per Workspace per hour and by one unanswered at a time.
+A message the Supervisor sends to one Workspace agent, shown there marked `[from the Supervisor]`. It has a `kind` (`plan`,
+`build` by default, `ask`) and a `subject`; the reply returns as a `[report]` carrying that subject, flagged when its turn was
+mixed or failed. The Workspace agent decides what to do with it; capped per turn, per Workspace per hour and by one unanswered at a time.
 _Avoid_: command, order
 
 **Workspace agent** (namespace level):
-The orchestrator of one **Workspace** (a repo folder). There is one Orchestrator per Workspace, found by the token
+The orchestrator of one **Workspace** (a repo folder), in the **manager role**: it runs Sessions and handles what goes wrong
+(stuck work, failing checks, approvals) while the Supervisor shapes the user's asks. New installs and agents default to eve on SubQ. There is one Orchestrator per Workspace, found by the token
 `shephrd_level=workspace` on its Lead pane or by the tab label `Workspace agent`, and it is always shown as the first tab. It can
 read every Project agent and Worker in its Workspace and message any Project agent, through the `shephrd` MCP server.
 _Avoid_: namespace orchestrator (in code), PA, supervisor (that word now means only the **Supervisor**, one level above)
+
+**Manager role**:
+What a Workspace agent does under the Supervisor: starts and watches Sessions, unblocks them, approves non-destructive prompts and
+escalates product calls. It does not need a shaped request, but a Supervisor instruction arrives already shaped.
+
+**Planner Session**:
+A read-only Session (outcome `plan`) a Workspace agent starts when a Supervisor instruction has `kind: plan`. It never edits code or opens a PR;
+its approaches come back to the Supervisor as a `[report]` and then as one decision card.
+_Avoid_: planner agent (that is a **Planner agent**, a Spawned agent of fleet-planner)
 
 **Project**:
 One feature or bug the user is working on: any other Orchestrator (tab) in the Workspace. Its **Project agent** is the tab's

@@ -326,6 +326,11 @@ export interface WorkspaceAgentState {
    */
   queue: QueuedInput[];
   error: string | null;
+  /**
+   * A non-fatal notice the agent keeps showing while it applies (the Supervisor: "claude-fable-5-2 was rejected, running on
+   * the default model"). Absent or null = none. Unlike `error` a finished turn does not clear it; the next start does.
+   */
+  warning?: string | null;
   lastActivityAt: number;
   /**
    * Where it is on a changed config (Settings → General → Agents): absent from older servers. See `AgentConfigState`.
@@ -351,6 +356,30 @@ export interface AgentConfigState {
   revertable?: true;
   /** Epoch ms the phase began. */
   since: number;
+}
+
+/**
+ * The Supervisor's own harness (`<dataDir>/supervisor-harness.json`, server `supervisor/harness.ts`), separate from the
+ * Workspace agents' `OrchestratorHarness`: eve is not offered (it reads its instructions from a Workspace route).
+ */
+export type SupervisorHarness = 'claude' | 'codex' | 'devin';
+
+/** `GET`/`PUT /api/supervisor/harness`: same shape as `OrchestratorHarnessStatus`, without eve. */
+export interface SupervisorHarnessStatus {
+  /** `sdk` exactly when harness is `claude`; Codex and Devin run on `acpx`. */
+  driver: 'sdk' | 'acpx';
+  harness: SupervisorHarness;
+  /** The model in effect (default `claude-fable-5-2` on Claude); null on acpx = the harness's own default. */
+  model: string | null;
+  /** What `model` falls back to when cleared, when the server knows it (Claude: `claude-fable-5-2`). */
+  defaultModel?: string | null;
+}
+
+/** `PUT /api/supervisor/harness` body: a PATCH, each field absent (untouched), null (back to the default) or a value. */
+export interface SupervisorHarnessUpdate {
+  driver?: 'sdk' | 'acpx' | null;
+  harness?: SupervisorHarness | null;
+  model?: string | null;
 }
 
 /** Whose turn it is in a Project or Session. See `Orchestrator.phase`. */
@@ -786,6 +815,8 @@ export interface WorkspaceAgentMessageRequest {
 export interface MessageSendResult {
   ok: true;
   duplicate?: boolean;
+  /** `supervisor`: a typed reply on a Needs-you card went to the Supervisor's chat instead of the card's agent (T6). */
+  via?: 'supervisor';
 }
 
 // ---- Chat cards: questions answered, and decisions asked, in the Workspace agent's chat -----

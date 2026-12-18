@@ -130,7 +130,7 @@ export function countSupervisorTurn(now = Date.now()): SupervisorState {
 /** What the caps count, persisted so a restart does not reset them: when each Workspace was last instructed, and which instructions still wait for a reply. */
 export interface InstructionLedger {
   sent: Record<string, number[]>;
-  open: Record<string, { requestId: string; at: number }[]>;
+  open: Record<string, { requestId: string; at: number; subject?: string }[]>;
 }
 
 /** An instruction with no reply after this long counts as answered, so a lost reply cannot block a Workspace forever. */

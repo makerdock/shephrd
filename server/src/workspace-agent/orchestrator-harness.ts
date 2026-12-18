@@ -4,6 +4,9 @@ import { createHash } from 'node:crypto';
 import type { OrchestratorHarness, OrchestratorHarnessStatus, OrchestratorHarnessUpdate, TabAgentKind } from '@shephrd/shared';
 import { config } from '../config.ts';
 import { readHarnessSettings, writeHarnessSettings } from '../settings.ts';
+import { db } from '../store/db.ts';
+import { envValue } from '../secrets/env.ts';
+import { keyValue } from '../secrets/registry.ts';
 
 /**
  * Which driver and harness the headless Workspace agent runs on (docs/plans/orchestrator-harness.md): the embedded
@@ -52,11 +55,12 @@ function writeOrchestratorHarness(s: Stored) {
   fs.chmodSync(file(), 0o600);
 }
 
-/** The effective setting: what `start()` runs. */
-export function orchestratorHarnessStatus(): OrchestratorHarnessStatus {
-  return statusOf(readOrchestratorHarness());
-}
+const hasFile = () => fs.existsSync(file());
 
+/**
+ * The pre-eve-default resolution of a stored setting: what an install with this file content ran on. Used to pin
+ * existing installs and by the live config switch to compare settings.
+ */
 function statusOf(s: Stored): OrchestratorHarnessStatus {
   // eve (eve-agent/, server/src/eve/): its own driver, never chosen by the primary Session harness. `model` is eve's.
   if (s.driver === 'eve' || (s.harness === 'eve' && s.driver !== 'sdk')) return { driver: 'eve', harness: 'eve', model: s.model };
@@ -67,6 +71,86 @@ function statusOf(s: Stored): OrchestratorHarnessStatus {
   // clears it (`updateOrchestratorHarness`), and a legacy acpx + claude file never named a Claude model.
   if (harness === 'claude') return { driver: 'sdk', harness, model: s.driver === 'sdk' ? s.model : null };
   return { driver: 'acpx', harness, model: s.model };
+}
+
+/**
+ * Can eve run here? It needs a SubQ (or `SHEPHRD_EVE_API_KEY`) key and a usable base URL (`SHEPHRD_EVE_BASE_URL`, else
+ * SubQ's own). Same lookups as `eveModelSettings` (eve/settings.ts), which imports this file and so can't be called here.
+ */
+export function eveRunnable(env: NodeJS.ProcessEnv = process.env): boolean {
+  if (!keyValue('eve', env)) return false;
+  const base = envValue('SHEPHRD_EVE_BASE_URL', env).value;
+  if (!base) return true;
+  try {
+    return /^https?:$/.test(new URL(base).protocol);
+  } catch {
+    return false;
+  }
+}
+
+/** The notice shown when the default would be eve but it can't run (the agent runs on Claude instead). Null otherwise. */
+export function eveFallbackNotice(): string | null {
+  if (hasFile() || eveRunnable()) return null;
+  return 'eve (SubQ) is the default Workspace agent, but no SubQ key is set, so it runs on Claude for now. Add the key in Settings → Keys, or pick a harness in Settings → General.';
+}
+
+/**
+ * The effective setting: what `start()` runs. With no `orchestrator-harness.json` (a fresh install: `pinExistingInstall`
+ * wrote the file for every other) the default is eve on SubQ, or Claude when eve can't run. The fallback is only
+ * resolved here, never written, so adding the key switches the default to eve at the next start of a NEW agent.
+ */
+export function orchestratorHarnessStatus(): OrchestratorHarnessStatus {
+  if (!hasFile()) return eveRunnable() ? { driver: 'eve', harness: 'eve', model: null } : { driver: 'sdk', harness: 'claude', model: null };
+  return statusOf(readOrchestratorHarness());
+}
+
+/**
+ * What a given agent starts on. An agent with a recorded session keeps its recorded driver (`workspace_agents.driver`)
+ * while the setting is only the default (no file): a changed default never moves it. Only an agent with no session yet
+ * resolves the default. An explicit setting (a file) applies to everyone, as before (a switch hands off).
+ */
+export function orchestratorHarnessFor(recordedDriver: string | null | undefined): OrchestratorHarnessStatus {
+  const status = orchestratorHarnessStatus();
+  if (hasFile() || !recordedDriver) return status;
+  if (recordedDriver === 'sdk') return { driver: 'sdk', harness: 'claude', model: null };
+  if (recordedDriver === 'eve') return { driver: 'eve', harness: 'eve', model: null };
+  const m = /^acpx-(codex|devin)$/.exec(recordedDriver);
+  return m ? { driver: 'acpx', harness: m[1] as OrchestratorHarness, model: null } : status;
+}
+
+/**
+ * Is this install new? No harness file and none of the state a used install leaves: a Workspace agent row, a playbook (global or per Workspace), or the primary-harness / orchestrator-endpoint settings files.
+ * `dataDir` itself isn't a signal: opening the database and logs creates files before any boot code runs.
+ */
+export function isFreshInstall(dir = config.dataDir, hasAgents: () => boolean = hasAgentRows): boolean {
+  if (fs.existsSync(path.join(dir, 'orchestrator-harness.json'))) return false;
+  for (const f of ['settings.json', 'orchestrator-model.json']) if (fs.existsSync(path.join(dir, f))) return false;
+  try {
+    if (fs.readdirSync(path.join(dir, 'playbook')).length > 0) return false;
+  } catch {
+    // no playbook folder
+  }
+  return !hasAgents();
+}
+
+function hasAgentRows(): boolean {
+  try {
+    return !!db.prepare(`SELECT 1 FROM workspace_agents LIMIT 1`).get();
+  } catch {
+    return false; // table not created yet: no agent ever ran
+  }
+}
+
+/**
+ * Boot, before any agent starts: an install that predates the eve default and has no harness file gets one that pins what
+ * it runs today (the old resolution), so the new default never reaches it. A fresh install gets none. Idempotent, never
+ * overwrites a file. Answers whether it wrote.
+ */
+export function pinExistingInstall(hasAgents: () => boolean = hasAgentRows): boolean {
+  if (hasFile() || isFreshInstall(config.dataDir, hasAgents)) return false;
+  const s = statusOf({ driver: null, harness: null, model: null });
+  writeOrchestratorHarness({ driver: s.driver, harness: s.harness, model: s.model });
+  return true;
 }
 
 /**

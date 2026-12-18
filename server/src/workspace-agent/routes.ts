@@ -57,6 +57,7 @@ import { wireReports } from './reports.ts';
 import { FeedbackError, feedbackReportText, readFeedbackBody, submitFeedback } from './feedback.ts';
 import { mediaWarning } from './visual-proof.ts';
 import { deliveryTap, reportTap } from '../prodwatch/pipeline.ts';
+import { isButtonPick, parseCardReply, relayTypedReply, tellSupervisor } from './card-reply.ts';
 import { applySupersedes, openCardFacts, openCardSummaries, readExplicit, recordAnswer, recordDecision, replyToDecision, resolveCard, ResolveCardError } from './chat-ask.ts';
 import { dedupeResult, planCard, prKeys } from './card-dedupe.ts';
 import { decorate, watchDecisions } from './chat-decisions.ts';
@@ -440,6 +441,22 @@ export function workspaceAgentRouter(fleet: Fleet, prompts: PromptParser) {
       return void res.status(err instanceof ChipError || err instanceof UploadError ? err.status : 500).json({ error: (err as Error).message });
     }
     const message = withAttachments(body, images);
+    // A typed reply or question on a Needs-you card goes to the Supervisor (card-reply.ts); a button pick resolves as before
+    // and the Supervisor is told after. Off / Read-only, or a Supervisor that refuses the turn: it goes on to this agent.
+    const tag = parseCardReply(text);
+    const card = tag ? attention.card(tag.id) : null;
+    let pick = false;
+    if (tag && card && card.workspaceId === w.id) {
+      pick = isButtonPick(w.id, tag, agentPane(w.id));
+      if (!pick) {
+        const via = relayTypedReply(fleet, card, tag, clientIdOf(req.body));
+        if (via) {
+          // The card is answered as it is today (a decision card goes away), whoever reads the words.
+          if (via === 'supervisor') replyToDecision(fleet, w.id, text, agentPane(w.id));
+          return void res.json({ ok: true, ...(via === 'duplicate' ? { duplicate: true } : { via: 'supervisor' }), agent: agents.state(w.id) });
+        }
+      }
+    }
     // Retry of a message that did go through: answer as sent, don't send it twice (http/client-ids.ts). Through means
     // in the chat, or that very message still waiting in the agent's queue (not any count: it can be off); one the agent dropped is sent again.
     const clientId = clientIdOf(req.body);
@@ -458,6 +475,7 @@ export function workspaceAgentRouter(fleet: Fleet, prompts: PromptParser) {
       });
       // A quick reply (or a typed choice) answers one of the agent's decision cards: the card goes away (chat-ask.ts).
       replyToDecision(fleet, w.id, text, agentPane(w.id));
+      if (pick) tellSupervisor(card, `picked "${tag!.text.slice(0, 80)}"`);
       res.json({ ok: true, agent: agents.state(w.id) });
     } catch (err) {
       releaseClientId(scope, clientId);
@@ -751,7 +769,10 @@ export function workspaceAgentRouter(fleet: Fleet, prompts: PromptParser) {
   });
 
   r.post('/attention/dismiss', (req, res) => {
-    if (!attention.dismiss(String(req.body?.id ?? ''))) return void res.status(404).json({ error: 'no such item' });
+    const id = String(req.body?.id ?? '');
+    const card = attention.card(id);
+    if (!attention.dismiss(id)) return void res.status(404).json({ error: 'no such item' });
+    tellSupervisor(card, 'dismissed it');
     res.json({ ok: true });
   });
 
@@ -761,7 +782,10 @@ export function workspaceAgentRouter(fleet: Fleet, prompts: PromptParser) {
     const kinds: OutcomeDecisionKind[] = [...OUTCOME_DECISION_KINDS];
     if (typeof id !== 'string' || !kinds.includes(decision)) return void res.status(400).json({ error: `id and decision (${kinds.join(', ')}) are required` });
     try {
-      res.json({ ok: true, ...(await attention.decide(id, decision, typeof note === 'string' ? note : null)) });
+      const card = attention.card(id);
+      const out = await attention.decide(id, decision, typeof note === 'string' ? note : null);
+      tellSupervisor(card, `chose "${decision}"`);
+      res.json({ ok: true, ...out });
     } catch (err) {
       res.status(err instanceof OutcomeError ? err.status : 500).json({ error: (err as Error).message });
     }

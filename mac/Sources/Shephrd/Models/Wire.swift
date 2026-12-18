@@ -1197,6 +1197,10 @@ struct WorkspaceAgentState: Codable, Hashable, Sendable {
     /// What `queued` counts, in the order the server expects them to run (a best guess; capped at the first 50, so `queued`
     /// may be larger and the ones left out are the newest). Read-only: the inbox can't take one back.
     var queue: [QueuedInput]?
+    /// A non-fatal notice the agent keeps showing (the Supervisor: "claude-fable-5-2 was rejected, running on the default
+    /// model"); absent or null = none.
+    var warning: String?
+
     /// Where it is on a changed agent config (Settings → General → Agents); absent on older servers.
     var config: AgentConfigState?
 

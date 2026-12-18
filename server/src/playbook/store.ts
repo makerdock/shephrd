@@ -74,12 +74,44 @@ function writeText(p: string, text: string | null) {
   fs.renameSync(tmp, p);
 }
 
-/** The global playbook, seeded with the default the first time (no history entry for the seed). */
+/**
+ * Fingerprints (`fingerprintOf`) of every DEFAULT_PLAYBOOK shipped before the current one, newest first (the one at the
+ * request-shaping move, T5, is first). `global.md` is seeded once, so an install whose file still equals one of these was
+ * never edited and is upgraded in place. Append the outgoing default's fingerprint here whenever default.ts changes
+ * (`fingerprintOf(DEFAULT_PLAYBOOK)` at the old commit).
+ */
+export const EARLIER_DEFAULT_FINGERPRINTS: readonly string[] = [
+  '0cfba765800c', // c67cec1c intake triage and plan registry
+  'ff9a0b84d826', // 64aec9ee visual proof
+  '49c5d3e1ce91', // 0352cef1 Session outcomes
+  '0963f14d19e9', // 66c88892 reminders merge
+  '8f8b3783e28b', // f42c3868 playbook core
+];
+
+/** `reason` of the change that records the automatic upgrade (see `readGlobal`). */
+export const UPGRADE_REASON = 'Upgraded to the new default playbook (the Supervisor now shapes requests; Workspace agents manage)';
+
+/**
+ * The global playbook, seeded with the default the first time (no history entry for the seed). A copy that still equals an
+ * earlier shipped default is replaced by the current one, once: the old file is kept as `global.md.bak-<fingerprint>`, the
+ * change is recorded (Undo works) and a marker file stops it running again, so an Undo is never re-applied.
+ */
 function readGlobal(): string {
   const text = readText(globalPath());
-  if (text !== null) return text;
-  writeText(globalPath(), DEFAULT_PLAYBOOK);
-  return DEFAULT_PLAYBOOK;
+  if (text === null) {
+    writeText(globalPath(), DEFAULT_PLAYBOOK);
+    return DEFAULT_PLAYBOOK;
+  }
+  const old = fingerprintOf(text);
+  const marker = path.join(root(), `.upgraded-${fingerprintOf(DEFAULT_PLAYBOOK)}`);
+  if (text !== DEFAULT_PLAYBOOK && EARLIER_DEFAULT_FINGERPRINTS.includes(old) && readText(marker) === null) {
+    writeText(`${globalPath()}.bak-${old}`, text);
+    writeText(globalPath(), DEFAULT_PLAYBOOK);
+    writeText(marker, `${old}\n`);
+    record({ scope: 'global', workspaceId: null, op: 'replace', section: null, rule: null, reason: UPGRADE_REASON, by: 'agent', before: text, after: DEFAULT_PLAYBOOK });
+    return DEFAULT_PLAYBOOK;
+  }
+  return text;
 }
 
 function readOverride(workspaceId: string): string | null {
@@ -355,4 +387,51 @@ export function undoPlaybookChange(changeId: string, by: 'user' | 'agent' = 'use
   rewriteHistory(fresh);
   const viewId = workspaceId === undefined ? target.workspaceId : workspaceId;
   return { view: readPlaybookView(viewId), change };
+}
+
+// ---- Update available (a hand-edited global playbook) ----------------------------------------------------------------
+
+const notifiedPath = () => path.join(root(), 'update-notified.json');
+
+/** A minimal line diff (LCS), `- old` / `+ new`, unchanged lines left out. */
+export function lineDiff(a: string, b: string): string {
+  const x = a.trimEnd().split('\n');
+  const y = b.trimEnd().split('\n');
+  const t: number[][] = Array.from({ length: x.length + 1 }, () => new Array<number>(y.length + 1).fill(0));
+  for (let i = x.length - 1; i >= 0; i--) for (let j = y.length - 1; j >= 0; j--) t[i]![j] = x[i] === y[j] ? t[i + 1]![j + 1]! + 1 : Math.max(t[i + 1]![j]!, t[i]![j + 1]!);
+  const out: string[] = [];
+  let i = 0;
+  let j = 0;
+  while (i < x.length || j < y.length) {
+    if (i < x.length && j < y.length && x[i] === y[j]) (i++, j++);
+    else if (j < y.length && (i === x.length || t[i]![j + 1]! >= t[i + 1]![j]!)) out.push(`+ ${y[j++]}`);
+    else out.push(`- ${x[i++]}`);
+  }
+  return out.join('\n');
+}
+
+/**
+ * The one "playbook update available" notice still owed: the global playbook was edited by hand (so it was not upgraded)
+ * and differs from this version of the default, and no notice was raised for this version yet. Null otherwise.
+ * `markPlaybookUpdateNotified` records that the card exists, so a restart does not raise it again.
+ */
+export function pendingPlaybookUpdate(): { version: string; diff: string } | null {
+  const current = readGlobal();
+  if (current === DEFAULT_PLAYBOOK) return null;
+  const version = fingerprintOf(DEFAULT_PLAYBOOK);
+  if (notifiedVersions().includes(version)) return null;
+  return { version, diff: lineDiff(current, DEFAULT_PLAYBOOK) };
+}
+
+function notifiedVersions(): string[] {
+  try {
+    const v = JSON.parse(readText(notifiedPath()) ?? '[]') as unknown;
+    return Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string') : [];
+  } catch {
+    return [];
+  }
+}
+
+export function markPlaybookUpdateNotified(version: string) {
+  writeText(notifiedPath(), JSON.stringify([...new Set([...notifiedVersions(), version])]));
 }
