@@ -19,6 +19,7 @@ import { randomUUID } from 'node:crypto';
 import { type CapDecision, CapGate, type CloudCaps, checkCaps, readCaps } from './caps.ts';
 import { type BoxPlan, readInstaboxPrefs } from './prefs.ts';
 import { enabledCloudSkills } from '../skills/cloud-spec.ts';
+import { requiredBoxSkills } from '../skills/required.ts';
 import { type BoxSkillSpec, type PreworkInput, PLUGIN_SKILLS, builtinSkillSpecs, describeUnpushed, launchScript, parseStages, parseUnpushed, prepareScript, preworkScript, unpushedScript } from './prework.ts';
 import { type Box, type BoxProvider, type ExecResult, BoxNameConflictError } from './provider.ts';
 import { nomacForBox, type NomacVerdict } from './nomac.ts';
@@ -155,7 +156,7 @@ export class CloudBoxes {
     this.settings = opts.settings ?? (() => readSettings(process.env, readInstaboxPrefs().plan));
     this.secrets = opts.secrets ?? (() => secretNames());
     // Default: the built-ins plus every enabled, reviewed, cloud skill in the registry (Sessions and Workers alike).
-    this.skills = opts.skills ?? (() => mergeBoxSkills(enabledCloudSkills()));
+    this.skills = opts.skills ?? (() => mergeBoxSkills([...enabledCloudSkills(), ...requiredBoxSkills().filter((r) => !enabledCloudSkills().some((e) => e.name === r.name))]));
     // Default: save NoMac's key as an Instabox Secret when this machine has one. Tests pass their own (or `async () => null`).
     // Over NoMac's daily cap, a new box doesn't get the key (the Machines page shows why).
     this.nomac = opts.nomac ?? ((name) => nomacForBox(provider, name));
