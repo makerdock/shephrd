@@ -91,6 +91,12 @@ export interface BackendEvents {
    */
   turnEnded(errorDetail: string | null, input?: SettledInput): void;
   /**
+   * The harness says it holds nothing now (the SDK's `session_state_changed: idle`), and these inputs were consumed without
+   * a `turnEnded` naming them (folded into another turn): they leave the queue. SDK only. The agent goes idle when nothing
+   * else is owed.
+   */
+  idle?(settled: readonly string[]): void;
+  /**
    * The harness read a user message into a turn another input began (`joined`), or the message turned out to begin a turn
    * of its own (false). eve only: the one harness whose turn policy and events say so.
    */

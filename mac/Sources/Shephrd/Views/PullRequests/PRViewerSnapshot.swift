@@ -172,6 +172,7 @@ enum PRViewerSnapshot {
         if !shoot(PullRequestViewer(model: model).environment(store), dark: false, size: NSSize(width: 1180, height: 820),
                   to: out.appending(path: "review-pending-light.png"), needsWeb: true) { ok = false }
         print("review-pending-light")
+        if !PRViewerFixShots.render(to: out) { ok = false }
         return ok
     }
 

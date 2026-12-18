@@ -208,6 +208,8 @@ export interface PrDelivery {
 export interface PrWriteResult<T> {
   posted: T;
   delivered: PrDelivery | null;
+  /** A review only: `comment` when GitHub can't take the verdict (your own PR), so it was posted as a plain comment. Absent on older servers: read as `review`. */
+  postedAs?: 'review' | 'comment';
 }
 
 /** Shared by the comment-writing requests. `sendToSession: false` posts to GitHub only. */

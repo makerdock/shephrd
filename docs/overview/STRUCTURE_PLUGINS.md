@@ -26,6 +26,8 @@ plugins/
                           Mac reads over exec) and `last_message` (the last 2000 characters of the agent's reply).
     skills/shephrd-workspace/SKILL.md   the Workspace agent's manager role (runs Sessions, handles failures, approvals, outcomes; the Supervisor shapes requests)
     skills/shephrd-project/SKILL.md     the Project agent's reporting and message protocol, and delivering its outcome
+    skills/plan-lens/     plan-lens: plan → one interactive HTML page (SKILL.md, assets/, examples/, scripts/build.py, which is
+                          executable and stdlib-only, no network; assets/vendor/ holds Mermaid 11.4.1 (MIT), which build.py inlines only into pages with a chart, and build.py fails on any external script/style/font; scripts/test_build.py loads a built page in headless Chromium from file://). The one source; `.claude/skills/plan-lens` is a symlink to it
   opencode/
     shephrd.js            OpenCode plugin: reports the pane's session id to herdr
     install.sh            MCP into opencode.json (backed up), skills, plugin; --uninstall
@@ -82,6 +84,8 @@ Sessions. The server decides the caller's level and scope from the herdr snapsho
 | `publish_artifact` | POST `/mcp/artifacts` | anyone: a self-contained HTML (or Markdown) page from its checkout or inline; sends its `cwd` |
 | `list_artifacts` | GET `/mcp/artifacts[?scope=workspace]` | anyone: a Project agent its own (or the Workspace's with `scope: 'workspace'`), the Workspace agent its Workspace's |
 | `read_artifact` | GET `/mcp/artifacts/:id[?file=]` | anyone, artifacts of their own Workspace only: the Markdown source or page as text (works from a cloud box) |
+| `canvas_read` | GET `/mcp/canvases/:cid[?nodeIds=]` | anyone, canvases of their own Workspace only: the nodes (and descendants) as capped JSON in an untrusted-data fence |
+| `canvas_export` | GET `/mcp/canvases/:cid/export[?nodeIds=&format=]` | as `canvas_read`: svg as fenced text, png written by the plugin to a temp file (`{path, width, height}`; works from a cloud box) |
 | `list_open_cards` | GET `/mcp/cards` | anyone: the caller's Workspace's open "Needs you" cards and recently answered decisions, so `updates` / `supersedes` can be passed on purpose |
 | `pr_list` | GET `/mcp/prs` | anyone: every PR of the caller's Workspace repo (state, author, checks, mergeable, ready, draft, query, limit), from the server's cached `gh pr list`; a box's call is allowlisted in `cloud/calls.ts` |
 | `resolve_card` | POST `/mcp/cards/resolve` | Workspace agent: take an open card of its Workspace off "Needs you" with a reason (Cleared history, `resolved`); it stays gone until something new happens on it. The headless agent has the same tool |
@@ -142,6 +146,11 @@ events are skipped, so a local pane posts what it always did. The bridge maps ev
   `/api/mcp/hierarchy`. No file: silent.
 - **Plugin and skills freshness.** Prework reinstalls this plugin from the base branch at every spawn and installs the
   pinned skills (`CLOUD_SKILLS` in server/src/cloud/prework.ts); see STRUCTURE_SERVER.md "Cloud Sessions".
+- **plan-lens is a built-in plugin skill** (`PLUGIN_SKILLS`). It reaches Sessions in every Workspace as `shephrd:plan-lens`
+  through the user-scope plugin, and by its bare name `plan-lens` through a symlink to the same folder: in a box from
+  `pluginSkillsInstallScript` (into `~/.claude/skills` and `~/.agents/skills`, after the plugin refresh), locally from
+  `linkBuiltinSkills()` at server start (`server/src/skills/builtin-link.ts`). The Codex, Devin and OpenCode `install.sh`
+  install it with the two shephrd skills. Add another built-in skill by putting it in `skills/` and in `PLUGIN_SKILLS`.
 
 Tests: `server/src/cloud/hooks.test.ts` runs the hook scripts as processes in a temp box home (every event to the
 outbox, the prompt round trip through the real bridge, late notes from UserPromptSubmit and Stop, context.json).
@@ -230,3 +239,5 @@ their questions and permission prompts stay in the terminal (the screen-parsed b
 ## Repo skills (`.claude/skills/`)
 
 The fleet skills are vendored in the repo, not assumed from a machine's home dir: `fleet-planner` (request → PRD, tickets, verified and attacked plan, published to the tracker), `fleet-dispatch`, `fleet-task`, `fleet-review`. Each carries the "Approval policy" section (`docs/approval-policy.md`): non-destructive steps run unattended, only the hard rules go to the user. `skills-lock.json` locks only GitHub-sourced skills (`source`/`commit`/`computedHash`), so these first-party ones have no entry.
+
+`.claude/skills/plan-lens` is a symlink to `plugins/claude-code/skills/plan-lens` (the single source, see above); do not edit through a copy.

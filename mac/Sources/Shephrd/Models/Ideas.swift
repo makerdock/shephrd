@@ -36,7 +36,7 @@ struct IdeaItem: Codable, Hashable, Sendable, Identifiable {
     var artifactId: String?
     var detail: String?
     var progress: IdeaProgress?
-    /// The pane of the agent working on it now.
+    /// The pane of the agent working on it now, kept once it is done (its transcript still opens).
     var paneId: String?
     @DefaultEmpty var media: [String]
     /// The step's preview image (`IdeaItem.preview`, a `/api/ideas/:id/files/…` URL): its visual proof — a doc step's
@@ -44,6 +44,12 @@ struct IdeaItem: Codable, Hashable, Sendable, Identifiable {
     var preview: String? = nil
     /// Its agent is stuck on a terminal prompt (`Idea.needsYou`): show "Needs you", not "Working".
     var needsYou: Bool? = nil
+    /// ISO 8601: when its current or last run was asked for, i.e. where in `paneId`'s chat it began (`IdeaItem.startedAt`).
+    var startedAt: String? = nil
+    /// Which agent `paneId` is: `planning` (Claude Code) or `codex` (the brand's logo tab).
+    var agent: String? = nil
+    /// The idea-relative file it produced that exists now (`IdeaItem.output`); nil when never written or deleted.
+    var output: String? = nil
 }
 
 /// A brand colour (`IdeaBrandOption.palette`).

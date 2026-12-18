@@ -22,6 +22,7 @@ export type * from './workspaces.ts';
 export type * from './github.ts';
 export type * from './pull-requests.ts';
 export type * from './artifacts.ts';
+export * from './canvases.ts';
 export type * from './public-host.ts';
 export type * from './composio.ts';
 export type * from './instabox.ts';

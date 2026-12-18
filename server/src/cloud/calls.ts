@@ -24,6 +24,7 @@ import { MEDIA_TYPES, storeMediaFile } from '../media/media.ts';
 import { type CallEntry, OUTBOX_ROUTES } from './outbox.ts';
 import type { BoxProvider } from './provider.ts';
 import { recordMacLease, recordMacStarter } from '../machines/nomac-macs.ts';
+import { grantNomacKey } from './nomac-grant.ts';
 import { requestSecretCall } from '../secrets/cloud.ts';
 import { uploadFromBox } from '../handoff/from-box.ts';
 import { PULL_ARTIFACT_MAX_BYTES, PULL_MEDIA_MAX_BYTES, PullError, checkCwd, cloudPullDir, pullPath, safeRel } from './pull.ts';
@@ -83,9 +84,24 @@ const MCP = '/api/mcp';
 const PANE_RE = /^[A-Za-z0-9_-]{1,32}:[A-Za-z0-9_-]{1,32}$/;
 const MAC_RE = /^[A-Za-z0-9_-]{1,64}$/;
 const LEASE_KEY_RE = /^[A-Za-z0-9._-]{1,80}$/;
+const CANVAS_ID_RE = /^cnv-[0-9a-f]{12}$/;
 const ARTIFACT_ID_RE = /^art-[0-9a-f]{12}$/;
 const REMINDER_RE = /^rm-[A-Za-z0-9-]{1,40}$/;
 const IDEA_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$/;
+
+/** `nodeIds` (a list, at most 100, each short) and `format` for the canvas tools; the route validates them again. */
+function canvasQuery(a: Record<string, unknown>): URLSearchParams {
+  const q = new URLSearchParams();
+  if (a.nodeIds !== undefined && a.nodeIds !== null) {
+    if (!Array.isArray(a.nodeIds) || a.nodeIds.length > 100 || a.nodeIds.some((x) => typeof x !== 'string' || x.length > 64 || x.includes(','))) throw new CallArgError('nodeIds: a list of at most 100 node ids');
+    if (a.nodeIds.length) q.set('nodeIds', a.nodeIds.join(','));
+  }
+  if (a.format !== undefined && a.format !== null) {
+    if (a.format !== 'png' && a.format !== 'svg') throw new CallArgError('format: png or svg');
+    q.set('format', a.format);
+  }
+  return q;
+}
 
 function str(args: Record<string, unknown>, key: string, re: RegExp, what: string): string {
   const v = args[key];
@@ -322,6 +338,16 @@ export const CLOUD_CALLS: Record<string, CallSpec> = {
     },
   },
 
+  // A box made over the NoMac daily cap asks again (`nomac-grant.sh`): the key is written into the box, never into the reply.
+  nomac_key: {
+    method: 'POST',
+    route: () => '',
+    handler: async (_a, ctx) => {
+      const g = await grantNomacKey(ctx.provider, ctx.boxId);
+      return { ok: true, status: 200, result: g };
+    },
+  },
+
   // Request / response.
   hierarchy: get(`${MCP}/hierarchy`),
   read_agent: {
@@ -387,6 +413,17 @@ export const CLOUD_CALLS: Record<string, CallSpec> = {
       if (typeof a.file === 'string' && a.file) q.set('file', a.file.slice(0, 200));
       return withQuery(`${MCP}/artifacts/${encodeURIComponent(str(a, 'id', ARTIFACT_ID_RE, 'artifact id (art-…)'))}`, q);
     },
+    body: () => undefined,
+  },
+
+  canvas_read: {
+    method: 'GET',
+    route: (a) => withQuery(`${MCP}/canvases/${str(a, 'canvasId', CANVAS_ID_RE, 'canvas id (cnv-…)')}`, canvasQuery(a)),
+    body: () => undefined,
+  },
+  canvas_export: {
+    method: 'GET',
+    route: (a) => withQuery(`${MCP}/canvases/${str(a, 'canvasId', CANVAS_ID_RE, 'canvas id (cnv-…)')}/export`, canvasQuery(a)),
     body: () => undefined,
   },
 

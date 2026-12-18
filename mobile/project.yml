@@ -137,6 +137,10 @@ targets:
       # The load guard's reading (`SystemLoad`, the SSE `load` event), Foundation only: the Overview's overloaded banner.
       - path: ../mac/Sources/Shephrd/Models/SystemLoad.swift
         group: Shared
+      # Agent config drift (`AgentConfigState`, `AgentConfigReport`, `SessionConfigRow`): Wire.swift's
+      # `WorkspaceAgentState.config` needs it (Foundation only; `LenientEnum` is in Wire.swift).
+      - path: ../mac/Sources/Shephrd/Models/AgentConfig.swift
+        group: Shared
       # Certificate pinning for the LAN listener (`PinningDelegate`), Foundation + CryptoKit + Security only.
       - path: ../mac/Sources/Shephrd/Networking/Pinning.swift
       - path: ../mac/Sources/Shephrd/Models/Composio.swift
@@ -223,6 +227,9 @@ targets:
         group: Shared
       # The in-app browser's sandbox (scheme handler + navigation rule), Foundation + WebKit only.
       - path: ../mac/Sources/Shephrd/Models/ArtifactWeb.swift
+        group: Shared
+      # Design canvas paste: the pasteboard reader and SVG sanitizer (Foundation + ImageIO only; the NSPasteboard adapter stays Mac-only).
+      - path: ../mac/Sources/Shephrd/Models/CanvasPasteboard.swift
         group: Shared
       # The plan page's bridge (Approve / Request changes): a strict message parser plus the one script message handler.
       - path: ../mac/Sources/Shephrd/Models/ArtifactBridge.swift
@@ -313,3 +320,13 @@ targets:
         PRODUCT_BUNDLE_IDENTIFIER: app.shephrd.mobile.uitests
         TARGETED_DEVICE_FAMILY: "1,2"
         GENERATE_INFOPLIST_FILE: YES
+# The UI tests' own scheme (the app's auto-generated one has no test action): builds the app, runs the UI tests.
+schemes:
+  ShephrdMobileUITests:
+    build:
+      targets:
+        ShephrdMobile: all
+        ShephrdMobileUITests: [test]
+    test:
+      config: Debug
+      targets: [ShephrdMobileUITests]

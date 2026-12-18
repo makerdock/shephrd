@@ -84,6 +84,17 @@ enum MediaSnapshot {
         ok = viewer(ChatMedia(src: long, alt: worstAlt, kind: .image), "media-viewer-worst.png") && ok
         ok = viewer(ChatMedia(src: tiny, alt: "A 24-pixel image", kind: .image), "media-viewer-tiny.png") && ok
         ok = viewer(ChatMedia(src: tall, alt: "A very tall screenshot", kind: .image), "media-viewer-tall.png") && ok
+        // Key caps under worst-case data (break-ui): a very wide image, 12 images (counter and both arrows), and a 640 pt window,
+        // where the single bar is tightest. The bar drops caps rather than overflow.
+        let wide = fixtures.appendingPathComponent("wide.png").path
+        drawMock(to: wide, width: 4000, height: 300, hue: 0.6, label: "Wide")
+        ok = viewer(ChatMedia(src: wide, alt: "A panorama, 4000 × 300", kind: .image), "media-viewer-wide.png") && ok
+        let many = (0..<12).map { _ in ChatMedia(src: long, alt: "One of many", kind: .image) }
+        ChatMediaCache.shared.preload(many[0], maxPixel: 4096)
+        ok = write(ChatMediaViewer(state: ChatMediaViewerState(items: many, index: 7), close: {}, move: { _ in })
+                    .frame(width: 1280, height: 800), store: store, to: url.appendingPathComponent("media-viewer-many.png"), width: 1280) && ok
+        ok = write(ChatMediaViewer(state: ChatMediaViewerState(items: many, index: 0), close: {}, move: { _ in })
+                    .frame(width: 640, height: 480), store: store, to: url.appendingPathComponent("media-viewer-narrow.png"), width: 640) && ok
         // A tool result's image (a Read of a .png): the server stored it and put its URL on `ToolCall.images`; the
         // chat draws it inline right after the block of steps (`ChatItem.toolMedia`).
         let toolURL = "/api/media?path=" + (phone.addingPercentEncoding(withAllowedCharacters: .alphanumerics) ?? "")

@@ -251,6 +251,11 @@ export interface ReattachHerdr {
   sendKeys(paneId: string, keys: string[]): Promise<void>;
   /** herdr `pane.clear`: wipe the pane's screen and scrollback (the Reset tab action). The shell keeps running. */
   clear?(paneId: string): Promise<void>;
+  /**
+   * Types a standalone reset of the terminal's mouse and paste modes into a pane at its shell prompt, then clears it
+   * (`resetPaneModes`). Run before the prompt is read, so mouse reports can't corrupt it or the attach line.
+   */
+  resetModes?(paneId: string): Promise<void>;
 }
 
 export interface ReattachDeps {
@@ -397,6 +402,10 @@ const WARN_RELOG_MS = 300_000;
 const RECONNECT_GAP_MS = 10_000;
 /** After this many attempts in a row that typed nothing, the link offers Reset tab (`canReset`). */
 export const RESET_AFTER = 5;
+/** How many times `type` resets the terminal's modes and reads the prompt again before it gives up on this attempt. */
+const RESET_TRIES = 2;
+/** A mouse report as it lands on a prompt (`65;60;20M`, `35;62;21m`): three numbers and M. */
+const MOUSE_JUNK_RE = /\d+;\d+;\d+[Mm]/;
 
 /** What one attach attempt did (`type`). */
 export type AttemptResult = 'typed' | 'not-empty' | 'not-echoed' | 'not-shell' | 'hot';
@@ -803,7 +812,7 @@ export class MirrorReattach {
    * exactly "<that prompt> <the attach line>": anything else is cleared with Ctrl+U and nothing runs. Says what it did:
    * only `typed` pressed Enter. The backoff runs from when the attempt ended, not when it began.
    */
-  private async type(p: MirrorPane, w: Watch): Promise<AttemptResult> {
+  private async type(p: MirrorPane, w: Watch, opts: { reset?: boolean } = {}): Promise<AttemptResult> {
     if (w.hot) return 'hot';
     if (foreground(await this.deps.herdr.processInfo(p.paneId).catch(() => null), p.boxId) !== 'shell') return 'not-shell';
     const backoff = this.deps.backoffMs ?? DEFAULT_BACKOFF_MS;
@@ -819,7 +828,19 @@ export class MirrorReattach {
     w.tail = null;
     w.waitSince = null;
     w.typedAt = this.now();
-    const prompt = await this.freshPrompt(p.paneId);
+    // Mouse tracking left on by the dropped session types a report at the prompt on every move or scroll, and would
+    // corrupt the reset inside the attach line itself. So when the last attempt typed nothing, or junk is on the
+    // screen, or it was asked for (Reset tab), switch the modes off first with a standalone line, then read the prompt.
+    const junky = async () => MOUSE_JUNK_RE.test(await this.deps.herdr.readScreen(p.paneId).catch(() => ''));
+    let prompt: string | null = null;
+    for (let i = 0; i < RESET_TRIES; i++) {
+      if (this.deps.herdr.resetModes && (opts.reset || w.blank > 0 || i > 0 || (await junky()))) {
+        await this.deps.herdr.resetModes(p.paneId).catch((e) => console.error(`[cloud] reattach ${p.paneId}: the terminal reset failed: ${(e as Error).message}`));
+        console.error(`[cloud] reattach ${p.paneId}: reset the terminal's mouse and paste modes before typing`);
+      }
+      prompt = await this.freshPrompt(p.paneId);
+      if (prompt !== null || !this.deps.herdr.resetModes) break;
+    }
     if (prompt === null) {
       console.error(`[cloud] reattach ${p.paneId}: couldn't show the prompt line empty; typed nothing (attempt ${w.attempts}, ${w.blank + 1} in a row)`);
       return done('not-empty');
@@ -884,7 +905,7 @@ export class MirrorReattach {
       console.error(`[cloud] reattach ${paneId}: cleared the tab's screen (Reset tab)`);
     }
     w.attempts = 0;
-    const r = await this.type(p, w);
+    const r = await this.type(p, w, { reset: fresh });
     if (r === 'not-empty') throw new ReattachError(409, fresh ? "Shephrd still can't show the tab's prompt line empty, so it typed nothing. Something may be typing into the tab; try again in a moment." : UNREADABLE);
     if (r === 'not-echoed') throw new ReattachError(409, "The attach line didn't come out on the tab's prompt (something kept typing into it, such as mouse scrolling), so it was cleared and nothing ran. Try again, or reset the tab.");
     if (r !== 'typed') throw new ReattachError(409, 'The tab changed while reconnecting. Try again.');

@@ -98,6 +98,10 @@ final class AppStore {
     var viewingArtifact: Artifact?
     /// The PR open in the in-app PR viewer (`Store/PRViewer.swift`, `Views/PullRequests/`), over the page like the artifact reader.
     var viewingPR: PRRef?
+    /// The design canvas open in the in-app canvas viewer (`Store/Canvases.swift`, `Views/Canvas/`), over the page like the PR viewer.
+    var viewingCanvas: CanvasRef?
+    /// Per Workspace: its design canvases, newest first (`GET /workspaces/:id/canvases`). Absent until the first read.
+    var canvases: [String: [CanvasSummary]] = [:]
     /// Per PR URL: the review, comment and replies written in its viewer and not sent yet (`PRReviewDraft`). Outlives the
     /// viewer, so closing it or a page change doesn't lose them.
     @ObservationIgnored var prDrafts: [String: PRReviewDraft] = [:]
@@ -191,7 +195,16 @@ final class AppStore {
     /// Cards an agent is fixing, per Workspace (SSE `attention` `recovering`, RecoveryViews.swift): not in any count.
     var attentionRecovering: [String: [AttentionItem]] = [:]
     /// The load guard's reading (`GET /system/load`, then `load` events; `LoadStore.swift`). Nil until the first one.
-    var systemLoad: SystemLoad?
+    var systemLoad: SystemLoad? {
+        // The sidebar reads only the local queue (`isBusy`): reading `systemLoad` itself would re-evaluate it on every
+        // `load` event (4 a second), so the queue is kept apart and set only when it changes.
+        didSet {
+            let queue = systemLoad?.slots.queue ?? []
+            if queue != slotQueue { slotQueue = queue }
+        }
+    }
+    /// The launches waiting in the local queue (`systemLoad.slots.queue`).
+    private(set) var slotQueue: [SlotQueueItem] = []
     /// The sidebar load popover (what is heavy, what is queued): a queued Session row in the chat opens it.
     var showLoadDetails = false
     /// Closed Sessions read one by one (`GET /closed-sessions/:id`): ones past the cap of `Workspace.closedSessions`.
@@ -737,6 +750,7 @@ final class AppStore {
             selectedWorkspaceId = (s.workspaces.first { !isArchived($0) } ?? s.workspaces.first)?.id
         }
         openOnOverviewOnce()
+        restoreWronglyArchivedOnce()
         refreshBlockedPrompts()
         selfCheck = Coverage.check(rawCounts: rawWorkspaceCounts.map { Coverage.total($0.map { (id: $0.key, counts: $0.value) }) },
                                    decoded: s, decodeFailures: decodeFailures)
@@ -843,7 +857,7 @@ final class AppStore {
     /// Queued or running work in the Workspace (`WorkspaceArchive.isBusy`): the local-agent queue (`systemLoad.slots`),
     /// Sessions and Projects (cloud boxes too), Workers and the Workspace agent.
     func isBusy(_ ws: Workspace) -> Bool {
-        WorkspaceArchive.isBusy(ws, running: runningAgents(in: ws), slotQueue: systemLoad?.slots.queue ?? [])
+        WorkspaceArchive.isBusy(ws, running: runningAgents(in: ws), slotQueue: slotQueue)
     }
 
     /// An open Needs-you card: a live one or a Project that needs you. A snoozed card counts too (quietly: no badge),
@@ -985,9 +999,33 @@ final class AppStore {
 
     func unarchive(_ ws: Workspace) {
         setArchived(ws, false)
-        keptAt[Self.archiveKey(ws)] = Date().timeIntervalSince1970 * 1000
+        keptAt[Self.archiveKey(ws)] = clock()
         prefs.set(keptAt, forKey: "workspaceKeptAt")
     }
+
+    /// One-time restore (per Mac, `workspaceArchiveRestoreDone` in `prefs`), on the first state: un-archives every Workspace
+    /// in `archivedWorkspaceKeys` that is busy (`isBusy`) or has had activity within `WorkspaceArchive.idleLimit`, since the
+    /// old rule archived those too eagerly. Logs each one. Workspaces not in the state yet keep their archive (and the
+    /// pass is not marked done until a state with Workspaces arrived). Returns the restored Workspace names.
+    @discardableResult
+    func restoreWronglyArchivedOnce() -> [String] {
+        guard !prefs.bool(forKey: Self.archiveRestoreKey), let s = state, !s.workspaces.isEmpty else { return [] }
+        prefs.set(true, forKey: Self.archiveRestoreKey)
+        var restored: [String] = []
+        for ws in s.workspaces where isManuallyArchived(ws) {
+            let busy = isBusy(ws)
+            let idle = WorkspaceArchive.isIdleLongEnough(lastActivity: max(ws.lastActivityAt ?? 0, latestActivity(ws)), now: clock())
+            guard busy || !idle else { continue }
+            unarchive(ws)
+            keptAt[Self.archiveKey(ws)] = nil // A restore is not "kept by hand": normal rules apply from here.
+            prefs.set(keptAt, forKey: "workspaceKeptAt")
+            NSLog("[shephrd] archive restore: %@ (%@)", ws.name, busy ? "queued or running work" : "active within 3 days")
+            restored.append(ws.name)
+        }
+        return restored
+    }
+
+    static let archiveRestoreKey = "workspaceArchiveRestoreDone"
 
     private func setArchived(_ ws: Workspace, _ archived: Bool) {
         let key = Self.archiveKey(ws)
@@ -1499,6 +1537,8 @@ extension AppStore {
         artifacts = [:]
         viewingArtifact = nil
         viewingPR = nil
+        viewingCanvas = nil
+        canvases = [:]
         prDrafts = [:]
         openingArtifact = nil
         artifactsLoadedAt = [:]

@@ -448,7 +448,7 @@ GitHub write: `delivered.error` says why. Resolve, unresolve and merge deliver n
 | POST | `/workspaces/:id/pull-requests/:number/comments` `PrCommentRequest` `{body, sendToSession?}` | A conversation comment (REST `issues/{n}/comments`). → `PrWriteResult<PrIssueComment>` `{posted, delivered}`. Delivered. |
 | POST | `/workspaces/:id/pull-requests/:number/review-comments` `PrInlineCommentRequest` `{path, line, side?, startLine?, startSide?, body, commitId?, sendToSession?}` | One line comment, posted at once (REST `pulls/{n}/comments`, `commit_id` = `commitId` or the head commit last read; a range sends `start_line`/`start_side`; `side` defaults to `RIGHT`). → `PrWriteResult<PrThreadComment>`. Delivered. |
 | POST | `/workspaces/:id/pull-requests/:number/review-comments/:commentId/replies` `PrReplyRequest` `{body, sendToSession?}` | A reply in a thread; `commentId` is a thread comment's `databaseId`. → `PrWriteResult<PrThreadComment>`. Delivered, quoting the thread. |
-| POST | `/workspaces/:id/pull-requests/:number/reviews` `PrReviewRequest` `{event, body?, comments?, commitId?, sendToSession?}` | Submit a review: `event` `APPROVE` / `REQUEST_CHANGES` / `COMMENT`, with its pending line comments (`PrLineComment[]`, ≤ 100) in the same call (REST `pulls/{n}/reviews`). `COMMENT` and `REQUEST_CHANGES` need a body or a comment. → `PrWriteResult<PrReview>`. Delivered as one message. |
+| POST | `/workspaces/:id/pull-requests/:number/reviews` `PrReviewRequest` `{event, body?, comments?, commitId?, sendToSession?}` | Submit a review: `event` `APPROVE` / `REQUEST_CHANGES` / `COMMENT`, with its pending line comments (`PrLineComment[]`, ≤ 100) in the same call (REST `pulls/{n}/reviews`). `COMMENT` and `REQUEST_CHANGES` need a body or a comment. → `PrWriteResult<PrReview>`. Delivered as one message. GitHub refuses a verdict on your own PR (422 "Can not request changes on your own pull request"): when the PR's author is the `gh` login (case-insensitive), or GitHub says so, `APPROVE` and `REQUEST_CHANGES` are posted as a `COMMENT` review whose body leads with **Requested changes:** / **Approved:**, and the answer has `postedAs: "comment"` (`"review"` otherwise; absent from an older server). An own-PR `APPROVE` with no body and no comments is a 400. When GitHub fails for any other reason the text is still delivered to the Session (when `sendToSession` is not false), and the error says so (`… Your text was still sent to the Session, and is kept here to retry.`); the app keeps the text. |
 | POST | `/workspaces/:id/pull-requests/:number/threads/:threadId/resolve` | Resolve a thread (GraphQL `resolveReviewThread`; `threadId` is `PrThread.id`). The thread must be one of this PR's (`PullRequestDetail.threads`, read again if the cached read lacks it), else 404 before the mutation. → `PrWriteResult<PrThreadState>`, `delivered: null`. |
 | POST | `/workspaces/:id/pull-requests/:number/threads/:threadId/unresolve` | The reverse (`unresolveReviewThread`). |
 | POST | `/workspaces/:id/pull-requests/:number/merge` `PrMergeRequest` `{method, deleteBranch?, expectedHeadSha?}` | Merge (`squash` / `merge` / `rebase`, REST `pulls/{n}/merge`) only if the head is still `expectedHeadSha` or the head last read (GitHub answers 409 otherwise). `deleteBranch` then deletes the head branch, never a fork's; its failure is `branchError`, the merge stands. The PR's status is read again at once so cards and lists see it. Branch protection is GitHub's: unlike the card's Merge this is not held to `merge-gate.ts`. → `PrWriteResult<PrMergeResult>`, `delivered: null`. |
@@ -717,6 +717,53 @@ Worker in its Workspace; a Project agent can reach its own Workers.
 | POST | `/mcp/reminders/:id/cancel` | Workspace agent only: cancels it (the built-in is paused). The compact reminder; 404 when it isn't one of its Workspace's. |
 | POST | `/mcp/reminders/:id/snooze` `{for}` | Workspace agent only: pushes the next run (a duration or a moment). The compact reminder; 400 like `/reminders/:id/snooze`; 404 when it isn't one of its Workspace's. |
 
+## Canvases (design canvas scenes)
+
+A lightweight, versioned design canvas per Workspace: a scene of nodes (`FRAME`, `TEXT`, `IMAGE`, `RECT`, `VECTOR`, `GROUP`) plus
+content-addressed images. Types: `packages/shared/src/canvases.ts` (`Canvas`, `CanvasSummary`, `CanvasScene`, `CanvasNode`,
+`CreateCanvasRequest`, `SaveCanvasRequest`, `RestoreCanvasRequest`, `CanvasConflict`, `CanvasVersion`, `CanvasAsset`; the Mac's
+mirror calls `Canvas` `DesignCanvas`). Code: `server/src/canvases/`. Files: `<dataDir>/canvases/<workspaceId, ':' → '_'>/<id>/v<N>/scene.json`
+and `assets/<sha256>.<ext>`. Ids are `cnv-` + 12 hex. Every route is under one Workspace: another Workspace's canvas id is a 404 (an agent
+request with `X-Shephrd-Pane` from another Workspace is a 403). Node `name` and `props` are untrusted data (agents read them later): stored
+verbatim, never interpreted.
+
+| Method | Path | Does |
+|---|---|---|
+| GET | `/workspaces/:id/canvases` | `CanvasSummary[]`, newest first. 404 for an unknown Workspace. Also on the LAN. |
+| POST | `/workspaces/:id/canvases` `{name, scene?}` | 201 `Canvas` at version 1 (empty scene by default). 400 for a bad name or scene, 413 over the caps. |
+| GET | `/workspaces/:id/canvases/:cid[?version=N]` | `Canvas` with its scene (current, or a kept version). 404 when unknown or pruned. Also on the LAN. |
+| PUT | `/workspaces/:id/canvases/:cid` `{baseVersion, scene, name?}` | Compare-and-swap save: `baseVersion` must be the current version, else **409** `{error, currentVersion}` and nothing changes. Returns the new `Canvas` (version + 1). |
+| DELETE | `/workspaces/:id/canvases/:cid` | 204; removes the rows and the folder. |
+| GET | `/workspaces/:id/canvases/:cid/versions` | `CanvasVersion[]`, newest first (the last 50 are kept; older ones are pruned on save). Also on the LAN. |
+| POST | `/workspaces/:id/canvases/:cid/restore` `{version, baseVersion}` | Saves that version's scene as a new version (409 like a save, 404 if pruned). |
+| PUT | `/workspaces/:id/canvases/:cid/assets/:hash` | The body is the image (`image/*`); `:hash` is its sha256 (hex) and must match. png, jpeg, gif, webp by magic bytes (415 otherwise, SVG included). 200 `CanvasAsset`; storing it twice is a no-op. |
+| GET | `/workspaces/:id/canvases/:cid/assets/:hash` | The image, with `nosniff`, `default-src 'none'; sandbox` and an immutable cache. 404 otherwise. Also on the LAN. |
+
+A scene is `{schemaVersion: 1, nodes: [{id, type, name, x, y, w, h, parentId, props}]}`; unknown fields at the top level or on a node are 400,
+as are duplicate ids, a `parentId` that is missing or makes a cycle, non-finite or out-of-range numbers (±1e7, `w`/`h` ≥ 0) and non-JSON `props`.
+Limits (env, read at start): `SHEPHRD_CANVAS_MAX_SCENE_BYTES` (5 MB), `SHEPHRD_CANVAS_MAX_ASSET_BYTES` (10 MB), `SHEPHRD_CANVAS_MAX_NODES` (5000) → 413.
+Assets belong to the canvas and are not pruned with versions. Only the reads are on the LAN allowlist (the phone will need to show canvases;
+artifacts allow only their quick-action and decision writes, and canvases have none yet); every write is localhost only.
+
+### Canvas chips and canvas tools
+
+`CanvasChip` `{canvasId, version, nodeIds[]}` (`packages/shared/src/canvases.ts`; its native mirror is still owed, with the composer chip ticket) names part of a saved version of a canvas. It rides on a message as the additive, optional
+`canvasChips` (at most 5, each at most 100 `nodeIds`; empty `nodeIds` = the whole canvas) on `POST /workspaces/:id/agent/messages` and `POST /sessions/:id/messages`. The server resolves each chip against the **sender's own
+Workspace** (another Workspace's canvas, a pruned version and an unknown node are all 404; a malformed chip or list is 400), then appends to the text, after the user's own words, one block per chip: a line saying the block is
+untrusted DATA, then a fenced JSON block (one node per line: the nodes asked for and their descendants, capped at 200 nodes / 24 KB, strings cut at 300 characters, control and bidi characters removed, the fence one backtick longer than anything
+inside, `TRUNCATED` in its header when capped). A PNG of the same nodes is stored as an upload of the Workspace and goes after the text as an attachment path, like an image the user attached (a failed render leaves a note instead). `text` may be empty
+when there are chips. `POST /supervisor/messages` refuses `canvasChips` (400): the Supervisor spans Workspaces and a canvas belongs to one. Nothing in node text is ever interpreted.
+
+The PNG is drawn on the server by `canvases/render.ts` `renderPng(scene, nodeIds, opts)`; the interim engine is resvg over a generated SVG (frames, rects, text, images from the canvas's asset store, vectors; no gradients, shadows, blurs or text wrapping; node
+coordinates are absolute; the long side is at most 1600 px; 10 s cap). The OpenPencil WASM engine replaces it behind the same function.
+
+Agent tools (read-only, scoped to the caller's Workspace, same fencing; plugin tools `canvas_read` / `canvas_export`, also in a cloud box, and in the Workspace agent's in-process MCP):
+
+| Method | Path | Notes |
+| --- | --- | --- |
+| GET | `/mcp/canvases/:cid[?nodeIds=a,b]` | `canvas_read`: `{canvasId, version, nodes, truncated, text}` for the current version. 404 for another Workspace's canvas. |
+| GET | `/mcp/canvases/:cid/export[?nodeIds=a,b&format=png\|svg]` | `canvas_export`: svg → `{format, width, height, text}` (the SVG in a data fence, at most 256 KB); png (default) → `{format, width, height, bytes, base64}` (at most 3 MB); the plugin writes it to a temp file and returns `{path, …}`. |
+
 ## Artifacts (HTML pages agents publish)
 
 Self-contained pages an agent publishes for you to open in the in-app browser (Mac and iPhone): a rich report, a visual
@@ -832,6 +879,15 @@ compiled into the iPhone app). Code: `server/src/ideas/`.
 - **Stored state** (`ideas` table): what IDEA.md can't hold — the planning agent's pane, an item's `working`/`review`/
   `failed` status, artifact, progress and worker pane, brand options and choice, estimate, graduation. IDEA.md wins for
   `done` and `files`. `agentPaneId` is only ever a live pane.
+- **Stage rows open their agent** (Supervisor item M). Each `IdeaItem` says which agent worked on it and where: `paneId`
+  (the planning agent's pane for Research, PRD, User flows, Screens, Landing page and the brand's design system; a Codex
+  job tab for the brand's logos), `agent` (`planning` | `codex`, null without a pane), `startedAt` (ISO 8601: when its
+  current or last run was asked for, the place in the chat where its prompt sits; a re-run overwrites it) and `output`
+  (the one file it produced that exists: `research/RESEARCH.md`, `docs/PRD.md`, `docs/FLOWS.md`, `docs/SCREENS.md`,
+  `landing/LANDING.md`, `design/brand/DESIGN.md`, or an older brand's `design/brand/CHOSEN.md`; IDEA.md paths win; null
+  when never written or deleted). `paneId` is kept once the item is done (a finished brand included), so the chat stays
+  reachable: `GET /agents/:paneId/content` serves a pane that left from Shephrd's persisted copy. No new route. The Mac
+  scrolls the planning chat to the first message of yours at or after `startedAt`, or opens any other pane's chat in a sheet.
 - **Note ideas** (#96). An idea can start as a note: a title and a line in Shephrd's store (`idea_notes` table), with
   no folder, repo or agent. It is listed with the others as `stage: "note"`, `root: null`, `done: 0`, id `note-<8 hex>`.
   "Start checklist" (`POST /ideas/:id/start`) makes it a real idea through the same path as `POST /ideas` and drops the
@@ -1663,8 +1719,12 @@ softer signal and still pauses builds):
   stays local and queued. A start the limit admits still passes the load guard.
 - `GET /system/slots` → `LocalSlots {limit, defaultLimit, custom, used, agents[], queue[]}` (also `SystemLoad.slots`, SSE
   `load`). `PUT /system/slots/limit {limit: 1…64 | null}` (Mac only). `POST /system/slots/cancel {id}` and
-  `/system/slots/move-to-cloud {id}` → `SlotActionResult {ok, error, result?, slots}` (409 when refused; both also on the
-  phone's allowlist).
+  `/system/slots/move-to-cloud {id}` → `SlotActionResult {ok, error, accepted?, id?, slots}` (409 when refused; both also on
+  the phone's allowlist). **`move-to-cloud` returns at once** with `{ok: true, accepted: true, id}`: the launch is claimed
+  synchronously (`SlotQueueItem.moving: true`; a second call for it, `cancel` and the queue's own start all refuse or skip
+  it, so one launch makes one Session), and the box is made in the background. The outcome reaches the Workspace agent as
+  a `[report]` ("… moved to the cloud: {Session}" or "… could not move to the cloud: {why}. It is still queued locally."); a
+  failure puts the launch back in the queue. A server restart mid-move leaves it queued (the claim is in memory).
 - The Workspace agent's context has a `## Local agents: N of M slots used` block listing the queue.
 - Fleets must launch through `spawn_worker` / `start_project` (the queue), never raw `herdr tab create`: raw tabs bypass the
   queue, although their agents still count against the limit.
@@ -1753,6 +1813,7 @@ Every machine this server knows about, in one list (`server/src/machines/`, type
     successful `nomac start` / `attach`; the bridge runs it with the pane that box is tracked as and the server keeps
     `<dataDir>/cloud/nomac-starters.json` (newest 50). The Mac's `owner` is that pane's Session (or its Worker's parent). A Mac
     started by hand, from another machine, or before the shim, or whose Session is gone, is `unknown` and has no `owner`.
+    Key refresh: `mac/scripts/nomac-grant.sh` (run by `nomac-check.sh` when a box has no key) appends the cloud call `nomac_key {}`; the reply is `{granted: true, path: '~/.config/shephrd/env'}` (the key was written into the box's env file, `nomac-status` is `ok`) or `{granted: false, reason, resetsAt?}` (`resetsAt` is the next 00:00 UTC when the daily cap refused; the reason says when it resets; also refused: low credit, no key on the server, a Session whose title and request aren't Swift/Xcode work by `appleWork`, a box with no recorded task). The reply never holds the key; a box's asks within 60 s get the last answer. Code: `cloud/nomac-grant.ts`; the task text is recorded at spawn in `<dataDir>/cloud/box-tasks.json`.
     Leases: `mac/scripts/nomac-run.sh` appends `nomac_lease {mac, action: 'acquire'|'release', key}` when a Session takes or
     releases its lease on the shared Mac (the lease book itself lives on the Mac, `docs/nomac.md`); the server keeps
     `<dataDir>/cloud/nomac-leases.json` and the row's `detail` ends " · leased by <Session title>, …" (leases taken in the last hour).
@@ -2020,6 +2081,36 @@ installed: it is always this checkout's `origin/main`. The Mac app is not update
   their MCP servers, eve, acpx, host-cli runs, setup and cloud CLIs, and the Terminal tabs' shells get `SIGTERM`, and
   `SIGKILL` after 2 s. So it is gone in under 3 s and the supervisor has no child to wait for. It answers nothing in that
   time. herdr and the agents under it are never signalled.
+
+### Self-update and housekeeping
+
+The server updates itself while it is idle (`server/src/update/auto.ts`, `idle.ts`, `housekeeping.ts`). A timer asks the
+**idle gate** every `intervalMin` minutes; only when nothing has happened for `quietSec` does it fetch main, fast-forward the
+checkout, run `npm ci` when the lockfile changed, run housekeeping, and restart through launchd / systemd. A busy server does
+none of it and tries again next round; the gate is asked again right before the checkout moves (the fetch in between is the
+race), and a server that got busy then is left untouched. Everything `POST /update/server` refuses (dirty checkout, not on
+main, commits not in main, unsupervised) is refused here too; a failed `npm ci` puts the old commit back. It never merges,
+stashes, drops or forces.
+
+- **Idle** means none of: a herdr agent (Session, Project, Worker, local or cloud) `working` or `blocked`; a Workspace agent
+  working, starting, waiting, with a queued turn or an open approval, or switching its harness/model (`config.phase` `switching`); a cloud Session whose mirror pane isn't attached to its box (`cloudLink`); a routine/reminder run `fired` in the run log; a live
+  call; the load guard not `ok`, with launches queued, or paused by the user; herdr not read yet.
+- **Housekeeping** runs after the update and before the restart (and once a day on its own when nothing is pending), each step
+  only while still idle: `herdr update` (herdr's own upgrade path, never forced; a running herdr keeps its old version until
+  it restarts, and the server never restarts herdr), then the cleanup. The cleanup allowlist is: the old update worktree
+  `<dataDir>/update/app` (through `git worktree remove` without `--force`, so unsaved work stays), `shephrd-*` entries in
+  the OS temp dir older than `tmpKeepDays`, rotated `<dataDir>/logs/server.log.*` older than `logKeepDays`, and a live
+  `server.log` over `logMaxMb` (its last 5 MB go to `server.log.1`, then it is truncated). Never branches, other worktrees,
+  sessions, user files or anything in the primary checkout; symlinks are never followed.
+- **Logged** to the server log (`[auto-update]`) and to the action audit (`GET /supervisor/actions`, `who: "updater"`:
+  `update-start`, `herdr-update`, `cleanup`, `update-done`, `update-failed`). After the restart the first Workspace agent gets a
+  `[shephrd]` report that the server updated itself.
+- **Settings** in `<dataDir>/auto-update.json` (read every round; a missing or broken file keeps the defaults):
+  `enabled` (**false**: set `{"enabled": true}` to turn it on), `intervalMin` (10), `quietSec` (120), `herdr` (true), `cleanup` (true), `tmpKeepDays` (3), `logKeepDays` (14),
+  `logMaxMb` (50). `SHEPHRD_AUTO_UPDATE=0` forces it off whatever the file says. Off by default: an idle update restarts
+  the server onto new `main`, which is a deploy, so the user opts in. Restart is an exit that the supervisor turns into a
+  restart (`Restart=always` on the prod system unit `shephrd`); it never shells out to `systemctl`. It does nothing on a
+  server that launchd or systemd didn't start.
 
 ## App releases
 

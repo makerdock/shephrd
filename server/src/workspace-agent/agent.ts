@@ -77,6 +77,8 @@ export { liveInit } from './sdk-backend.ts';
 
 /** A Workspace agent's Claude Code process stops after this long without a turn (its session resumes on demand). */
 const IDLE_MS = 10 * 60_000;
+/** How long 'starting' may last with a backend up before the status follows what it holds. */
+const STARTING_MS = 45_000;
 /** How often a streaming reply's text goes out at most (`onPartialText`): smooth on a phone, a few events a second. */
 const LIVE_TEXT_MS = 150;
 
@@ -379,6 +381,7 @@ export class WorkspaceAgent {
   /** The `skills` allowlist this process started with, or undefined when no skill is denied. */
   private skillsAllowed: string[] | undefined;
   private reconfigurePending = false;
+  private startingTimer: NodeJS.Timeout | null = null;
   private backendGeneration = 0;
   /** The streaming reply's newest text not sent yet (`partialText`), and when its message started (its `ts`). */
   private liveDraft: { sessionId: string; update: LiveTextUpdate } | null = null;
@@ -538,6 +541,12 @@ export class WorkspaceAgent {
     return id;
   }
 
+  /** Whether this user message is itself still waiting in the queue (not whether anything is: a count can be off). */
+  hasQueuedMessage(message: string): boolean {
+    const text = redact(message).trim().slice(0, QUEUED_TEXT_MAX);
+    return this.queueAll.some((q) => q.kind === 'message' && q.text === text);
+  }
+
   /** Notes that the backend gets this input now (call it right before the push). `origin`: see `turnOrigins`. */
   private handOver(id: string, origin: string | null) {
     this.unsentIds.delete(id);
@@ -635,6 +644,12 @@ export class WorkspaceAgent {
     const notice = saved ? null : eveFallbackNotice();
     if (notice) console.warn(`[shephrd] ${notice}`);
     this.set({ status: 'starting', error: notice, harness: harness.harness });
+    // The SDK says nothing until it reads its first input: a start that stays 'starting' with a backend up is not starting.
+    if (this.startingTimer) clearTimeout(this.startingTimer);
+    this.startingTimer = setTimeout(() => {
+      if (this.state.status === 'starting' && this.backend) this.set({ status: this.turnOrigins.length ? 'working' : 'idle' });
+    }, STARTING_MS);
+    this.startingTimer.unref();
     const playbook = effectivePlaybook(this.workspaceId);
     this.playbookSeen = fingerprintOf(playbook);
     // Agent tools policy (capabilities/policy.ts), read once per start: a change reaches the agent on its next (re)start.
@@ -777,6 +792,19 @@ export class WorkspaceAgent {
       void this.refreshCapabilities();
       if (this.reconfigurePending && !this.configurationWait && this.state.queued === 0 && !this.pending.size) this.applyConfiguration();
     },
+    idle: (settled) => {
+      // Consumed without a result naming them: gone from the queue, and the Supervisor's reply is the transcript's last one.
+      const gone = this.turnOrigins.filter((t) => settled.includes(t.id));
+      this.turnOrigins = this.turnOrigins.filter((t) => !settled.includes(t.id));
+      this.queueAll = this.queueAll.filter((q) => !settled.includes(q.id));
+      this.state.queued = this.unsentIds.size + this.turnOrigins.length;
+      this.publishQueue();
+      for (const t of gone) if (t.origin) void this.forwardReply(t.origin, null);
+      const over = this.state.queued === 0 && !this.pending.size;
+      if (over && this.backend) this.armIdle();
+      this.set(over && this.state.status !== 'error' ? { status: 'idle' } : {});
+      if (this.reconfigurePending && !this.configurationWait && over) this.applyConfiguration();
+    },
     processEnded: (settling) => {
       // The process ended (idle shutdown or closed inbox). Its session is saved: it resumes on the next message.
       // The SDK runs all it was given before it ends: an instruction it still counts was answered in another input's turn,
@@ -875,6 +903,13 @@ export class WorkspaceAgent {
   private armIdle() {
     if (this.idleTimer) clearTimeout(this.idleTimer);
     this.idleTimer = setTimeout(() => {
+      // Idle for IDLE_MS with nothing unsent yet inputs still counted: the count drifted (a result covered several inputs
+      // and none named them). Nothing runs, so clear them, or the agent could never shut down or reconfigure.
+      if (this.state.status === 'idle' && !this.pending.size && this.unsentIds.size === 0 && (this.state.queued > 0 || this.turnOrigins.length)) {
+        console.warn(`[workspace-agent] ${this.workspaceId}: idle with ${this.state.queued} inputs still counted; cleared`);
+        for (const origin of this.dropHanded(null)) void this.forwardReply(origin, null);
+        this.set({});
+      }
       if (this.state.queued === 0 && !this.pending.size) this.stop();
     }, IDLE_MS);
   }
@@ -960,7 +995,8 @@ export class WorkspaceAgent {
     const queuedId = this.enqueue(kind, message);
     this.handOver(queuedId, origin);
     this.backend!.pushSystem(turn, queuedId);
-    this.set({});
+    // Like `send`: an input handed over is work, so a start that only a report began is not left on 'starting'.
+    this.set(this.state.status === 'waiting' ? {} : { status: 'working' });
   }
 
   /**

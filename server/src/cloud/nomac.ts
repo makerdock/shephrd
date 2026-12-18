@@ -196,7 +196,7 @@ export const nomacFooter = (where: 'box' | 'local') =>
     'Read `docs/nomac.md`. First run `mac/scripts/nomac-check.sh`: `NOMAC_OK` means go ahead; anything else says why NoMac cannot be reached (report it; do not hunt for a key). The rule is: call `mac/scripts/nomac-run.sh "<command>"` and nothing else. Never run `nomac start`, `attach`, `stop`, `extend` or `sync` yourself.',
     '- Batch: write all the Swift first and use ONE run per Session, near the end, not one per commit or PR. Run only the relevant tests: `mac/scripts/nomac-run.sh "cd mac && swift test --filter <Suite>"` (skip the separate `swift build`; `swift test` builds anyway).',
     '- The helper shares one Mac between all Sessions: it attaches to the running Mac, waits for one that is starting, and starts one only when none exists. It takes your Session\'s lease on it, uploads the worktree to your own folder on the Mac (a clean tree, no other branch\'s files), runs the command, and pulls the results back.',
-    '- Put everything you want back (snapshot PNGs, logs, xcresult) in the out dir `nomac-out/` (`$NOMAC_OUT` on the Mac). The helper pulls it to `./nomac-out` after the command, even when the command failed. NEVER `nomac stop` and start another Mac just to fetch files: they are deleted when the Mac stops.',
+    '- Put everything you want back (snapshot PNGs, logs, xcresult) in the out dir `nomac-out/` (`$NOMAC_OUT` on the Mac: an absolute path, so `cd` is safe; use it as it is, never `$PWD/$NOMAC_OUT`; it is emptied at the start of every run). The helper pulls it to `./nomac-out` after the command, even when the command failed. NEVER `nomac stop` and start another Mac just to fetch files: they are deleted when the Mac stops.',
     '- Pass `--done` on your last run (`mac/scripts/nomac-run.sh --done "…"`): it releases your lease, and the Mac stops only when no other Session holds one. Never stop a Mac yourself: another Session may be using it. A forgotten lease times out after 15 minutes and the Mac stops itself when idle.',
     '- A change you can check on Linux (server, docs, shared TypeScript) never touches NoMac.',
   ].join('\n');
@@ -310,10 +310,23 @@ export const nomacSpentToday = (creditUsd: number | null, tracker: SpendTracker 
 
 export type NomacCapDecision = { ok: true; warning: string | null } | { ok: false; reason: string };
 
+/** The next 00:00 UTC after `now`: when the daily cap's spend counter starts again. */
+export function nextNomacReset(now: number | Date = Date.now()): Date {
+  const d = new Date(now);
+  return new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate() + 1));
+}
+
+/** "00:00 UTC (2026-12-19T00:00:00.000Z, in 5h 12m)": when the cap resets, for a refusal's text. */
+export function describeNomacReset(now: number | Date = Date.now()): string {
+  const at = nextNomacReset(now);
+  const mins = Math.max(1, Math.ceil((at.getTime() - new Date(now).getTime()) / 60_000));
+  return `00:00 UTC (${at.toISOString()}, in ${Math.floor(mins / 60)}h ${mins % 60}m)`;
+}
+
 /** Pure cap check: at or over the cap refuses, from 80% it warns. Unknown spend isn't blocked (NoMac isn't signed in or unreadable). */
-export function checkNomacCap(capUsd: number, spentToday: number | null): NomacCapDecision {
+export function checkNomacCap(capUsd: number, spentToday: number | null, now: number | Date = Date.now()): NomacCapDecision {
   if (spentToday === null) return { ok: true, warning: null };
-  if (spentToday >= capUsd) return { ok: false, reason: `Today's NoMac spend is about $${spentToday.toFixed(2)}, at the $${capUsd.toFixed(2)} daily cap (SHEPHRD_NOMAC_DAILY_USD, or the Machines page). No new box gets NoMac until tomorrow (UTC) or the cap is raised.` };
+  if (spentToday >= capUsd) return { ok: false, reason: `Today's NoMac spend is about $${spentToday.toFixed(2)}, at the $${capUsd.toFixed(2)} daily cap (SHEPHRD_NOMAC_DAILY_USD, or the Machines page). No new box gets NoMac until tomorrow (UTC) or the cap is raised. The cap resets at ${describeNomacReset(now)}.` };
   return { ok: true, warning: spentToday >= capUsd * 0.8 ? `NoMac spend today is about $${spentToday.toFixed(2)} of the $${capUsd.toFixed(2)} daily cap.` : null };
 }
 
@@ -367,14 +380,14 @@ export async function readNomacCredit(runner: NomacRunner = realNomac): Promise<
 }
 
 /** Whether Shephrd may hand NoMac to one more box: false when today's credit use is at the cap. Never throws. */
-export async function nomacWithinCap(runner: NomacRunner = realNomac, spend: NomacSpendDeps = liveNomacSpend): Promise<NomacCapDecision> {
+export async function nomacWithinCap(runner: NomacRunner = realNomac, spend: NomacSpendDeps = liveNomacSpend, now: number = Date.now()): Promise<NomacCapDecision> {
   const credit = await readNomacCredit(runner);
   const low = checkNomacCredit(credit);
   if (!low.ok) return low;
   const cap = spend.capUsd();
   if (cap == null) return { ok: true, warning: null };
   const spent = await spend.today(credit).catch(() => null);
-  return checkNomacCap(cap, spent);
+  return checkNomacCap(cap, spent, now);
 }
 
 const BUDGET_TTL_MS = 2 * 60_000;

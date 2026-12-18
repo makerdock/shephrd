@@ -45,13 +45,13 @@ struct PRConversationView: View {
                     if detail.body.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                         Text("No description.").font(Theme.font(13)).foregroundStyle(Theme.textFaint)
                     } else {
-                        IdeaMarkdownDoc(text: detail.body)
+                        PRMarkdownView(text: detail.body)
                     }
                 }
                 ForEach(Self.items(detail)) { item in
                     switch item {
                     case .comment(let c):
-                        card(author: c.author, when: c.createdAt, verb: "commented") { IdeaMarkdownDoc(text: c.body) }
+                        card(author: c.author, when: c.createdAt, verb: "commented") { PRMarkdownView(text: c.body) }
                     case .review(let r):
                         reviewCard(r)
                     case .thread(let t):
@@ -119,7 +119,7 @@ struct PRConversationView: View {
             }
             .padding(.leading, 4)
         } else {
-            card(author: r.author, when: r.submittedAt, verb: verb, tint: tint) { IdeaMarkdownDoc(text: r.body) }
+            card(author: r.author, when: r.submittedAt, verb: verb, tint: tint) { PRMarkdownView(text: r.body) }
         }
     }
 
@@ -159,7 +159,7 @@ struct PRConversationView: View {
                                 Text(c.author ?? "unknown").font(Theme.font(12.5, .semibold)).foregroundStyle(Theme.textStrong)
                                 Text(Fmt.ago(c.createdAt)).font(Theme.font(12)).foregroundStyle(Theme.textFaint)
                             }
-                            IdeaMarkdownDoc(text: c.body).textSelection(.enabled)
+                            PRMarkdownView(text: c.body).textSelection(.enabled)
                         }
                     }
                     .padding(.horizontal, 12).padding(.vertical, 8)
@@ -248,8 +248,10 @@ struct PRConversationView: View {
                     .background(RoundedRectangle(cornerRadius: Theme.radiusLg, style: .continuous).fill(Theme.sheet))
                     .overlay(RoundedRectangle(cornerRadius: Theme.radiusLg, style: .continuous).strokeBorder(Theme.line))
                 HStack(spacing: 8) {
-                    Text(model.sendToSession ? "Also sent to \(model.sessionName ?? "the PR's Session")" : "GitHub only")
+                    Text(model.sendNote)
                         .font(Theme.font(12)).foregroundStyle(Theme.textFaint)
+                        .lineLimit(2).multilineTextAlignment(.trailing).frame(maxWidth: .infinity, alignment: .trailing)
+                    if !model.hasSession { PRStartSessionButton(model: model) }
                     Button(model.postingComment ? "Commenting…" : "Comment") { Task { await model.postComment() } }
                         .buttonStyle(InkCapsuleButtonStyle())
                         .disabled(model.postingComment || model.comment.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)

@@ -17,9 +17,10 @@ import { randomUUID } from 'node:crypto';
 import { type CapDecision, CapGate, type CloudCaps, checkCaps, readCaps } from './caps.ts';
 import { type BoxPlan, readInstaboxPrefs } from './prefs.ts';
 import { enabledCloudSkills } from '../skills/cloud-spec.ts';
-import { type BoxSkillSpec, type PreworkInput, builtinSkillSpecs, describeUnpushed, parseUnpushed, preworkScript, unpushedScript } from './prework.ts';
+import { type BoxSkillSpec, type PreworkInput, PLUGIN_SKILLS, builtinSkillSpecs, describeUnpushed, parseUnpushed, preworkScript, unpushedScript } from './prework.ts';
 import { type Box, type BoxProvider, BoxNameConflictError } from './provider.ts';
 import { nomacForBox, type NomacVerdict } from './nomac.ts';
+import { recordBoxTask } from './nomac-grant.ts';
 import { spendWatch } from './spend.ts';
 import { type CloudSecretNames, plainEnv, redact, secretNames } from './secrets.ts';
 import { quoteEvidence } from './worker-runner.ts';
@@ -97,6 +98,9 @@ export interface StartInput extends PreworkInput {
   needsMac?: boolean;
   /** The words that made it Swift/Xcode work (`worker-runner.ts` `AppleVerdict.evidence`), quoted in that refusal. */
   macEvidence?: string | null;
+  /** The Session's own words (its request, never the composed brief): `nomac_key` judges them again later (`nomac-grant.ts`). */
+  macText?: string;
+  title?: string;
 }
 
 export interface Started {
@@ -105,6 +109,12 @@ export interface Started {
 }
 
 export type CloseBoxOutcome = { closed: true; deleted: boolean } | { closed: false; reason: string; /** The branch whose work would be lost, when the box could be read. */ branch?: string | null };
+
+/** The built-in pinned skills plus the registry's; a registry skill never replaces a built-in pinned one or a `PLUGIN_SKILLS` one. */
+export function mergeBoxSkills(registry: readonly BoxSkillSpec[]): BoxSkillSpec[] {
+  const builtins = builtinSkillSpecs();
+  return [...builtins, ...registry.filter((x) => !PLUGIN_SKILLS.includes(x.name) && !builtins.some((b) => b.name === x.name))];
+}
 
 export class CloudBoxes {
   readonly provider: BoxProvider;
@@ -130,7 +140,7 @@ export class CloudBoxes {
     this.settings = opts.settings ?? (() => readSettings(process.env, readInstaboxPrefs().plan));
     this.secrets = opts.secrets ?? (() => secretNames());
     // Default: the built-ins plus every enabled, reviewed, cloud skill in the registry (Sessions and Workers alike).
-    this.skills = opts.skills ?? (() => [...builtinSkillSpecs(), ...enabledCloudSkills().filter((x) => !builtinSkillSpecs().some((b) => b.name === x.name))]);
+    this.skills = opts.skills ?? (() => mergeBoxSkills(enabledCloudSkills()));
     // Default: save NoMac's key as an Instabox Secret when this machine has one. Tests pass their own (or `async () => null`).
     // Over NoMac's daily cap, a new box doesn't get the key (the Machines page shows why).
     this.nomac = opts.nomac ?? ((name) => nomacForBox(provider, name));
@@ -241,6 +251,7 @@ export class CloudBoxes {
         ...(readTelemetrySettings().enabled ? {} : { SHEPHRD_TELEMETRY: '0' }),
         ...(input.parentPaneId ? { SHEPHRD_ROLE: 'worker', SHEPHRD_PARENT_PANE: input.parentPaneId } : {}),
       });
+      if (input.title !== undefined) recordBoxTask(input.sessionId, input.title, input.macText ?? '');
       const name = boxName(input.sessionId);
       const createOpts = {
         name,

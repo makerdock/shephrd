@@ -1964,6 +1964,8 @@ struct PrDelivery: Codable, Hashable, Sendable {
 struct PrWriteResult<T: Codable & Hashable & Sendable>: Codable, Hashable, Sendable {
     var posted: T
     var delivered: PrDelivery?
+    /// A review only: `comment` when GitHub can't take the verdict (your own PR) and it went up as a plain comment. nil from an older server.
+    var postedAs: String?
 }
 
 /// A line comment: on `line` (the end of a range from `startLine`), `side` `LEFT` or `RIGHT` (default `RIGHT`).
@@ -3358,6 +3360,152 @@ struct PlaybookEditResult: Decodable, Sendable {
 }
 
 // MARK: - Server-Sent Events
+
+// MARK: Design canvases (packages/shared/src/canvases.ts; docs/API.md "Canvases")
+
+/// A plain JSON value: a canvas node's `props` are untrusted, type-specific data the app never interprets here.
+indirect enum CanvasJSON: Codable, Hashable, Sendable {
+    case null
+    case bool(Bool)
+    case number(Double)
+    case string(String)
+    case array([CanvasJSON])
+    case object([String: CanvasJSON])
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.singleValueContainer()
+        if c.decodeNil() { self = .null }
+        else if let v = try? c.decode(Bool.self) { self = .bool(v) }
+        else if let v = try? c.decode(Double.self) { self = .number(v) }
+        else if let v = try? c.decode(String.self) { self = .string(v) }
+        else if let v = try? c.decode([CanvasJSON].self) { self = .array(v) }
+        else { self = .object(try c.decode([String: CanvasJSON].self)) }
+    }
+
+    func encode(to encoder: Encoder) throws {
+        var c = encoder.singleValueContainer()
+        switch self {
+        case .null: try c.encodeNil()
+        case .bool(let v): try c.encode(v)
+        case .number(let v): try c.encode(v)
+        case .string(let v): try c.encode(v)
+        case .array(let v): try c.encode(v)
+        case .object(let v): try c.encode(v)
+        }
+    }
+}
+
+enum CanvasNodeType: String, LenientEnum {
+    case frame = "FRAME", text = "TEXT", image = "IMAGE", rect = "RECT", vector = "VECTOR", group = "GROUP"
+    case unknown
+    static let unknownCase = CanvasNodeType.unknown
+}
+
+struct CanvasNode: Codable, Hashable, Identifiable, Sendable {
+    var id: String
+    var type: CanvasNodeType
+    var name: String
+    var x: Double
+    var y: Double
+    var w: Double
+    var h: Double
+    var parentId: String?
+    var props: [String: CanvasJSON]
+
+    // `parentId` is a required key on the wire (null at the top level): always encode it.
+    func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(id, forKey: .id)
+        try c.encode(type, forKey: .type)
+        try c.encode(name, forKey: .name)
+        try c.encode(x, forKey: .x)
+        try c.encode(y, forKey: .y)
+        try c.encode(w, forKey: .w)
+        try c.encode(h, forKey: .h)
+        try c.encode(parentId, forKey: .parentId)
+        try c.encode(props, forKey: .props)
+    }
+}
+
+struct CanvasScene: Codable, Hashable, Sendable {
+    /// Always 1 (`CANVAS_SCHEMA_VERSION`); the server refuses any other.
+    var schemaVersion: Int = 1
+    var nodes: [CanvasNode]
+}
+
+/// A canvas without its scene (the list).
+struct CanvasSummary: Codable, Hashable, Identifiable, Sendable {
+    var id: String
+    var workspaceId: String
+    var name: String
+    var version: Int
+    var nodeCount: Int
+    var bytes: Int
+    var createdAt: Double
+    var updatedAt: Double
+
+    var updatedDate: Date { Date(timeIntervalSince1970: updatedAt / 1000) }
+
+    /// `cnv-` + 12 hex (`CANVAS_ID_PATTERN`).
+    static func isValidId(_ s: String) -> Bool {
+        s.range(of: #"^cnv-[0-9a-f]{12}$"#, options: .regularExpression) != nil
+    }
+}
+
+/// Named `DesignCanvas` here (shared: `Canvas`): a module-level `Canvas` would shadow SwiftUI's `Canvas` view.
+struct DesignCanvas: Codable, Hashable, Identifiable, Sendable {
+    var id: String
+    var workspaceId: String
+    var name: String
+    var version: Int
+    var nodeCount: Int
+    var bytes: Int
+    var createdAt: Double
+    var updatedAt: Double
+    var scene: CanvasScene
+}
+
+/// `POST /workspaces/:id/canvases`.
+struct CreateCanvasRequest: Codable, Sendable {
+    var name: String
+    var scene: CanvasScene?
+}
+
+/// `PUT /workspaces/:id/canvases/:cid`: compare-and-swap on `baseVersion` (409 `CanvasConflict` when stale).
+struct SaveCanvasRequest: Codable, Sendable {
+    var baseVersion: Int
+    var scene: CanvasScene
+    var name: String?
+}
+
+/// `POST …/:cid/restore`.
+struct RestoreCanvasRequest: Codable, Sendable {
+    var version: Int
+    var baseVersion: Int
+}
+
+/// The 409 body of a save or restore.
+struct CanvasConflict: Codable, Sendable {
+    var error: String
+    var currentVersion: Int
+}
+
+struct CanvasVersion: Codable, Hashable, Identifiable, Sendable {
+    var canvasId: String
+    var version: Int
+    var createdAt: Double
+    var author: String
+    var bytes: Int
+
+    var id: String { "\(canvasId)@\(version)" }
+}
+
+/// `PUT …/:cid/assets/:hash`.
+struct CanvasAsset: Codable, Hashable, Sendable {
+    var hash: String
+    var ext: String
+    var bytes: Int
+}
 
 // MARK: HTML artifacts (packages/shared/src/artifacts.ts; docs/API.md "Artifacts")
 

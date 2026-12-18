@@ -152,6 +152,63 @@ final class PRViewerTests: XCTestCase {
         XCTAssertEqual(PRViewerModel.deliveryText(nil, posted: "Comment posted", sessionName: "X").0, "Comment posted")
     }
 
+    // MARK: Own PR, text kept, no Session
+
+    private func model(_ detail: PullRequestDetail) -> PRViewerModel {
+        let store = AppStore(demo: true, prefs: UserDefaults(suiteName: suite)!)
+        return PRViewerModel(ref: PRRef(url: url, repo: "acme/app", number: 412, workspaceId: "wA", orchestratorId: nil), api: store.api, demo: true, detail: detail)
+    }
+
+    func testYourOwnPRIsKnownByLoginIgnoringCase() {
+        XCTAssertFalse(model(PRViewerFixtures.detail()).isOwnPR)
+        XCTAssertTrue(model(PRViewerFixtures.variant { $0["author"] = "YOU" }).isOwnPR)
+        XCTAssertFalse(model(PRViewerFixtures.variant { $0["viewer"] = NSNull() }).isOwnPR, "no login: the server's 422 fallback decides")
+    }
+
+    func testApprovingYourOwnPRNeedsANote() {
+        let m = model(PRViewerFixtures.ownPR())
+        XCTAssertEqual(m.reviewEvent, .comment)
+        XCTAssertFalse(m.canSubmitReview, "nothing to post as a comment yet")
+        m.reviewBody = "ship it"
+        XCTAssertTrue(m.canSubmitReview)
+        XCTAssertTrue(model(PRViewerFixtures.detail()).canSubmitReview, "someone else's PR: a plain approval is fine")
+    }
+
+    func testAFailedWriteKeepsTheTextAndTheErrorStays() async {
+        let m = model(PRViewerFixtures.ownPR())
+        m.reviewBody = "resolve conflict"
+        m.pending = [PrLineComment(path: "a.ts", line: 1, side: "RIGHT", startLine: nil, startSide: nil, body: "x")]
+        m.flash("GitHub didn’t take the review", error: true)
+        try? await Task.sleep(for: .milliseconds(200))
+        XCTAssertEqual(m.reviewBody, "resolve conflict")
+        XCTAssertEqual(m.pending.count, 1)
+        XCTAssertEqual(m.notice, "GitHub didn’t take the review", "an error is not on a timer")
+        m.dismissNotice()
+        XCTAssertNil(m.notice)
+    }
+
+    func testTheSendNoteComesFromTheServersSessionLink() {
+        let withSession = model(PRViewerFixtures.detail())
+        XCTAssertTrue(withSession.hasSession)
+        XCTAssertEqual(withSession.sendNote, "Also sent to Price alerts")
+        withSession.sendToSession = false
+        XCTAssertEqual(withSession.sendNote, "GitHub only")
+        let none = model(PRViewerFixtures.noSession())
+        XCTAssertFalse(none.hasSession)
+        XCTAssertEqual(none.sendNote, "No Session owns this PR: also sent to the Workspace agent, who can start one")
+        XCTAssertFalse(none.sendNote.contains("Also sent to the PR"))
+        none.sendToSession = false
+        XCTAssertEqual(none.sendNote, "GitHub only")
+        XCTAssertTrue(none.startSessionPrompt.contains(url))
+    }
+
+    func testPostedAsDecodesAndAnOlderServerHasNone() throws {
+        let new = try JSONDecoder().decode(PrWriteResult<PrIssueComment>.self, from: Data(#"{"posted":{"id":"1","databaseId":1,"author":"a","avatarUrl":null,"body":"b","createdAt":1,"url":null},"delivered":null,"postedAs":"comment"}"#.utf8))
+        XCTAssertEqual(new.postedAs, "comment")
+        let old = try JSONDecoder().decode(PrWriteResult<PrIssueComment>.self, from: Data(#"{"posted":{"id":"1","databaseId":1,"author":"a","avatarUrl":null,"body":"b","createdAt":1,"url":null},"delivered":null}"#.utf8))
+        XCTAssertNil(old.postedAs)
+    }
+
     func testFixtureTimelineAndRules() {
         let d = PRViewerFixtures.detail()
         XCTAssertEqual(d.files.count, 5)

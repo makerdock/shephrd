@@ -38,9 +38,11 @@ import { startWorktreeSweep } from './worktrees/live.ts';
 import { scratch, startScratchCleanup } from './scratch/live.ts';
 import { pinExistingInstall } from './workspace-agent/orchestrator-harness.ts';
 import { migrationsFor } from './workspace-agent/migration.ts';
+import { startAutoUpdate } from './update/auto-live.ts';
 import { registryOf } from './skills/routes.ts';
 import { SkillsService } from './skills/service.ts';
 import { createUpdates, startUpdateTimer } from './skills/updates.ts';
+import { linkBuiltinSkills } from './skills/builtin-link.ts';
 import { shutdown } from './shutdown.ts';
 import { updates } from './update/service.ts';
 import { listenProblem } from './listen-problem.ts';
@@ -69,6 +71,8 @@ startLoadGuard(fleet);
 registerLaunchers(fleet);
 // Session worktrees whose work is over (worktrees/): removed on start and hourly; unsure ones go on a Needs-you card.
 startWorktreeSweep(fleet);
+// Self-update and housekeeping (update/auto.ts): only while the idle gate says nothing is happening; settings in <dataDir>/auto-update.json.
+startAutoUpdate(fleet);
 // Files Sessions handed over (handoff/): kept 14 days, swept on start and every 6 hours.
 sweepUploads();
 // Temp folders of Claude Code sessions that ended outside Shephrd (scratch/): first 2 min after start, then with the uploads.
@@ -163,6 +167,9 @@ if (fs.existsSync(path.join(config.webDist, 'index.html'))) {
     res.type('text').send('shephrd API is running. Build the web app (npm run build) or use the Vite dev server.'),
   );
 }
+
+// Built-in plugin skills (plan-lens) resolve by their bare name in every Workspace's Sessions (skills/builtin-link.ts).
+linkBuiltinSkills();
 
 const listener = app.listen(config.port, config.host, () => {
   console.log(`[shephrd] listening on http://localhost:${config.port}  (version ${serverIdentity().current().version}, herdr socket: ${config.herdrSocket})`);

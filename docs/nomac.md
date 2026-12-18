@@ -20,7 +20,7 @@ other Sessions' Macs). Now `mac/scripts/nomac-run.sh` does all of it. **Never ru
 ```bash
 mac/scripts/nomac-run.sh "cd mac && swift test --filter SideChatMountTests"          # a run
 mac/scripts/nomac-run.sh --done "cd mac && SNAPSHOT_DIR=\$NOMAC_OUT swift test --filter SnapshotTests"   # your last run
-ls nomac-out                                                                          # what the command wrote to $NOMAC_OUT
+ls nomac-out                                                                          # what the command wrote to $NOMAC_OUT (absolute: cd is safe)
 ```
 
 What one call does:
@@ -88,8 +88,12 @@ Rules for spending ($0.90/hour):
    is broad. Build the iPhone app only when `mobile/` or the Mac files it compiles in changed.
 4. **Get your files back before the Mac stops.** Everything on the Mac except `~/drive` is deleted when it stops. Write what you want
    back (snapshots, logs, `.xcresult`) into `nomac-out/` (`$NOMAC_OUT` on the Mac; `--out DIR` picks another, relative to the
-   project folder; one that holds tracked files is refused, exit 64). The helper empties it before the command and pulls it to `./nomac-out` (git-ignored) after, even when the
-   command failed, before any release. Never stop a Mac and start another just to fetch files. The exit code is the command's; a
+   project folder; one that holds tracked files is refused, exit 64). `$NOMAC_OUT` is an **absolute** path (`<project folder on the
+   Mac>/nomac-out`), so `cd mac && … > "$NOMAC_OUT/x.txt"` lands in the right place: use `"$NOMAC_OUT"` as it is and never
+   `$PWD/$NOMAC_OUT` (that doubles the path; the helper still copies what lands in `./` or `mac/` under it into the out dir and
+   warns, but do not rely on it). **The helper wipes the out dir on the Mac at the start of every call, and replaces `./nomac-out`
+   here after every successful pull** (a failed pull leaves the local one as it was), so copy out what you want to keep from an
+   earlier run before the next one. It pulls after the command, even when the command failed, before any release. Never stop a Mac and start another just to fetch files. The exit code is the command's; a
    failed pull only warns.
 
 Shephrd also guards the account: a daily cap (default $2, the Machines page), one "Needs you" card when the credit is
@@ -143,6 +147,25 @@ Instabox only lets a **signed-in** account save Secrets. If this machine's Insta
 fails (the server log says `NoMac's key couldn't be saved as the Instabox Secret …`), boxes get no NoMac, Swift Workers
 stay local, and the tab's hover says so. Fix it once: run `instabox login` on the server machine, or add the Secret
 `NOMAC_API_KEY` for host `nomac.app` in the Instabox dashboard. Shephrd finds it and attaches it from then on.
+
+## A box made over the daily cap gets its key later
+
+A box created while NoMac spend is at the daily cap (or credit is low) has no key; prework writes the reason to
+`~/.shephrd/nomac-status`. That used to be permanent. Now `mac/scripts/nomac-check.sh` (so `nomac-run.sh` too) asks
+Shephrd for the key through `mac/scripts/nomac-grant.sh` whenever the box has none. A box never connects to the Mac, so
+the ask is the `nomac_key` cloud call (outbox, allowlisted in `cloud/calls.ts`; `guard.ts` is unchanged). Shephrd re-checks, now:
+
+1. this server has a NoMac key, and credit and the daily cap allow it (the same `nomacWithinCap` a new box gets);
+2. the Session's own words are Swift/Xcode work: `appleWork` runs again on the title and request text recorded at spawn
+   (`<dataDir>/cloud/box-tasks.json`, newest 200). The stored `needsMac` flag is not used (a box with no key was started
+   with it false). A pure-server Session, and a box from before this existed, is refused. The classifier's reason is logged
+   with every answer.
+
+On a grant the key is written to the box's `~/.config/shephrd/env` (0600, the file `request_secret` uses; the key never
+goes in a reply or argv) and `nomac-status` becomes `ok`; the scripts read the key from that file. Over the cap the answer
+is a refusal saying when the cap resets (the next 00:00 UTC, with the time left), and `nomac-status` gets that text instead
+of the stale one. A box's repeated asks inside 60 s get the last answer. A refused ask prints `NOMAC_NO_KEY: <why>` (78);
+ask again after the reset, no new Session needed. Bare `nomac` in a shell has no key until `set -a; . ~/.config/shephrd/env; set +a`.
 
 ## Does this box have NoMac?
 

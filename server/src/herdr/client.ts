@@ -281,6 +281,28 @@ export async function clearPane(paneId: string): Promise<void> {
   await request('pane.clear', { pane_id: paneId });
 }
 
+/**
+ * Puts back what a remote tmux changed in a pane's terminal and a dropped ssh never undid: the mouse and
+ * bracketed-paste modes (X10, button, any-motion, SGR, paste), which make every mouse move or wheel scroll type a
+ * report at the prompt; the scroll region, which pins tmux's status row to the bottom; and the alternate screen.
+ * Prints nothing.
+ */
+export const RESET_TERMINAL_MODES = String.raw`printf '\033[?1000l\033[?1002l\033[?1003l\033[?1006l\033[?2004l\033[r\033[?1049l'`;
+
+/**
+ * Resets a shell pane's terminal modes from its own prompt, and clears the screen. The modes belong to the terminal, not
+ * the shell, and herdr has no call to reset them, so this types a line: Ctrl+C and Ctrl+U first so nothing typed
+ * earlier joins it, then the reset and `clear`, then Enter. Idempotent, so callers may repeat it when stray mouse
+ * reports land inside the line and the shell rejects it. Only for a pane known to be at its shell prompt.
+ */
+export async function resetPaneModes(paneId: string, settleMs = 250): Promise<void> {
+  await sendKeys(paneId, ['ctrl+c']);
+  await sendKeys(paneId, ['ctrl+u']);
+  await sendText(paneId, `${RESET_TERMINAL_MODES}; clear`);
+  await sendKeys(paneId, ['enter']);
+  await new Promise((r) => setTimeout(r, settleMs));
+}
+
 export async function focusAgent(paneId: string): Promise<void> {
   await request('agent.focus', { target: paneId });
 }

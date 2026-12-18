@@ -369,6 +369,7 @@ struct NeedsField<Trailing: View, Content: View>: View {
                         .lineSpacing(-4)
                         .fixedSize()
                 }
+                .fixedSize()
                 .accessibilityElement(children: .ignore)
                 .accessibilityLabel(count == 1 ? "1 needs you" : "\(count) need you")
                 .accessibilityAddTraits(.isHeader)
@@ -416,17 +417,23 @@ struct NeedsFieldGroupHeader<Icon: View>: View {
 
 /// A capsule button ON the aqua field: ink there is `onNeeds`, so the filled one is `onNeeds` with aqua text and the
 /// plain one an `onNeedsLine` outline ("See all", "Cleared 50").
+extension EnvironmentValues {
+    /// The deck's header controls (`DeckPager`, `OnNeedsButtonStyle`) are drawn on paper, not on the aqua field.
+    @Entry var needsOnPaper = false
+}
+
 struct OnNeedsButtonStyle: ButtonStyle {
     var filled = false
     var height: CGFloat = 32
+    @Environment(\.needsOnPaper) private var onPaper
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
             .font(.subheadline.weight(.semibold))
             .padding(.horizontal, 14)
             .frame(minHeight: height)
-            .foregroundStyle(filled ? Theme.needs : Theme.onNeeds)
+            .foregroundStyle(filled ? Theme.needs : (onPaper ? Theme.text : Theme.onNeeds))
             .background(filled ? Theme.onNeeds : .clear, in: Capsule())
-            .overlay(Capsule().strokeBorder(filled ? .clear : Theme.onNeedsLine, lineWidth: 1))
+            .overlay(Capsule().strokeBorder(filled ? .clear : (onPaper ? Theme.line : Theme.onNeedsLine), lineWidth: 1))
             .opacity(configuration.isPressed ? 0.7 : 1)
             .animation(Motion.quick, value: configuration.isPressed)
     }

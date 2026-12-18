@@ -438,7 +438,7 @@ enum IdeaSnapshot {
         exit(ok ? 0 : 1)
     }
 
-    private static func write<V: View>(_ view: V, store: AppStore, width: CGFloat, height: CGFloat?, to dir: URL, _ name: String) -> Bool {
+    static func write<V: View>(_ view: V, store: AppStore, width: CGFloat, height: CGFloat?, to dir: URL, _ name: String) -> Bool {
         let r = ImageRenderer(content: view.frame(width: width, height: height)
             .environment(store)
             .environment(\.renderingSnapshot, true)

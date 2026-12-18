@@ -182,6 +182,7 @@ struct ShephrdApp: App {
         if let i = args.firstIndex(of: "--render-scheduler-logs"), i + 1 < args.count { SchedulerLogsSnapshot.renderAndExit(to: args[i + 1]) }
         if let i = args.firstIndex(of: "--render-workspace-sessions"), i + 1 < args.count { WorkspaceSessionsSnapshot.renderAndExit(to: args[i + 1]) }
         if let i = args.firstIndex(of: "--render-workspace-artifacts"), i + 1 < args.count { WorkspaceArtifactsSnapshot.renderAndExit(to: args[i + 1]) }
+        if let i = args.firstIndex(of: "--render-canvas"), i + 1 < args.count { CanvasSnapshot.renderAndExit(to: args[i + 1]) }
         if let i = args.firstIndex(of: "--render-updates"), i + 1 < args.count { UpdatesSnapshot.renderAndExit(to: args[i + 1]) }
         if let i = args.firstIndex(of: "--render-terminal"), i + 1 < args.count { TerminalSnapshot.renderAndExit(to: args[i + 1]) }
         if let i = args.firstIndex(of: "--render-takeover-fullbleed"), i + 1 < args.count { TakeoverFullBleedSnapshot.renderAndExit(to: args[i + 1]) }
@@ -201,6 +202,7 @@ struct ShephrdApp: App {
         if let i = args.firstIndex(of: "--render-new-idea"), i + 1 < args.count { IdeaSnapshot.renderNewIdeaAndExit(to: args[i + 1]) }
         if let i = args.firstIndex(of: "--render-idea-rename"), i + 1 < args.count { IdeaSnapshot.renderIdeaRenameAndExit(to: args[i + 1]) }
         if let i = args.firstIndex(of: "--render-idea-steps"), i + 1 < args.count { IdeaSnapshot.renderIdeaStepsAndExit(to: args[i + 1]) }
+        if let i = args.firstIndex(of: "--render-idea-stages"), i + 1 < args.count { IdeaSnapshot.renderIdeaStagesAndExit(to: args[i + 1]) }
         if let i = args.firstIndex(of: "--render-idea-cards"), i + 1 < args.count { IdeaSnapshot.renderIdeaCardsAndExit(to: args[i + 1]) }
         if let i = args.firstIndex(of: "--render-idea-stuck"), i + 1 < args.count { IdeaSnapshot.renderIdeaStuckAndExit(to: args[i + 1]) }
         if let i = args.firstIndex(of: "--render-ideas-live"), i + 1 < args.count { IdeaLiveSnapshot.renderAndExit(ideaId: nil, to: args[i + 1]) }

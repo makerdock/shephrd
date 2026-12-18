@@ -192,6 +192,7 @@ struct WorkspaceColumnContent: View {
             VStack(alignment: .leading, spacing: 26) {
                 WorkspacePullRequestsSection(workspaceId: workspace.id)
                 WorkspaceArtifactsSection(workspace: workspace)
+                WorkspaceCanvasesSection(workspace: workspace)
             }
             // On the column, not the section: the section draws nothing (so runs no task) until the first read is in.
             .loadsWorkspacePullRequests(workspace.id)

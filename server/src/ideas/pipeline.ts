@@ -726,7 +726,8 @@ export class IdeaPipeline {
     updateStoredIdea(idea.id, { brandChoice: n }, this.deps.now());
     await this.markDone(this.idea(idea.id).idea, root, 'brand', ['design/brand/CHOSEN.md'], how === 'picked' ? `idea: ${labelOn(idea, 'brand')} switched to option ${n}` : undefined);
     if (pane && this.deps.status(pane) !== 'gone') await this.deps.close(pane).catch(() => {});
-    this.patch(idea.id, 'brand', { paneId: null, progress: null, nudgedAt: null });
+    // The pane stays on the item so its row can still open the transcript; only a `working` item's pane is acted on.
+    this.patch(idea.id, 'brand', { progress: null, nudgedAt: null });
   }
 
   /** Follow a mockups run: progress by counting real PNGs, then the gallery. True when something changed. */

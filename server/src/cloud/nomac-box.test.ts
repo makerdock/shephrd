@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { spawnSync } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -193,5 +193,54 @@ describe('prework pieces', () => {
   it('the CLI install does not depend on the key', () => {
     const s = preworkScript({ repo: 'makerdock/shephrd', branch: 'feat/x-1abc', base: 'main', brief: 'x' });
     assert.ok(s.includes(ensureNomacScript()));
+  });
+});
+
+describe('mac/scripts/nomac-check.sh asks Shephrd for the key (nomac-grant.sh), run for real', () => {
+  const dir = path.resolve(import.meta.dirname, '../../../mac/scripts');
+  /** A cloud box's home with a fake `nomac` and a responder standing in for the bridge: answers the `nomac_key` call with `reply` (a CloudReply minus id / v). */
+  const run = async (reply: Record<string, unknown>, opts: { status?: string; granted?: boolean } = {}) => {
+    const home = fs.mkdtempSync(path.join(os.tmpdir(), 'nomac-grant-'));
+    const bin = path.join(home, 'bin');
+    fs.mkdirSync(bin);
+    fs.mkdirSync(path.join(home, '.shephrd/inbox'), { recursive: true });
+    fs.mkdirSync(path.join(home, '.config/shephrd'), { recursive: true });
+    fs.writeFileSync(path.join(bin, 'nomac'), `#!/bin/sh\n[ -n "$NOMAC_API_KEY" ] || exit 1\necho "Mac credit:  \\$8.00"\n`, { mode: 0o755 });
+    fs.writeFileSync(path.join(home, '.shephrd/nomac-status'), opts.status ?? 'missing: stale reason from spawn\n');
+    const outbox = path.join(home, '.shephrd/outbox.jsonl');
+    fs.writeFileSync(outbox, '');
+    const seen: string[] = [];
+    const timer = setInterval(() => {
+      for (const line of fs.readFileSync(outbox, 'utf8').split('\n').filter(Boolean)) {
+        const e = JSON.parse(line) as { id: string; tool: string };
+        if (seen.includes(e.id)) continue;
+        seen.push(e.id);
+        if (opts.granted) fs.writeFileSync(path.join(home, '.config/shephrd/env'), `NOMAC_API_KEY=${FAKE_KEY}\n`);
+        fs.writeFileSync(path.join(home, '.shephrd/inbox', `${e.id}.json`), JSON.stringify({ id: e.id, v: 1, ...reply }));
+      }
+    }, 50);
+    const r = await new Promise<{ code: number | null; out: string }>((resolve) => {
+      const c = spawn('/bin/bash', [path.join(dir, 'nomac-check.sh')], { env: { HOME: home, PATH: `${bin}:${path.dirname(process.execPath)}:/usr/bin:/bin` } });
+      let out = '';
+      c.stdout.on('data', (d) => (out += d));
+      c.stderr.on('data', (d) => (out += d));
+      c.on('close', (code) => resolve({ code, out }));
+    });
+    clearInterval(timer);
+    fs.rmSync(home, { recursive: true, force: true });
+    return { ...r, calls: seen.length };
+  };
+
+  it('granted after the reset → NOMAC_OK, key never printed', async () => {
+    const r = await run({ ok: true, status: 200, result: { granted: true, path: '~/.config/shephrd/env' } }, { granted: true });
+    assert.deepEqual({ code: r.code, out: r.out }, { code: 0, out: 'NOMAC_OK Mac credit:  $8.00\n' });
+    assert.equal(r.calls, 1);
+    assert.ok(!r.out.includes(FAKE_KEY));
+  });
+
+  it('still over the cap → 78 with Shephrd\'s reason and the reset time, not the stale spawn text', async () => {
+    const reason = 'Today\'s NoMac spend is about $2.50, at the $2.00 daily cap. The cap resets at 00:00 UTC (2026-12-19T00:00:00.000Z, in 0h 10m).';
+    const r = await run({ ok: true, status: 200, result: { granted: false, reason } });
+    assert.deepEqual({ code: r.code, out: r.out }, { code: 78, out: `NOMAC_NO_KEY: ${reason}\n` });
   });
 });

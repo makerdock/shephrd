@@ -97,6 +97,7 @@ export function supervisorRouter(fleet: Pick<Fleet, 'state' | 'emit'>, opts: { a
     } catch (err) {
       return void res.status(err instanceof UploadError ? err.status : 400).json({ error: (err as Error).message });
     }
+    if (req.body?.canvasChips != null) return void res.status(400).json({ error: 'canvasChips are not accepted here: canvases belong to one Workspace' });
     if (!text && !images.length) return void res.status(400).json({ error: 'text is required' });
     const message = withAttachments(text, images);
     // Retry of a message that did go through: answer as sent (http/client-ids.ts).
