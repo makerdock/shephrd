@@ -36,6 +36,7 @@ import { writeTodos } from '../hierarchy/todos.ts';
 import { TodoError, getTodos, openTodos } from '../store/session-todos.ts';
 import { SKILL_TOOL_HELP, skillGet, skillList, skillPublish, skillSave } from '../taught-skills/tools.ts';
 import { redact } from '../redact.ts';
+import { spawnInBackground } from './background-spawn.ts';
 import { runShellCommand } from './shell-rules.ts';
 import type { Activity } from './activity.ts';
 
@@ -114,6 +115,8 @@ export function parseToolArgs(schema: unknown, args: unknown): { ok: true; value
 /** Every tool the Workspace agent gets, whoever drives it. */
 export function orchestratorTools(ctx: OrchestratorToolContext): OrchestratorToolDef[] {
   const ref = z.string().describe('The Session or Project: its tab id, branch, request id, or name (from list_sessions).');
+  const startInBackground = (opts: Parameters<typeof spawnSession>[1]) =>
+    spawnInBackground({ key: `${ctx.workspaceId}:${opts.title}`, title: opts.title, run: () => spawnSession(ctx.ws(), opts), report: (m) => ctx.report(m) });
   return [
         // Composio (composio/agent-tools.ts): a sign-in link for any app, and what is connected.
         def('connect_app', connectAppTool.description, connectAppTool.schema, async (a) => text(await connectAppTool.run(composio, a))),
@@ -192,7 +195,8 @@ export function orchestratorTools(ctx: OrchestratorToolContext): OrchestratorToo
             const runnerReason = choiceReason + needsNote(parsed.needs);
             const { needs: _needs, ...rest } = a;
             const placed = { ...rest, runner, runnerReason, runnerBy };
-            if (runner === 'cloud') return text(JSON.stringify(await spawnSession(ctx.ws(), placed)));
+            // A cloud Session makes a box (minutes): answer at once, report how it went (background-spawn.ts).
+            if (runner === 'cloud') return text(JSON.stringify({ ...startInBackground(placed), ...(note ? { runnerNote: note } : {}) }));
             // Local on purpose (the agent asked, or the Workspace is pinned to this machine) never moves to a box, and neither
             // does a Session that fell back here because a box can't run it (no GitHub origin, no commit, another harness).
             const deliberate = a.runner === 'local' || runnerBy === 'workspace-default' || runnerBy === 'server-fallback';
@@ -202,7 +206,7 @@ export function orchestratorTools(ctx: OrchestratorToolContext): OrchestratorToo
               (s, err) => ctx.report(err ? `Queued Session "${a.title}" could not start: ${err.message}` : `Queued Session "${a.title}" started now that a local slot is free: ${JSON.stringify(s)}`),
               // The limit is full and Instabox is on: a box instead of waiting, unless it is local on purpose (above).
               readInstaboxPrefs().enabled && !deliberate && (a.harness ?? 'claude') === 'claude'
-                ? () => spawnSession(ctx.ws(), { ...rest, runner: 'cloud', runnerReason: 'the local-agent limit was full, so a box instead of waiting', runnerBy: 'server-fallback' })
+                ? async () => startInBackground({ ...rest, runner: 'cloud', runnerReason: 'the local-agent limit was full, so a box instead of waiting', runnerBy: 'server-fallback' })
                 : undefined,
             );
             return text(JSON.stringify({ ...(out.queued ? out : out.result), ...(note ? { runnerNote: note } : {}) }));
