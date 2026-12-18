@@ -992,6 +992,23 @@ goes idle without its output (it stopped to ask) is told once, after 90 s, to de
   option 1) is applied: `design/brand/CHOSEN.md` (naming the two alternatives), `brandChoice`, the item checked, the
   Codex tab closed. `1`/`2`/`3` switch later (`idea: Logo & branding switched to option N`); `reroll` / `redirect`
   draw new options.
+- **Other logo layouts, stuck, `recheck`** (`ideas/brand-normalize.ts`): the prompt demands exactly `option-{1,2,3}/` with
+  `brand.json`, `brand.md` and `logo.png` (an SVG alone does not count), but a Codex agent sometimes leaves numbered
+  folders (`01-thread/`, each with `mark.svg`, `mono.svg`, `DESIGN.md`, tokens) or loose SVGs plus a `logo-options.html`.
+  When the options are incomplete and the agent is idle (or its tab is gone), Shephrd **normalises** them: numbered
+  folders (by number) then loose SVGs (by file name, variants like `-mono`/`-dark` last) fill the lowest empty
+  `option-N/`; the logo is copied, or an SVG is rendered to a 1024 px `logo.png` with `@resvg/resvg-js` (prebuilt, no
+  browser; a render that fails leaves the slot empty). `brand.json` is built from what is there (name from the folder, the
+  HTML's `alt` or the file name; tagline and palette from the folder's DESIGN.md/tokens, else `design/brand/`'s, else the
+  SVG's colours) and lists the vector next to the PNG (`"logo": "logo.png"`, `"svg": "logo.svg"`, `"normalized": true`,
+  `"source"`). Only copies and new files: originals stay, and a valid `option-N` is never overwritten. If nothing under
+  `design/brand/` changed for 20 minutes (`BRAND_IDLE_MS`: Codex draws a logo in about 2–5 minutes, so three take at most
+  15) and the options still are not complete, the item is `failed` with `IdeaItem.stuck {expected, found}` (the
+  actual paths) and `detail` "Stuck: expected design/brand/option-{1,2,3}/{brand.json,logo.png}; found …". A failed
+  logos run is also re-checked on every tick, so files that appear later complete it. `POST /ideas/:id/answer
+  {item: "brand", choice: "recheck"}` normalises now and completes from the files that are there, without redrawing (409
+  `stuck: expected …, found …` when it cannot; also 409 for another item, a done one, or the design-system half); `retry`
+  on a failed logos run tries the same first and only then draws again.
 - **Estimate** (`IdeaEstimate`, `Idea.estimate`): images = 3 logos (+ N screens for mockups), 45 s each, ≈ $0.05/image
   API-equivalent; `billing` is `chatgpt-plan` when `~/.codex/auth.json` has `auth_mode: "chatgpt"`, else `api-key`.
   The idea shows it as one line, e.g. "3 images · ~3 min · ChatGPT plan quota".
@@ -1008,7 +1025,7 @@ goes idle without its output (it stopped to ask) is told once, after 90 s, to de
 | Method | Path | Does |
 |---|---|---|
 | GET | `/attention/ideas` | The open idea cards, `AttentionItem[]` (newest first). Also on the LAN. |
-| POST | `/ideas/:id/answer` `{item, choice, note?}` | An action on an idea's item (a card's Retry, or the idea page's buttons) → `{ok, item, status, sentTo}`; the items it unblocks start too. `item`: `research` `prd` `flows` `screens` `landing` `brand` (409 for `research` / `landing` on an older idea, which has no such step). `choice`: `start` (its dependencies done), `retry` (a failed run), `rerun` (a done or failed item runs again; done is unchecked until the new output is there; the brand draws new options), `redirect` (the same with a `note` sent to the agent; required for brand), `mockups` (Screens done), `1`/`2`/`3` (switch the brand), `reroll`, and `approve` / `approve-mockups` (only for an item an older version left in review). 400 for an unknown item/choice (`skip` is gone) or a non-string note, 404 for no idea, 409 when the item's state doesn't allow it (a dependency not done, already running, not run yet). Also on the LAN. |
+| POST | `/ideas/:id/answer` `{item, choice, note?}` | An action on an idea's item (a card's Retry, or the idea page's buttons) → `{ok, item, status, sentTo}`; the items it unblocks start too. `item`: `research` `prd` `flows` `screens` `landing` `brand` (409 for `research` / `landing` on an older idea, which has no such step). `choice`: `start` (its dependencies done), `retry` (a failed run), `rerun` (a done or failed item runs again; done is unchecked until the new output is there; the brand draws new options), `redirect` (the same with a `note` sent to the agent; required for brand), `mockups` (Screens done), `1`/`2`/`3` (switch the brand), `reroll`, `recheck` (the brand's logos only: normalise the files under `design/brand/` and complete from them, see "Other logo layouts"), and `approve` / `approve-mockups` (only for an item an older version left in review). 400 for an unknown item/choice (`skip` is gone) or a non-string note, 404 for no idea, 409 when the item's state doesn't allow it (a dependency not done, already running, not run yet). Also on the LAN. |
 | POST | `/ideas/:id/pipeline` | Starts the first item that isn't done and whose dependencies are (a failed one is retried); the rest follow on their own → as `/answer`. 409 when all are done, or for a note idea (start it with `/ideas/:id/start`). Also on the LAN. |
 
 ### Archiving ideas

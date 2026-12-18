@@ -215,6 +215,7 @@ export function buildIdea(root: string, id: string, stored: StoredIdea | null, a
       artifactId: s?.artifactId ?? null,
       detail: s?.detail ?? null,
       progress: s?.progress ?? null,
+      ...(s?.stuck ? { stuck: s.stuck } : {}),
       paneId: s?.paneId ?? null,
       startedAt: s?.startedAt ? new Date(s.startedAt).toISOString() : null,
       // Only the brand's logos are drawn by a Codex tab (all of an older idea's brand step); every other item runs on the planning agent.

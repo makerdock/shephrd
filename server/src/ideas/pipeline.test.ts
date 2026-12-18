@@ -17,6 +17,8 @@ import { LIMITS as ARTIFACT_LIMITS } from '../artifacts/store.ts';
 import { DESIGN_SYSTEM_FILES, IDEAS_ATTENTION_SCOPE, ITEM_DEPS, IdeaPipeline, LANDING_GITIGNORE, commitIdeaFiles, depsOf, designSystemDone, galleryHtml, isPng, landingDone, readTokens, type PipelineDeps } from './pipeline.ts';
 import { brandPrompt, designSystemPrompt, landingPrompt, mockupsPrompt, parseScreens, prdPrompt, researchPrompt } from './prompts.ts';
 import { getStoredIdea, updateStoredIdea } from './store.ts';
+import { BRAND_EXPECTED } from './brand-normalize.ts';
+import { snapshot, svg, writeCanonical, writeEmberline, writePickleSwap } from './brand-fixtures.ts';
 import { StuckPrompts } from '../prompts/stuck.ts';
 
 // ---- A fake world: temp ideas folder, fake agents, no herdr, no Codex, no real images ----------
@@ -1069,5 +1071,139 @@ describe('idea pipeline: an agent stuck on a terminal prompt', () => {
     await w.pipeline.tick();
     assert.equal(w.idea().needsYou, null);
     assert.equal(w.cards().filter((c) => c.id.startsWith('stuck:')).length, 0);
+  });
+});
+
+describe('brand stage: other layouts, stuck, recheck', () => {
+  /** A legacy idea whose brand step has started on Codex (pane `cx-1`, still working). */
+  async function brandWorld(opts: { now?: () => number } = {}) {
+    const w = new World(legacyIdeaMd('Kit', 'A kit.').replace(/- \[ \] (PRD|User flows|Screens)/g, '- [x] $1'));
+    if (opts.now) {
+      const deps = w.deps();
+      deps.now = opts.now;
+      deps.brandIdleMs = 20 * 60_000;
+      w.pipeline = new IdeaPipeline(deps);
+    }
+    await w.pipeline.startNext(w.id);
+    assert.equal(w.item('brand').status, 'working');
+    return w;
+  }
+  const bytes = (root: string) => Object.fromEntries(Object.entries(snapshot(root)).filter(([f]) => f.startsWith('design/')));
+
+  it("Emberline's layout (01-thread/ 02-index/ 03-banked/) completes on the next tick from the files already there, with no redraw", async () => {
+    const w = await brandWorld();
+    writeEmberline(w.root, PAST);
+    const before = bytes(w.root);
+    w.status.set('cx-1', 'idle');
+    await w.pipeline.tick();
+    assert.equal(w.item('brand').status, 'done', w.item('brand').detail ?? '');
+    assert.equal(w.codexJobs.length, 1, 'nothing was redrawn');
+    assert.equal(w.idea().brandChoice, 1);
+    assert.deepEqual(w.idea().brandOptions?.map((o) => o.name), ['Thread', 'Index', 'Banked']);
+    assert.match(fs.readFileSync(path.join(w.root, 'design/brand/CHOSEN.md'), 'utf8'), /# Chosen brand: Thread/);
+    for (const [f, hex] of Object.entries(before)) assert.equal(fs.readFileSync(path.join(w.root, f)).toString('hex'), hex, `${f} kept`);
+    assert.ok(isPng(path.join(w.root, 'design/brand/option-3/logo.png'), null));
+  });
+
+  it("Pickle Swap's layout (loose SVGs and logo-options.html) completes the same way", async () => {
+    const w = await brandWorld();
+    writePickleSwap(w.root, PAST);
+    w.status.set('cx-1', 'idle');
+    await w.pipeline.tick();
+    assert.equal(w.item('brand').status, 'done', w.item('brand').detail ?? '');
+    assert.equal(w.codexJobs.length, 1);
+    assert.deepEqual(w.idea().brandOptions?.map((o) => o.name), ['Gherkin Stamp', 'Jar Lid', 'Swap Arrows']);
+    assert.ok(fs.existsSync(path.join(w.root, 'design/brand/gherkin-stamp.svg')), 'the original SVG stays');
+    assert.ok(w.idea().brandOptions?.[0]?.logoUrl?.endsWith('option-1/logo.png'));
+  });
+
+  it('the canonical layout is untouched: no normalised marker, same bytes', async () => {
+    const w = await brandWorld();
+    writeCanonical(w.root);
+    const before = bytes(w.root);
+    w.status.set('cx-1', 'idle');
+    await w.pipeline.tick();
+    assert.equal(w.item('brand').status, 'done');
+    assert.equal(w.idea().brandChoice, 2, 'the recommended one');
+    for (const [f, hex] of Object.entries(before)) assert.equal(fs.readFileSync(path.join(w.root, f)).toString('hex'), hex);
+  });
+
+  it('a Codex tab that was closed (pane gone) still completes from another layout', async () => {
+    const w = await brandWorld();
+    writeEmberline(w.root, PAST);
+    w.status.set('cx-1', 'gone');
+    await w.pipeline.tick();
+    assert.equal(w.item('brand').status, 'done');
+  });
+
+  it('a brand item already failed ("its agent stopped") completes on the next tick once its files are normalised', async () => {
+    const w = await brandWorld();
+    w.status.set('cx-1', 'gone');
+    await w.pipeline.tick();
+    assert.equal(w.item('brand').status, 'failed');
+    writePickleSwap(w.root, PAST);
+    await w.pipeline.tick();
+    assert.equal(w.item('brand').status, 'done');
+    assert.equal(w.idea().brandOptions?.length, 3);
+  });
+
+  it('no progress for 20 minutes: "stuck: expected X, found Y" with the real paths and a re-check that completes it once the files are there', async () => {
+    let now = Date.now();
+    const w = await brandWorld({ now: () => now });
+    fs.mkdirSync(path.join(w.root, 'design/brand'), { recursive: true });
+    fs.writeFileSync(path.join(w.root, 'design/brand/sketch.svg'), svg('#123456'));
+    fs.writeFileSync(path.join(w.root, 'design/brand/notes.txt'), 'x');
+    await w.pipeline.tick();
+    assert.equal(w.item('brand').status, 'working', 'a live run is left alone');
+    now += 19 * 60_000;
+    await w.pipeline.tick();
+    assert.equal(w.item('brand').status, 'working');
+    now += 2 * 60_000;
+    await w.pipeline.tick();
+    const it = w.item('brand');
+    assert.equal(it.status, 'failed');
+    assert.equal(it.stuck?.expected, BRAND_EXPECTED);
+    assert.ok(it.stuck?.found.includes('design/brand/sketch.svg') && it.stuck.found.includes('design/brand/notes.txt'), 'the actual paths');
+    assert.ok(it.stuck?.found.includes('design/brand/option-1/logo.png'), 'what normalising made of the one SVG');
+    assert.match(it.detail ?? '', /^Stuck: expected design\/brand\/option-\{1,2,3\}\/\{brand\.json,logo\.png\}; found .*sketch\.svg/);
+
+    await assert.rejects(w.pipeline.answer(w.id, 'brand', 'recheck'), (e: Error & { status?: number }) => e.status === 409 && /stuck: expected design\/brand\/option-\{1,2,3\}.*found .*sketch\.svg/.test(e.message));
+    fs.writeFileSync(path.join(w.root, 'design/brand/two.svg'), svg('#654321'));
+    fs.writeFileSync(path.join(w.root, 'design/brand/three.svg'), svg('#abcdef'));
+    const r = await w.pipeline.answer(w.id, 'brand', 'recheck');
+    assert.equal(r.ok, true);
+    assert.equal(w.item('brand').status, 'done');
+    assert.equal(w.item('brand').stuck ?? null, null);
+    assert.equal(w.codexJobs.length, 1, 'no redraw');
+  });
+
+  it('recheck validates: only the brand, only a running or failed one', async () => {
+    const w = await brandWorld();
+    await assert.rejects(w.pipeline.answer(w.id, 'prd', 'recheck'), /recheck is for Logo & branding/);
+    writeCanonical(w.root);
+    w.status.set('cx-1', 'idle');
+    await w.pipeline.tick();
+    await assert.rejects(w.pipeline.answer(w.id, 'brand', 'recheck'), (e: Error & { status?: number }) => e.status === 409 && /already done/.test(e.message));
+  });
+
+  it('the stuck state is cleared when the logos are drawn again', async () => {
+    let now = Date.now();
+    const w = await brandWorld({ now: () => now });
+    now += 25 * 60_000;
+    await w.pipeline.tick();
+    assert.equal(w.item('brand').stuck?.found.length, 0);
+    assert.match(w.item('brand').detail ?? '', /found nothing/);
+    await w.pipeline.answer(w.id, 'brand', 'retry');
+    assert.equal(w.item('brand').status, 'working');
+    assert.equal(w.item('brand').stuck ?? null, null);
+  });
+
+  it('the logo prompts name the folders and say an SVG alone does not count', () => {
+    const idea = { id: 'x', name: 'Kit', pitch: 'A kit.' };
+    for (const p of [brandPrompt(idea, { prd: null }), brandPrompt(idea, { prd: null, system: 'design/brand/DESIGN.md' })]) {
+      assert.match(p, /design\/brand\/option-1\/`, `option-2\/`, `option-3\//);
+      assert.match(p, /A drawn SVG alone does not count/);
+      assert.match(p, /ls design\/brand\/option-\*\//);
+    }
   });
 });

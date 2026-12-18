@@ -50,6 +50,15 @@ struct IdeaItem: Codable, Hashable, Sendable, Identifiable {
     var agent: String? = nil
     /// The idea-relative file it produced that exists now (`IdeaItem.output`); nil when never written or deleted.
     var output: String? = nil
+    /// The step made no progress and what it waits on is not there (`IdeaItem.stuck`): the output it expected and the
+    /// real files it found. Its `status` is `failed`; "Re-check" (`recheck`) completes it from those files.
+    var stuck: IdeaStuck? = nil
+}
+
+/// What a stuck step expected and found (`IdeaStuck`).
+struct IdeaStuck: Codable, Hashable, Sendable {
+    var expected: String
+    @DefaultEmpty var found: [String]
 }
 
 /// A brand colour (`IdeaBrandOption.palette`).

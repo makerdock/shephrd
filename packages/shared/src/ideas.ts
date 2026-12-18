@@ -70,6 +70,18 @@ export interface IdeaItem {
    * "Working" until it is answered. Also set on an approved (`done`) Screens item while its mockups' Codex tab is stuck.
    */
   needsYou?: boolean;
+  /**
+   * The step made no progress for a while and what it was waiting on is not there (the brand's logos): `expected` names
+   * the output, `found` the real files under `design/brand/`. The item is `failed` with this in `detail`; a `recheck`
+   * answer (`POST /ideas/:id/answer`) normalises what is there and completes it without redrawing. Absent otherwise.
+   */
+  stuck?: IdeaStuck | null;
+}
+
+/** What a stuck step expected and what it found (`IdeaItem.stuck`). */
+export interface IdeaStuck {
+  expected: string;
+  found: string[];
 }
 
 /** One logo and branding direction to pick from (the brand item's review). */
