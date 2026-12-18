@@ -18,7 +18,7 @@ import { visualProofBrief } from './visual-proof.ts';
 import { SECRET_LINE } from '../secrets/help.ts';
 import { freeAgentName } from '../tabs/new-tab.ts';
 import { type UnsavedFacts, describeUnsaved, previewFacts, summaryPrompt, withSummary } from '../tabs/close-preview.ts';
-import { getRequest, listRequests, newRequest, remember, saveRequest } from './ledger.ts';
+import { getRequest, linkPr, listRequests, newRequest, remember, saveRequest } from './ledger.ts';
 import { openWork } from './background-work.ts';
 import { pendingSend, pendingSends, queueSend } from './session-sends.ts';
 import { PLAN_FIRST_NOTE, intakeGate, markDispatched } from './intake.ts';
@@ -28,6 +28,7 @@ import { SpawnTimer } from './spawn-timing.ts';
 import { sessionMemoryBlock } from '../memory/inject.ts';
 import { markActed, stillRunning } from './phase.ts';
 import { recordClosed, setWorktreeKept, unrecordClosed } from './archive.ts';
+import { branchPrs, requestsOfTab } from './request-settle.ts';
 import { isUnder, linkedWorktree, oneWorktreeAdd, real } from '../worktrees/git.ts';
 import { isSessionWorktree, retire, withWorktrees } from '../worktrees/retire.ts';
 import { readHarnessSettings } from '../settings.ts';
@@ -877,6 +878,10 @@ async function prepareClose(
   }
   const kept: string[] = shared ? ['another tab is in it'] : [];
   const prs = await raised;
+  // What the ledger links below (request-settle.ts): the record's PRs plus the ones whose head is its branch, so a
+  // cloud Session's PR and one opened while the server was down are found too. Only a branch of its own: a plain tab in
+  // the primary checkout is on `main`, and a fork's PR can have that head.
+  const prUrls = await sessionPrUrls(fleet, o, isWorktree || o.session?.branch ? branch : null, [...prs, ...(opts.prs ?? [])]);
   const closedId = recordClosed({
     workspaceId: o.workspaceId,
     name: o.name,
@@ -924,12 +929,22 @@ async function prepareClose(
       }
     }
     freeScratch();
-    const req = o.session?.requestId ? getRequest(o.session.requestId) : null;
-    if (req) {
+    // Every unfinished request this tab worked on, not only the one it was spawned for: a request sent to it later
+    // (`send_to_session`) lists the tab too, and used to stay `in-progress` for good.
+    const reqs = new Map<string, RequestRecord>();
+    const stamped = o.session?.requestId ? getRequest(o.session.requestId) : null;
+    if (stamped) reqs.set(stamped.id, stamped);
+    for (const r of requestsOfTab(o.workspaceId, o.id)) if (!reqs.has(r.id) && !r.chat && (!r.outcome || r.outcome === 'pr')) reqs.set(r.id, r);
+    const known = new Map([...prs, ...(opts.prs ?? [])].map((p) => [p.url, p.state]));
+    for (const req of reqs.values()) {
+      // Its PRs go on the ledger now: a closed Session's "Needs you" PR card comes from there alone.
+      for (const url of prUrls) linkPr(req, url, null);
       const open = req.sessions.filter((s) => s.orchestratorId !== o.id && fleet.orchestrators().some((x) => x.id === s.orchestratorId));
       if (!open.length && req.status !== 'cancelled') {
-        req.status = 'done';
-        finishPlan(req.id);
+        // A `pr` request with a PR that isn't known settled waits in `review`: `settleRequests` makes it done on merge.
+        const waiting = !req.chat && (!req.outcome || req.outcome === 'pr') && req.prs.some((p) => known.get(p.url) !== 'merged' && known.get(p.url) !== 'closed');
+        req.status = waiting ? 'review' : 'done';
+        if (!waiting) finishPlan(req.id);
       }
       saveRequest(req);
       remember({ kind: 'note', ref: req.id, workspaceId: req.workspaceId, text: `Session "${o.name}" closed${opts.auto ? ' automatically' : ''} (${opts.reason}); request ${req.id} is ${req.status}.` });
@@ -949,6 +964,23 @@ async function closingPrs(fleet: Fleet, o: Orchestrator): Promise<ClosedSession[
   }
   const scope = await workspaceRepos(fleet.state.workspaces.find((w) => w.id === o.workspaceId)?.root ?? null);
   return closedPrsOf(req?.prs ?? [], o.plan?.pullRequests ?? [], opened, cachedPr).filter((p) => prInScope(p.url, scope));
+}
+
+/**
+ * The PRs a Session raised, as far as can be told when it closes: the ones its closed record keeps (`closingPrs`) and
+ * the PRs whose head is its branch (`gh`, so it also covers a cloud Session and a PR opened while the server was down).
+ * Only PRs in its Workspace's repo. Best effort: a failed read links nothing more.
+ */
+async function sessionPrUrls(fleet: Fleet, o: Orchestrator, branch: string | null, given: ClosedSession['prs'] | undefined): Promise<string[]> {
+  const urls = new Set<string>((given ?? []).map((p) => p.url));
+  const root = fleet.state?.workspaces?.find((w) => w.id === o.workspaceId)?.root ?? null;
+  try {
+    if (root && branch) for (const u of await branchPrs(root, branch)) urls.add(u);
+    const scope = await workspaceRepos(root);
+    return [...urls].filter((u) => prInScope(u, scope));
+  } catch {
+    return [];
+  }
 }
 
 /**

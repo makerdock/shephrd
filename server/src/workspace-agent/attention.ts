@@ -21,6 +21,7 @@ import { allCtaPrefs, isReviewing, prCtas, prefsFor, rerunDone, type CtaFacts } 
 import { closedCardText, getMemory, recentClosures, sweepLine, type SweepOwner } from './pr-sweep.ts';
 import { agentSessionRows, sessionsByBranch } from './session-tracker.ts';
 import { betterSource, MAX_SESSION_PRS, openedPrUrls, orderPrs, pool, toSessionPr, type PrSource } from './session-prs.ts';
+import { settleRequests } from './request-settle.ts';
 import { friendlyMergeError, gateMerge, mergeBlocker, mergeChoice, mergeDetail, mergeApproval, mergeFailureCode, OTHER_REPO, pickCardPr, prRefUrls, settled } from './merge-gate.ts';
 import { asksUser, markActed, markDone, onActed, phaseOf, showsCards, stillRunning } from './phase.ts';
 import { closeSession, closeTarget, sendToSession, unsaved } from './sessions.ts';
@@ -205,6 +206,8 @@ export async function defaultBranch(root: string | null): Promise<string> {
 }
 
 /** The images and videos in each PR's body, read with its status (`prInfo`). */
+/** How often a Workspace's requests are settled against their Sessions and PRs (`settleLedger`). */
+const SETTLE_EVERY_MS = 60_000;
 const prMediaCache = new Map<string, PrMedia[]>();
 
 /** The QA media a PR's body shows (empty until `prInfo` has read it). */
@@ -1810,6 +1813,25 @@ export class Attention {
     if (phasesChanged) this.fleet.publishStateSoon();
   }
 
+  /** When each Workspace's requests were last settled: the rebuild runs on every fleet change, this at most once a minute. */
+  private settledAt = new Map<string, number>();
+  /**
+   * Bring a Workspace's unfinished `pr` requests in line with the facts (request-settle.ts): one whose Sessions are all
+   * closed is `review` while a PR is open and `done` once they are merged or closed, and a PR the ledger never saw is
+   * found by the closed Session's branch.
+   */
+  private async settleLedger(ws: Fleet['state']['workspaces'][number]) {
+    if (Date.now() - (this.settledAt.get(ws.id) ?? 0) < SETTLE_EVERY_MS) return;
+    this.settledAt.set(ws.id, Date.now());
+    const scope = await workspaceRepos(ws.root);
+    const changed = await settleRequests(listRequests(ws.id, 200), ws.root ?? null, {
+      live: new Set(ws.orchestrators.map((o) => o.id)),
+      prState: async (url) => (await prInfo(url))?.state ?? null,
+      inScope: (url) => prInScope(url, scope),
+    });
+    for (const r of changed) console.log(`[attention] request ${r.id} settled: ${r.status}, ${r.prs.length} PR(s)`);
+  }
+
   /**
    * The Supervisor's cards (`ask_decision` / `answer_question` from supervisor/tools-cards.ts): the pseudo-workspace
    * `supervisor`, which is in no `fleet.state.workspaces`. Only its chat cards (chat-ask.ts, panes `agent:supervisor`):
@@ -1831,6 +1853,8 @@ export class Attention {
   /** One Workspace's cards. Returns whether any of its Projects changed phase. */
   private async rebuildWorkspace(ws: Fleet['state']['workspaces'][number]): Promise<boolean> {
     let phasesChanged = false;
+    // Requests first, so the cards below are built from a ledger that matches the facts (request-settle.ts).
+    await this.settleLedger(ws).catch((err: Error) => console.error(`[attention] settle requests ${ws.id} failed:`, err.message));
     const targets = this.targets(ws.id);
     {
       let items: AttentionItem[] = [];
