@@ -238,6 +238,8 @@ struct SlotQueueItem: Codable, Hashable, Sendable, Identifiable {
     var reason: String = ""
     var canMoveToCloud: Bool = false
     var explicitLocal: Bool = false
+    /// A move to the cloud is running for it (`moving` is absent otherwise).
+    var moving: Bool? = nil
 }
 
 /// The hard local-agent limit (Settings → "Local agents at once"): `GET /api/system/slots`, also `SystemLoad.slots`.
@@ -270,12 +272,17 @@ struct LocalSlots: Codable, Hashable, Sendable {
 struct SlotActionResult: Codable, Sendable {
     var ok: Bool = false
     var error: String?
+    /// `move-to-cloud`: claimed, running in the background; the outcome arrives as a `[report]`.
+    var accepted: Bool?
+    var id: String?
     var slots: LocalSlots = LocalSlots()
 
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         ok = try c.decodeIfPresent(Bool.self, forKey: .ok) ?? false
         error = try c.decodeIfPresent(String.self, forKey: .error)
+        accepted = try c.decodeIfPresent(Bool.self, forKey: .accepted)
+        id = try c.decodeIfPresent(String.self, forKey: .id)
         slots = (try? c.decodeIfPresent(LocalSlots.self, forKey: .slots)) ?? LocalSlots()
     }
 }

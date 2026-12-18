@@ -78,6 +78,8 @@ interface Live {
   rec: QueueRecord;
   start: () => Promise<unknown>;
   onStart: (r: unknown, err: Error | null) => void;
+  /** Claimed by a move to the cloud that is still running: not startable (kick), not cancellable, not movable again. */
+  moving?: boolean;
 }
 
 export class LocalSlotQueue {
@@ -89,6 +91,8 @@ export class LocalSlotQueue {
   private launchers = new Map<LaunchKind, Launcher>();
   private draining = false;
   private timer: NodeJS.Timeout | null = null;
+  /** Told how a move to the cloud ended (`moveToCloud` runs it in the background): `out` the cloud start's result, or `err`. */
+  onMove: ((rec: QueueRecord, out: unknown, err: Error | null) => void) | null = null;
 
   constructor(deps: SlotsDeps) {
     this.deps = deps;
@@ -154,8 +158,11 @@ export class LocalSlotQueue {
     if (this.draining) return;
     this.draining = true;
     try {
-      while (this.queue.length && this.free()) {
-        const e = this.queue.shift()!;
+      while (this.free()) {
+        // A launch claimed by a move to the cloud is not ours to start here.
+        const e = this.queue.find((x) => !x.moving);
+        if (!e) break;
+        this.queue = this.queue.filter((x) => x !== e);
         this.persist();
         try {
           const r = await this.run(e.start);
@@ -182,7 +189,7 @@ export class LocalSlotQueue {
 
   /** Cancel a queued launch. False when it isn't queued (already started). */
   cancel(id: string): boolean {
-    const i = this.queue.findIndex((e) => e.rec.id === id);
+    const i = this.queue.findIndex((e) => e.rec.id === id && !e.moving);
     if (i < 0) return false;
     const [e] = this.queue.splice(i, 1);
     this.persist();
@@ -190,17 +197,44 @@ export class LocalSlotQueue {
     return true;
   }
 
-  /** Take a queued Session/Project out of the queue and start it in a cloud box. Throws when it can't (nothing is lost then). */
-  async moveToCloud(id: string): Promise<unknown> {
+  /**
+   * Start a queued Session/Project in a cloud box instead. Returns at once: the launch is claimed here, synchronously and
+   * before any await, so a second call (or `kick()`, or `cancel()`) cannot also take it, and the box is made in the
+   * background (about a minute or three). The outcome goes to `onMove`; a failure puts the launch back in the queue
+   * (nothing is lost). Throws when it cannot be claimed: not queued any more, already moving, or not movable.
+   */
+  moveToCloud(id: string): { accepted: true; id: string } {
     const e = this.queue.find((x) => x.rec.id === id);
     if (!e) throw new Error('that launch is no longer queued');
+    if (e.moving) throw new Error('that launch is already being moved to the cloud');
     const l = this.launchers.get(e.rec.kind);
     if (!l?.toCloud) throw new Error(`a ${e.rec.kind} can't move to the cloud`);
-    const out = await l.toCloud(e.rec);
-    this.queue = this.queue.filter((x) => x !== e);
+    e.moving = true;
     this.persist();
-    e.onStart(out, null);
-    return out;
+    void this.runMove(e, l.toCloud.bind(l));
+    return { accepted: true, id };
+  }
+
+  private async runMove(e: Live, toCloud: (rec: QueueRecord) => Promise<unknown>) {
+    try {
+      const out = await toCloud(e.rec);
+      this.queue = this.queue.filter((x) => x !== e);
+      this.persist();
+      this.tellMove(e.rec, out, null);
+    } catch (err) {
+      e.moving = false;
+      this.persist();
+      this.tellMove(e.rec, null, err as Error);
+      void this.kick();
+    }
+  }
+
+  private tellMove(rec: QueueRecord, out: unknown, err: Error | null) {
+    try {
+      this.onMove?.(rec, out, err);
+    } catch (e) {
+      console.error('[slots] move report failed:', (e as Error).message);
+    }
   }
 
   /** Re-queue what the last run left in the store, rebuilt through the registered launchers. Returns how many. */
@@ -241,7 +275,8 @@ export class LocalSlotQueue {
         queuedAt: e.rec.queuedAt,
         position: i + 1,
         reason: e.rec.reason,
-        canMoveToCloud: cloud && !!this.launchers.get(e.rec.kind)?.toCloud,
+        canMoveToCloud: cloud && !e.moving && !!this.launchers.get(e.rec.kind)?.toCloud,
+        ...(e.moving ? { moving: true } : {}),
         explicitLocal: e.rec.explicitLocal,
       })),
     };
