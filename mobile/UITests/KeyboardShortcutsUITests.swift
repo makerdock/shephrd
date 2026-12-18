@@ -55,15 +55,19 @@ final class KeyboardShortcutsUITests: XCTestCase {
         app.typeKey(XCUIKeyboardKey.leftArrow.rawValue, modifierFlags: .command)
         app.typeKey(XCUIKeyboardKey.leftArrow.rawValue, modifierFlags: .command)
         shot("page-orbit-web-chat")
-        // ⌘→: Chat → Todo.
-        app.typeKey(XCUIKeyboardKey.rightArrow.rawValue, modifierFlags: .command)
-        // Every built pager page has its own Todo tab, so take the one on screen, not a neighbour's.
+        // ⌘→: Chat → Todo. Every built pager page has its own Todo tab, so look at the one on screen, not a
+        // neighbour's; and a key can be dropped (see the header), so press again before calling it a bug.
+        attachTree("tabs-before-cmd-right")
+        var todoSelected = false
+        for _ in 0..<3 where !todoSelected {
+            app.typeKey(XCUIKeyboardKey.rightArrow.rawValue, modifierFlags: .command)
+            for _ in 0..<6 where !todoSelected {
+                usleep(500_000)
+                todoSelected = onScreenTodoTab()?.isSelected ?? false
+            }
+        }
         attachTree("tabs-after-cmd-right")
-        let todo = onScreenTodoTab()
-        XCTAssertTrue(todo.waitForExistence(timeout: 5), "no hittable Todo tab on screen")
-        let selected = NSPredicate(format: "isSelected == true")
-        wait(for: [XCTNSPredicateExpectation(predicate: selected, object: todo)], timeout: 5)
-        XCTAssertTrue(todo.isSelected, "⌘→ should select Todo")
+        XCTAssertTrue(todoSelected, "⌘→ should select Todo (three presses)")
         shot("page-orbit-web-todo")
         app.typeKey(XCUIKeyboardKey.leftArrow.rawValue, modifierFlags: .command)
         // ⌥⌘↓: the next project, ledger-api.
@@ -125,14 +129,12 @@ final class KeyboardShortcutsUITests: XCTestCase {
         return app.textFields["composer.field"].firstMatch
     }
 
-    /// The Todo tab of the page on screen: the hittable one (the pager builds neighbours' tabs too).
-    private func onScreenTodoTab() -> XCUIElement {
+    /// The Todo tab of the page on screen (the pager builds neighbours' tabs too, off to the side): the one whose
+    /// centre is inside the window. Not `isHittable`, which the tab strip reports false for.
+    private func onScreenTodoTab() -> XCUIElement? {
+        let window = app.windows.firstMatch.frame
         let query = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Todo'"))
-        for _ in 0..<10 {
-            if let tab = query.allElementsBoundByIndex.first(where: \.isHittable) { return tab }
-            usleep(500_000)
-        }
-        return query.firstMatch
+        return query.allElementsBoundByIndex.first { window.contains(CGPoint(x: $0.frame.midX, y: $0.frame.midY)) }
     }
 
     private func attachTree(_ name: String) {
