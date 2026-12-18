@@ -14,7 +14,7 @@ import { IdeasHome, ideasHome } from './home.ts';
 import { ideasRouter } from './routes.ts';
 import { newIdeaMd } from './idea-md.ts';
 import { LIMITS as ARTIFACT_LIMITS } from '../artifacts/store.ts';
-import { DESIGN_SYSTEM_FILES, IDEAS_ATTENTION_SCOPE, ITEM_DEPS, IdeaPipeline, LANDING_GITIGNORE, commitIdeaFiles, depsOf, designSystemDone, galleryHtml, isPng, landingDone, readTokens, type PipelineDeps } from './pipeline.ts';
+import { DESIGN_SYSTEM_FILES, IDEAS_ATTENTION_SCOPE, ITEM_DEPS, IdeaPipeline, LANDING_GITIGNORE, LANDING_SKILL_ERROR, commitIdeaFiles, depsOf, designSystemDone, galleryHtml, isPng, landingDone, readTokens, type PipelineDeps } from './pipeline.ts';
 import { brandPrompt, designSystemPrompt, landingPrompt, mockupsPrompt, parseScreens, prdPrompt, researchPrompt } from './prompts.ts';
 import { getStoredIdea, updateStoredIdea } from './store.ts';
 import { BRAND_EXPECTED } from './brand-normalize.ts';
@@ -686,6 +686,27 @@ describe('idea pipeline: Research and Landing page, and a brand derived from the
     const commit = w.commits.find((c) => c.message === 'idea: Landing page done')!;
     assert.ok(commit.files.includes('landing'), 'the whole folder, under its .gitignore');
     assert.equal(w.item('brand').status, 'working');
+  });
+
+  it('the landing step fails loudly when the awwwards skill is not installed, builds nothing, and Retry runs once it is', async () => {
+    const w = doneUpTo('screens');
+    let present = false;
+    w.pipeline = new IdeaPipeline({ ...w.deps(), skillPresent: (name) => name === 'awwwards' && present });
+    const before = w.prompts.length;
+    await w.pipeline.tick();
+    const landing = w.item('landing');
+    assert.equal(landing.status, 'failed');
+    assert.match(landing.detail ?? '', /^awwwards skill not installed/);
+    assert.equal(landing.detail, LANDING_SKILL_ERROR);
+    assert.equal(w.prompts.length, before, 'no agent was prompted');
+    // Failed stays failed on later ticks (no retry loop), and the brand does not start.
+    await w.pipeline.tick();
+    assert.equal(w.item('landing').status, 'failed');
+    assert.equal(w.item('brand').status, 'todo');
+    present = true;
+    await w.pipeline.answer(w.id, 'landing', 'retry');
+    assert.equal(w.item('landing').status, 'working');
+    assert.match(w.lastPrompt().text, /Invoke the \/awwwards skill/);
   });
 
   it('keeps under the 25 MB publish limit: shots over it are not published, and the step still finishes', async () => {

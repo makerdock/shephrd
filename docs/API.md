@@ -960,7 +960,7 @@ goes idle without its output (it stopped to ask) is told once, after 90 s, to de
   next item is picked up too. Done = the file is over 300 bytes (SCREENS.md with at least one `## S…` heading),
   written after the run was asked for, **and** the agent is idle. Then it is published as an artifact (workspace id
   `ideas`, `IdeaItem.artifactId`) and checked.
-- **Landing page**: the planning agent invokes the `/awwwards` skill and builds the page in `landing/` (IDEA.md's path)
+- **Landing page**: the planning agent invokes the `/awwwards` skill (a user skill Shephrd keeps and restores; when it is missing the item fails with "awwwards skill not installed" and Retry runs it once it is back) and builds the page in `landing/` (IDEA.md's path)
   from the research, PRD, flows and screens: a self-contained, static-exportable project, never on port 3000, with
   `landing/LANDING.md` (name, stack, how to run, sections, art direction) and full-page screenshots
   `landing/shots/desktop.png` (1440 px) and `landing/shots/mobile.png` (390 px), each under 8 MB. Done = LANDING.md over

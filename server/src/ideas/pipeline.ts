@@ -21,6 +21,7 @@ import { MOCKUP_SIZE, brandPrompt, chosenMd, designSystemPrompt, itemPrompt, lan
 import { getStoredIdea, updateStoredIdea, type StoredIdea, type StoredItem } from './store.ts';
 import { DESIGN_PREVIEW, ensurePreview } from './preview.ts';
 import { BRAND_EXPECTED, brandFound, brandNewest, normalizeBrand } from './brand-normalize.ts';
+import { requiredSkillPresent } from '../skills/required.ts';
 
 /**
  * The idea checklist pipeline (#79): Research → PRD → User flows → Screens → Landing page → Brand & design system. Once
@@ -134,6 +135,8 @@ export interface PipelineDeps {
   /** Commit `files` (idea-relative) in the idea's repo, on `main` only. */
   commit(root: string, files: string[], message: string): Promise<void>;
   billing(): ReturnType<typeof codexBilling>;
+  /** Whether a skill the planning agent must invoke is installed (restoring it when it can). Absent: assumed installed. */
+  skillPresent?(name: string): boolean;
   emit(ev: ServerEvent): void;
   now(): number;
   /** Override `BRAND_IDLE_MS` (tests). */
@@ -811,8 +814,13 @@ export class IdeaPipeline {
   // ---- Starting and answering ----
 
   /** Run a document item on the planning agent (a start, a retry, a re-run). */
-  private async runDoc(idea: Idea, root: string, item: IdeaItemId, prompt?: string): Promise<string> {
+  private async runDoc(idea: Idea, root: string, item: IdeaItemId, prompt?: string): Promise<string | null> {
     const file = itemPath(root, idea.id, item);
+    if (item === 'landing' && this.deps.skillPresent && !this.deps.skillPresent('awwwards')) {
+      // The landing page is built with /awwwards, never improvised: say so and stop, Retry runs it once the skill is back.
+      this.patch(idea.id, item, { status: 'failed', gate: null, paneId: null, progress: null, detail: LANDING_SKILL_ERROR });
+      return null;
+    }
     const pane = await this.deps.planner(idea.id);
     const startedAt = this.deps.now();
     await this.deps.prompt(pane, prompt ?? docPrompt(idea, root, item));
@@ -1145,6 +1153,9 @@ export class IdeaPipeline {
   }
 }
 
+/** The landing item's error when the /awwwards skill is not installed. */
+export const LANDING_SKILL_ERROR = 'awwwards skill not installed. Install it as a user skill (~/.claude/skills/awwwards), then Retry.';
+
 /** What a document run's item says while its agent works. */
 function workingDetail(item: IdeaItemId, file: string): string {
   if (item === 'landing') return `The planning agent is building the landing page in ${file} with /awwwards`;
@@ -1245,6 +1256,7 @@ export function fleetDeps(fleet: Fleet): PipelineDeps {
     commit: commitIdeaFiles,
     preview: (root, doc, opts) => ensurePreview(root, doc, opts),
     billing: () => codexBilling(),
+    skillPresent: (name) => requiredSkillPresent(name),
     emit: (ev) => (fleet as Partial<Fleet>).emit?.('event', ev),
     now: Date.now,
     stuck: {
