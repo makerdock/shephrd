@@ -114,6 +114,17 @@ final class KeyboardShortcutsUITests: XCTestCase {
         app.typeKey(XCUIKeyboardKey.downArrow.rawValue, modifierFlags: [.command, .option])
         XCTAssertTrue(app.navigationBars.staticTexts["ledger-api"].firstMatch.waitForExistence(timeout: 5))
         shot("composer-opt-cmd-down")
+        // Empty the draft again. It is kept across relaunches (`ComposerDrafts`), and a project with text in its
+        // composer unbinds the plain ⌘-arrows: left behind, it made the next launch's ⌘→ in `testPagesAndTabs` do
+        // nothing (measured with a log in `stepTab`: the key never reached the router).
+        app.typeKey(XCUIKeyboardKey.upArrow.rawValue, modifierFlags: [.command, .option])
+        XCTAssertTrue(app.navigationBars.staticTexts["orbit-web"].firstMatch.waitForExistence(timeout: 5))
+        let back = composerField()
+        XCTAssertEqual(back.value as? String, "draft")
+        back.tap()
+        back.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: 5))
+        XCTAssertNotEqual(back.value as? String, "draft", "the draft must be cleared for the next test")
+        sleep(1)  // it is written to defaults after a short delay
     }
 
     /// The composer of the page on screen. Every built pager page has one (`composer.field`), so a positional
