@@ -152,7 +152,7 @@ export async function spawnWorker(c: Caller, args: WorkerArgs, deps: WorkerDeps 
     // The box gets NoMac either way (lifecycle.ts); this only adds the how-to, also to a Worker that merely reads Swift.
     const nomac = (mac.apple || mentionsApple(args.brief)) && (await deps.nomacInBoxes());
     try {
-      const out = await deps.cloud({ ws, parentPaneId: c.paneId, workerId, title: args.title, branch, base, repo, chosenBy, ...(args.todoId ? { todoId: args.todoId } : {}), needsMac: mac.apple, macEvidence: mac.evidence, brief: `${args.brief}${cloudWorkerFooter(parentName, base)}${nomac ? nomacFooter('box') : ''}` });
+      const out = await deps.cloud({ ws, parentPaneId: c.paneId, workerId, title: args.title, branch, base, repo, chosenBy, ...(args.todoId ? { todoId: args.todoId } : {}), needsMac: mac.apple, macEvidence: mac.evidence, macText: args.brief, brief: `${args.brief}${cloudWorkerFooter(parentName, base)}${nomac ? nomacFooter('box') : ''}` });
       // A local Project's unpushed branch can't be cut from in a box: say so, the Worker starts from the default branch.
       const unpushed = !args.base && parentBranch && !pushed && !c.orchestrator.session?.cloud ? `Your branch ${parentBranch} isn't on origin, so this Worker was cut from ${base}; push it and pass base to build on it.` : null;
       return { workerId, paneId: out.paneId, tabId: out.tabId, parentPaneId: c.paneId, branch, base, runner: 'cloud', box: out.box, warning: [out.warning, unpushed].filter(Boolean).join(' ') || null };

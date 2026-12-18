@@ -24,6 +24,7 @@ import { MEDIA_TYPES, storeMediaFile } from '../media/media.ts';
 import { type CallEntry, OUTBOX_ROUTES } from './outbox.ts';
 import type { BoxProvider } from './provider.ts';
 import { recordMacLease, recordMacStarter } from '../machines/nomac-macs.ts';
+import { grantNomacKey } from './nomac-grant.ts';
 import { requestSecretCall } from '../secrets/cloud.ts';
 import { uploadFromBox } from '../handoff/from-box.ts';
 import { PULL_ARTIFACT_MAX_BYTES, PULL_MEDIA_MAX_BYTES, PullError, checkCwd, cloudPullDir, pullPath, safeRel } from './pull.ts';
@@ -334,6 +335,16 @@ export const CLOUD_CALLS: Record<string, CallSpec> = {
       if (!action) throw new CallArgError('action: acquire or release');
       recordMacLease(str(a, 'mac', MAC_RE, 'NoMac session id'), str(a, 'key', LEASE_KEY_RE, 'lease key'), action, ctx.paneId, ctx.boxId);
       return { ok: true, status: 200, result: { ok: true } };
+    },
+  },
+
+  // A box made over the NoMac daily cap asks again (`nomac-grant.sh`): the key is written into the box, never into the reply.
+  nomac_key: {
+    method: 'POST',
+    route: () => '',
+    handler: async (_a, ctx) => {
+      const g = await grantNomacKey(ctx.provider, ctx.boxId);
+      return { ok: true, status: 200, result: g };
     },
   },
 
