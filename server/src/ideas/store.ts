@@ -42,6 +42,8 @@ export interface StoredItem {
    * match. Absent: `system` for such an idea, and an older idea's brand item has only the logos.
    */
   phase?: 'system' | 'logos' | null;
+  /** The brand's logos made no progress and are incomplete (pipeline.ts `markStuck`): what was expected and found. */
+  stuck?: { expected: string; found: string[] } | null;
 }
 
 /** One mockups run: a Codex tab drawing `design/screens/<code>-<slug>.png` per screen of docs/SCREENS.md. */

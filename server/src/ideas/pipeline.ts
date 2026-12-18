@@ -20,6 +20,7 @@ import { IdeaError, ideaFileUrl, ideasHome, type IdeasHome } from './home.ts';
 import { MOCKUP_SIZE, brandPrompt, chosenMd, designSystemPrompt, itemPrompt, landingFiles, mockupFormat, mockupsPrompt, nudgePrompt, parseScreens, redirectPrompt, type MockupFormat, type PromptIdea, type ScreenEntry } from './prompts.ts';
 import { getStoredIdea, updateStoredIdea, type StoredIdea, type StoredItem } from './store.ts';
 import { DESIGN_PREVIEW, ensurePreview } from './preview.ts';
+import { BRAND_EXPECTED, brandFound, brandNewest, normalizeBrand } from './brand-normalize.ts';
 import { requiredSkillPresent } from '../skills/required.ts';
 
 /**
@@ -82,6 +83,12 @@ const SLACK_MS = 1000;
 
 /** An agent idle this long after it was asked, with no output, is nudged once to decide for itself and write it. */
 export const NUDGE_AFTER_MS = 90_000;
+/**
+ * The brand's logos are stuck once nothing under `design/brand/` changed this long (and the options are still incomplete
+ * after normalising what is there). Codex draws one `$imagegen` logo in about 2–5 minutes, so three take 10–15 at most
+ * and a live run keeps writing files; 20 minutes outlasts the slowest run with slack, yet a stall shows the same session.
+ */
+export const BRAND_IDLE_MS = 20 * 60_000;
 
 /**
  * What each item waits on before it starts on its own: one after the other. The brand comes last because it is derived
@@ -97,9 +104,9 @@ export const DESIGN_SYSTEM_FILES = ['design/brand/DESIGN.md', 'design/brand/toke
 /** Written into `landing/` when the agent left none: the page's dependencies and build output stay out of the repo. */
 export const LANDING_GITIGNORE = ['node_modules/', '.next/', '.astro/', '.vercel/', '.turbo/', 'dist/', 'out/', 'build/', '.DS_Store', ''].join('\n');
 
-export type IdeaChoice = 'start' | 'retry' | 'rerun' | 'redirect' | 'mockups' | '1' | '2' | '3' | 'reroll' | 'approve' | 'approve-mockups';
+export type IdeaChoice = 'start' | 'retry' | 'recheck' | 'rerun' | 'redirect' | 'mockups' | '1' | '2' | '3' | 'reroll' | 'approve' | 'approve-mockups';
 /** `approve` / `approve-mockups` only finish an item an earlier version left in `review`. */
-export const IDEA_CHOICES: readonly IdeaChoice[] = ['start', 'retry', 'rerun', 'redirect', 'mockups', '1', '2', '3', 'reroll', 'approve', 'approve-mockups'];
+export const IDEA_CHOICES: readonly IdeaChoice[] = ['start', 'retry', 'recheck', 'rerun', 'redirect', 'mockups', '1', '2', '3', 'reroll', 'approve', 'approve-mockups'];
 
 /** `POST /ideas/:id/answer` → this. */
 export interface IdeaAnswerResult {
@@ -132,6 +139,8 @@ export interface PipelineDeps {
   skillPresent?(name: string): boolean;
   emit(ev: ServerEvent): void;
   now(): number;
+  /** Override `BRAND_IDLE_MS` (tests). */
+  brandIdleMs?: number;
   /**
    * An idea agent stuck on a terminal prompt (prompts/stuck.ts): read the prompt off a `blocked` pane, forget a pane
    * that isn't any more, and answer the idea's own startup screen (folder trust, Codex hook review) on its own pane
@@ -483,7 +492,10 @@ export class IdeaPipeline {
       if (it.status === 'done') continue;
       const s = getStoredIdea(id)?.items?.[it.id] ?? {};
       if (s.status === 'working') changed = (await this.tickWorking(this.idea(id).idea, root, it.id, s)) || changed;
-      else if (s.status === 'review') {
+      else if (s.status === 'failed' && it.id === 'brand' && brandPhase(idea, s) === 'logos') {
+        // Failed or stuck: whatever was written since (or is already there in another layout) still completes it.
+        if (await this.recoverBrand(this.idea(id).idea, root, s, s.startedAt ?? null)) changed = true;
+      } else if (s.status === 'review') {
         // Left waiting on an approval by an earlier version: it continues on its own now.
         await this.complete(this.idea(id).idea, root, it.id, s);
         changed = true;
@@ -592,7 +604,7 @@ export class IdeaPipeline {
         return true;
       }
       // A Codex tab that finished and was closed by hand still counts when everything is there.
-      if (!(item === 'brand' && phase === 'logos' && this.produced(idea, root, item, '', s.startedAt ?? null))) {
+      if (!(item === 'brand' && phase === 'logos' && (this.produced(idea, root, item, '', s.startedAt ?? null) || this.normalised(root, s.startedAt ?? null)))) {
         this.patch(idea.id, item, { status: 'failed', detail: 'Its agent stopped before it finished. Retry to run it again.' });
         return true;
       }
@@ -606,7 +618,9 @@ export class IdeaPipeline {
         changed = true;
       }
     }
-    if (!ready(st)) return changed;
+    const logos = item === 'brand' && phase === 'logos';
+    if (!ready(st)) return (logos && (await this.stalled(idea, root, s))) || changed;
+    if (logos && !this.produced(idea, root, item, '', s.startedAt ?? null) && !this.normalised(root, s.startedAt ?? null) && (await this.stalled(idea, root, s))) return true;
     const file = isDoc(item) ? itemPath(root, idea.id, item) : '';
     if (!this.produced(idea, root, item, file, s.startedAt ?? null, phase)) return this.nudge(idea, item, file, s) || changed;
     if (item === 'brand' && phase === 'system') await this.systemWritten(idea, root, s);
@@ -629,6 +643,40 @@ export class IdeaPipeline {
     } catch (err) {
       this.patch(idea.id, 'brand', { status: 'failed', phase: 'logos', paneId: null, progress: null, detail: `The design system is written, but the logos could not start: ${(err as Error).message}. Retry to draw them.` });
     }
+  }
+
+  /** Normalise what is under `design/brand/` into `option-N/` (never overwrites; failures are logged); whether the options are all there. */
+  private normalised(root: string, since: number | null): boolean {
+    try {
+      normalizeBrand(root);
+    } catch (err) {
+      console.error(`[ideas] ${root}: normalising the brand failed:`, (err as Error).message);
+    }
+    return brandDone(root, since) === LOGO_OPTIONS;
+  }
+
+  /**
+   * Normalise, and when the options are all there complete the brand item (from a failed or stuck run too). `since`:
+   * the run's start for the pipeline's own checks, null for an explicit `recheck` (accept the files that are there).
+   */
+  private async recoverBrand(idea: Idea, root: string, s: StoredItem, since: number | null): Promise<boolean> {
+    if (!this.normalised(root, since)) return false;
+    await this.complete(this.idea(idea.id).idea, root, 'brand', s);
+    return true;
+  }
+
+  /**
+   * The brand's logos made no progress for `BRAND_IDLE_MS` (nothing under design/brand/ changed since): normalise once
+   * more, and when the options still are not there mark the item stuck: failed, with what was expected and found.
+   * True when it did either.
+   */
+  private async stalled(idea: Idea, root: string, s: StoredItem): Promise<boolean> {
+    const last = Math.max(s.startedAt ?? 0, brandNewest(root));
+    if (!last || this.deps.now() - last < (this.deps.brandIdleMs ?? BRAND_IDLE_MS)) return false;
+    if (await this.recoverBrand(idea, root, s, s.startedAt ?? null)) return true;
+    const found = brandFound(root);
+    this.patch(idea.id, 'brand', { status: 'failed', progress: null, stuck: { expected: BRAND_EXPECTED, found }, detail: `Stuck: expected ${BRAND_EXPECTED}; found ${found.length ? found.join(', ') : 'nothing'}. Re-check to use the files that are there, or Retry to draw again.` });
+    return true;
   }
 
   /**
@@ -797,7 +845,7 @@ export class IdeaPipeline {
       this.patch(
         idea.id,
         'brand',
-        { status: 'working', gate: null, phase, paneId: pane, startedAt, reviewAt: null, nudgedAt: null, progress: null, detail: `The planning agent is extracting the brand and design system from ${landing}` },
+        { status: 'working', gate: null, phase, paneId: pane, startedAt, reviewAt: null, nudgedAt: null, stuck: null, progress: null, detail: `The planning agent is extracting the brand and design system from ${landing}` },
         { brandOptions: undefined, brandChoice: null },
       );
       return pane;
@@ -814,7 +862,7 @@ export class IdeaPipeline {
     this.patch(
       idea.id,
       'brand',
-      { status: 'working', gate: null, phase: system ? 'logos' : null, paneId: pane, startedAt, reviewAt: null, nudgedAt: null, progress: { done: 0, total: LOGO_OPTIONS, current: 'Option 1' }, detail: `Codex is drawing ${LOGO_OPTIONS} logo options${system ? ' in the design system' : ''} (${estimateLine(est)})` },
+      { status: 'working', gate: null, phase: system ? 'logos' : null, paneId: pane, startedAt, reviewAt: null, nudgedAt: null, stuck: null, progress: { done: 0, total: LOGO_OPTIONS, current: 'Option 1' }, detail: `Codex is drawing ${LOGO_OPTIONS} logo options${system ? ' in the design system' : ''} (${estimateLine(est)})` },
       { estimate: est, brandOptions: undefined, brandChoice: null },
     );
     return pane;
@@ -848,7 +896,7 @@ export class IdeaPipeline {
     await this.setItemChecked(root, item, true);
     const files = [...new Set([...(idea.items.find((i) => i.id === item)?.files ?? []), ...extraFiles, 'IDEA.md'])];
     await this.deps.commit(root, files, message).catch((err) => console.error(`[ideas] ${idea.id}: commit failed:`, (err as Error).message));
-    this.patch(idea.id, item, { status: null, gate: null, phase: null, startedAt: null, reviewAt: null, detail: null });
+    this.patch(idea.id, item, { status: null, gate: null, phase: null, startedAt: null, reviewAt: null, detail: null, stuck: null });
   }
 
   private async setItemChecked(root: string, item: IdeaItemId, checked: boolean) {
@@ -863,7 +911,7 @@ export class IdeaPipeline {
    * Your answer on an idea (`POST /ideas/:id/answer`): `start` (an item whose dependencies are done), `retry` (a failed
    * run), `rerun` (a done or failed item runs again; the brand draws new options), `redirect` (with a `note`, sent to
    * the agent; the item reruns), `mockups` (Screens done: draw one mockup per screen), `1`/`2`/`3` (switch the brand),
-   * `reroll`, and `approve` / `approve-mockups` for an item an earlier version left in review. Throws `IdeaError`
+   * `reroll`, `recheck` (the brand's logos: normalise what is under design/brand/ and complete from it, 409 with what was expected and found when it cannot), and `approve` / `approve-mockups` for an item an earlier version left in review. Throws `IdeaError`
    * 400 / 404 / 409.
    */
   answer(id: string, itemRaw: unknown, choiceRaw: unknown, noteRaw?: unknown): Promise<IdeaAnswerResult> {
@@ -903,8 +951,19 @@ export class IdeaPipeline {
         return result(null);
       }
       if (isDoc(item)) return result(await this.runDoc(idea, root, item));
+      // A stuck or failed run whose files are there in another layout is completed from them, not redrawn.
+      if (choice === 'retry' && item === 'brand' && it.status === 'failed' && brandPhase(idea, s) === 'logos' && (await this.recoverBrand(idea, root, s, s.startedAt ?? null))) return result(null);
       // A retry picks up the half that failed (the logos, when the design system is written).
       return result(await this.runBrand(idea, root, { phase: choice === 'retry' ? (s.phase ?? null) : null }));
+    }
+
+    if (choice === 'recheck') {
+      if (item !== 'brand') throw conflict('recheck is for Logo & branding');
+      if (it.status !== 'failed' && it.status !== 'working') throw conflict(it.status === 'done' ? 'already done' : 'it has not run yet; start it');
+      if (brandPhase(idea, s) !== 'logos') throw conflict('the design system is not written yet');
+      if (await this.recoverBrand(idea, root, s, null)) return result(null);
+      const found = brandFound(root);
+      throw conflict(`stuck: expected ${BRAND_EXPECTED}, found ${found.length ? found.join(', ') : 'nothing'}`);
     }
 
     if (choice === 'mockups') {

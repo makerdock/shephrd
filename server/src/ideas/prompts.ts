@@ -262,6 +262,7 @@ export function brandPrompt(idea: PromptIdea, opts: { prd: string | null; note?:
     '- `brand.md`: the same direction for a human: name, tagline, palette swatches with hex, type pairing, and why it fits.',
     '- `logo.png`: the logo mark for that name drawn with $imagegen, 1024x1024 PNG, on a plain background, no mockup scene.',
     copyRule('design/brand/option-N/logo.png'),
+    `Use exactly these folder names: \`design/brand/option-1/\`, \`option-2/\`, \`option-3/\`. No other layout is accepted: no \`01-name/\` folders, no loose files or an options page in design/brand/. Each folder holds \`brand.json\`, \`brand.md\` and \`logo.png\`. A drawn SVG alone does not count: if you draw one, also export \`logo.png\` (1024x1024) into the same option folder (you may keep the SVG there as \`logo.svg\`). Before you stop run \`ls design/brand/option-*/\` and check that all three folders show brand.json and logo.png.`,
     'Do not ask the user anything: this runs unattended. Shephrd applies your recommended option on its own and keeps the other two so the user can switch later. Do not edit IDEA.md. When all three are written, stop and say "brand options done".',
   ].join('\n');
 }
@@ -279,6 +280,7 @@ function systemLogoPrompt(idea: PromptIdea, system: string, n: number, opts: { n
     '- `brand.md`: the mark for a human: its concept, its colours with hex, and why it fits the brand.',
     '- `logo.png`: the logo drawn with $imagegen, 1024x1024 PNG, on a plain background in the brand\'s colours, no mockup scene.',
     copyRule('design/brand/option-N/logo.png'),
+    `Use exactly these folder names: \`design/brand/option-1/\`, \`option-2/\`, \`option-3/\`. No other layout is accepted: no \`01-name/\` folders, no loose files or an options page in design/brand/. Each folder holds \`brand.json\`, \`brand.md\` and \`logo.png\`. A drawn SVG alone does not count: if you draw one, also export \`logo.png\` (1024x1024) into the same option folder (you may keep the SVG there as \`logo.svg\`). Before you stop run \`ls design/brand/option-*/\` and check that all three folders show brand.json and logo.png.`,
     'Do not ask the user anything: this runs unattended. Shephrd applies your recommended option on its own and keeps the other two so the user can switch later. Do not edit IDEA.md. When all three are written, stop and say "brand options done".',
   ].join('\n');
 }

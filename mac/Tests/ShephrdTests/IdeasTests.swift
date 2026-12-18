@@ -180,6 +180,17 @@ final class IdeasTests: XCTestCase {
 
     // MARK: Stage rows open their agent (Supervisor item M)
 
+    /// A stuck brand step (`IdeaItem.stuck`) decodes with its expected output and the real files found; absent otherwise.
+    func testStuckStageDecodes() throws {
+        let stuck = try stage(#"{"id":"brand","label":"Brand & design system","status":"failed","files":[],"detail":"Stuck: expected design/brand/option-{1,2,3}/{brand.json,logo.png}; found design/brand/a.svg","stuck":{"expected":"design/brand/option-{1,2,3}/{brand.json,logo.png}","found":["design/brand/a.svg"]}}"#)
+        XCTAssertEqual(stuck.stuck?.found, ["design/brand/a.svg"])
+        XCTAssertTrue(stuck.stuck?.expected.hasPrefix("design/brand/option-") ?? false)
+        let plain = try stage(#"{"id":"brand","label":"Brand","status":"failed","files":[]}"#)
+        XCTAssertNil(plain.stuck)
+        let noFound = try stage(#"{"id":"brand","label":"Brand","status":"failed","files":[],"stuck":{"expected":"x"}}"#)
+        XCTAssertEqual(noFound.stuck?.found, [])
+    }
+
     private func stage(_ json: String) throws -> IdeaItem {
         try JSONDecoder().decode(IdeaItem.self, from: Data(json.utf8))
     }

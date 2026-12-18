@@ -552,6 +552,12 @@ struct IdeaChecklistRow: View {
                             .disabled(busy)
                             .help(Self.rerunHelp(item, derivedBrand: derivedBrand))
                         }
+                        // Stuck (no progress, files in another layout): use what is there instead of drawing again.
+                        if ideaId != nil, item.stuck != nil || (item.id == .brand && item.status == .failed) {
+                            Button { act("recheck", done: "Re-checking \(item.label)") } label: { Label("Re-check", systemImage: "checkmark.arrow.trianglehead.counterclockwise") }
+                                .disabled(busy)
+                                .help("Normalise the logo files already under design/brand/ into option-1…3 and finish, without redrawing")
+                        }
                         if ideaId != nil, item.id == .screens, item.status == .done, !mockupsRunning {
                             Button { act("mockups", done: "Drawing the screen mockups") } label: { Label("Draw mockups", systemImage: "photo.on.rectangle") }
                                 .disabled(busy)
@@ -595,7 +601,7 @@ struct IdeaChecklistRow: View {
         if needs {
             PageTag(text: "Needs you", kind: .ink)
         } else if item.status == .failed {
-            Text("Failed").font(Theme.font(11, .semibold)).foregroundStyle(Theme.destructive)
+            Text(item.stuck != nil ? "Stuck" : "Failed").font(Theme.font(11, .semibold)).foregroundStyle(Theme.destructive)
                 .padding(.horizontal, 8).frame(height: 20).background(Capsule().fill(Theme.raised)).fixedSize()
         } else {
             let text = Self.tagText(item, waitingOn: waitingOn)
