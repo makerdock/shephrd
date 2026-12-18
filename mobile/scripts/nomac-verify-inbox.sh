@@ -20,6 +20,7 @@ tail -5 "$OUT/build.log"
 # Before: the base (this change reversed, mobile/scripts/before.patch: the Mac has no git) built from a copy of the tree,
 # only the screenshots test.
 BWT=$ROOT-base
+if [ -z "${SKIP_BEFORE:-}" ]; then
 rm -rf "$BWT"; mkdir -p "$BWT"
 rsync -a --exclude build --exclude nomac-out --exclude .build --exclude node_modules --exclude .git "$ROOT/" "$BWT/"
 [ -f "$BWT/mobile/scripts/before.patch" ] && (cd "$BWT" && patch -R -p1 < mobile/scripts/before.patch > "$OUT/base.log" 2>&1) && {
@@ -29,6 +30,7 @@ rsync -a --exclude build --exclude nomac-out --exclude .build --exclude node_mod
    ; echo "before exit $?" | tee -a "$OUT/run.log")
 }
 rm -rf "$BWT"
+fi
 # The recording: the demo test alone, with the simulator's screen captured around it.
 xcrun simctl io "$D" recordVideo --codec h264 --force "$OUT/inbox-demo.mp4" > /dev/null 2>&1 &
 REC=$!

@@ -51,8 +51,12 @@ final class NeedsYouDeckUITests: XCTestCase {
         let app = launch("supervisor")
         let next = app.buttons["Next card"].firstMatch
         XCTAssertTrue(next.waitForExistence(timeout: 10))
-        let composer = app.descendants(matching: .any).matching(NSPredicate(format: "placeholderValue == 'Message the Supervisor' OR label == 'Message the Supervisor'")).firstMatch
-        XCTAssertTrue(composer.waitForExistence(timeout: 5))
+        // The Supervisor's composer, by identifier (a draft in it hides the placeholder, so not by the placeholder alone); the
+        // other pager pages have their own `composer.field`, so the one that is on screen.
+        let composers = app.textFields.matching(identifier: "composer.field")
+        let composer = composers.allElementsBoundByIndex.first { $0.isHittable } ?? composers.firstMatch
+        if !composer.waitForExistence(timeout: 10) { print("NO COMPOSER:\n\(app.debugDescription)") }
+        XCTAssertTrue(composer.exists, "no composer on the Supervisor segment")
         var scrolled = false
         var card = 1
         while true {
