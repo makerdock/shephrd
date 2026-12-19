@@ -236,7 +236,7 @@ struct FigmaTab: View {
             Button(action: action) {
                 HStack(spacing: 6) {
                     if let icon { Image(systemName: icon).font(.system(size: 11, weight: .medium)) }
-                    Text(title).font(Theme.font(12.5, selected ? .semibold : .medium)).lineLimit(1).truncationMode(.middle).frame(maxWidth: 170)
+                    Text(title).font(Theme.font(12.5, selected ? .semibold : .medium)).lineLimit(1).truncationMode(.middle).frame(maxWidth: 170, alignment: .leading).fixedSize(horizontal: true, vertical: false)
                 }
                 .contentShape(Rectangle())
             }
