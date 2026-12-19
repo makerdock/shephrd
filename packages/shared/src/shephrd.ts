@@ -1379,6 +1379,9 @@ export interface AgentSessionRow {
   archived: boolean;
   /** Runs in its own cloud box. */
   cloud: boolean;
+  /** Why it runs where it does, and the fixed code (`SessionInfo.runnerReason` / `runnerCode`); absent on closed rows and older Sessions. */
+  runnerReason?: string | null;
+  runnerCode?: RunnerCode | null;
 }
 
 /**

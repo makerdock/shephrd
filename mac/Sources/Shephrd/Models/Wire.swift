@@ -241,6 +241,8 @@ struct ExecutionInfo: Codable, Hashable, Sendable {
     /// `server-fallback`, `global-default`). Absent on older Sessions and servers.
     var reason: String?
     var chosenBy: String?
+    /// The reason as a fixed code (`RunnerCodes.labels`); nil on older Sessions and servers.
+    var code: String?
 
     var sessionIsCloud: Bool { runner == "cloud" }
     var cloudWorkers: Int { workers?.cloud ?? 0 }
@@ -1367,6 +1369,8 @@ struct SessionInfo: Codable, Hashable, Sendable {
     /// Why it runs where it does and who chose it (`shephrd_runner_reason` / `shephrd_runner_by`); nil on older Sessions.
     var runnerReason: String?
     var runnerBy: String?
+    /// The reason as a fixed code (`shephrd_runner_code`, see `RunnerCodes`); nil on older Sessions.
+    var runnerCode: String?
     /// Its name in 2–4 words ("Image viewer", `shephrd_short_name`); nil on Sessions from before short names.
     var shortName: String?
 }
@@ -2067,6 +2071,9 @@ struct AgentSessionRow: Codable, Hashable, Identifiable, Sendable {
     var closedId: String?
     var archived: Bool
     var cloud: Bool
+    /// Why it runs where it does and its fixed code (`RunnerCodes`); nil on closed rows, older Sessions and older servers.
+    var runnerReason: String? = nil
+    var runnerCode: String? = nil
 }
 
 /// `GET /workspaces/:id/agent-sessions`.

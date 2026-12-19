@@ -67,3 +67,44 @@ struct ExecutionReasonView: View {
         .padding(12)
     }
 }
+
+/// The second line of a Session row: where it runs, the fixed code's label and the reason, one line, with the whole text on
+/// hover and for VoiceOver. "☁︎ Instabox · Instabox first — no local state needed". Draws nothing when the server sent no
+/// runner, code or reason (an older server, a closed Session): never a guess. A reason too long for the row is cut at the
+/// end, never the runner or the code. Pure SwiftUI (the iPhone compiles it too).
+struct RunnerLine: View {
+    var runner: String?
+    var code: String?
+    var reason: String?
+    var lines = 1
+
+    /// The parts, trimmed; an unknown code (a newer server) and an empty reason are dropped.
+    static func parts(runner: String?, code: String?, reason: String?) -> (place: String?, label: String?, reason: String?) {
+        let place: String? = switch runner { case "cloud": "☁︎ Instabox"; case "local": "This Mac"; default: nil }
+        let label = code.flatMap { RunnerCodes.labels[$0] }
+        let why = reason?.trimmingCharacters(in: .whitespacesAndNewlines)
+        return (place, label, (why?.isEmpty ?? true) ? nil : why)
+    }
+
+    /// The whole text, for hover and VoiceOver.
+    static func full(runner: String?, code: String?, reason: String?) -> String? {
+        let p = parts(runner: runner, code: code, reason: reason)
+        let head = [p.place, p.label].compactMap { $0 }.joined(separator: " · ")
+        let all = [head.isEmpty ? nil : head, p.reason].compactMap { $0 }.joined(separator: " — ")
+        return all.isEmpty ? nil : all
+    }
+
+    var body: some View {
+        let p = Self.parts(runner: runner, code: code, reason: reason)
+        if let full = Self.full(runner: runner, code: code, reason: reason) {
+            var t = Text(p.place ?? "").fontWeight(.medium)
+            if let label = p.label { t = t + Text((p.place == nil ? "" : " · ") + label) }
+            if let why = p.reason { t = t + Text((p.place == nil && p.label == nil ? "" : " — ") + why) }
+            t.font(.system(size: 11)).foregroundStyle(.secondary)
+                .lineLimit(lines).truncationMode(.tail).multilineTextAlignment(.leading)
+                .fixedSize(horizontal: false, vertical: true)
+                .help(full)
+                .accessibilityElement().accessibilityLabel("Runs on: \(full)")
+        }
+    }
+}

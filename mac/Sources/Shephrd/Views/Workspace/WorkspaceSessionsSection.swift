@@ -175,6 +175,7 @@ struct SessionTrackerRow: View {
                         Text(SessionTracker.when(row, now: now)).font(Theme.font(12)).foregroundStyle(Theme.textFaint).lineLimit(1)
                         Spacer(minLength: 0)
                     }
+                    RunnerLine(runner: row.runnerReason == nil && row.runnerCode == nil ? nil : (row.cloud ? "cloud" : "local"), code: row.runnerCode, reason: row.runnerReason)
                     if !row.prs.isEmpty {
                         HStack(spacing: 6) {
                             ForEach(Array(row.prs.prefix(3)), id: \.url) { pr in
@@ -285,11 +286,11 @@ enum WorkspaceSessionsSnapshot {
     static let width: CGFloat = 340
     private static let now = Date()
 
-    static func row(_ n: Int, _ title: String, _ state: AgentSessionState, minutes: Double, prs: [AgentSessionRow.PR] = [], archived: Bool = false) -> AgentSessionRow {
+    static func row(_ n: Int, _ title: String, _ state: AgentSessionState, minutes: Double, prs: [AgentSessionRow.PR] = [], archived: Bool = false, reason: String? = nil, code: String? = nil) -> AgentSessionRow {
         let start = now.timeIntervalSince1970 * 1000 - minutes * 60_000 - 600_000
         return AgentSessionRow(id: "wA:t\(n)", requestId: "req_\(n)", title: title, branch: "feat/s\(n)", state: state, outcome: "pr", prs: prs,
                                startedAt: start, endedAt: state.isActive ? nil : start + 500_000, closedId: state == .closed || state == .done ? "cs_\(n)" : nil,
-                               archived: archived, cloud: n % 2 == 0)
+                               archived: archived, cloud: n % 2 == 0, runnerReason: reason, runnerCode: code)
     }
 
     static func pr(_ n: Int, _ state: String?, checks: String? = nil) -> AgentSessionRow.PR {
@@ -298,12 +299,12 @@ enum WorkspaceSessionsSnapshot {
 
     static func mixed() -> [AgentSessionRow] {
         [
-            row(1, "Session tracker in the Workspace agent", .running, minutes: 4),
-            row(2, "Fix the cloud tab reattach", .needsYou, minutes: 18, prs: [pr(488, "open", checks: "failing")]),
-            row(7, "Retry the flaky upload", .blocked, minutes: 25),
-            row(3, "Image carousel in chat", .queued, minutes: 1),
-            row(4, "Reply quotes, no rules in the right column", .done, minutes: 120, prs: [pr(485, "merged")]),
-            row(5, "Bump version to 0.4.0", .done, minutes: 60 * 26, prs: [pr(484, "merged")]),
+            row(1, "Session tracker in the Workspace agent", .running, minutes: 4, reason: "Instabox is the default", code: "default"),
+            row(2, "Fix the cloud tab reattach", .needsYou, minutes: 18, prs: [pr(488, "open", checks: "failing")], reason: "Instabox is the default", code: "default"),
+            row(7, "Retry the flaky upload", .blocked, minutes: 25, reason: "Instabox at capacity", code: "instabox-at-capacity"),
+            row(3, "Image carousel in chat", .queued, minutes: 1, reason: "the local-agent limit was full, so a box instead of waiting", code: "default"),
+            row(4, "Reply quotes, no rules in the right column", .done, minutes: 120, prs: [pr(485, "merged")], reason: "runner: 'local' needs a localReason, so this was sent to Instabox", code: "rerouted"),
+            row(5, "Bump version to 0.4.0", .done, minutes: 60 * 26, prs: [pr(484, "merged")]),  // no runner: an older Session draws nothing
             row(6, "Try a dark variant of the Overview", .closed, minutes: 60 * 50),
         ]
     }
@@ -311,10 +312,10 @@ enum WorkspaceSessionsSnapshot {
     static func worst() -> [AgentSessionRow] {
         let long = "Make request intake deterministic: a triage step routes cosmetic and direct changes straight to execution, everything else through a planner first, with plans tracked and fleet skill approvals streamlined"
         var list = [
-            row(1, long, .running, minutes: 3, prs: [pr(1, "open", checks: "pending"), pr(22, "draft"), pr(333, "merged"), pr(4444, "closed"), pr(55555, nil)]),
-            row(2, "日本語のタイトル：週次の振り返りと次の計画 🚀", .blocked, minutes: 9),
-            row(3, "x", .queued, minutes: 0.2),
-            row(4, "Averyveryveryveryverylongunbrokenwordwithoutanyspacesatallthatwouldnotwrapnormally-and-more", .done, minutes: 200, prs: [pr(5, "merged")]),
+            row(1, long, .running, minutes: 3, prs: [pr(1, "open", checks: "pending"), pr(22, "draft"), pr(333, "merged"), pr(4444, "closed"), pr(55555, nil)], reason: long, code: "local-only-secret"),
+            row(2, "日本語のタイトル：週次の振り返りと次の計画 🚀", .blocked, minutes: 9, reason: "ローカル専用のシークレットが必要 🔐 " + String(repeating: "あ", count: 80), code: "local-only-secret"),
+            row(3, "x", .queued, minutes: 0.2, reason: "   ", code: "unheard-of-code"),  // blank reason, a code from a newer server
+            row(4, "Averyveryveryveryverylongunbrokenwordwithoutanyspacesatallthatwouldnotwrapnormally-and-more", .done, minutes: 200, prs: [pr(5, "merged")], reason: "Averyveryveryveryverylongunbrokenreasonwithoutanyspacesatallthatwouldnotwrapnormally-and-more-and-more", code: nil),
             row(5, long, .closed, minutes: 60 * 24 * 40, archived: true),
         ]
         for n in 6..<86 { list.append(row(n, "Session \(n): \(n % 3 == 0 ? long : "tidy up the settings page")", n % 4 == 0 ? .closed : .done, minutes: Double(n) * 90 + 300, prs: n % 5 == 0 ? [pr(n, "merged")] : [], archived: n % 7 == 0)) }
