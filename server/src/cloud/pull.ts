@@ -209,19 +209,22 @@ export function parseRead(stdout: string, slices: Slice[]): Buffer[] {
  * One read exec for a batch of slices. An exec the transport cut short (`truncated`, or the OK marker missing) is
  * asked again once; a second cut is an error that says so.
  */
-export async function execRead(provider: BoxProvider, boxId: string, slices: Slice[]): Promise<Buffer[]> {
+export async function execRead(provider: BoxProvider, boxId: string, slices: Slice[], where = describeSlices(slices)): Promise<Buffer[]> {
   for (let attempt = 0; ; attempt++) {
     try {
       const out = await provider.exec(boxId, readScript(slices), { timeoutMs: 120_000 });
-      if (out.truncated) throw new ShortRead(`the box's exec output was cut off (${out.stdout.length} characters kept) while reading ${slices.length} slice(s)`);
+      if (out.truncated) throw new ShortRead(`the box's exec output was cut off after ${out.stdout.length} characters`);
       if (out.code !== 0) throw new PullError(`the box couldn't read the files (exit ${out.code})`);
       return parseRead(out.stdout, slices);
     } catch (err) {
       if (!(err instanceof ShortRead)) throw err;
-      if (attempt >= 1) throw new PullError(`${err.message}, again after a retry`);
+      if (attempt >= 1) throw new PullError(`${where} was cut off twice: ${err.message}`);
     }
   }
 }
+
+/** "<file> at byte N": where a batch of slices starts, for an error. */
+const describeSlices = (slices: Slice[]) => `${clip(slices[0]!.file)} at byte ${slices[0]!.offset}`;
 
 /**
  * Read whole files (manifest sizes) in exec batches of at most `chunk` raw bytes. Each file is filled in place in one
@@ -229,11 +232,14 @@ export async function execRead(provider: BoxProvider, boxId: string, slices: Sli
  */
 export async function readFiles(provider: BoxProvider, boxId: string, files: { file: string; size: number }[], chunk = CHUNK_BYTES): Promise<Buffer[]> {
   const out = files.map((f) => Buffer.alloc(f.size));
+  const chunks = Math.max(1, Math.ceil(files.reduce((n, f) => n + f.size, 0) / chunk));
+  let done = 0;
   let batch: { slice: Slice; idx: number }[] = [];
   let batchBytes = 0;
   const flush = async () => {
     if (!batch.length) return;
-    const got = await execRead(provider, boxId, batch.map((b) => b.slice));
+    const slices = batch.map((b) => b.slice);
+    const got = await execRead(provider, boxId, slices, `chunk ${Math.min(++done, chunks)}/${chunks} of ${describeSlices(slices)}`);
     got.forEach((buf, i) => buf.copy(out[batch[i]!.idx]!, batch[i]!.slice.offset));
     batch = [];
     batchBytes = 0;
@@ -301,7 +307,8 @@ export interface PullOptions {
   chunk?: number;
 }
 
-const mb = (n: number) => (n >= 1048576 ? `${n >= 10485760 ? Math.round(n / 1048576) : (n / 1048576).toFixed(1)} MB` : n >= 1024 ? `${Math.round(n / 1024)} KB` : `${n} B`);
+/** A size an agent can act on: exact megabytes when whole, else one decimal with the byte count, so 10 MiB + 1 never reads as the limit. */
+const mb = (n: number) => (n < 1024 ? `${n} B` : n % 1048576 === 0 ? `${n / 1048576} MB` : `${n >= 1048576 ? (n / 1048576).toFixed(1) + ' MB' : (n / 1024).toFixed(1) + ' KB'} (${n} bytes)`);
 const base = (p: string) => p.split('/').filter(Boolean).pop() ?? 'file';
 
 /** Pull one file or folder from a box. Throws `PullError` with a reason an agent can act on. */

@@ -250,7 +250,7 @@ describe('pullPath', () => {
     const { p } = box();
     put('bug/page.html', randomBytes(3 * MIB));
     capped(p, MIB);
-    await assert.rejects(pull.pullPath(p, 'box-1', '~/bug/page.html', { maxBytes: pull.PULL_ARTIFACT_MAX_BYTES, maxFiles: 1, chunk: 4 * MIB }), /exec output was cut off.*again after a retry/);
+    await assert.rejects(pull.pullPath(p, 'box-1', '~/bug/page.html', { maxBytes: pull.PULL_ARTIFACT_MAX_BYTES, maxFiles: 1, chunk: 4 * MIB }), /chunk 1\/1 of .*page\.html at byte 0 was cut off twice: the box's exec output was cut off/);
   });
 
   it('retries a cut chunk once, then succeeds', async () => {
@@ -276,7 +276,7 @@ describe('pullPath', () => {
     const { p } = box();
     put('short.bin', randomBytes(2000));
     p.handlers.unshift({ match: 'SHEPHRD_PULL_OK', reply: () => ({ code: 0, stdout: 'AAAA', stderr: '' }) });
-    await assert.rejects(pull.pullPath(p, 'box-1', '~/short.bin', { maxBytes: 5000, maxFiles: 1 }), /incompletely \(got 4 base64 characters, 0 of 1 slices, for 2000 bytes asked\).*retry/);
+    await assert.rejects(pull.pullPath(p, 'box-1', '~/short.bin', { maxBytes: 5000, maxFiles: 1 }), /chunk 1\/1 of .*short\.bin at byte 0 was cut off twice: .*incompletely \(got 4 base64 characters, 0 of 1 slices, for 2000 bytes asked\)/);
   });
 
   it('a checksum mismatch names the file', async () => {
@@ -289,7 +289,7 @@ describe('pullPath', () => {
   it('refuses over the limit with the size and the limit (one decimal under 10 MB)', async () => {
     const { p } = box();
     put('toobig.html', randomBytes(2.6 * MIB));
-    await assert.rejects(pull.pullPath(p, 'box-1', '~/toobig.html', { maxBytes: 2 * MIB, maxFiles: 1 }), /2\.6 MB, over the 2\.0 MB/);
+    await assert.rejects(pull.pullPath(p, 'box-1', '~/toobig.html', { maxBytes: 2 * MIB, maxFiles: 1 }), /2\.6 MB \(\d+ bytes\), over the 2 MB/);
   });
 
   it('refuses a file that changed between the manifest and the read', async () => {
@@ -546,7 +546,7 @@ describe('pullPath #612 verification', () => {
     const { p } = box();
     put('v/over.bin', randomBytes(LIM + 1));
     const st = wrap(p);
-    await assert.rejects(pull.pullPath(p, 'box-1', '~/v/over.bin', opts), (e: Error) => { console.log(`EVIDENCE over-limit message: ${e.message}`); return /10 MB, over the 10 MB/.test(e.message); });
+    await assert.rejects(pull.pullPath(p, 'box-1', '~/v/over.bin', opts), (e: Error) => { console.log(`EVIDENCE over-limit message: ${e.message}`); return /10\.0 MB \(10485761 bytes\), over the 10 MB a cloud/.test(e.message); });
     assert.equal(st.reads, 0);
   });
   it('chunk #3 cut once recovers', async () => {
