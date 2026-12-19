@@ -109,8 +109,21 @@ describe('instruction caps (limits.ts)', () => {
     const { sent, msg, turn } = rig(['wTool']);
     assert.match(await msg('wTool'), /"ok":true/);
     const sup = new SupervisorAgent(rig([]).ctx.fleet, () => {}, { get: () => ({ instruct: () => {} }) });
-    sup.replied({ workspaceId: 'wTool', requestId: sent[0]!.requestId }, 'Name wTool replied: (no text reply) (request x)');
-    assert.equal(readSupervisorState().unanswered.wTool, undefined);
+    // A stub harness, so the turn `replied` starts spawns no real SDK child.
+    sup.makeBackend = (ev) => ({
+      kind: 'acpx', supportsImages: false,
+      start: () => queueMicrotask(() => ev.sessionReady('sess-limits')),
+      pushUser: () => ev.turnEnded(null),
+      pushSystem: () => ev.turnEnded(null),
+      interrupt: async () => {},
+      close: () => {},
+    }) as never;
+    try {
+      sup.replied({ workspaceId: 'wTool', requestId: sent[0]!.requestId }, 'Name wTool replied: (no text reply) (request x)');
+      assert.equal(readSupervisorState().unanswered.wTool, undefined);
+    } finally {
+      sup.stop(); // `replied` starts a turn, hence a real harness child
+    }
     turn.reset();
     assert.match(await msg('wTool'), /"ok":true/);
   });
