@@ -144,4 +144,11 @@ describe('spawn_session runner order', () => {
     assert.deepEqual(spawned.map((o) => o.runner), ['cloud']);
     assert.match(messages.join('\n'), /could not start/);
   });
+
+  it('needsMac: true with no Swift work is refused with what counts, and needsMac: false is not', async () => {
+    const t = mk(async () => ({ ok: true }));
+    await assert.rejects(t.run({ ...args, title: 'T-mac', needsMac: true, prompt: 'Update the README', request: 'docs' }), /needsMac: true was refused.*needsMac: false/s);
+    const ok = await t.run({ ...args, title: 'T-mac2', needsMac: false, prompt: 'Update the README', request: 'docs' });
+    assert.match(JSON.stringify(ok), /accepted/);
+  });
 });
