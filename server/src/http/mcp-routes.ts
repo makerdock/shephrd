@@ -131,13 +131,15 @@ export function mcpRouter(fleet: Fleet, interviews: Interviews, scheduler: Sched
       // Settings → Instabox on: a Project is a cloud Session wherever its Workspace agent runs.
       const choice = await resolveRunner(c.workspace, { harness: kind as TabAgentKind | undefined });
       const preferCloud = choice.runner === 'cloud';
+      // A local Project is not a Session, so its reason rides on its pane (stamped at start) for the row's runner line.
+      const placement = { reason: choice.reason, by: choice.chosenBy, code: choice.code };
       const out = await startProjectAs(c, kind as TabAgentKind | undefined, prompt.trim(), name, {
         cloud: (ws, p) => spawnSession(ws, { ...p, ...mac, kind: 'feature', runner: 'cloud', runnerReason: choice.reason, runnerBy: choice.chosenBy, runnerCode: choice.code }),
         // Queued while the Mac is overloaded (system/load-guard.ts): `{queued: true, …}`, and a note in your pane once it starts.
         local: (ws, k, p, l) =>
           admitLocal(
-            { kind: 'project', label: l ?? p.slice(0, 48), workspaceId: ws.id, payload: { kind: k, prompt: p, label: l }, callerPaneId: c.paneId },
-            () => startProject(ws, k, p, [], l),
+            { kind: 'project', label: l ?? p.slice(0, 48), workspaceId: ws.id, payload: { kind: k, prompt: p, label: l, placement }, callerPaneId: c.paneId },
+            () => startProject(ws, k, p, [], l, placement),
             (r, err) => void promptPane(c.paneId, systemTurn('shephrd', err ? `The queued Project could not start: ${err.message}` : `The queued Project started now that a local slot is free: ${JSON.stringify(r)}`)).catch(() => {}),
             // Over the limit with Instabox on: a cloud Session instead of waiting (a Project that asked for another harness stays local).
             readInstaboxPrefs().enabled && (k === 'claude') ? () => spawnSession(ws, { title: l?.trim() || p.slice(0, 48), prompt: p, request: (p.split('\n')[0] ?? p).slice(0, 200), kind: 'feature', runner: 'cloud', runnerReason: 'the local-agent limit was full, so a box instead of waiting', runnerBy: 'server-fallback', runnerCode: 'default', ...mac }) : undefined,

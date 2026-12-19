@@ -36,6 +36,12 @@ final class RunnerLineTests: XCTestCase {
         }
     }
 
+    func testPlacementOfALocalProjectDecodes() throws {
+        let p = try JSONDecoder().decode(RunnerPlacement.self, from: Data(#"{"runnerReason":"Instabox at capacity","runnerCode":"instabox-at-capacity","runnerBy":"server-fallback"}"#.utf8))
+        XCTAssertEqual(p.runnerCode, "instabox-at-capacity")
+        XCTAssertNil(try JSONDecoder().decode(RunnerPlacement.self, from: Data("{}".utf8)).runnerReason)
+    }
+
     func testExecutionInfoAndSessionInfoDecodeTheCodeAndOlderJSONStillDecodes() throws {
         let e = try JSONDecoder().decode(ExecutionInfo.self, from: Data(#"{"runner":"local","box":null,"reason":"Instabox at capacity","code":"instabox-at-capacity"}"#.utf8))
         XCTAssertEqual(e.code, "instabox-at-capacity")

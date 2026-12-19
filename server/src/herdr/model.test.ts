@@ -56,3 +56,14 @@ test('a starting Worker (stamped, no kind) is listed under spawned with kind "un
   const workspaces = JSON.parse(JSON.stringify(buildWorkspaces(normalizeSnapshot(raw), () => 0, () => false)));
   assert.deepEqual(workspaces[0].orchestrators[0].spawned.map((s: { kind: string }) => s.kind), ['unknown']);
 });
+
+test('a local Project (no parent stamp) with runner stamps gets a placement, not a session; a bare one gets neither', () => {
+  const stamped = snapshot([{ agent: 'claude', tokens: { shephrd_runner_reason: 'Instabox at capacity', shephrd_runner_by: 'server-fallback', shephrd_runner_code: 'instabox-at-capacity' } }]);
+  const o = JSON.parse(JSON.stringify(buildWorkspaces(normalizeSnapshot(stamped), () => 0, () => false)))[0].orchestrators[0];
+  assert.equal(o.session, undefined);
+  assert.deepEqual(o.placement, { runnerReason: 'Instabox at capacity', runnerBy: 'server-fallback', runnerCode: 'instabox-at-capacity' });
+  const bare = JSON.parse(JSON.stringify(buildWorkspaces(normalizeSnapshot(snapshot([{ agent: 'claude' }])), () => 0, () => false)))[0].orchestrators[0];
+  assert.equal(bare.placement, undefined);
+  const junk = JSON.parse(JSON.stringify(buildWorkspaces(normalizeSnapshot(snapshot([{ agent: 'claude', tokens: { shephrd_runner_code: 'nope' } }])), () => 0, () => false)))[0].orchestrators[0];
+  assert.equal(junk.placement, undefined);
+});

@@ -86,3 +86,12 @@ describe('runner order: Instabox first', () => {
     for (const r of LOCAL_REASONS) assert.ok(runnerOrderText().includes(`\`${r}\``));
   });
 });
+
+describe('a local Project (start_project) carries its runner reason', () => {
+  it('execution reads the placement of a Project that is not a Session', async () => {
+    const { executionOf } = await import('./execution.ts');
+    const e = executionOf({ spawned: [], placement: { runnerReason: 'Instabox unavailable (turned off in Settings)', runnerCode: 'instabox-unavailable', runnerBy: 'global-default' } }, null);
+    assert.deepEqual([e.runner, e.reason, e.code, e.chosenBy], ['local', 'Instabox unavailable (turned off in Settings)', 'instabox-unavailable', 'global-default']);
+    assert.equal(executionOf({ spawned: [] }, null).reason, undefined);
+  });
+});

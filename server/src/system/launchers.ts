@@ -75,11 +75,11 @@ export function registerLaunchers(fleet: Fleet) {
     spawnSession(ws(rec.workspaceId), { ...(rec.payload as SessionPayload), runner: 'cloud', runnerReason: 'moved to a box from the local-agent queue', runnerBy: 'user' });
   localSlots.register('session', { start: (rec) => run(rec, () => spawnSession(ws(rec.workspaceId), rec.payload as SessionPayload)), notify: after, toCloud: sessionCloud });
 
-  type ProjectPayload = { kind: TabAgentKind; prompt: string; label?: string };
+  type ProjectPayload = { kind: TabAgentKind; prompt: string; label?: string; placement?: Parameters<typeof startProject>[5] };
   localSlots.register('project', {
     start: (rec) => {
       const p = rec.payload as ProjectPayload;
-      return run(rec, () => startProject(ws(rec.workspaceId), p.kind, p.prompt, [], p.label));
+      return run(rec, () => startProject(ws(rec.workspaceId), p.kind, p.prompt, [], p.label, p.placement));
     },
     notify: after,
     toCloud: (rec) => {

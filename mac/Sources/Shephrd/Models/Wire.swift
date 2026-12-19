@@ -369,6 +369,8 @@ struct Orchestrator: Codable, Hashable, Identifiable, Sendable {
     var execution: ExecutionInfo?
     /// Set when this Project is a Session the Workspace agent spawned in its own worktree workspace.
     var session: SessionInfo?
+    /// Why a Project that is not a Session (a local tab from `start_project`) runs where it does; `execution` already carries it.
+    var placement: RunnerPlacement?
     /// Whose turn it is (server `workspace-agent/phase.ts`). Absent on older servers.
     var phase: SessionPhase?
     /// Its todo-list item (`ListItemFields`, server `store/list-items.ts`): when it became done, when you archived it,
@@ -1352,6 +1354,13 @@ struct OutcomeDecision: Codable, Hashable, Sendable {
     var at: Double
     /// `user`: the button press that decided (logged with `at` for an approved step).
     var by: String?
+}
+
+/// The runner stamps of a Project tab that is not a Session (`Orchestrator.placement`).
+struct RunnerPlacement: Codable, Hashable, Sendable {
+    var runnerReason: String?
+    var runnerBy: String?
+    var runnerCode: String?
 }
 
 struct SessionInfo: Codable, Hashable, Sendable {
