@@ -42,7 +42,8 @@ const ALLOWED: readonly RegExp[] = [
   /^\/v1\/images\/[A-Za-z0-9]{10,64}$/,
 ];
 
-const IMAGE_HOSTS = [/^[a-z0-9-]+\.figma\.com$/, /^figma-alpha-api\.s3\.[a-z0-9-]+\.amazonaws\.com$/, /^s3-alpha(?:-sig)?\.figma\.com$/];
+/** Exactly the hosts Figma serves render and fill images from (not every figma.com subdomain). A refused host is logged (host only) so the first live import shows a missing one. */
+const IMAGE_HOSTS = [/^s3-alpha\.figma\.com$/, /^s3-alpha-sig\.figma\.com$/, /^figma-alpha-api\.s3\.[a-z0-9-]+\.amazonaws\.com$/];
 export const isFigmaImageUrl = (raw: string): boolean => {
   try {
     const u = new URL(raw);
@@ -172,7 +173,16 @@ export function createFigmaClient(deps: ClientDeps = {}) {
   async function download(rawUrl: string): Promise<{ bytes: Buffer; contentType: string }> {
     let url = rawUrl;
     for (let hop = 0; hop <= LIMITS.redirects; hop++) {
-      if (!isFigmaImageUrl(url)) throw new FigmaError('refused', 'Image URL is not on a Figma image host', 400);
+      if (!isFigmaImageUrl(url)) {
+        let host = 'unparseable';
+        try {
+          host = new URL(url).hostname.slice(0, 100);
+        } catch {
+          /* keep the placeholder */
+        }
+        console.warn(`[figma] refused an image URL on host ${host} (not in the Figma image-host list)`);
+        throw new FigmaError('refused', 'Image URL is not on a Figma image host', 400);
+      }
       let res: Response;
       try {
         res = await doFetch(url, { redirect: 'manual', signal: AbortSignal.timeout(LIMITS.timeoutMs), headers: { Accept: 'image/*' } });

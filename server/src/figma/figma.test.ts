@@ -131,6 +131,8 @@ test('client: an error never carries the token, and the redactor knows the shape
 
 test('download: only Figma image hosts, no credentials, redirects re-checked, types checked', async () => {
   assert.ok(isFigmaImageUrl('https://s3-alpha-sig.figma.com/img/ab/cd'));
+  assert.ok(isFigmaImageUrl('https://s3-alpha.figma.com/img/ab'));
+  for (const other of ['https://www.figma.com/x', 'https://api.figma.com/x', 'https://static.figma.com/x', 'https://evil.figma.com/x']) assert.equal(isFigmaImageUrl(other), false, other);
   assert.ok(isFigmaImageUrl('https://figma-alpha-api.s3.us-west-2.amazonaws.com/images/x'));
   for (const bad of ['http://s3-alpha.figma.com/x', 'https://evil.com/x', 'https://figma.com.evil.com/x', 'https://169.254.169.254/x', 'https://a.figma.com:444/x', 'https://u@a.figma.com/x', 'file:///etc/passwd']) assert.equal(isFigmaImageUrl(bad), false, bad);
   const png = () => new Response(Buffer.from([0x89, 0x50]), { status: 200, headers: { 'content-type': 'image/png' } });
