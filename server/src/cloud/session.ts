@@ -22,10 +22,10 @@ import { appleWork } from './worker-runner.ts';
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { randomBytes } from 'node:crypto';
-import type { AgentStatus, CloudChatState, CloudLink, Orchestrator, RunnerChosenBy, SessionOutcome, WorkKind, Workspace } from '@shephrd/shared';
+import type { AgentStatus, CloudChatState, CloudLink, Orchestrator, RunnerChosenBy, RunnerCode, SessionOutcome, WorkKind, Workspace } from '@shephrd/shared';
 import { config } from '../config.ts';
 import { RESET_TERMINAL_MODES, clearPane, closeTab, createTab, getSnapshot, paneProcessInfo, readPane, reportAgent, resetPaneModes, sendKeys, sendText, stampPane } from '../herdr/client.ts';
-import { BOX_TOKEN, BRANCH_TOKEN, KIND_TOKEN, OUTCOME_TOKEN, PARENT_TOKEN, REQUEST_TOKEN, RUNNER_BY_TOKEN, RUNNER_REASON_TOKEN, RUNNER_TOKEN, SHORT_NAME_TOKEN, TODO_TOKEN } from '../herdr/model.ts';
+import { BOX_TOKEN, BRANCH_TOKEN, KIND_TOKEN, OUTCOME_TOKEN, PARENT_TOKEN, REQUEST_TOKEN, RUNNER_BY_TOKEN, RUNNER_CODE_TOKEN, RUNNER_REASON_TOKEN, RUNNER_TOKEN, SHORT_NAME_TOKEN, TODO_TOKEN } from '../herdr/model.ts';
 import type { HerdrSnapshot } from '../herdr/types.ts';
 import { CloudBridge, type PaneAgentState } from './bridge.ts';
 import { type Loopback, httpLoopback } from './calls.ts';
@@ -168,6 +168,7 @@ export interface CloudSpawnInput {
   macText?: string;
   /** Why it runs in a box and who chose it (`shephrd_runner_reason` / `shephrd_runner_by`). */
   runnerReason?: string;
+  runnerCode?: RunnerCode;
   runnerBy?: RunnerChosenBy;
 }
 
@@ -297,6 +298,7 @@ export async function spawnCloud(input: CloudSpawnInput, rt: CloudRuntime = clou
       ...(input.shortName ? { [SHORT_NAME_TOKEN]: input.shortName } : {}),
       ...(input.runnerReason ? { [RUNNER_REASON_TOKEN]: input.runnerReason.slice(0, 300) } : {}),
       ...(input.runnerBy ? { [RUNNER_BY_TOKEN]: input.runnerBy } : {}),
+      ...(input.runnerCode ? { [RUNNER_CODE_TOKEN]: input.runnerCode } : {}),
     },
     'the cloud Session',
   ));

@@ -1,3 +1,4 @@
+import { LOCAL_REASONS, isLocalReason } from '@shephrd/shared';
 import type { RunnerChosenBy, SessionOutcome, SessionRunner, TabAgentKind } from '@shephrd/shared';
 
 /**
@@ -5,7 +6,8 @@ import type { RunnerChosenBy, SessionOutcome, SessionRunner, TabAgentKind } from
  * Session no longer keeps its Workers on this machine). Pure, unit-tested; `hierarchy/workers.ts` gathers the facts.
  * The reason a Worker lands locally is stamped on its pane (`shephrd_runner_note`) and shown in the Session tab.
  *
- * - An explicit `runner` always wins (`local` is the per-Worker override; `cloud` errors rather than falling back).
+ * - An explicit `runner: cloud` wins (an error rather than a fallback). `runner: local` needs a `localReason` from
+ *   `LOCAL_REASONS`; without one the Worker goes through the usual rules below, and the note says so.
  * - Instabox off, no GitHub repo for a box to clone, or a harness boxes don't run (Claude Code only): local, with why.
  * - Apple work (a Swift/Xcode build, test or simulator run, or an edit to Swift that implies one: `appleWork`) needs NoMac.
  *   Every box gets it when this machine has a NoMac key (`nomac.ts`: saved as an Instabox Secret at box start); with no
@@ -16,6 +18,8 @@ import type { RunnerChosenBy, SessionOutcome, SessionRunner, TabAgentKind } from
 export interface WorkerRunnerFacts {
   /** What the caller asked for. */
   runner?: SessionRunner;
+  /** Why `runner: local` is allowed (`LOCAL_REASONS`). */
+  localReason?: string;
   /** Settings → Instabox. */
   enabled: boolean;
   /** The Workspace's GitHub `owner/repo`, or null. */
@@ -39,9 +43,15 @@ export interface WorkerRunnerChoice {
 }
 
 export function chooseWorkerRunner(f: WorkerRunnerFacts): WorkerRunnerChoice {
-  if (f.runner) return { runner: f.runner, note: f.runner === 'local' ? 'forced local (runner: local)' : null, chosenBy: 'workspace-agent' };
+  if (f.runner === 'cloud') return { runner: 'cloud', note: null, chosenBy: 'workspace-agent' };
+  if (f.runner === 'local' && isLocalReason(f.localReason)) return { runner: 'local', note: `local on purpose (${f.localReason})`, chosenBy: 'workspace-agent' };
+  if (f.runner === 'local') {
+    const c = chooseWorkerRunner({ ...f, runner: undefined });
+    const moved = `runner: 'local' needs a localReason from ${LOCAL_REASONS.join(', ')}, so this was sent to Instabox`;
+    return c.runner === 'cloud' ? { ...c, note: `${moved}.` } : { ...c, note: `${moved}, but it still runs on this machine: ${c.note}` };
+  }
   const local = (why: string): WorkerRunnerChoice => ({ runner: 'local', note: why, chosenBy: 'server-fallback' });
-  if (!f.enabled) return local('Instabox is off (Settings → Instabox)');
+  if (!f.enabled) return local('Instabox unavailable (turned off in Settings)');
   if (!f.repo) return local('the Workspace has no GitHub origin for a box to clone');
   if (f.harness !== 'claude') return local(`a box runs Claude Code only, and the Worker harness is ${f.harness}`);
   if (f.apple && !f.nomacInBoxes) return local(`Swift/Xcode work needs NoMac${f.appleEvidence ? ` (${quoteEvidence(f.appleEvidence)})` : ''}, and boxes have no NoMac key (not signed in here, or its Instabox Secret could not be saved)`);
@@ -142,6 +152,16 @@ export function macVerdict(asked: boolean | undefined, title: string, text: stri
   if (asked === true) return { apple: true, evidence: 'needsMac: true', rule: 'asked' };
   if (asked === false) return { ...NOT_APPLE, rule: 'asked' };
   return appleWork(title, text, outcome);
+}
+
+/**
+ * `needsMac: true` is only believed when `appleWork` agrees (the runner order: NoMac only for Swift/Xcode builds, tests and
+ * simulator runs). The refusal, or null. `false` and unset are never refused.
+ */
+export function needsMacRefusal(asked: boolean | undefined, title: string, text: string, outcome?: SessionOutcome): string | null {
+  if (asked !== true || appleWork(title, text, outcome).apple) return null;
+  const why = outcome === 'plan' || outcome === 'answer' ? `a ${outcome} Session never needs NoMac` : 'nothing in the title or brief is a Swift/Xcode build, test or simulator run';
+  return `needsMac: true was refused: ${why}. NoMac is only for Swift/Xcode builds, tests and simulator runs: a toolchain command (swift build|test|run, xcodebuild, xcrun, simctl, xcodegen, nomac run), a build/test/run/screenshot verb near Swift, Xcode, the simulator, iOS or the Mac app, or an edit to Swift source. Reading Swift, research, planning, server TypeScript and docs run on Linux. Pass needsMac: false (or leave it out), or say in the brief what it builds or tests.`;
 }
 
 /** Whether a Worker's task builds, tests or runs Swift/Xcode/simulator work (`appleWork`). */

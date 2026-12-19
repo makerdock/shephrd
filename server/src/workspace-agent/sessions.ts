@@ -6,13 +6,14 @@ import { promisify } from 'node:util';
 import { mkdir } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import type { RunnerChosenBy, ClosePreview, ClosedSession, CloseSessionResult, Orchestrator, RequestRecord, SessionOutcome, SessionRunner, TabAgentKind, TriageDecision, WorkKind, Workspace } from '@shephrd/shared';
+import { isLocalReason } from '@shephrd/shared';
+import type { RunnerCode, RunnerChosenBy, ClosePreview, ClosedSession, CloseSessionResult, Orchestrator, RequestRecord, SessionOutcome, SessionRunner, TabAgentKind, TriageDecision, WorkKind, Workspace } from '@shephrd/shared';
 import { config } from '../config.ts';
 import type { Fleet } from '../fleet.ts';
 import { HerdrError, type PromptDelivery, closePane, closeTab, createTab, deliverWhenReady, getPane, getSnapshot, readPane, removeWorktree, sendKeys, stampPane, startAgent } from '../herdr/client.ts';
 import { TOOL_LAUNCH_WAIT_MS, promptPane } from '../cloud/prompt.ts';
 import { locateOptions } from '../prompts/answer.ts';
-import { BRANCH_TOKEN, KIND_TOKEN, OUTCOME_TOKEN, PARENT_TOKEN, REQUEST_TOKEN, RUNNER_BY_TOKEN, RUNNER_REASON_TOKEN, SHORT_NAME_TOKEN } from '../herdr/model.ts';
+import { BRANCH_TOKEN, KIND_TOKEN, OUTCOME_TOKEN, PARENT_TOKEN, REQUEST_TOKEN, RUNNER_BY_TOKEN, RUNNER_CODE_TOKEN, RUNNER_REASON_TOKEN, SHORT_NAME_TOKEN } from '../herdr/model.ts';
 import { DECISION_LINE, OUTCOME_BRIEF, deliverNote, outcomeFooter } from './outcomes.ts';
 import { visualProofBrief } from './visual-proof.ts';
 import { SECRET_LINE } from '../secrets/help.ts';
@@ -337,12 +338,13 @@ export interface Spawned {
  * Where an orchestrator's Session runs (`cloud/default-runner.ts`): the runner it asked for, else a box when Settings →
  * Instabox is on and this repo can run in one, else here, with the reason.
  */
-export async function resolveRunner(ws: Workspace, opts: { runner?: SessionRunner; runnerReason?: string; harness?: TabAgentKind }): Promise<RunnerChoice> {
+export async function resolveRunner(ws: Workspace, opts: { runner?: SessionRunner; runnerReason?: string; localReason?: string; harness?: TabAgentKind }): Promise<RunnerChoice> {
   const { enabled } = readInstaboxPrefs();
   const { runnerReason: reason, ...rest } = opts;
   const pin = readRunnerPin(ws.root);
   // The repo facts matter only when a box is a candidate: nothing asked for, and Instabox on or the Workspace pinned to it.
-  if (opts.runner || (!enabled && pin !== 'cloud') || pin === 'local') return chooseRunner({ ...rest, reason, pin, enabled, repo: null, committed: false });
+  const settled = opts.runner === 'cloud' || (opts.runner === 'local' && isLocalReason(opts.localReason));
+  if (settled || (!enabled && pin !== 'cloud') || pin === 'local') return chooseRunner({ ...rest, reason, pin, enabled, repo: null, committed: false });
   const root = ws.root ?? '';
   const [repo, committed] = await Promise.all([originRepo(root), root ? hasCommits(root) : false]);
   return chooseRunner({ ...rest, reason, pin, enabled, repo, committed });
@@ -368,7 +370,7 @@ export async function repoFolder(root: string, fallback: string): Promise<string
 }
 
 /** `needsMac`: the caller's own call on whether it builds Swift (`macVerdict`); unset, judged from its title, request and prompt. */
-type SpawnOpts = { title: string; shortName?: string; prompt: string; request: string; kind: WorkKind; outcome?: SessionOutcome; enrich?: boolean; requestId?: string; harness?: TabAgentKind; runner?: SessionRunner; runnerReason?: string; runnerBy?: RunnerChosenBy; needsMac?: boolean };
+type SpawnOpts = { title: string; shortName?: string; prompt: string; request: string; kind: WorkKind; outcome?: SessionOutcome; enrich?: boolean; requestId?: string; harness?: TabAgentKind; runner?: SessionRunner; runnerReason?: string; runnerBy?: RunnerChosenBy; runnerCode?: RunnerCode; localReason?: string; needsMac?: boolean };
 
 /** What a spawn calls out to; tests pass their own. */
 export interface SpawnDeps {
@@ -485,7 +487,7 @@ async function startSession(ws: Workspace, opts: SpawnOpts, spawn: SpawnRun): Pr
   try {
     req = existing ?? newRequest(ws.id, opts.request, opts.prompt);
     tab = await spawn.timer.stage('tab', () => createTab(ws.id, cwd, opts.title.slice(0, 48)));
-    await stampPane(tab.paneId, { [PARENT_TOKEN]: ws.id, [REQUEST_TOKEN]: req.id, [KIND_TOKEN]: opts.kind, [OUTCOME_TOKEN]: outcome, [SHORT_NAME_TOKEN]: resolveShortName(opts.title, opts.shortName), ...(branch ? { [BRANCH_TOKEN]: branch } : {}), ...(opts.runnerReason ? { [RUNNER_REASON_TOKEN]: opts.runnerReason.slice(0, 300) } : {}), ...(opts.runnerBy ? { [RUNNER_BY_TOKEN]: opts.runnerBy } : {}) });
+    await stampPane(tab.paneId, { [PARENT_TOKEN]: ws.id, [REQUEST_TOKEN]: req.id, [KIND_TOKEN]: opts.kind, [OUTCOME_TOKEN]: outcome, [SHORT_NAME_TOKEN]: resolveShortName(opts.title, opts.shortName), ...(branch ? { [BRANCH_TOKEN]: branch } : {}), ...(opts.runnerReason ? { [RUNNER_REASON_TOKEN]: opts.runnerReason.slice(0, 300) } : {}), ...(opts.runnerBy ? { [RUNNER_BY_TOKEN]: opts.runnerBy } : {}), ...(opts.runnerCode ? { [RUNNER_CODE_TOKEN]: opts.runnerCode } : {}) });
     // The worktree and the tab are up: only now wait for the enrichment that has been running since the spawn began.
     const prompt = await promptWithContext(ws, opts, req, spawn);
     first = `${rolePreamble(kind, ws.name)}${briefFor(opts.kind, outcome)}\n\n${prompt}${branch ? outcomeFooter(outcome) : `${NO_COMMITS_FOOTER}${deliverNote(outcome)}`}`;
@@ -563,7 +565,7 @@ async function spawnCloudSession(ws: Workspace, opts: SpawnOpts, spawn: SpawnRun
   // Swift work by the title and the user's own words, never the composed brief; a plan or answer Session never needs NoMac.
   const mac = macVerdict(opts.needsMac, opts.title, `${opts.request}\n${opts.prompt}`, outcome);
   try {
-    out = await spawn.deps.cloud({ ws, title: opts.title, shortName: resolveShortName(opts.title, opts.shortName), kind: opts.kind, outcome, branch, base, repo, requestId: req.id, needsMac: mac.apple, macEvidence: mac.evidence, macText: `${opts.request}\n${opts.prompt}`, runnerReason: opts.runnerReason, runnerBy: opts.runnerBy, brief, timer: spawn.timer });
+    out = await spawn.deps.cloud({ ws, title: opts.title, shortName: resolveShortName(opts.title, opts.shortName), kind: opts.kind, outcome, branch, base, repo, requestId: req.id, needsMac: mac.apple, macEvidence: mac.evidence, macText: `${opts.request}\n${opts.prompt}`, runnerReason: opts.runnerReason, runnerBy: opts.runnerBy, runnerCode: opts.runnerCode, brief, timer: spawn.timer });
   } catch (err) {
     if (!existing) {
       req.status = 'cancelled';

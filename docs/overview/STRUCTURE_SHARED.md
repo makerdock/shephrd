@@ -398,6 +398,10 @@ the SSE `load` event, added to `ShephrdEvent`), `LoadActionResult` (Pause all / 
 cards, scope `"system"`; an orphan card adds the action `stop`). Swift mirror: `mac/…/Models/SystemLoad.swift` (lenient decoding; compiled into
 `mobile/` too), `ServerEvent.load` and `AttentionKind.system` in `Wire.swift`. Tests: `mac/Tests/ShephrdTests/SystemLoadDecodingTests.swift`.
 
+## runner-policy.ts
+
+The runner order from one source: `LOCAL_REASONS` (`local-only-secret`, `instabox-unavailable`, `instabox-at-capacity`, `user-asked`) and their text, `RUNNER_CODE_LABEL` / `RunnerCode` (the fixed code on `SessionInfo.runnerCode`, `ExecutionInfo.code`, `AgentSessionRow.runnerCode`), the guards and `runnerOrderText()`. `docs/API.md`, the plugin's tool text and the Swift `RunnerCodes.swift` are generated from it (`scripts/runner-docs.ts`).
+
 ## machines.ts
 
 The Machines page (docs/API.md "Machines", server `src/machines/`), re-exported from `index.ts`: `MachineKind` (`server` |
