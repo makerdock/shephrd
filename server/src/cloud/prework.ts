@@ -456,6 +456,26 @@ ensure_python || echo 'warning: python3 is missing and could not be installed; p
  * classifier below, so the shell and the tests cannot drift. No single quote in any of them: they go in a shell literal.
  */
 export const GIT_AUTH_ERE = "could not read (Username|Password)|Authentication failed|Permission denied|Invalid username or password|(^|[^0-9])40[13]([^0-9]|$)";
+/** A GitHub 5xx in git's words ("The requested URL returned error: 502"). Never matches a 4xx, so auth and not-found are not retried. */
+export const GIT_5XX_ERE = '(returned error|error|status|HTTP/[0-9.]+|HTTP code)[: ]+5[0-9][0-9]([^0-9]|$)';
+/**
+ * Bash: `git_retry_5xx ERRFILE cmd args…` runs `cmd` with its stderr in ERRFILE and, only when that stderr is a GitHub 5xx
+ * (not auth, not a 4xx), runs it once more after `SHEPHRD_GIT_RETRY_SLEEP` seconds (default 3). Exactly one retry; the status
+ * is the last run's, ERRFILE holds the last run's stderr.
+ */
+export const GIT_RETRY_SCRIPT = `git_retry_5xx() {
+  local errf="$1" rc=0; shift
+  "$@" 2>"$errf" || rc=$?
+  [ "$rc" = 0 ] && return 0
+  if grep -qiE '${GIT_5XX_ERE}' "$errf" && ! grep -qiE '${GIT_AUTH_ERE}' "$errf"; then
+    echo "prework: GitHub answered 5xx (\$(tail -n 1 "$errf" | cut -c1-200)); trying once more" >&2
+    sleep "\${SHEPHRD_GIT_RETRY_SLEEP:-3}"
+    "$@" 2>"$errf"
+    return $?
+  fi
+  return "$rc"
+}
+`;
 export const GIT_TLS_ERE = 'SSL certificate problem|unable to get (local )?issuer|certificate verify failed|certificate signer not trusted|server verification failed|self[- ]signed certificate';
 
 export type GitProbeKind = 'auth' | 'tls' | 'other';
@@ -491,12 +511,12 @@ export function ensureGitAuthScript(): string {
 export function ensureGitTlsScript(repo: string, secretName = 'GH_TOKEN'): string {
   if (!REPO_RE.test(repo)) throw new PreworkInputError(`bad repo ${JSON.stringify(repo)}`);
   if (!/^[A-Z][A-Z0-9_]{0,63}$/.test(secretName)) throw new PreworkInputError(`bad secret name ${JSON.stringify(secretName)}`);
-  return `git_probe_kind() {
+  return `${GIT_RETRY_SCRIPT}git_probe_kind() {
   if grep -qiE '${GIT_AUTH_ERE}' "$1"; then echo auth; elif grep -qiE '${GIT_TLS_ERE}' "$1"; then echo tls; else echo other; fi
 }
 ensure_git_tls() {
   local url='https://github.com/${repo}.git' err kind; err=$(mktemp)
-  if git ls-remote --exit-code "$url" HEAD >/dev/null 2>"$err"; then rm -f "$err"; return 0; fi
+  if git_retry_5xx "$err" git ls-remote --exit-code "$url" HEAD >/dev/null; then rm -f "$err"; return 0; fi
   kind=$(git_probe_kind "$err")
   if [ "$kind" = auth ]; then
     echo "prework: git has no GitHub credentials in this box (git said: $(tail -n 1 "$err" | cut -c1-200)). This is an authentication problem, not a certificate one: the Instabox Secret ${secretName} must be attached to the box with the hosts github.com and api.github.com, and 'gh auth setup-git' must have run." >&2
@@ -557,9 +577,13 @@ ${nomacStatusScript(input.nomacReason)}${boxEnvScript()}${ensureGitAuthScript()}
 if ! { [ -d '${dir}/.git' ] && git -C '${dir}' fetch --quiet origin 2>/dev/null; }; then
 ${ensureGitTlsScript(input.repo, input.githubSecret)}if [ ! -d '${dir}/.git' ]; then
   gh auth setup-git >/dev/null 2>&1 || true
-  git clone --quiet 'https://github.com/${input.repo}.git' '${dir}'
+  ce=$(mktemp); rc=0
+  git_retry_5xx "$ce" git clone --quiet 'https://github.com/${input.repo}.git' '${dir}' || rc=$?
+  cat "$ce" >&2; rm -f "$ce"; [ "$rc" = 0 ] || exit "$rc"
 else
-  ( cd '${dir}' && git fetch --quiet origin )
+  ce=$(mktemp); rc=0
+  ( cd '${dir}' && git_retry_5xx "$ce" git fetch --quiet origin ) || rc=$?
+  cat "$ce" >&2; rm -f "$ce"; [ "$rc" = 0 ] || exit "$rc"
 fi
 fi
 cd '${dir}'

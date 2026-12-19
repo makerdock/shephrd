@@ -432,6 +432,7 @@ export async function spawnSession(ws: Workspace, opts: SpawnOpts, deps: Partial
   const run: SpawnRun = { ...base, addendum: startEnrichment(ws, opts, base) };
   let ref = opts.requestId;
   let ok = false;
+  let why: unknown;
   try {
     const gate = await run.timer.stage('intake', () => intakeGate(ws.id, opts, run.deps.triage));
     ref = gate.req.id;
@@ -448,10 +449,11 @@ export async function spawnSession(ws: Workspace, opts: SpawnOpts, deps: Partial
       throw err;
     }
   } catch (err) {
+    why = err;
     failure.abort();
     throw err;
   } finally {
-    run.deps.log(run.timer.line(opts.runner === 'cloud' ? 'cloud' : 'local', ok, ref));
+    run.deps.log(run.timer.line(opts.runner === 'cloud' ? 'cloud' : 'local', ok, ref, why));
   }
 }
 

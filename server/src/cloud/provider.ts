@@ -25,8 +25,8 @@ export class BoxNameConflictError extends Error {
   }
 }
 
-/** Whether a create failure's text says the name is taken (the instabox CLI reports it in its message, exit code varies). */
-export const isNameConflict = (message: string): boolean => /already exists|already in use|name (is )?(taken|in use)|\bconflict\b|\b409\b/i.test(message);
+/** Whether a create failure's text says the name is taken (the instabox CLI reports it in its message, exit code varies). Only the name phrases count: a bare `409` or `conflict` is any other refusal (a quota, say) and must surface as itself. */
+export const isNameConflict = (message: string): boolean => /already exists|already in use|name (is )?(taken|in use)|operation_conflict/i.test(message);
 
 export interface CreateBoxOptions {
   name: string;

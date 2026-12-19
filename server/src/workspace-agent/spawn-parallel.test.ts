@@ -170,3 +170,19 @@ test('an enrichment that throws, at once or late, leaves the prompt alone', asyn
   assert.equal(out.runner, 'cloud');
   r.bridge.stop();
 });
+
+test('cloud: a create refused by Instabox is on the [spawn] failed line and in the requester’s [report], redacted and on one line', async () => {
+  const { spawnInBackground } = await import('./background-spawn.ts');
+  const r = cloudRig();
+  r.p.failCreate = new Error('instabox create failed (exit 1): 429 machine quota reached\nAuthorization: Bearer abcdefghijklmnop0123456789 ghp_abcdefghijklmnopqrstuvwxyz0123456789');
+  const lines: string[] = [];
+  const reports: string[] = [];
+  const o = { ...opts('Cloud quota'), runner: 'cloud' as const };
+  spawnInBackground({ workspaceId: 'wP', title: o.title, report: (m) => reports.push(m), run: () => spawnSession(ws, o, { enrich: async () => null, triage: triage('direct'), cloud: r.cloud, log: (l) => lines.push(l) }) });
+  await until('the report', () => reports.length > 0);
+  const line = lines.find((l) => l.startsWith('[spawn] cloud failed'))!;
+  assert.match(line, / create=\d+!@\d+ .*err="instabox create failed \(exit 1\): 429 machine quota reached /);
+  assert.ok(!line.includes('\n') && !line.includes('ghp_abcdefghij') && !line.includes('abcdefghijklmnop0123456789'), line);
+  assert.match(reports[0]!, /could not start in a cloud box: instabox create failed \(exit 1\): 429 machine quota reached/);
+  assert.ok(!reports[0]!.includes('ghp_abcdefghij') && !reports[0]!.includes('abcdefghijklmnop0123456789'), reports[0]);
+});
