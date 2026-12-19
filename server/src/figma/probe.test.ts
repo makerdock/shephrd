@@ -35,9 +35,9 @@ test('link rejects', () => {
   assert.equal(ok(`https://WWW.FIGMA.COM/design/${K}/N`).fileKey, K);
 });
 test('SSRF host guard', () => {
-  for (const u of ['https://figma-alpha-api.s3.us-west-2.amazonaws.com/images/x', 'https://s3-alpha.figma.com/a', 'https://s3-alpha-sig.figma.com/a', 'https://www.figma.com/a']) assert.equal(isFigmaImageUrl(u), true, u);
+  for (const u of ['https://figma-alpha-api.s3.us-west-2.amazonaws.com/images/x', 'https://s3-alpha.figma.com/a', 'https://s3-alpha-sig.figma.com/a']) assert.equal(isFigmaImageUrl(u), true, u);
   for (const u of ['http://s3-alpha.figma.com/a', 'https://figma.com.evil.io/a', 'https://evilfigma.com/a', 'https://127.0.0.1/a', 'https://[::1]/a', 'https://2130706433/a', 'https://169.254.169.254/', 'https://x.amazonaws.com/a',
-    'https://figma-alpha-api.s3.us-west-2.amazonaws.com.evil.io/a', 'https://s3-alpha.figma.com:444/a', 'https://u@s3-alpha.figma.com/a', 'https://evil.io/s3-alpha.figma.com', 'ftp://s3-alpha.figma.com/a']) assert.equal(isFigmaImageUrl(u), false, u);
+    'https://figma-alpha-api.s3.us-west-2.amazonaws.com.evil.io/a', 'https://s3-alpha.figma.com:444/a', 'https://u@s3-alpha.figma.com/a', 'https://evil.io/s3-alpha.figma.com', 'ftp://s3-alpha.figma.com/a', 'https://www.figma.com/a', 'https://api.figma.com/a', 'https://static.figma.com/a']) assert.equal(isFigmaImageUrl(u), false, u);
 });
 const img = (status: number, headers: Record<string, string> = {}, body = 'x') => new Response(body, { status, headers });
 test('download redirects', async () => {
