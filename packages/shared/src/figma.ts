@@ -59,6 +59,10 @@ export interface FigmaPageRef {
   truncated: boolean;
   /** The Figma file `version` the page was imported at, null before. */
   importedVersion: string | null;
+  /** sha256 of Figma's page JSON at the last import or check: an update re-imports only when it changed. */
+  contentHash?: string | null;
+  /** Figma no longer lists this page (the canvas stays). */
+  removed?: boolean;
 }
 
 export interface FigmaComponentRef {
@@ -101,4 +105,24 @@ export interface ImportFigmaPageResult {
   /** Things left out or approximated, one line each, capped. */
   warnings: string[];
   truncated: boolean;
+}
+
+/** `POST /workspaces/:id/figma/files/:key/update`: what one Update did to each page. */
+export interface FigmaPageUpdate {
+  id: string;
+  name: string;
+  /** `unchanged`: Figma's page is the same. `updated`: a new canvas version. `new`: a page that is not imported (nothing was fetched). `removed`: Figma dropped it. `conflict`: the canvas changed under the import twice. `skipped`: the rate limit stopped the update before it. `error`: one line in `error`. */
+  result: 'unchanged' | 'updated' | 'new' | 'removed' | 'conflict' | 'skipped' | 'error';
+  canvasId: string | null;
+  nodeCount?: number;
+  error?: string;
+}
+
+export interface UpdateFigmaFileResult {
+  /** `up-to-date`: Figma's version is the one we have and every imported page is at it (one Figma call). `updated`: the pages were checked. `limited`: Figma's rate limit stopped it part way; `retryAfterSec` says when to try again. */
+  status: 'up-to-date' | 'updated' | 'limited';
+  file: FigmaFile;
+  pages: FigmaPageUpdate[];
+  retryAfterSec?: number;
+  checkedAt: number;
 }

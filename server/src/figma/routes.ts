@@ -6,6 +6,7 @@ import { ScopeError, resolveCaller } from '../hierarchy/scope.ts';
 import { keyLookup } from '../secrets/registry.ts';
 import { FigmaError, createFigmaClient, observedState } from './client.ts';
 import { importPage, linkFile } from './import.ts';
+import { updateFile } from './update.ts';
 import { FigmaLinkError, parseFigmaLink } from './link.ts';
 import { getFigmaFile, listFigmaFiles, touchFigmaFile } from './store.ts';
 
@@ -77,6 +78,11 @@ export function figmaRouter(fleet: Fleet, client = createFigmaClient()) {
     const f = touchFigmaFile(workspaceId, keyOf(req));
     if (!f) return void res.status(404).json({ error: 'no such Figma file in this Workspace' });
     res.json(f);
+  }));
+  r.post(`${base}/:key/update`, guarded(async (req, res, { workspaceId, author }) => {
+    const out = await updateFile(deps, workspaceId, keyOf(req), author);
+    if (out.retryAfterSec) res.set('Retry-After', String(out.retryAfterSec));
+    res.json(out);
   }));
   r.post(`${base}/:key/pages/:pageId/import`, guarded(async (req, res, { workspaceId, author }) => {
     const pageId = String(req.params.pageId);
