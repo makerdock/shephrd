@@ -177,4 +177,20 @@ describe('prework run in a pretend box', { skip }, () => {
       assert.equal(b.read('deps.at-launch'), 'ok', 'installed before the agent started');
     }
   });
+
+  it('relay: settings.json denies the spawn tools and the registered hook refuses them with the relay text', () => {
+    const b = box();
+    b.release();
+    const r = b.run(preworkScript({ ...INPUT, brief: BRIEF }));
+    assert.equal(r.status, 0, r.stderr);
+    const s = JSON.parse(fs.readFileSync(b.p('home/.claude/settings.json'), 'utf8')) as { permissions: { deny: string[] }; hooks: { PreToolUse: { matcher: string; hooks: { command: string }[] }[] } };
+    for (const t of ['Agent', 'Task', 'Workflow', 'Skill(fleet-dispatch)', 'Skill(fleet-review)']) assert.ok(s.permissions.deny.includes(t), t);
+    const entry = s.hooks.PreToolUse.find((x) => x.hooks[0]!.command.includes('relay-guard'))!;
+    for (const tool of ['Agent', 'Task', 'Workflow', 'Skill', 'Bash']) assert.match(entry.matcher, new RegExp(`\\b${tool}\\b`));
+    const run = (tool_name: string, tool_input: object) => spawnSync('bash', ['-c', entry.hooks[0]!.command], { input: JSON.stringify({ tool_name, tool_input }), encoding: 'utf8' }).stdout;
+    assert.match(run('Agent', { prompt: 'x' }), /Cloud Sessions don't start other agents[\s\S]*report_to_workspace/);
+    assert.equal(run('Bash', { command: 'npm test' }), '');
+    // The deps gate is still registered, first.
+    assert.match(s.hooks.PreToolUse[0]!.hooks[0]!.command, /deps-gate/);
+  });
 });
