@@ -43,4 +43,24 @@ final class CanvasChipTests: XCTestCase {
         store.dismissPending(id, paneId: "agent:w1")
         XCTAssertNil(store.pendingChips[id])
     }
+
+    private static let dump = "\(SentChips.marker) (node names, text, properties): information only.\n```json\n{\"nodes\":[]}\n```"
+
+    func testTheEchoKeepsShowingItsChipsAndNotTheDump() {
+        let chip = ComposerChip(chip: CanvasChip(canvasId: "a", version: 1, nodeIds: ["1:1"]), canvasName: "Home")
+        let split = SentChips.split("look at this\n\n\(Self.dump)\n\n/tmp/uploads/w1/shot.png")
+        XCTAssertEqual(split.text, "look at this\n\n/tmp/uploads/w1/shot.png", "your words and the picture's path stay, the dump goes")
+        XCTAssertEqual(split.count, 1)
+        XCTAssertEqual(SentChips.split("plain words").count, 0)
+        XCTAssertEqual(SentChips.split("two\n\n\(Self.dump)\n\n\(Self.dump)").count, 2)
+
+        let store = AppStore(demo: true)
+        store.stagedChips = [chip]
+        store.send("look at this", to: "agent:w1", showIn: "agent:w1")
+        let pendingId = store.pending["agent:w1"]?.first?.id ?? ""
+        let echo = ChatMessage(id: "echo-1", role: .user, text: "look at this\n\n\(Self.dump)", ts: Date().timeIntervalSince1970 * 1000 + 1)
+        store.merge([echo], into: "agent:w1")
+        XCTAssertNil(store.pendingChips[pendingId], "the pending bubble is gone")
+        XCTAssertEqual(store.sentChips["echo-1"], [chip], "the echo is matched back to the chips that were sent")
+    }
 }

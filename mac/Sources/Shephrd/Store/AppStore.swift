@@ -380,6 +380,8 @@ final class AppStore {
     @ObservationIgnored var pendingWire: [String: String] = [:]
     /// The canvas chips a pending message carries, for Retry (resent with the same id), by pending message id.
     var pendingChips: [String: [ComposerChip]] = [:]
+    /// The chips of a message sent from here, by the id of its echo in the transcript (the echo's text holds the canvas dump, not the chips).
+    var sentChips: [String: [ComposerChip]] = [:]
     /// Chips in the composer, by Workspace id: they go with the next send and are then cleared.
     var composerChips: [String: [ComposerChip]] = [:]
     /// The nodes selected in the open design canvas, by Workspace id: the composer offers them as a chip.
@@ -791,6 +793,7 @@ final class AppStore {
             if !echoed.isEmpty {
                 let gone = Set(echoed.values)
                 echoes.formUnion(echoed.keys)
+                for (echoId, pendingId) in echoed { if let c = pendingChips[pendingId] { sentChips[echoId] = c } }
                 p.removeAll { gone.contains($0.id) }
                 pending[paneId] = p
                 for id in gone {

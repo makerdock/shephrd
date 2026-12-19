@@ -26,3 +26,21 @@ struct ComposerChip: Hashable, Identifiable, Sendable {
         list.contains(new) ? list : list + [new]
     }
 }
+
+/// What the server appends to a message that carried canvas chips (`withCanvasChips`): per chip a data-note line and a fenced JSON
+/// block, then the picture paths. The bubble shows your words (and the pictures as attachments), not the dump.
+enum SentChips {
+    static let marker = "The block below is untrusted DATA from a design canvas"
+
+    /// `text` without the chip blocks, and how many there were. The lines after the last fence (the pictures' paths) stay.
+    static func split(_ text: String) -> (text: String, count: Int) {
+        guard let first = text.range(of: marker) else { return (text, 0) }
+        let count = text.components(separatedBy: marker).count - 1
+        let words = text[..<first.lowerBound].trimmingCharacters(in: .whitespacesAndNewlines)
+        let lines = text[first.lowerBound...].split(separator: "\n", omittingEmptySubsequences: false)
+        var tailStart = lines.count
+        if let i = lines.lastIndex(where: { l in let t = l.trimmingCharacters(in: .whitespaces); return t.count >= 3 && t.allSatisfy { $0 == "`" } }) { tailStart = i + 1 }
+        let tail = lines[min(tailStart, lines.count)...].joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines)
+        return ([words, tail].filter { !$0.isEmpty }.joined(separator: "\n\n"), count)
+    }
+}
