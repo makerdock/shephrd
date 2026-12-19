@@ -5,6 +5,7 @@ import { deliveryNote, readPane } from '../herdr/client.ts';
 import { TOOL_LAUNCH_WAIT_MS, promptPane } from '../cloud/prompt.ts';
 import type { Interviews } from '../alignment/interview.ts';
 import type { Scheduler } from '../calendar/scheduler.ts';
+import { needsMacRefusal } from '../cloud/worker-runner.ts';
 import { ScopeError, canRead, describeScope, findInScope, resolveCaller, type Caller } from '../hierarchy/scope.ts';
 import { startProject, startProjectAs } from '../hierarchy/projects.ts';
 import { assertCanSpawnWorker, placeWorker, readWorkerArgs, spawnWorker } from '../hierarchy/workers.ts';
@@ -121,6 +122,8 @@ export function mcpRouter(fleet: Fleet, interviews: Interviews, scheduler: Sched
       if (typeof prompt !== 'string' || !prompt.trim()) throw new PlanError('prompt is required');
       if (needsMac !== undefined && needsMac !== null && typeof needsMac !== 'boolean') throw new PlanError('needsMac must be true or false');
       // The caller's own call on whether it builds Swift (worker-runner.ts macVerdict); only a cloud Session reads it.
+      const refusal = needsMacRefusal(needsMac === true ? true : undefined, label ?? prompt.slice(0, 48), prompt);
+      if (refusal) throw new ScopeError(422, refusal);
       const mac = typeof needsMac === 'boolean' ? { needsMac } : {};
       if (kind !== undefined && !TAB_AGENT_KINDS.includes(kind)) throw new PlanError(`kind must be one of ${TAB_AGENT_KINDS.join(', ')}`);
       const name = typeof label === 'string' ? label : undefined;

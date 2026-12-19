@@ -32,3 +32,30 @@ describe('Worker runner order', () => {
     assert.equal(readWorkerArgs({ title: 't', brief: 'b', runner: 'local', localReason: 'user-asked' }).localReason, 'user-asked');
   });
 });
+
+describe('needsMac: true must agree with appleWork', () => {
+  it('is refused with no Swift evidence, and says what counts and what to do', async () => {
+    const { needsMacRefusal } = await import('./worker-runner.ts');
+    const r = needsMacRefusal(true, 'Fix the server route', 'Update docs/API.md')!;
+    assert.match(r, /refused/);
+    assert.match(r, /swift build/);
+    assert.match(r, /needsMac: false/);
+  });
+  it('is allowed with a build, test or simulator run', async () => {
+    const { needsMacRefusal } = await import('./worker-runner.ts');
+    assert.equal(needsMacRefusal(true, 'Row', 'Build and test the Swift with swift build in mac/'), null);
+  });
+  it('a plan or answer Session is refused even with Swift words', async () => {
+    const { needsMacRefusal } = await import('./worker-runner.ts');
+    assert.match(needsMacRefusal(true, 'Plan', 'swift build the app', 'plan')!, /plan Session never needs NoMac/);
+  });
+  it('false and unset are never refused', async () => {
+    const { needsMacRefusal } = await import('./worker-runner.ts');
+    assert.equal(needsMacRefusal(false, 't', 'docs'), null);
+    assert.equal(needsMacRefusal(undefined, 't', 'docs'), null);
+  });
+  it('readWorkerArgs refuses it with 422', () => {
+    assert.throws(() => readWorkerArgs({ title: 'Docs', brief: 'Edit the README', needsMac: true }), (e: { status?: number }) => e.status === 422);
+    assert.equal(readWorkerArgs({ title: 'Docs', brief: 'Edit the README', needsMac: false }).needsMac, false);
+  });
+});

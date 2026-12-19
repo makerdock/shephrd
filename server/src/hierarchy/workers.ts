@@ -9,7 +9,7 @@ import { originDefault, originRepo } from '../cloud/repo.ts';
 import { readInstaboxPrefs } from '../cloud/prefs.ts';
 import { CloudError } from '../cloud/lifecycle.ts';
 import { nomacFooter, nomacSecret, nomacSignedIn, syncNomacSecret } from '../cloud/nomac.ts';
-import { chooseWorkerRunner, macVerdict, mentionsApple } from '../cloud/worker-runner.ts';
+import { chooseWorkerRunner, macVerdict, mentionsApple, needsMacRefusal } from '../cloud/worker-runner.ts';
 import { RUNNER_BY_TOKEN, RUNNER_NOTE_TOKEN, TODO_TOKEN } from '../herdr/model.ts';
 import { freeAgentName } from '../tabs/new-tab.ts';
 import { startWhenShellReady } from '../workspace-agent/sessions.ts';
@@ -84,6 +84,8 @@ export function readWorkerArgs(body: unknown): WorkerArgs {
   if (todoId !== undefined && (typeof todoId !== 'string' || !TODO_ID_RE.test(todoId))) throw new ScopeError(400, 'todoId: the todo id from report_plan (letters, digits, . _ -; at most 64)');
   if (b.needsMac !== undefined && b.needsMac !== null && typeof b.needsMac !== 'boolean') throw new ScopeError(400, 'needsMac: true or false');
   if (b.localReason !== undefined && b.localReason !== null && !isLocalReason(b.localReason)) throw new ScopeError(400, `localReason: one of ${LOCAL_REASONS.join(', ')}`);
+  const refusal = needsMacRefusal(b.needsMac === true ? true : undefined, b.title, b.brief);
+  if (refusal) throw new ScopeError(422, refusal);
   return { title: b.title.trim().replace(/\s+/g, ' ').slice(0, MAX_TITLE), brief: b.brief.trim(), branch, base: branchArg(b.base, 'base'), ...(b.runner ? { runner: b.runner as SessionRunner } : {}), ...(b.localReason ? { localReason: b.localReason as string } : {}), ...(todoId ? { todoId } : {}), ...(typeof b.needsMac === 'boolean' ? { needsMac: b.needsMac } : {}) };
 }
 

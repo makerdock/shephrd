@@ -11,6 +11,7 @@ import { getRequest, recallAsync, remember, saveRequest } from './ledger.ts';
 import { attachReleaseAsset } from '../handoff/release.ts';
 import { LOCAL_REASONS, NEEDS, runnerOrderText } from '@shephrd/shared';
 import { CloudError } from '../cloud/lifecycle.ts';
+import { needsMacRefusal } from '../cloud/worker-runner.ts';
 import { parseNeeds, needsNote } from '../machines/caps.ts';
 import { closeInBackground, readAgentText, resolveRunner, sendInBackground, spawnSession } from './sessions.ts';
 import { reopenSession, reopenable } from './archive.ts';
@@ -229,6 +230,8 @@ export function orchestratorTools(ctx: OrchestratorToolContext, ops: SessionOps 
           async (a) => {
             // A cloud box doesn't load this Mac. A local one waits in the load guard's queue while the Mac is overloaded
             // (system/load-guard.ts): `{queued: true, …}` now, and a [report] here once it has started.
+            const macRefusal = needsMacRefusal(a.needsMac, a.title, `${a.request}\n${a.prompt}`, a.outcome);
+            if (macRefusal) throw new Error(macRefusal);
             const parsed = parseNeeds(a.needs);
             if (!parsed.ok) throw new Error(parsed.error);
             if (!ctx.ws().root) throw new Error(`${ctx.ws().name} has no folder`);

@@ -154,6 +154,16 @@ export function macVerdict(asked: boolean | undefined, title: string, text: stri
   return appleWork(title, text, outcome);
 }
 
+/**
+ * `needsMac: true` is only believed when `appleWork` agrees (the runner order: NoMac only for Swift/Xcode builds, tests and
+ * simulator runs). The refusal, or null. `false` and unset are never refused.
+ */
+export function needsMacRefusal(asked: boolean | undefined, title: string, text: string, outcome?: SessionOutcome): string | null {
+  if (asked !== true || appleWork(title, text, outcome).apple) return null;
+  const why = outcome === 'plan' || outcome === 'answer' ? `a ${outcome} Session never needs NoMac` : 'nothing in the title or brief is a Swift/Xcode build, test or simulator run';
+  return `needsMac: true was refused: ${why}. NoMac is only for Swift/Xcode builds, tests and simulator runs: a toolchain command (swift build|test|run, xcodebuild, xcrun, simctl, xcodegen, nomac run), a build/test/run/screenshot verb near Swift, Xcode, the simulator, iOS or the Mac app, or an edit to Swift source. Reading Swift, research, planning, server TypeScript and docs run on Linux. Pass needsMac: false (or leave it out), or say in the brief what it builds or tests.`;
+}
+
 /** Whether a Worker's task builds, tests or runs Swift/Xcode/simulator work (`appleWork`). */
 export const isAppleWork = (title: string, brief: string, outcome?: SessionOutcome) => appleWork(title, brief, outcome).apple;
 
