@@ -112,7 +112,7 @@ final class CanvasViewerModelTests: XCTestCase {
         XCTAssertNotNil(m.unsaved)
     }
 
-    func testAFailedLoadIsTriedAgainOnTheNextAppearance() async {
+    func testReloadTheirsFetchesAgain() async {
         let s = FakeCanvasService(version: 3)
         let m = make(s)
         await m.load()
