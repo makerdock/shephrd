@@ -52,6 +52,8 @@ struct FigmaDesignView: View {
             await model.load()
             if let key = ref.fileKey { await model.open(key: key, pageId: ref.pageId) }
         }
+        .onChange(of: openCanvasKeys) { _, keys in canvases.retain(keys) }
+        .onDisappear { canvases.removeAll() }
         .background {
             Button("") { onClose() }.keyboardShortcut("[", modifiers: .command).disabled(store.showPalette)
                 .buttonStyle(.plain).frame(width: 0, height: 0).opacity(0).accessibilityHidden(true)
@@ -162,7 +164,7 @@ struct FigmaDesignView: View {
         }
         .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
         .disabled(pages.isEmpty)
-        .help(model.file == nil ? "Open a file first" : model.livePages.isEmpty ? "This file has no pages" : allOpen ? "Every page is open" : pages.isEmpty ? "No other pages to open" : "Open another page")
+        .help(model.file == nil ? "Open a file first" : (model.file?.livePages.isEmpty ?? true) ? "This file has no pages" : allOpen ? "Every page is open" : pages.isEmpty ? "No other pages to open" : "Open another page")
         .accessibilityLabel("Open another page")
     }
 
@@ -309,8 +311,6 @@ struct FigmaDesignOverlay: ViewModifier {
             // Picking another page (tab, Workspace, Overview, idea) or opening another reader leaves it, as the other readers do.
             .onChange(of: ShellRoute.of(store)) { old, new in if !ShellRoute.samePage(old, new) { store.closeFigma() } }
             .onChange(of: store.viewingArtifact?.id) { if store.viewingArtifact != nil { store.closeFigma() } }
-            .onChange(of: openCanvasKeys) { _, keys in canvases.retain(keys) }
-            .onDisappear { canvases.removeAll() }
             .onChange(of: store.viewingPR?.id) { if store.viewingPR != nil { store.closeFigma() } }
             .onChange(of: store.viewingCanvas?.id) { if store.viewingCanvas != nil { store.closeFigma() } }
     }
