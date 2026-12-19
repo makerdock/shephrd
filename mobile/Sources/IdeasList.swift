@@ -302,10 +302,10 @@ extension Idea {
 extension IdeaItem {
     /// Its agent is stuck on a terminal prompt while it runs: "needs you", not "in progress". The server sets it only
     /// then, including on an approved Screens item whose mockups' Codex tab is stuck, so it is not gated on `.working`.
-    var stuck: Bool { needsYou == true }
-    var phrase: String { stuck ? "needs you" : status.phrase }
-    var color: Color { stuck ? Theme.needsText : status.color }
-    var symbol: String { stuck ? "exclamationmark.bubble.fill" : status.symbol }
+    var onPrompt: Bool { needsYou == true }
+    var phrase: String { onPrompt ? "needs you" : status.phrase }
+    var color: Color { onPrompt ? Theme.needsText : status.color }
+    var symbol: String { onPrompt ? "exclamationmark.bubble.fill" : status.symbol }
 }
 
 extension IdeaItemStatus {
