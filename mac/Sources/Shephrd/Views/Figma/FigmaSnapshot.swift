@@ -73,6 +73,7 @@ enum FigmaSnapshot {
         tabs("9-import-failed", big, open: ["0:1", "0:3"], tab: .page("0:3"), errors: ["0:3": "Figma is rate limiting this server. Try again in 4 min."])
         tabs("10-update-checking", big, open: ["0:1", "0:2"], tab: .page("0:2"), update: .checking, importing: ["0:2"])
         tabs("11-update-limited", big, open: ["0:1", "0:2"], tab: .page("0:1"), update: .limited(until: soon), importing: ["0:1"])
+        tabs("11b-update-limited-seconds", big, open: ["0:1"], tab: .page("0:1"), update: .limited(until: Date().addingTimeInterval(40)), importing: ["0:1"])
         tabs("12-update-failed", big, open: ["0:1"], tab: .page("0:1"), update: .failed("An update is already running"), importing: ["0:1"])
         tabs("13-update-up-to-date", big, open: ["0:1"], tab: .page("0:1"), update: .upToDate(Date()), importing: ["0:1"])
         tabs("14-no-pages", file("K4", "Brand", pages: []), open: [], tab: .files)

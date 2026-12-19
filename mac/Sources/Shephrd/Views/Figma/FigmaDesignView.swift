@@ -149,6 +149,7 @@ struct FigmaDesignView: View {
 
     @ViewBuilder private var addMenu: some View {
         let pages = model.closedPages
+        let allOpen = model.file != nil && pages.isEmpty && !model.openPages.isEmpty
         Menu {
             ForEach(pages) { p in Button(String(p.name.prefix(80))) { model.openPage(p.id) } }
         } label: {
@@ -156,15 +157,16 @@ struct FigmaDesignView: View {
         }
         .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
         .disabled(pages.isEmpty)
-        .help(model.file == nil ? "Open a file first" : pages.isEmpty ? "Every page is open" : "Open another page")
+        .help(model.file == nil ? "Open a file first" : model.livePages.isEmpty ? "This file has no pages" : allOpen ? "Every page is open" : pages.isEmpty ? "No other pages to open" : "Open another page")
         .accessibilityLabel("Open another page")
     }
 
     @ViewBuilder private var updateButton: some View {
+        // Ticks every second while a wait is on (the label counts down), and once a minute otherwise.
         if model.limitedUntil != nil {
             TimelineView(.periodic(from: .now, by: 1)) { ctx in updateLabelButton(ctx.date) }
         } else {
-            updateLabelButton(Date())
+            TimelineView(.everyMinute) { ctx in updateLabelButton(ctx.date) }
         }
     }
 
@@ -190,7 +192,12 @@ struct FigmaDesignView: View {
     @ViewBuilder private var content: some View {
         switch model.tab {
         case .files:
-            FigmaFilesGrid(model: model, openSettings: showKeys)
+            if let f = model.file, f.livePages.isEmpty {
+                state(spinner: false, "“\(Self.clip(f.name))” has no pages", "Figma lists no pages in this file. Update to check again, or pick another file.",
+                      action: ("Back to Files", { model.closeFile() }))
+            } else {
+                FigmaFilesGrid(model: model, openSettings: showKeys)
+            }
         case .page(let id):
             pageContent(id)
         }

@@ -216,9 +216,9 @@ final class FigmaDesignModel {
 
     // MARK: Text
 
-    /// "45 s", "3 min", "1 h 5 min": what a wait says.
+    /// "45 s", "3 min", "1 h 5 min": what a wait says (seconds while under a minute, so a short wait visibly counts down).
     static func duration(_ seconds: Int) -> String {
-        if seconds < 90 { return "\(max(1, seconds)) s" }
+        if seconds < 60 { return "\(max(1, seconds)) s" }
         if seconds < 3600 { return "\((seconds + 30) / 60) min" }
         let h = seconds / 3600, m = (seconds % 3600 + 30) / 60
         return m == 0 ? "\(h) h" : "\(h) h \(m) min"
