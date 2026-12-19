@@ -37,8 +37,18 @@ const bad = (what: string): never => {
 };
 
 export async function linkFile(deps: ImportDeps, workspaceId: string, key: string): Promise<FigmaFile> {
-  const now = (deps.now ?? Date.now)();
   const [metaRaw, fileRaw] = await Promise.all([deps.client.fileMeta(key), deps.client.file(key, { depth: 1 })]);
+  const f = buildFile(deps, workspaceId, key, metaRaw, fileRaw);
+  return putFigmaFile({ ...f, lastOpenedAt: (deps.now ?? Date.now)() }); // linking opens it
+}
+
+/** Refresh a linked file's cached facts and page list (one `depth=1` call; the meta was already fetched by the caller). */
+export async function refreshFile(deps: ImportDeps, workspaceId: string, key: string, metaRaw: unknown): Promise<FigmaFile> {
+  return buildFile(deps, workspaceId, key, metaRaw, await deps.client.file(key, { depth: 1 }));
+}
+
+function buildFile(deps: ImportDeps, workspaceId: string, key: string, metaRaw: unknown, fileRaw: unknown): FigmaFile {
+  const now = (deps.now ?? Date.now)();
   const meta = obj(obj(metaRaw)?.file) ?? obj(metaRaw) ?? {};
   const file = obj(fileRaw) ?? bad('file');
   const doc = obj(file.document) ?? bad('file document');
@@ -51,8 +61,11 @@ export async function linkFile(deps: ImportDeps, workspaceId: string, key: strin
     const id = str(p?.id, 40);
     if (!id || p?.type !== 'CANVAS') continue;
     const before = prevPages.get(id);
-    pages.push({ id, name: str(p?.name, 140) ?? 'Page', canvasId: before?.canvasId ?? findFigmaCanvas(workspaceId, key, id)?.id ?? null, nodeCount: before?.nodeCount ?? null, truncated: before?.truncated ?? false, importedVersion: before?.importedVersion ?? null });
+    pages.push({ id, name: str(p?.name, 140) ?? 'Page', canvasId: before?.canvasId ?? findFigmaCanvas(workspaceId, key, id)?.id ?? null, nodeCount: before?.nodeCount ?? null, truncated: before?.truncated ?? false, importedVersion: before?.importedVersion ?? null, contentHash: before?.contentHash ?? null });
   }
+  // A page Figma no longer lists keeps its canvas; it stays in the list, marked removed.
+  const seen = new Set(pages.map((p) => p.id));
+  for (const before of prev?.pages ?? []) if (!seen.has(before.id) && before.canvasId) pages.push({ ...before, removed: true });
   const components: FigmaComponentRef[] = [];
   for (const [id, c] of Object.entries(obj(file.components) ?? {})) {
     const o = obj(c);
@@ -66,13 +79,13 @@ export async function linkFile(deps: ImportDeps, workspaceId: string, key: strin
     name: str(file.name, 140) ?? str(meta.name, 140) ?? 'Untitled',
     owner: str(obj(meta.creator)?.handle, 100) ?? prev?.owner ?? null,
     editorType: str(file.editorType, 20) ?? str(meta.editor_type, 20),
-    version: str(file.version, 64) ?? '',
+    version: str(file.version, 64) ?? str(meta.version, 64) ?? '',
     lastModified: Number.isFinite(lastTouched) ? lastTouched : null,
     pages,
     components,
     linkedAt: prev?.linkedAt ?? now,
     fetchedAt: now,
-    lastOpenedAt: now,
+    lastOpenedAt: prev ? prev.lastOpenedAt : now,
   });
 }
 
@@ -134,7 +147,13 @@ async function fetchRenders(deps: ImportDeps, key: string, ids: string[], warn: 
   return got;
 }
 
-export async function importPage(deps: ImportDeps, workspaceId: string, key: string, pageId: string, author = 'user'): Promise<ImportFigmaPageResult> {
+/**
+ * Import one page. With `onlyIfChanged` (the Update path) a page whose Figma JSON hashes the same as at the last import is
+ * not re-imported: nothing is downloaded or saved, the page's `importedVersion` moves to the file's version, and `null` comes back.
+ */
+export async function importPage(deps: ImportDeps, workspaceId: string, key: string, pageId: string, author?: string): Promise<ImportFigmaPageResult>;
+export async function importPage(deps: ImportDeps, workspaceId: string, key: string, pageId: string, author: string | undefined, opts: { onlyIfChanged: true }): Promise<ImportFigmaPageResult | null>;
+export async function importPage(deps: ImportDeps, workspaceId: string, key: string, pageId: string, author = 'user', opts: { onlyIfChanged?: boolean } = {}): Promise<ImportFigmaPageResult | null> {
   const now = (deps.now ?? Date.now)();
   const file = getFigmaFile(workspaceId, key);
   const pageRef = file?.pages.find((p) => p.id === pageId);
@@ -142,6 +161,11 @@ export async function importPage(deps: ImportDeps, workspaceId: string, key: str
 
   const nodesRaw = obj(obj(await deps.client.fileNodes(key, [pageId], { geometry: 'paths' }))?.nodes);
   const page = obj(obj(nodesRaw?.[pageId])?.document) ?? bad('page');
+  const contentHash = createHash('sha256').update(JSON.stringify(page)).digest('hex');
+  if (opts.onlyIfChanged && pageRef.contentHash === contentHash && pageRef.canvasId) {
+    putFigmaFile({ ...file, pages: file.pages.map((p) => (p.id === pageId ? { ...p, importedVersion: file.version } : p)) });
+    return null;
+  }
   const warnings: string[] = [];
   const warn = (w: string) => void (warnings.length < 50 && warnings.push(w));
 
@@ -163,24 +187,33 @@ export async function importPage(deps: ImportDeps, workspaceId: string, key: str
   const source: CanvasSource = { kind: 'figma', fileKey: key, pageId, fileVersion: version };
   const name = `${file.name} - ${pageRef.name}`.slice(0, 140);
   const cid = pageRef.canvasId ?? findFigmaCanvas(workspaceId, key, pageId)?.id ?? null;
-  const existing = cid ? getCanvas(workspaceId, cid) : null;
-
+  // Read the canvas, keep the user's nodes, save: if the user saved in between (a 409) read again once.
+  let canvas!: Awaited<ReturnType<typeof createCanvas>>;
   let nodes = mapped.nodes;
-  if (existing) {
-    // The user's own nodes survive a re-import; one whose parent was a Figma node that is gone moves to the top level.
-    const local = existing.scene.nodes.filter((n) => n.props.local === true);
-    const ids = new Set([...nodes.map((n) => n.id), ...local.map((n) => n.id)]);
-    nodes = [...nodes, ...local.filter((n) => !nodes.some((m) => m.id === n.id)).map((n) => (n.parentId && !ids.has(n.parentId) ? { ...n, parentId: null } : n))];
+  for (let attempt = 0; ; attempt++) {
+    const existing = cid ? getCanvas(workspaceId, cid) : null;
+    nodes = mapped.nodes;
+    if (existing) {
+      // The user's own nodes survive a re-import; one whose parent was a Figma node that is gone moves to the top level.
+      const local = existing.scene.nodes.filter((n) => n.props.local === true);
+      const ids = new Set([...nodes.map((n) => n.id), ...local.map((n) => n.id)]);
+      nodes = [...nodes, ...local.filter((n) => !nodes.some((m) => m.id === n.id)).map((n) => (n.parentId && !ids.has(n.parentId) ? { ...n, parentId: null } : n))];
+    }
+    if (nodes.length > CANVAS_FIGMA_LIMITS.nodes) throw new CanvasError(413, `a Figma page holds at most ${CANVAS_FIGMA_LIMITS.nodes} nodes`);
+    const scene = { schemaVersion: 1 as const, nodes };
+    try {
+      canvas = existing ? saveImportedCanvas(workspaceId, existing.id, existing.version, scene, source, author, now) : createCanvas(workspaceId, { name, scene }, author, now, source);
+      break;
+    } catch (e) {
+      if (!(e instanceof CanvasError && e.status === 409 && attempt === 0)) throw e;
+    }
   }
-  if (nodes.length > CANVAS_FIGMA_LIMITS.nodes) throw new CanvasError(413, `a Figma page holds at most ${CANVAS_FIGMA_LIMITS.nodes} nodes`);
-  const scene = { schemaVersion: 1 as const, nodes };
-  const canvas = existing ? saveImportedCanvas(workspaceId, existing.id, existing.version, scene, source, author, now) : createCanvas(workspaceId, { name, scene }, author, now, source);
   for (const [hash, bytes] of assets) putAsset(workspaceId, canvas.id, hash, bytes);
 
   const updated = putFigmaFile({
     ...file,
     lastOpenedAt: now,
-    pages: file.pages.map((p) => (p.id === pageId ? { ...p, canvasId: canvas.id, nodeCount: nodes.length, truncated: mapped.truncated, importedVersion: version } : p)),
+    pages: file.pages.map((p) => (p.id === pageId ? { ...p, canvasId: canvas.id, nodeCount: nodes.length, truncated: mapped.truncated, importedVersion: version, contentHash } : p)),
   });
   const { scene: _scene, ...summary } = canvas;
   return {

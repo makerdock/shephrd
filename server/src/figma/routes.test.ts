@@ -101,3 +101,13 @@ test('files: bad input is 400, an unknown Workspace is 404, and a Figma 429 is a
   assert.equal(r.headers.get('retry-after'), '90');
   limited = false;
 });
+
+test('update: an imported file at Figma\'s version is up to date; another Workspace gets a 404', async () => {
+  limited = false;
+  await post('/workspaces/ws-r1/figma/files', { url: `https://www.figma.com/design/${KEY}/x` });
+  await post(`/workspaces/ws-r1/figma/files/${KEY}/pages/0:1/import`);
+  const r = await post(`/workspaces/ws-r1/figma/files/${KEY}/update`);
+  assert.equal(r.status, 200);
+  assert.equal(((await r.json()) as { status: string }).status, 'up-to-date');
+  assert.equal((await post(`/workspaces/ws-r2/figma/files/${KEY}/update`)).status, 404);
+});
