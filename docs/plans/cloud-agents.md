@@ -635,5 +635,6 @@ Since then (`server/src/cloud/instabox.ts`):
   against live output: nothing; the signed-in `--json` shapes of `ls` (a top-level array), `secrets ls` (`{items}`),
   `usage` and `exec` were captured by the Workspace agent and kept, redacted, in `cloud/fixtures/instabox-0.8.805/`.
   **One drift found:** `usage --json` `cost` no longer has `costUSD` (0.8.338 did), so `linuxCost` returned null and the
-  spend cap read nothing. It now sums `runtimeUSD + storageUSD + egressUSD` (leased Macs, `macosUSD`, stay out); this
-  assumes `vcpuUSD`/`memUSD` are inside `runtimeUSD`. When bumping `VERIFIED_CLI`, re-capture the fixtures.
+  spend cap read nothing. It now sums `runtimeUSD + storageUSD + egressUSD` (leased Macs, `macosUSD`, stay out); `vcpuUSD` + `memUSD` equal
+  `runtimeUSD` exactly (checked on a real Dec 1-19 period), so they are not added again. Until this fix the Linux spend cap
+  read null, i.e. it was effectively off. When bumping `VERIFIED_CLI`, re-capture the fixtures.

@@ -405,3 +405,10 @@ test('0.8.805 fixtures: ls, secrets ls, usage and exec parse into what Shephrd r
   const failed = execResult({ code: 7, stdout: JSON.stringify({ stdout: '', stderr: 'boom', exitCode: 7, truncated: true }), stderr: '' });
   assert.deepEqual([failed.code, failed.stderr], [7, 'boom']);
 });
+
+test('linuxCost: on a real 0.8.805 period (Dec 1-19) runtimeUSD is vCPU + memory, and leased Macs stay out', () => {
+  const real = { vcpuUSD: 7.448721630453333, memUSD: 8.379811834260014, runtimeUSD: 15.828533464713347, macosUSD: 0.3275 };
+  assert.ok(Math.abs(real.vcpuUSD + real.memUSD - real.runtimeUSD) < 1e-9, 'vcpuUSD and memUSD are inside runtimeUSD: not added again');
+  assert.equal(linuxCost(real), real.runtimeUSD, 'no storage or egress given: runtime alone, macosUSD not added');
+  assert.ok(Math.abs(linuxCost({ ...real, storageUSD: 1.5, egressUSD: 0.25 })! - (real.runtimeUSD + 1.75)) < 1e-9);
+});

@@ -493,7 +493,7 @@ export class InstaboxProvider implements BoxProvider {
 /**
  * The billing period's cost without leased Macs, or null when the CLI gave none. 0.8.338 sent a total `costUSD`
  * (Macs included, so `macosUSD` comes off). 0.8.805 sends the parts instead (`runtimeUSD`, `storageUSD`, `egressUSD`,
- * `macosUSD`) and no total: the Linux cost is runtime + storage + egress. (`vcpuUSD` and `memUSD` are inside `runtimeUSD`.)
+ * `macosUSD`) and no total: the Linux cost is runtime + storage + egress. (`vcpuUSD` + `memUSD` = `runtimeUSD` exactly, checked on the real Dec 1-19 period.)
  */
 export function linuxCost(cost: { costUSD?: unknown; macosUSD?: unknown; runtimeUSD?: unknown; storageUSD?: unknown; egressUSD?: unknown } | undefined): number | null {
   if (typeof cost?.costUSD === 'number') return Math.max(0, cost.costUSD - (typeof cost.macosUSD === 'number' ? cost.macosUSD : 0));
