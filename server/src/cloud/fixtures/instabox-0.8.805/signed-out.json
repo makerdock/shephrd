@@ -1,0 +1,6 @@
+{
+  "error": {
+    "code": "not_logged_in",
+    "message": "not logged in; run `instabox login` in a terminal, or set INSTABOX_API_KEY=ibk_... (dashboard API keys, or `instabox keys create` on a signed-in machine)"
+  }
+}

@@ -87,7 +87,7 @@ Sources:
   - [macOS doc](https://instabox.sh/docs/machines/macos.md), [idle doc](https://instabox.sh/docs/idle-suspend.md),
     [secrets](https://instabox.sh/docs/secrets.md), [llms-full.txt](https://instabox.sh/llms-full.txt).
   - Cross-checked against the local CLI (`instabox usage --json`, `instabox templates --json`, CLI 0.8.338,
-    2026-11-23). The billed amounts divide out to exactly $0.004 / vCPU-h and $0.00225 / GiB-h, and the template
+    2026-11-23; flags re-verified on 0.8.805, 2026-12-19: see "The Dec 18 CLI wrapper"). The billed amounts divide out to exactly $0.004 / vCPU-h and $0.00225 / GiB-h, and the template
     catalog prints the Mac lease prices above.
 - **Daytona v2**
   - [daytona.com/pricing.md](https://www.daytona.com/pricing.md), [billing](https://www.daytona.com/docs/billing.md),
@@ -483,7 +483,7 @@ This is one sequential track: M1 and M2 touch the same few files. It does not ne
 
 The approved direction narrows the plan to four parts: a prepared **snapshot**; per-box **env prefill** at create time;
 **orchestrator prework over SSH/exec** (branch, brief, Claude Code in tmux); and the polling **talk-back**. Sources were read
-on 2026-11-23. Instabox flags were checked against the local CLI 0.8.338 `--help`. "L" means a line of
+on 2026-11-23. Instabox flags were checked against the local CLI 0.8.338 `--help` (re-checked on 0.8.805, 2026-12-19). "L" means a line of
 [llms-full.txt](https://instabox.sh/llms-full.txt).
 
 ### 11.1 Instabox
@@ -616,3 +616,24 @@ identity. Still open: the turn-end report has no reply text, because a cloud tab
 mirroring is the next step). The agent also said its branch was behind `origin/main`, but the PR diff is the single
 intended line.
 
+
+## The Dec 18 CLI wrapper (and the 0.8.805 re-check)
+
+On 2026-12-18 `npm install -g instabox` put the package's Node wrapper (`bin/instabox.mjs`) first on PATH. `findCli`
+returned it, `--env-file -` went to `node` instead of the CLI (`node: -: not found`), and two Moneta spawns failed.
+Since then (`server/src/cloud/instabox.ts`):
+
+- `findCli` resolves a wrapper, or a symlink to it, to the native `<pkg>/cli/instabox-<os>-<arch>` beside it.
+- `checkCli` runs once per CLI binary before its first spawn: `--version` and the `--help` of `create`, `exec`, `ls`, `rm`,
+  `resume` and `secrets set` must list every flag Shephrd passes (`REQUIRED_FLAGS`). A missing flag throws
+  `CliUnsupportedError` ("The instabox CLI at <path> (<version>) can't be used by Shephrd: `create` has no --env-file;
+  Point PATH at the native binary … or run: instabox update"); Settings → Instabox shows it. A version other than
+  `VERIFIED_CLI` only logs a warning. `SHEPHRD_INSTABOX_BIN` is trusted and not probed.
+- **Verified on 0.8.805** (`instabox 0.8.805+4d76ba8b25`, 2026-12-19): every flag in `createArgs`, `exec --stdin --json
+  --timeout -- bash -s`, `ssh <id> -- args` (`ssh --json` is refused by the CLI; Shephrd never passes it), `ls --meta
+  --json`, `rm --yes --json`, `resume --json`, `secrets set/ls`, `usage`, `whoami`; exit 3 = signed out. Not re-checked
+  against live output: nothing; the signed-in `--json` shapes of `ls` (a top-level array), `secrets ls` (`{items}`),
+  `usage` and `exec` were captured by the Workspace agent and kept, redacted, in `cloud/fixtures/instabox-0.8.805/`.
+  **One drift found:** `usage --json` `cost` no longer has `costUSD` (0.8.338 did), so `linuxCost` returned null and the
+  spend cap read nothing. It now sums `runtimeUSD + storageUSD + egressUSD` (leased Macs, `macosUSD`, stay out); this
+  assumes `vcpuUSD`/`memUSD` are inside `runtimeUSD`. When bumping `VERIFIED_CLI`, re-capture the fixtures.

@@ -1,14 +1,15 @@
 /**
  * The Instabox provider, over the `instabox` CLI (signed in on this Mac) plus one REST call the CLI lacks (activity
- * leases). Flags and JSON shapes verified against CLI 0.8.338 `--help` and https://instabox.sh/llms-full.txt
- * (2026-11-23); see docs/plans/cloud-agents.md "Best practices".
+ * leases). Flags and JSON shapes re-verified against CLI 0.8.805 (`VERIFIED_CLI`, 2026-12-19: `--help` of every command
+ * below and the fixtures in `fixtures/instabox-0.8.805/`); earlier 0.8.338 (2026-11-23). See docs/plans/cloud-agents.md
+ * "Best practices". `checkCli` re-proves the flags on the CLI actually chosen, before its first spawn.
  *
  * Secret hygiene: argv carries ids, names and flags only. Plain env goes in on stdin (`--env-file -`), scripts go in on
  * stdin (`exec --stdin -- bash -s`), Secrets are attached by name (`--secrets`), and `--no-vault` keeps personal Vault
  * items out. The lease call's credential (an `INSTABOX_API_KEY`, else the CLI's own sign-in) is read at call time and
  * never logged. Error text is redacted before it leaves this file.
  */
-import { execFile, spawn } from 'node:child_process';
+import { execFile, execFileSync, spawn } from 'node:child_process';
 import fs from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import os from 'node:os';
@@ -23,9 +24,13 @@ import { ownChild } from '../shutdown.ts';
 
 /** Where Shephrd installs the CLI when the machine has none: its own npm prefix, off the user's PATH. */
 const toolsDir = () => path.join(config.dataDir, 'tools', 'instabox');
+/** The CLI version this file's flags and JSON shapes were last checked against. Other versions only warn. */
+export const VERIFIED_CLI = '0.8.805';
+
+const nativeName = (platform: string, arch: string) => `instabox-${platform}-${arch === 'x64' ? 'amd64' : arch}`;
 /** The native build the npm package carries for this machine (run directly, so nothing depends on `node` being on PATH). */
 export const bundledCli = (dir: string, platform: string = process.platform, arch: string = process.arch) =>
-  path.join(dir, 'node_modules', 'instabox', 'cli', `instabox-${platform}-${arch === 'x64' ? 'amd64' : arch}`);
+  path.join(dir, 'node_modules', 'instabox', 'cli', nativeName(platform, arch));
 
 function runnable(file: string): boolean {
   try {
@@ -36,10 +41,36 @@ function runnable(file: string): boolean {
   }
 }
 
-/** The CLI to run: `SHEPHRD_INSTABOX_BIN`, the user's own on PATH, then the one Shephrd installed; null when there is none. */
+/**
+ * When `file` is the npm package's Node wrapper (`<pkg>/bin/instabox.mjs`, or a symlink to it, which is what `npm i -g`
+ * puts on PATH), the package's native build beside it; else null. The wrapper runs under `node`, and node itself parses
+ * `--env-file -` (Dec 18: "node: -: not found"), so Shephrd never runs it.
+ */
+export function nativeFromWrapper(file: string, platform: string = process.platform, arch: string = process.arch): string | null {
+  let real: string;
+  try {
+    real = fs.realpathSync(file);
+  } catch {
+    return null;
+  }
+  const binDir = path.dirname(real);
+  const pkgDir = path.dirname(binDir);
+  const isWrapper = real.endsWith('.mjs') || (path.basename(binDir) === 'bin' && path.basename(pkgDir) === 'instabox');
+  if (!isWrapper) return null;
+  const native = path.join(pkgDir, 'cli', nativeName(platform, arch));
+  return runnable(native) ? fs.realpathSync(native) : null;
+}
+
+/**
+ * The CLI to run: `SHEPHRD_INSTABOX_BIN`, the user's own on PATH (an npm wrapper resolved to its native binary), then the
+ * one Shephrd installed; null when there is none.
+ */
 export function findCli(searchPath: string = cliEnv().PATH, installed = bundledCli(toolsDir())): string | null {
   if (process.env.SHEPHRD_INSTABOX_BIN) return process.env.SHEPHRD_INSTABOX_BIN;
-  for (const dir of searchPath.split(path.delimiter)) if (dir && runnable(path.join(dir, 'instabox'))) return path.join(dir, 'instabox');
+  for (const dir of searchPath.split(path.delimiter)) {
+    const candidate = dir && path.join(dir, 'instabox');
+    if (candidate && runnable(candidate)) return nativeFromWrapper(candidate) ?? candidate;
+  }
   return runnable(installed) ? installed : null;
 }
 
@@ -64,9 +95,89 @@ export async function installCli(): Promise<void> {
   if (!runnable(bin)) throw new Error(`the instabox package has no build for ${process.platform} ${process.arch}`);
 }
 
+/** The chosen CLI cannot do what Shephrd needs; the message names the binary and the fix. */
+export class CliUnsupportedError extends Error {}
+
+/** Flags Shephrd passes, by subcommand. `checkCli` looks for each as an entry in that subcommand's `--help`. */
+export const REQUIRED_FLAGS: Record<string, string[]> = {
+  create: ['--env-file', '--no-vault', '--secrets', '--delete-after', '--ready-timeout', '--meta', '--auto-suspend', '--snapshot', '--template', '--vcpus', '--mem-mib', '--json'],
+  exec: ['--stdin', '--json', '--timeout'],
+  ls: ['--meta', '--json'],
+  rm: ['--yes', '--json'],
+  resume: ['--json'],
+  'secrets set': ['--host', '--json'],
+};
+
+export interface CliCheck {
+  bin: string;
+  version: string | null;
+  warnings: string[];
+  /** Empty when the CLI can do everything Shephrd needs. */
+  problems: string[];
+}
+
+/** `x.y.z` parts of a version, for comparing. */
+const versionParts = (v: string) => v.split('.').map((n) => Number.parseInt(n, 10) || 0);
+const cmpVersion = (a: string, b: string) => {
+  const [x, y] = [versionParts(a), versionParts(b)];
+  for (let i = 0; i < 3; i++) if ((x[i] ?? 0) !== (y[i] ?? 0)) return (x[i] ?? 0) - (y[i] ?? 0);
+  return 0;
+};
+
+/**
+ * Prove `bin` takes the flags Shephrd uses, without a network call or a box: its `--version`, and each subcommand's
+ * `--help`. A different version only warns; a missing flag (or a binary that is a Node script) is a problem.
+ */
+export function checkCli(bin: string, run: (bin: string, args: string[]) => string = (b, a) => execFileSync(b, a, { encoding: 'utf8', timeout: 15_000, stdio: ['ignore', 'pipe', 'pipe'], env: cliEnv() })): CliCheck {
+  const out: CliCheck = { bin, version: null, warnings: [], problems: [] };
+  const fix = `Point PATH at the native binary (<instabox package>/cli/instabox-${process.platform}-${process.arch === 'x64' ? 'amd64' : process.arch}) or run: instabox update`;
+  try {
+    out.version = /^instabox (\d+\.\d+\.\d+)/m.exec(run(bin, ['--version']))?.[1] ?? null;
+  } catch (err) {
+    out.problems.push(`it did not run (${(err as Error).message.split('\n')[0]})`);
+    return out;
+  }
+  if (!out.version) out.problems.push('--version did not print "instabox X.Y.Z"');
+  else if (cmpVersion(out.version, VERIFIED_CLI) !== 0) out.warnings.push(`instabox ${out.version} is ${cmpVersion(out.version, VERIFIED_CLI) < 0 ? 'older' : 'newer'} than ${VERIFIED_CLI}, which Shephrd's flags were checked against`);
+  for (const [cmd, flags] of Object.entries(REQUIRED_FLAGS)) {
+    let help: string;
+    try {
+      help = run(bin, [...cmd.split(' '), '--help']);
+    } catch (err) {
+      out.problems.push(`\`${cmd} --help\` failed (${(err as Error).message.split('\n')[0]})`);
+      continue;
+    }
+    const missing = flags.filter((f) => !new RegExp(`^\\s+${f}\\b`, 'm').test(help));
+    if (missing.length) out.problems.push(`\`${cmd}\` has no ${missing.join(', ')}`);
+  }
+  if (out.problems.length) out.problems.push(fix);
+  return out;
+}
+
+const checked = new Map<string, CliCheck>();
+/** `checkCli` once per binary and mtime; `SHEPHRD_INSTABOX_BIN` is the operator's call and is not probed. */
+export function checkedCli(bin: string, probe: typeof checkCli = checkCli): CliCheck | null {
+  if (process.env.SHEPHRD_INSTABOX_BIN) return null;
+  let key = bin;
+  try {
+    key = `${bin}@${fs.statSync(bin).mtimeMs}`;
+  } catch {
+    // Not a file (a bare name): checked by name.
+  }
+  let r = checked.get(key);
+  if (!r) {
+    r = probe(bin);
+    checked.set(key, r);
+    for (const w of r.warnings) console.warn(`[instabox] ${w}`);
+  }
+  return r;
+}
+
 function requireCli(): string {
   const bin = findCli();
   if (!bin) throw new CliMissingError();
+  const r = checkedCli(bin);
+  if (r?.problems.length) throw new CliUnsupportedError(`The instabox CLI at ${bin}${r.version ? ` (${r.version})` : ''} can't be used by Shephrd: ${r.problems.join('; ')}`);
   return bin;
 }
 
@@ -334,7 +445,7 @@ export class InstaboxProvider implements BoxProvider {
    */
   async spentToday(): Promise<number | null> {
     return spend.today(async () => {
-      const u = await cliJson<{ cost?: { costUSD?: unknown; macosUSD?: unknown } }>(['usage'], { timeoutMs: 30_000 });
+      const u = await cliJson<{ cost?: Parameters<typeof linuxCost>[0] }>(['usage'], { timeoutMs: 30_000 });
       return linuxCost(u.cost);
     });
   }
@@ -379,10 +490,15 @@ export class InstaboxProvider implements BoxProvider {
   }
 }
 
-/** The billing period's cost without leased Macs, or null when the CLI gave none. */
-export function linuxCost(cost: { costUSD?: unknown; macosUSD?: unknown } | undefined): number | null {
-  if (typeof cost?.costUSD !== 'number') return null;
-  return Math.max(0, cost.costUSD - (typeof cost.macosUSD === 'number' ? cost.macosUSD : 0));
+/**
+ * The billing period's cost without leased Macs, or null when the CLI gave none. 0.8.338 sent a total `costUSD`
+ * (Macs included, so `macosUSD` comes off). 0.8.805 sends the parts instead (`runtimeUSD`, `storageUSD`, `egressUSD`,
+ * `macosUSD`) and no total: the Linux cost is runtime + storage + egress. (`vcpuUSD` and `memUSD` are inside `runtimeUSD`.)
+ */
+export function linuxCost(cost: { costUSD?: unknown; macosUSD?: unknown; runtimeUSD?: unknown; storageUSD?: unknown; egressUSD?: unknown } | undefined): number | null {
+  if (typeof cost?.costUSD === 'number') return Math.max(0, cost.costUSD - (typeof cost.macosUSD === 'number' ? cost.macosUSD : 0));
+  if (typeof cost?.runtimeUSD !== 'number') return null;
+  return Math.max(0, cost.runtimeUSD + (typeof cost.storageUSD === 'number' ? cost.storageUSD : 0) + (typeof cost.egressUSD === 'number' ? cost.egressUSD : 0));
 }
 
 /**
