@@ -70,17 +70,17 @@ test("a local Project's unpushed branch can't be cut from in a box: the Worker i
 
 test('runner: local forces this machine, from its own branch, with the reason stamped', async () => {
   const { d, seen } = deps();
-  const out = await spawnWorker(caller(cloudProject, 'project', 'wH:p2'), readWorkerArgs({ title: 'Slice B', brief: 'Do B.', branch: 'fix/b', runner: 'local' }), d);
+  const out = await spawnWorker(caller(cloudProject, 'project', 'wH:p2'), readWorkerArgs({ title: 'Slice B', brief: 'Do B.', branch: 'fix/b', runner: 'local', localReason: 'user-asked' }), d);
   assert.equal(out.runner, 'local');
   assert.equal(out.base, 'feat/cloud-parent-ab12');
-  assert.match(out.note ?? '', /forced local/);
+  assert.match(out.note ?? '', /local on purpose \(user-asked\)/);
   assert.equal(seen.cloud.length, 0);
   assert.equal((seen.local[0] as { note: string }).note, out.note);
 });
 
 test('Instabox off, no GitHub origin, or another harness: local, saying why', async () => {
   for (const [over, re] of [
-    [{ instaboxOn: () => false }, /Instabox is off/],
+    [{ instaboxOn: () => false }, /turned off in Settings/],
     [{ repo: async () => null }, /no GitHub origin/],
     [{ workerHarness: () => 'codex' as const }, /Claude Code only/],
   ] as const) {
@@ -101,7 +101,7 @@ test('over the caps or a failing box start falls back to local with that reason;
   });
   const out = await spawnWorker(caller(localProject), readWorkerArgs({ title: 'x', brief: 'y' }), d);
   assert.equal(out.runner, 'local');
-  assert.match(out.note ?? '', /couldn't start a box \(4 cloud boxes are already running\)/);
+  assert.match(out.note ?? '', /Instabox at capacity \(4 cloud boxes are already running\)/);
   assert.equal(seen.local.length, 1);
   await assert.rejects(spawnWorker(caller(localProject), readWorkerArgs({ title: 'x', brief: 'y', runner: 'cloud' }), d), /already running/);
 });
@@ -175,6 +175,6 @@ test('todoId: validated, and handed to the box or the local Worker so its pane i
   await spawnWorker(caller(cloudProject), readWorkerArgs({ title: 'T2 rows', brief: 'y', todoId: 'T2' }), cloud.d);
   assert.equal((cloud.seen.cloud[0] as { todoId?: string }).todoId, 'T2');
   const local = deps();
-  await spawnWorker(caller(localProject), readWorkerArgs({ title: 'T2 rows', brief: 'y', todoId: 'T2', runner: 'local' }), local.d);
+  await spawnWorker(caller(localProject), readWorkerArgs({ title: 'T2 rows', brief: 'y', todoId: 'T2', runner: 'local', localReason: 'user-asked' }), local.d);
   assert.equal((local.seen.local[0] as { todoId?: string }).todoId, 'T2');
 });

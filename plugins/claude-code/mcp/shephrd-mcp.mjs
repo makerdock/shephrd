@@ -247,7 +247,7 @@ const TOOLS = [
   {
     name: 'spawn_worker',
     description:
-      "Project agent only: hand one slice of your work to a Worker, which Shephrd starts under you (it shows as your Worker in `hierarchy`; read it with `read_agent`). `brief` is its whole first message: the ticket or task, what done looks like, and the base branch its PR targets. The Worker gets its own sibling Instabox box on its own branch by default, whether you run in a box or here (Instabox caps apply: past them, or when it is off or the box fails to start, it runs locally and the result's `note` says why). Pass `runner: local` to force this machine. Every box has NoMac (cloud Macs, docs/nomac.md) when the server is signed in to it, so Swift builds run there with no login; with no key, Swift work stays local. Returns `{workerId, paneId, tabId, branch, base, runner, box?, note?}`. Use it instead of creating worktrees or panes yourself when you are in a box.",
+      "Project agent only: hand one slice of your work to a Worker, which Shephrd starts under you (it shows as your Worker in `hierarchy`; read it with `read_agent`). `brief` is its whole first message: the ticket or task, what done looks like, and the base branch its PR targets. The Worker gets its own sibling Instabox box on its own branch by default, whether you run in a box or here (Instabox caps apply: past them, or when it is off or the box fails to start, it runs locally and the result's `note` says why). Pass `runner: local` with a `localReason` (local-only-secret, instabox-unavailable, instabox-at-capacity, user-asked) to use this machine. Every box has NoMac (cloud Macs, docs/nomac.md) when the server is signed in to it, so Swift builds run there with no login; with no key, Swift work stays local. Returns `{workerId, paneId, tabId, branch, base, runner, box?, note?}`. Use it instead of creating worktrees or panes yourself when you are in a box.",
     inputSchema: {
       type: 'object',
       properties: {
@@ -255,13 +255,14 @@ const TOOLS = [
         brief: { type: 'string', description: 'Its first message, in full (max 20,000 characters).' },
         branch: { type: 'string', description: 'Branch name to create. Default `feat/<title>-<id>`.' },
         base: { type: 'string', description: 'Branch to cut from (and open its PR against). Default your own branch when it is on origin, else the default branch.' },
-        runner: { type: 'string', enum: ['local', 'cloud'], description: "Where it runs. Default: an Instabox box when Instabox allows, else this machine. `local` forces this machine; `cloud` forces a box (an error, not a fallback, when it can't)." },
+        runner: { type: 'string', enum: ['local', 'cloud'], description: "Where it runs. Default: an Instabox box when Instabox allows, else this machine. `local` needs a `localReason`, else it goes to a box; `cloud` forces a box (an error, not a fallback, when it can't)." },
+        localReason: { type: 'string', enum: ['local-only-secret', 'instabox-unavailable', 'instabox-at-capacity', 'user-asked'], description: 'Required with `runner: local`, else the Worker is sent to Instabox and the result\'s `note` says so. "Needs local files" is not a reason: put that evidence in the brief.' },
         todoId: { type: 'string', description: "The id of the plan todo this Worker works on (its `id` in report_plan, e.g. T2). Shephrd then shows that todo running and owned by this Worker while it is alive, without another report_plan." },
         needsMac: { type: 'boolean', description: 'Whether it builds, tests or runs Swift/Xcode/simulator work (so it needs NoMac: a box with the key, else this machine). Leave it out and Shephrd judges from the brief: a build/test/simulator command, wording that asks to build or run Swift/Xcode, or a Swift edit counts; reading Swift does not. Pass true when you will build Swift and the brief does not say so; false when the brief mentions a build it will not run.' },
       },
       required: ['title', 'brief'],
     },
-    call: (a) => api('POST', '/workers', { title: a.title, brief: a.brief, ...(a.branch ? { branch: a.branch } : {}), ...(a.base ? { base: a.base } : {}), ...(a.runner ? { runner: a.runner } : {}), ...(a.todoId ? { todoId: a.todoId } : {}), ...(typeof a.needsMac === 'boolean' ? { needsMac: a.needsMac } : {}) }),
+    call: (a) => api('POST', '/workers', { title: a.title, brief: a.brief, ...(a.branch ? { branch: a.branch } : {}), ...(a.base ? { base: a.base } : {}), ...(a.runner ? { runner: a.runner } : {}), ...(a.localReason ? { localReason: a.localReason } : {}), ...(a.todoId ? { todoId: a.todoId } : {}), ...(typeof a.needsMac === 'boolean' ? { needsMac: a.needsMac } : {}) }),
   },
   {
     name: 'close_worker',

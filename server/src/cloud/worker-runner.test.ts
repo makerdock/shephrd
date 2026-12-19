@@ -9,8 +9,8 @@ const facts = { enabled: true, repo: 'a/b', harness: 'claude' as const, apple: f
 
 test('Workers default to a box; the caller, Instabox, the repo, the harness and Swift work can change that', () => {
   assert.deepEqual(chooseWorkerRunner(facts), { runner: 'cloud', note: null, chosenBy: 'global-default' });
-  assert.equal(chooseWorkerRunner({ ...facts, runner: 'local' }).runner, 'local');
-  assert.equal(chooseWorkerRunner({ ...facts, runner: 'local' }).chosenBy, 'workspace-agent');
+  assert.equal(chooseWorkerRunner({ ...facts, runner: 'local', localReason: 'user-asked' }).runner, 'local');
+  assert.equal(chooseWorkerRunner({ ...facts, runner: 'local', localReason: 'user-asked' }).chosenBy, 'workspace-agent');
   assert.equal(chooseWorkerRunner({ ...facts, enabled: false }).chosenBy, 'server-fallback');
   assert.equal(chooseWorkerRunner({ ...facts, enabled: false, runner: 'cloud' }).runner, 'cloud');
   assert.equal(chooseWorkerRunner({ ...facts, enabled: false }).runner, 'local');
