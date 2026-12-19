@@ -57,9 +57,9 @@ enum FigmaSnapshot {
 
         let big = file("K1", longName, pages: [page("0:1", "Cover"), page("0:2", "Onboarding / welcome back — a screen with a really long page name"), page("0:3", "Flows", imported: false), page("0:4", "Archive"), page("0:5", "Icons")])
         func tabs(_ name: String, _ f: FigmaFile, open: [String], tab: FigmaDesignModel.Tab, update: FigmaDesignModel.UpdateState = .idle,
-                  importing: Set<String> = [], errors: [String: String] = [:], st: FigmaStatus = status(.ok)) {
+                  importing: Set<String> = [], errors: [String: String] = [:], st: FigmaStatus? = nil) {
             let m = FigmaDesignModel(workspaceId: "wA", service: NoService())
-            m.showForSnapshot(status: st, files: files, file: f, openPages: open, tab: tab, update: update, importing: importing, importErrors: errors)
+            m.showForSnapshot(status: st ?? status(.ok), files: files, file: f, openPages: open, tab: tab, update: update, importing: importing, importErrors: errors)
             draw(name, FigmaDesignView(model: m, ref: ref).frame(width: 1000, height: 320).environment(store).environment(\.renderingSnapshot, true).background(Theme.surface), out)
         }
         let soon = Date().addingTimeInterval(240)
