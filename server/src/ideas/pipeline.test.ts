@@ -1198,6 +1198,23 @@ describe('brand stage: other layouts, stuck, recheck', () => {
     assert.equal(w.codexJobs.length, 1, 'no redraw');
   });
 
+  it('recheckIdea (a report from the idea\'s job pane) completes the brand at once from the files that are there, and names the stage', async () => {
+    const w = await brandWorld();
+    writeEmberline(w.root, PAST);
+    w.status.set('cx-1', 'idle');
+    assert.equal(w.item('brand').status, 'working', 'no tick has run yet');
+    const stage = await w.pipeline.recheckIdea(w.id);
+    assert.equal(w.item('brand').status, 'done', w.item('brand').detail ?? '');
+    assert.equal(stage, null, 'nothing left running');
+    assert.equal(w.codexJobs.length, 1, 'nothing was redrawn');
+  });
+
+  it('recheckIdea on a run that is not finished names that stage and leaves it running', async () => {
+    const w = await brandWorld();
+    assert.equal(await w.pipeline.recheckIdea(w.id), 'Logo & branding');
+    assert.equal(w.item('brand').status, 'working');
+  });
+
   it('recheck validates: only the brand, only a running or failed one', async () => {
     const w = await brandWorld();
     await assert.rejects(w.pipeline.answer(w.id, 'prd', 'recheck'), /recheck is for Logo & branding/);

@@ -27,10 +27,15 @@ export class ScopeError extends Error {
   }
 }
 
+/** The 403 for a pane no Orchestrator claims: what was checked, and what to do next. */
+export function unknownPaneMessage(paneId: string): string {
+  return `Shephrd could not recognise pane ${paneId}, so nothing was recorded. Checked in herdr's live panes: it is not the Lead pane of a Project or Workspace agent, not a Worker of one, and (for /mcp/report) has no shephrd_idea_job / shephrd_idea stamp for an idea folder Shephrd knows. To fix: send X-Shephrd-Pane as your own $HERDR_PANE_ID (not a pane id you copied), from the pane Shephrd started for you, and check that pane still exists in herdr. An Ideas pane does not need to report: Shephrd reads its files. Pane ${paneId} is not a known agent in herdr.`;
+}
+
 export function resolveCaller(fleet: Fleet, paneId: string | undefined): Caller {
   if (!paneId) throw new ScopeError(400, 'X-Shephrd-Pane header is required (the caller’s $HERDR_PANE_ID)');
   const orchestrator = fleet.orchestratorOf(paneId);
-  if (!orchestrator) throw new ScopeError(403, `pane ${paneId} is not a known agent in herdr`);
+  if (!orchestrator) throw new ScopeError(403, unknownPaneMessage(paneId));
   const workspace = fleet.workspaceOf(orchestrator);
   if (!workspace) throw new ScopeError(403, `pane ${paneId} is not in a primary Workspace`);
   const isMember = orchestrator.agents.some((a) => a.paneId === paneId);
