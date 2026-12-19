@@ -139,6 +139,26 @@ export function fakeBoxes(): FakeBoxes {
       return ok(`${out.join('\n')}\nSHEPHRD_PULL_OK\n`);
     },
   });
+  // pull.ts hashManyScript: per file the same re-check as a read, then the box's sha256 and size.
+  provider.handlers.push({
+    match: 'SHEPHRD_PULL_SUMS_OK',
+    reply: (boxId, script) => {
+      const home = homes.get(boxId) ?? '/nonexistent';
+      const out: string[] = [];
+      for (const m of script.matchAll(/^sm '([^']*)'$/gm)) {
+        try {
+          const f = unb64(m[1]!);
+          const r = fs.realpathSync(f);
+          if (r !== f || !fs.statSync(r).isFile() || !r.startsWith(`${home}/`)) throw new Error('refused');
+          const buf = fs.readFileSync(r);
+          out.push(`S ${createHash('sha256').update(buf).digest('hex')} ${buf.length}`);
+        } catch {
+          out.push('SHEPHRD_PULL_ERR');
+        }
+      }
+      return ok(`${out.join('\n')}\nSHEPHRD_PULL_SUMS_OK\n`);
+    },
+  });
   // pull.ts hashScript (upload_artifact): the same re-check as a read, then sha256 and size.
   provider.handlers.push({
     match: 'SHEPHRD_PULL_SHA',

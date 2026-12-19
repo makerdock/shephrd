@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { EventEmitter } from 'node:events';
+import { createHash, randomBytes } from 'node:crypto';
 import fs from 'node:fs';
 import http from 'node:http';
 import type { AddressInfo } from 'node:net';
@@ -43,6 +44,7 @@ const put = (rel: string, data: string | Buffer, root = home) => {
 const unb64 = (s: string) => Buffer.from(s, 'base64').toString('utf8');
 const b64 = (s: string | Buffer) => Buffer.from(s).toString('base64');
 const inside = (p: string) => p.startsWith(`${home}/`);
+const sha = (b: Buffer) => createHash('sha256').update(b).digest('hex');
 
 /** A fake box whose exec answers pull scripts from `home`. `reads` counts read execs. */
 function box() {
@@ -77,6 +79,18 @@ function box() {
       };
       visit(real);
       return { code: 0, stdout: `${lines.join('\n')}\n`, stderr: '' };
+    },
+  });
+  p.handlers.push({
+    match: 'SHEPHRD_PULL_SUMS_OK',
+    reply: (_id, script) => {
+      const out: string[] = [];
+      for (const m of script.matchAll(/^sm '([^']*)'$/gm)) {
+        const f = unb64(m[1]!);
+        if (!fs.existsSync(f) || !inside(f)) out.push('SHEPHRD_PULL_ERR');
+        else out.push(`S ${sha(fs.readFileSync(f))} ${fs.statSync(f).size}`);
+      }
+      return { code: 0, stdout: `${out.join('\n')}\nSHEPHRD_PULL_SUMS_OK\n`, stderr: '' };
     },
   });
   p.handlers.push({
@@ -203,6 +217,79 @@ describe('pullPath', () => {
       const asked = [...String(c.args[1]).matchAll(/^rd '[^']*' \d+ (\d+)$/gm)].reduce((n, m) => n + Number(m[1]), 0);
       assert.ok(asked <= 256, `one exec asked for ${asked} bytes`);
     }
+  });
+
+  /** A provider whose exec stdout is cut at `cap` characters with `truncated: true`, like `instabox exec --json` (1 MiB). */
+  const capped = (p: InstanceType<typeof FakeProvider>, cap: number, stats = { cut: 0, execs: 0 }) => {
+    const exec = p.exec.bind(p);
+    p.exec = async (id: string, script: string) => {
+      stats.execs++;
+      const r = await exec(id, script);
+      if (r.stdout.length <= cap) return r;
+      stats.cut++;
+      return { ...r, stdout: r.stdout.slice(0, cap), truncated: true };
+    };
+    return stats;
+  };
+  const MIB = 1048576;
+
+  for (const mbs of [3, 10]) {
+    it(`pulls a ${mbs} MB file intact through a 1 MiB stdout cap`, async () => {
+      const { p } = box();
+      const bytes = randomBytes(mbs * MIB);
+      put(`big${mbs}/page.html`, bytes);
+      const stats = capped(p, MIB);
+      const got = await pull.pullPath(p, 'box-1', `~/big${mbs}/page.html`, { maxBytes: pull.PULL_ARTIFACT_MAX_BYTES, maxFiles: 1 });
+      assert.ok(got.kind === 'file' && got.bytes.equals(bytes));
+      assert.equal(stats.cut, 0, 'no chunk exceeds the cap');
+      assert.ok(stats.execs >= mbs * 2, `${stats.execs} execs`);
+    });
+  }
+
+  it('with the old 4 MiB chunk a 3 MB file would be cut (the bug), and says so instead of "incompletely"', async () => {
+    const { p } = box();
+    put('bug/page.html', randomBytes(3 * MIB));
+    capped(p, MIB);
+    await assert.rejects(pull.pullPath(p, 'box-1', '~/bug/page.html', { maxBytes: pull.PULL_ARTIFACT_MAX_BYTES, maxFiles: 1, chunk: 4 * MIB }), /exec output was cut off.*again after a retry/);
+  });
+
+  it('retries a cut chunk once, then succeeds', async () => {
+    const { p } = box();
+    const bytes = randomBytes(600 * 1024);
+    put('flaky.bin', bytes);
+    let cut = false;
+    const exec = p.exec.bind(p);
+    p.exec = async (id: string, script: string) => {
+      const r = await exec(id, script);
+      if (!cut && script.includes('SHEPHRD_PULL_OK')) {
+        cut = true;
+        return { ...r, stdout: r.stdout.slice(0, 1000), truncated: true };
+      }
+      return r;
+    };
+    const got = await pull.pullPath(p, 'box-1', '~/flaky.bin', { maxBytes: pull.PULL_ARTIFACT_MAX_BYTES, maxFiles: 1 });
+    assert.ok(got.kind === 'file' && got.bytes.equals(bytes));
+    assert.ok(cut);
+  });
+
+  it('a read missing its OK marker is retried once, then fails with the counts', async () => {
+    const { p } = box();
+    put('short.bin', randomBytes(2000));
+    p.handlers.unshift({ match: 'SHEPHRD_PULL_OK', reply: () => ({ code: 0, stdout: 'AAAA', stderr: '' }) });
+    await assert.rejects(pull.pullPath(p, 'box-1', '~/short.bin', { maxBytes: 5000, maxFiles: 1 }), /incompletely \(got 4 base64 characters, 0 of 1 slices, for 2000 bytes asked\).*retry/);
+  });
+
+  it('a checksum mismatch names the file', async () => {
+    const { p } = box();
+    put('sum.bin', Buffer.from('aaaa'));
+    p.handlers.unshift({ match: 'SHEPHRD_PULL_OK', reply: () => ({ code: 0, stdout: `${b64('aaab')}\nSHEPHRD_PULL_OK\n`, stderr: '' }) });
+    await assert.rejects(pull.pullPath(p, 'box-1', '~/sum.bin', { maxBytes: 5000, maxFiles: 1 }), /sum\.bin: checksum mismatch/);
+  });
+
+  it('refuses over the limit with the size and the limit (one decimal under 10 MB)', async () => {
+    const { p } = box();
+    put('toobig.html', randomBytes(2.6 * MIB));
+    await assert.rejects(pull.pullPath(p, 'box-1', '~/toobig.html', { maxBytes: 2 * MIB, maxFiles: 1 }), /2\.6 MB, over the 2\.0 MB/);
   });
 
   it('refuses a file that changed between the manifest and the read', async () => {

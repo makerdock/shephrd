@@ -57,6 +57,13 @@ describe('publish', () => {
     assert.ok(store.artifactDir(artifact).startsWith(path.join(tmp, 'data', 'artifacts', 'w1')));
   });
 
+  it('publishes a 10 MB page (a plan-lens page with Mermaid inlined is ~2.6 MB)', () => {
+    assert.ok(store.LIMITS.bytes >= 10 * 1024 * 1024, `${store.LIMITS.bytes}`);
+    write('wt/big.html', `<!doctype html><html><head><title>Big</title></head><body><script>${'x'.repeat(10 * 1024 * 1024)}</script></body></html>`);
+    const { artifact } = store.publishArtifact({ title: 'Big page', path: 'big.html', cwd: checkout, kind: 'plan' }, pub());
+    assert.ok(read(artifact).length > 10 * 1024 * 1024);
+  });
+
   it('renders Markdown to a self-contained page and keeps the source', () => {
     write('wt/docs/plans/speed.md', '# Speed\n\nMake it **fast**.\n\n| a | b |\n|---|--:|\n| 1 | 2 |\n');
     const { artifact } = store.publishArtifact({ title: 'Speed plan', path: 'docs/plans/speed.md', cwd: checkout, kind: 'plan' }, pub());

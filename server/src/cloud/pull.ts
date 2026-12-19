@@ -9,7 +9,7 @@
  *    what would be sent with each file's size from `stat`. A folder lists its regular files only (no symlinks, no
  *    dotfiles, no `node_modules`, the same rules as a local artifact folder), at most `maxFiles + 1` so the core can
  *    refuse an oversize folder without the box sending any bytes.
- * 2. **Read** (`readScript`): a batch of `(file, offset, length)` slices, each base64'd on one line. Every file is
+ * 2. **Read** (`readScript`, `execRead`): a batch of `(file, offset, length)` slices, each base64'd on one line; a cut-off exec is retried once. Then **sums** (`hashManyScript`, `verifyFiles`): the box's sha256 of every file against what arrived. Every file is
  *    re-checked first (its realpath must equal the manifest's path, so a symlink swapped in after the manifest is
  *    refused). Slices are batched up to `CHUNK_BYTES` per exec, so stdout stays bounded however big the pull.
  *
@@ -20,6 +20,7 @@
  * Callers: `calls.ts` `publish_artifact` (a page or folder, `PULL_ARTIFACT_MAX_BYTES` total) and `report_to_workspace`
  * `media` (one file per entry, `PULL_MEDIA_MAX_BYTES` each).
  */
+import { createHash } from 'node:crypto';
 import path from 'node:path';
 import { WORK_ROOT } from './prework.ts';
 import type { BoxProvider } from './provider.ts';
@@ -28,8 +29,13 @@ import type { BoxProvider } from './provider.ts';
 export const PULL_ARTIFACT_MAX_BYTES = 16 * 1024 * 1024;
 /** Bytes one `report_to_workspace` media file may pull from a box. */
 export const PULL_MEDIA_MAX_BYTES = 50 * 1024 * 1024;
-/** Raw bytes asked for per read exec (about 5.4 MB of base64 on stdout). */
-export const CHUNK_BYTES = 4 * 1024 * 1024;
+/**
+ * Raw bytes asked for per read exec (about 700 KB of base64 on stdout). Small on purpose: the exec transport
+ * (`instabox exec --json`) can cut a long stdout short and flags it `truncated`, and a 2.6 MB plan-lens page as one
+ * 3.5 MB line used to lose its `SHEPHRD_PULL_OK` tail. A cut chunk is retried once (`execRead`); the whole file is then
+ * checked against a sha256 computed in the box (`hashManyScript`).
+ */
+export const CHUNK_BYTES = 512 * 1024;
 const MAX_RAW_PATH = 1000;
 const MAX_ERR = 300;
 
@@ -44,6 +50,8 @@ export const BOX_SCRATCH_ROOTS = ['/tmp', '/data/tmp', '/data/workspace'] as con
 const ROOT_CASE = ['"$home"/*', '"$work"/*', ...BOX_SCRATCH_ROOTS.map((r) => `'${r}'/*`), '"${TMPDIR:-/tmp}"/*'].join('|');
 
 export class PullError extends Error {}
+/** A read the transport cut short (flagged `truncated`, or the OK marker is missing): worth one retry. */
+class ShortRead extends PullError {}
 
 const b64 = (s: string) => Buffer.from(s, 'utf8').toString('base64');
 const unb64 = (s: string) => Buffer.from(s, 'base64').toString('utf8');
@@ -183,7 +191,10 @@ export function readScript(slices: Slice[]): string {
 export function parseRead(stdout: string, slices: Slice[]): Buffer[] {
   const lines = stdout.split('\n');
   const ok = lines.indexOf('SHEPHRD_PULL_OK');
-  if (ok !== slices.length) throw new PullError('the box answered the file read incompletely');
+  if (ok !== slices.length) {
+    const want = slices.reduce((n, s) => n + s.length, 0);
+    throw new ShortRead(`the box answered the file read incompletely (got ${stdout.length} base64 characters, ${Math.min(Math.max(ok, 0), slices.length)} of ${slices.length} slices, for ${want} bytes asked)`);
+  }
   return slices.map((s, i) => {
     const line = lines[i]!;
     if (line === 'SHEPHRD_PULL_ERR') throw new PullError(`${clip(s.file)} changed or became unreadable in the box during the pull`);
@@ -194,17 +205,36 @@ export function parseRead(stdout: string, slices: Slice[]): Buffer[] {
   });
 }
 
-/** Read whole files (manifest sizes) in exec batches of at most `chunk` raw bytes. */
+/**
+ * One read exec for a batch of slices. An exec the transport cut short (`truncated`, or the OK marker missing) is
+ * asked again once; a second cut is an error that says so.
+ */
+export async function execRead(provider: BoxProvider, boxId: string, slices: Slice[]): Promise<Buffer[]> {
+  for (let attempt = 0; ; attempt++) {
+    try {
+      const out = await provider.exec(boxId, readScript(slices), { timeoutMs: 120_000 });
+      if (out.truncated) throw new ShortRead(`the box's exec output was cut off (${out.stdout.length} characters kept) while reading ${slices.length} slice(s)`);
+      if (out.code !== 0) throw new PullError(`the box couldn't read the files (exit ${out.code})`);
+      return parseRead(out.stdout, slices);
+    } catch (err) {
+      if (!(err instanceof ShortRead)) throw err;
+      if (attempt >= 1) throw new PullError(`${err.message}, again after a retry`);
+    }
+  }
+}
+
+/**
+ * Read whole files (manifest sizes) in exec batches of at most `chunk` raw bytes. Each file is filled in place in one
+ * buffer of its manifest size, so memory is the files plus one batch, never the parts and a copy of them.
+ */
 export async function readFiles(provider: BoxProvider, boxId: string, files: { file: string; size: number }[], chunk = CHUNK_BYTES): Promise<Buffer[]> {
-  const parts: Buffer[][] = files.map(() => []);
+  const out = files.map((f) => Buffer.alloc(f.size));
   let batch: { slice: Slice; idx: number }[] = [];
   let batchBytes = 0;
   const flush = async () => {
     if (!batch.length) return;
-    const slices = batch.map((b) => b.slice);
-    const out = await provider.exec(boxId, readScript(slices), { timeoutMs: 120_000 });
-    if (out.code !== 0) throw new PullError(`the box couldn't read the files (exit ${out.code})`);
-    parseRead(out.stdout, slices).forEach((buf, i) => parts[batch[i]!.idx]!.push(buf));
+    const got = await execRead(provider, boxId, batch.map((b) => b.slice));
+    got.forEach((buf, i) => buf.copy(out[batch[i]!.idx]!, batch[i]!.slice.offset));
     batch = [];
     batchBytes = 0;
   };
@@ -220,7 +250,39 @@ export async function readFiles(provider: BoxProvider, boxId: string, files: { f
     } while (offset < f.size);
   }
   await flush();
-  return parts.map((p) => Buffer.concat(p));
+  return out;
+}
+
+/**
+ * The sums script: for each file (base64 path), the same re-check as a read, then one line `S <sha256> <size>` or
+ * `SHEPHRD_PULL_ERR`, then `SHEPHRD_PULL_SUMS_OK`. The digest is computed in the box, over the whole file.
+ */
+export function hashManyScript(files: string[]): string {
+  const lines = ['set -u', `home=$(realpath -e -- "$HOME" 2>/dev/null || printf %s "$HOME")`, `work=$(realpath -m -- '${WORK_ROOT}')`];
+  lines.push('sm() {', '  f=$(printf %s "$1" | base64 -d)', '  r=$(realpath -e -- "$f" 2>/dev/null) || { echo SHEPHRD_PULL_ERR; return; }');
+  lines.push('  [ "$r" = "$f" ] && [ -f "$r" ] && [ ! -L "$f" ] || { echo SHEPHRD_PULL_ERR; return; }');
+  lines.push(`  case "$r" in ${ROOT_CASE}) ;; *) echo SHEPHRD_PULL_ERR; return ;; esac`);
+  lines.push(`  printf 'S %s %s\\n' "$(sha256sum -- "$r" | cut -d' ' -f1)" "$(stat -c %s -- "$r")"`, '}');
+  for (const f of files) lines.push(`sm '${b64(f)}'`);
+  lines.push('echo SHEPHRD_PULL_SUMS_OK');
+  return `${lines.join('\n')}\n`;
+}
+
+/** Check pulled bytes against the box's own sha256 of each file. Throws `PullError` naming the first file that differs. */
+export async function verifyFiles(provider: BoxProvider, boxId: string, files: { file: string; bytes: Buffer }[]): Promise<void> {
+  if (!files.length) return;
+  const out = await provider.exec(boxId, hashManyScript(files.map((f) => f.file)), { timeoutMs: 120_000 });
+  if (out.truncated || out.code !== 0) throw new PullError(`the box couldn't checksum the files (exit ${out.code}${out.truncated ? ', output cut off' : ''})`);
+  const lines = out.stdout.split('\n');
+  if (lines.indexOf('SHEPHRD_PULL_SUMS_OK') !== files.length) throw new PullError('the box answered the checksum incompletely');
+  files.forEach((f, i) => {
+    const m = /^S ([0-9a-f]{64}) (\d{1,15})$/.exec(lines[i]!);
+    if (!m) throw new PullError(`${clip(f.file)} changed or became unreadable in the box during the pull`);
+    const sha = createHash('sha256').update(f.bytes).digest('hex');
+    if (sha !== m[1] || f.bytes.length !== Number(m[2])) {
+      throw new PullError(`${clip(f.file)}: checksum mismatch after the pull (got ${f.bytes.length} bytes, sha256 ${sha.slice(0, 12)}…; the box has ${m[2]} bytes, sha256 ${m[1]!.slice(0, 12)}…)`);
+    }
+  });
 }
 
 export type Pulled =
@@ -239,7 +301,7 @@ export interface PullOptions {
   chunk?: number;
 }
 
-const mb = (n: number) => (n >= 1048576 ? `${Math.round(n / 1048576)} MB` : n >= 1024 ? `${Math.round(n / 1024)} KB` : `${n} B`);
+const mb = (n: number) => (n >= 1048576 ? `${n >= 10485760 ? Math.round(n / 1048576) : (n / 1048576).toFixed(1)} MB` : n >= 1024 ? `${Math.round(n / 1024)} KB` : `${n} B`);
 const base = (p: string) => p.split('/').filter(Boolean).pop() ?? 'file';
 
 /** Pull one file or folder from a box. Throws `PullError` with a reason an agent can act on. */
@@ -258,6 +320,7 @@ export async function pullPath(provider: BoxProvider, boxId: string, rawPath: st
     if (why) throw new PullError(`${clip(raw)}: ${why}`);
     if (m.size > opts.maxBytes) throw new PullError(`${clip(raw)}: ${mb(m.size)}, over the ${mb(opts.maxBytes)} a cloud Session can send`);
     const [bytes] = await readFiles(provider, boxId, [{ file: m.real, size: m.size }], opts.chunk);
+    await verifyFiles(provider, boxId, [{ file: m.real, bytes: bytes! }]);
     return { kind: 'file', name: base(m.real), bytes: bytes! };
   }
   if (!opts.maxFiles) throw new PullError(`${clip(raw)}: a folder; give a file`);
@@ -265,6 +328,7 @@ export async function pullPath(provider: BoxProvider, boxId: string, rawPath: st
   const total = m.files.reduce((n, f) => n + f.size, 0);
   if (total > opts.maxBytes) throw new PullError(`${clip(raw)}: ${mb(total)}, over the ${mb(opts.maxBytes)} a cloud Session can send`);
   const bytes = await readFiles(provider, boxId, m.files.map((f) => ({ file: `${m.real}/${f.rel}`, size: f.size })), opts.chunk);
+  await verifyFiles(provider, boxId, m.files.map((f, i) => ({ file: `${m.real}/${f.rel}`, bytes: bytes[i]! })));
   return { kind: 'dir', name: base(m.real), files: m.files.map((f, i) => ({ rel: f.rel, bytes: bytes[i]! })), skippedUnsafe: m.unsafe };
 }
 
@@ -301,8 +365,5 @@ export function parseHash(stdout: string): { sha256: string; size: number } {
 
 /** One slice of a file as raw bytes, through the read script. Throws `PullError` like `readFiles`. */
 export async function readSlice(provider: BoxProvider, boxId: string, file: string, offset: number, length: number): Promise<Buffer> {
-  const slices = [{ file, offset, length }];
-  const out = await provider.exec(boxId, readScript(slices), { timeoutMs: 120_000 });
-  if (out.code !== 0) throw new PullError(`the box couldn't read the file (exit ${out.code})`);
-  return parseRead(out.stdout, slices)[0]!;
+  return (await execRead(provider, boxId, [{ file, offset, length }]))[0]!;
 }
