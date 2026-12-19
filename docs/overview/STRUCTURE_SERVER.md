@@ -614,6 +614,19 @@ POST body is an index, never text); `lan.test.ts` covers it. The headless Worksp
 has `publish_artifact` / `list_artifacts` in its in-process MCP (`workspace-agent/agent.ts`; roots: the Workspace root, every
 Session checkout, the temp dir) and a line about them in `role()`.
 
+## Figma (figma/)
+
+F1 of docs/plans/figma-integration (docs/API.md "Figma"). Connection only; import is F2.
+
+| File | What it holds |
+|---|---|
+| `src/figma/client.ts` | `createFigmaClient`: the one reader of `FIGMA_TOKEN` (`keyValue('figma')`) and the one caller of `api.figma.com`. Allowlisted read paths, `getJson`, `download` (Figma image hosts only), typed helpers (`me`, `fileMeta`, `file`, `fileNodes`, `renderImages`, `fileImages`, `fileComponents`), 429/Retry-After handling with a fail-fast `limitedUntil`, byte caps, `FigmaError` codes, and the module-level observed state (`observedState`) the status view shows. |
+| `src/figma/link.ts` | `parseFigmaLink`, `nodeIdOf`: pure, https figma.com only. |
+| `src/figma/routes.ts` | `figmaRouter`, `figmaStatus`: `GET /figma/status`, `POST /figma/parse-link`. Mounted in `http/routes.ts` after the canvas routers. |
+| `src/figma/figma.test.ts`, `routes.test.ts` | Link cases, host pinning, 429 sleep and fail-fast, caps, token never in errors, download host and redirect checks, status without a token and with `check=1`. |
+
+The `figma` key is in `secrets/registry.ts` `CATALOG`; `redact.ts` has a `figma` typed rule for `figd_…`.
+
 ## Design canvases (canvases/)
 
 Per-Workspace versioned design scenes (docs/API.md "Canvases"). Server + shared + Swift mirror only; no page or viewer yet.

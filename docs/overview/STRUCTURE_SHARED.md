@@ -340,6 +340,10 @@ Add a Workspace from GitHub (`/api/github/*`, docs/API.md "GitHub"): `GithubOwne
 (`status` signed-in | signed-out | no-gh), `GithubRepoWorkspace`, `GithubRepo`, `GithubRepoPage`, `GithubCloneRequest`,
 `GithubCloneJob` (cloning | opening | done | failed). Swift mirrors in `mac/Sources/Shephrd/Models/Wire.swift`.
 
+## figma.ts
+
+Figma connection (docs/API.md "Figma"), re-exported from `index.ts`: `FigmaState`, `FigmaRateObserved`, `FigmaStatus`, `FigmaLink`, `ParseFigmaLinkRequest`. The token is never in a type. **No Swift mirror yet**: the first Swift consumer is the design workspace ticket (F6), which adds `FigmaStatus` and `FigmaLink` to `Wire.swift` in its own commit.
+
 ## canvases.ts
 
 Design canvases (docs/API.md "Canvases"), re-exported from `index.ts` (values too): `CANVAS_SCHEMA_VERSION` (1), `CANVAS_NODE_TYPES` / `CanvasNodeType`

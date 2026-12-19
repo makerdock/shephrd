@@ -718,6 +718,17 @@ Worker in its Workspace; a Project agent can reach its own Workers.
 | POST | `/mcp/reminders/:id/cancel` | Workspace agent only: cancels it (the built-in is paused). The compact reminder; 404 when it isn't one of its Workspace's. |
 | POST | `/mcp/reminders/:id/snooze` `{for}` | Workspace agent only: pushes the next run (a duration or a moment). The compact reminder; 400 like `/reminders/:id/snooze`; 404 when it isn't one of its Workspace's. |
 
+## Figma (connection status, link parsing)
+
+F1 of docs/plans/figma-integration. The server holds `FIGMA_TOKEN` (Settings → Keys & secrets, key id `figma`; a personal access token with the read scopes `file_content:read`, `file_metadata:read`, and `current_user:read` for the status check) and is the only code that talks to `https://api.figma.com`. Types: `packages/shared/src/figma.ts`. Code: `server/src/figma/`. Localhost only (not on the LAN allowlist). Files, pages and import arrive with F2.
+
+| Method | Path | |
+|---|---|---|
+| GET | `/figma/status[?check=1]` | `FigmaStatus` `{configured, hint (last 4), state: unconfigured/unknown/ok/invalid/limited, user, rate: {planTier, limitType, limitedUntil, observedAt}, lastError, checkedAt}`. Never calls Figma unless `check=1` (one `/v1/me`). A token without `current_user:read` still reads `ok` with `user: null`. `rate` is what Figma's 429 headers (`X-Figma-Plan-Tier`, `X-Figma-Rate-Limit-Type`) said, kept as observed. |
+| POST | `/figma/parse-link` `{url}` | `FigmaLink` `{fileKey, nodeId ("1:2" form), kind, name}`. 400 for anything that is not an https figma.com design/file/proto/board link. Pure: nothing is fetched. A branch link yields the branch's key. |
+
+Client rules (`figma/client.ts`): only allowlisted read paths on `api.figma.com`; the token is sent only there, as `X-Figma-Token`; a `Retry-After` of 5 s or less is slept and retried (twice at most), a longer one fails with 429 and every later call fails without a request until it passes; one retry on 5xx; 20 s timeout; bodies capped at 64 MB (images 25 MB); image downloads go only to Figma's image hosts over https, carry no credentials, re-check every redirect and accept only png/jpeg/gif/webp; errors are one redacted line (`figd_…` tokens are a typed redaction rule).
+
 ## Canvases (design canvas scenes)
 
 A lightweight, versioned design canvas per Workspace: a scene of nodes (`FRAME`, `TEXT`, `IMAGE`, `RECT`, `VECTOR`, `GROUP`) plus
