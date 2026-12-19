@@ -290,7 +290,7 @@ enum WorkspaceSessionsSnapshot {
         let start = now.timeIntervalSince1970 * 1000 - minutes * 60_000 - 600_000
         return AgentSessionRow(id: "wA:t\(n)", requestId: "req_\(n)", title: title, branch: "feat/s\(n)", state: state, outcome: "pr", prs: prs,
                                startedAt: start, endedAt: state.isActive ? nil : start + 500_000, closedId: state == .closed || state == .done ? "cs_\(n)" : nil,
-                               archived: archived, cloud: n % 2 == 0, runnerReason: reason, runnerCode: code)
+                               archived: archived, cloud: code == nil ? n % 2 == 0 : !(["local-only-secret", "instabox-unavailable", "instabox-at-capacity", "user-asked", "pinned", "box-blocked"].contains(code!)), runnerReason: reason, runnerCode: code)
     }
 
     static func pr(_ n: Int, _ state: String?, checks: String? = nil) -> AgentSessionRow.PR {
