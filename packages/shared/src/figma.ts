@@ -45,3 +45,60 @@ export interface FigmaLink {
 export interface ParseFigmaLinkRequest {
   url: string;
 }
+
+// ---- Files and import (F2) ------------------------------------------------------------------------------------------
+
+/** One page of a linked Figma file. `canvasId` is set once the page has been imported (it is then a canvas with a Figma `source`). */
+export interface FigmaPageRef {
+  id: string;
+  name: string;
+  canvasId: string | null;
+  /** From the last import of the page; null before it. */
+  nodeCount: number | null;
+  /** The last import hit the Figma node cap (`CANVAS_FIGMA_LIMITS.nodes`) and left the rest out. */
+  truncated: boolean;
+  /** The Figma file `version` the page was imported at, null before. */
+  importedVersion: string | null;
+}
+
+export interface FigmaComponentRef {
+  id: string;
+  name: string;
+  description: string | null;
+}
+
+/** A Figma file linked to a Workspace. Everything is cached here; Figma is called only to link, import or (F3) update. All text is untrusted. */
+export interface FigmaFile {
+  key: string;
+  workspaceId: string;
+  name: string;
+  /** The creator's Figma handle, when Figma says. */
+  owner: string | null;
+  editorType: string | null;
+  /** Figma's `version` and last-modified time (epoch ms) at the last fetch. */
+  version: string;
+  lastModified: number | null;
+  pages: FigmaPageRef[];
+  /** Components from the file listing, capped at 500. */
+  components: FigmaComponentRef[];
+  linkedAt: number;
+  fetchedAt: number;
+  /** The Recent list sorts by this. */
+  lastOpenedAt: number;
+}
+
+/** `POST /workspaces/:id/figma/files` `{url}`. */
+export interface LinkFigmaFileRequest {
+  url: string;
+}
+
+/** `POST /workspaces/:id/figma/files/:key/pages/:pageId/import`. */
+export interface ImportFigmaPageResult {
+  file: FigmaFile;
+  canvas: import('./canvases.ts').CanvasSummary;
+  /** Facts about what was imported, for the tester and the canary. */
+  stats: { nodes: number; images: number; rasterized: number; unknownTypes: string[]; approximated: number };
+  /** Things left out or approximated, one line each, capped. */
+  warnings: string[];
+  truncated: boolean;
+}
