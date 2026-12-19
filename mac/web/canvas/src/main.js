@@ -4,6 +4,8 @@ import { stage, lastStage } from './stage.js';
 import { parseScene, serializeScene, SceneError, SCHEMA_VERSION } from './codec.js';
 
 const SAVE_DEBOUNCE_MS = 600;
+const MAX_ASSET_BASE64 = 28 * 1024 * 1024; // a 20 MB image
+const isRaster = (b) => (b[0] === 0x89 && b[1] === 0x50) || (b[0] === 0xff && b[1] === 0xd8) || (b[0] === 0x47 && b[1] === 0x49) || (b[0] === 0x52 && b[1] === 0x49 && b[8] === 0x57); // PNG, JPEG, GIF, RIFF/WEBP
 const post = (msg) => { try { window.webkit?.messageHandlers?.canvas?.postMessage(msg); } catch { /* no host: the dev page reads window.__canvasLog */ } };
 let errorBudget = 5; // a runaway error loop must not flood the host
 const postError = (message) => { if (errorBudget-- > 0) post({ type: 'error', message: String(message).slice(0, 300) }); };
@@ -24,6 +26,7 @@ const host = {
   onSelection(ids) { post({ type: 'selection', count: ids.length, ids: ids.slice(0, 200) }); },
   onCopy(svg, png) { post(png ? { type: 'copy', svg, png } : { type: 'copy', svg }); },
   onError: postError,
+  onAssets(hashes) { post({ type: 'assets', hashes }); },
 };
 
 /** How long the renderer may take to start before ready()/load() fail with the stage it stopped at (a test can lower it with `window.__bootTimeoutMs`). */
@@ -82,6 +85,17 @@ window.shephrdCanvas = {
       postError(e instanceof SceneError ? `load: ${e.message}` : `load failed: ${e}`);
       return false;
     }
+  },
+  /** Selects a node and brings it into view. Resolves to whether the node exists (the renderer starts first if it must). */
+  async reveal(id) { const e = await ensure(); return e.reveal(id); },
+  /** The image bytes (base64) for a Figma image the page asked for with an `assets` message. Resolves to whether a node now shows it. */
+  async provideAsset(hash, base64) {
+    if (typeof hash !== 'string' || !/^[0-9a-f]{64}$/.test(hash) || typeof base64 !== 'string' || base64.length > MAX_ASSET_BASE64) return false;
+    let bytes;
+    try { const bin = atob(base64); bytes = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i); } catch { return false; }
+    if (!isRaster(bytes)) return false; // the page draws PNG, JPEG, GIF and WebP only
+    const e = await ensure();
+    return e.setAsset(hash, bytes);
   },
   /** The host saved the last `save`: later saves build on `version`. */
   saved(version) { if (typeof version === 'number') baseVersion = version; },

@@ -9,6 +9,7 @@ enum CanvasSnapshot {
     private struct NoService: CanvasService {
         func canvas(workspaceId: String, id: String) async throws -> DesignCanvas { throw URLError(.cancelled) }
         func save(workspaceId: String, id: String, baseVersion: Int, scene: CanvasScene) async throws -> DesignCanvas { throw URLError(.cancelled) }
+        func asset(workspaceId: String, id: String, hash: String) async throws -> Data { throw URLError(.cancelled) }
     }
 
     private static func summary(_ n: Int, _ name: String, nodes: Int, ago: Double, v: Int) -> CanvasSummary {

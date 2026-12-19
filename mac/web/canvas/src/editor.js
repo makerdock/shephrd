@@ -28,6 +28,7 @@ export class Editor {
     this.editing = null; // { id, base, created }
     this.pointers = new Map();
     this.loaded = false;
+    this.asked = new Set(); // asset hashes the host was asked for (once per load)
     this.dirty = true;
     this.engine.onFonts = () => { if (!this.editing) { this.scene.relayout(); } this.redraw(); };
     this.bind();
@@ -63,6 +64,7 @@ export class Editor {
     this.ctx.clearRect(0, 0, this.w, this.h);
     this.drawOverlay();
     this.ui.onView?.(this.view.z, this.scene.size === 0);
+    this.wantAssets();
   }
 
   drawOverlay() {
@@ -84,7 +86,7 @@ export class Editor {
         ctx.setLineDash([4, 3]); ctx.strokeStyle = palette.accent; ctx.lineWidth = 1;
         ctx.strokeRect(Math.round(a.x) + 0.5, Math.round(a.y) + 0.5, Math.round(b.w * this.view.z), Math.round(b.h * this.view.z)); ctx.setLineDash([]);
       }
-      const label = `${Math.round(b.w)} × ${Math.round(b.h)}`;
+      const label = `${Math.round(b.w)} × ${Math.round(b.h)}${[...this.selection].every((id) => scene.fixed(id)) ? ' · Figma' : ''}`;
       ctx.font = '500 11px -apple-system, BlinkMacSystemFont, sans-serif'; ctx.textBaseline = 'middle'; ctx.textAlign = 'center';
       const tw = ctx.measureText(label).width + 12;
       const a = this.toScreen(b.x + b.w / 2, b.y + b.h);
@@ -125,11 +127,47 @@ export class Editor {
     this.redraw();
   }
   viewCenter() { return this.toWorld(this.w / 2, this.h / 2); }
+  /** Selects a node and brings it into view (the file panel's click, an agent's chip). False when there is no such node. */
+  reveal(id) {
+    if (typeof id !== 'string' || !this.scene.has(id)) return false;
+    this.setSelection([id]); this.fit([id]);
+    return true;
+  }
+
+  // --- Figma images: the scene names them by hash, the host delivers the bytes (only for what is near the viewport) ---------
+  wantAssets() {
+    if (!this.host.onAssets || this._want) return;
+    this._want = setTimeout(() => { this._want = null; this.requestAssets(); }, 120);
+  }
+  requestAssets() {
+    const s = this.scene;
+    if (this._assetRev !== s.rev) { this._assetList = s.assetNodes(); this._assetRev = s.rev; }
+    if (!this._assetList.length) return;
+    const v = this.view, m = Math.max(this.w, this.h) / 2;
+    const x0 = (-m - v.x) / v.z, y0 = (-m - v.y) / v.z, x1 = (this.w + m - v.x) / v.z, y1 = (this.h + m - v.y) / v.z;
+    const want = [];
+    for (const [id, hash] of this._assetList) {
+      if (s.assets.has(hash) || this.asked.has(hash)) continue;
+      const r = s.rect(id);
+      if (!r || r.x > x1 || r.y > y1 || r.x + r.w < x0 || r.y + r.h < y0) continue;
+      this.asked.add(hash); want.push(hash);
+      if (want.length >= 50) break;
+    }
+    if (want.length) this.host.onAssets(want);
+    if (want.length >= 50) this.wantAssets();
+  }
+  /** The host's answer to an asset request: the image bytes for `hash`. */
+  setAsset(hash, bytes) {
+    if (!this.scene.setAsset(hash, bytes)) return false;
+    this.redraw();
+    return true;
+  }
 
   // --- scene changes ---------------------------------------------------------------------------------------------
   load(parsed, { keepView = false } = {}) {
     this.cancelEdit(); this.drag = null;
     this.scene.reset(parsed.nodes);
+    this.asked.clear();
     for (const id of [...this.selection]) if (!this.scene.get(id)) this.selection.delete(id);
     if (!keepView && !this.loaded) this.fit();
     this.loaded = true;
@@ -149,7 +187,7 @@ export class Editor {
   }
   updateCursor() {
     const d = this.drag;
-    this.canvas.style.cursor = d?.kind === 'pan' ? 'grabbing' : this.space ? 'grab' : this.tool === 'select' ? '' : this.tool === 'text' ? 'text' : 'crosshair';
+    this.canvas.style.cursor = d?.kind === 'pan' ? 'grabbing' : this.space || this.tool === 'hand' ? 'grab' : this.tool === 'select' ? '' : this.tool === 'text' ? 'text' : 'crosshair';
   }
   undo() { this.endEdit(true); if (this.scene.undo()) { this.afterHistory(); } }
   redo() { this.endEdit(true); if (this.scene.redo()) { this.afterHistory(); } }
@@ -157,14 +195,16 @@ export class Editor {
     for (const id of [...this.selection]) if (!this.scene.get(id)) this.selection.delete(id);
     this.emitSelection(); this.changed();
   }
+  /** Deletes the selection except Figma nodes (read-only: the next Update would bring them back). */
   remove() {
-    if (!this.selection.size) return;
+    const ids = [...this.selection].filter((id) => !this.scene.fixed(id));
+    if (!ids.length) return;
     const base = this.scene.begin();
-    this.scene.remove([...this.selection]); this.scene.commit(base);
-    this.selection = new Set(); this.hover = null; this.emitSelection(); this.changed();
+    this.scene.remove(ids); this.scene.commit(base);
+    this.selection = new Set([...this.selection].filter((id) => this.scene.has(id))); this.hover = null; this.emitSelection(); this.changed();
   }
   nudge(dx, dy) {
-    if (!this.selection.size) return;
+    if (![...this.selection].some((id) => !this.scene.fixed(id))) return;
     const base = this.scene.begin();
     // Repeated nudges within a second merge into one undo step.
     const now = performance.now(), n = this._nudge;
@@ -372,7 +412,7 @@ export class Editor {
       this.updateCursor(); return;
     }
     if (this.pointers.size > 2) return;
-    if (e.button === 1 || e.button === 2 || this.space) { this.drag = { kind: 'pan', sx: p.x, sy: p.y, vx: this.view.x, vy: this.view.y, moved: true }; this.updateCursor(); return; }
+    if (e.button === 1 || e.button === 2 || this.space || (this.tool === 'hand' && e.button === 0)) { this.drag = { kind: 'pan', sx: p.x, sy: p.y, vx: this.view.x, vy: this.view.y, moved: true }; this.updateCursor(); return; }
     if (e.button !== 0) return;
     const w = this.toWorld(p.x, p.y);
     if (this.tool === 'select') {
@@ -421,6 +461,7 @@ export class Editor {
       if (!d.starts) { // what a drag moves, from where: a node an auto-layout parent positions stays put
         d.starts = new Map();
         for (const id of this.scene.topLevel(ids)) {
+          if (this.scene.fixed(id)) continue;
           const n = this.scene.get(id), par = n.parentId === null ? null : this.scene.get(n.parentId);
           if (par && par.type === 'FRAME' && par.props.layout && (par.props.layout.mode === 'HORIZONTAL' || par.props.layout.mode === 'VERTICAL') && !n.props.absolute) continue;
           d.starts.set(id, { x: n.x, y: n.y });
@@ -438,7 +479,7 @@ export class Editor {
 
   /** The frame a dragged set would drop into (null: stay where they are). Frames never re-nest by dragging. */
   dropTarget(ids, w) {
-    const tops = this.scene.topLevel(ids);
+    const tops = this.scene.topLevel(ids).filter((id) => !this.scene.fixed(id));
     if (!tops.length || tops.some((id) => this.scene.get(id).type === 'FRAME')) return null;
     const into = this.scene.frameAt(w.x, w.y, this.scene.withDescendants(tops));
     return tops.every((id) => this.scene.get(id).parentId === into) ? null : into ?? 'root';
@@ -454,8 +495,7 @@ export class Editor {
     if (d.kind === 'move' && d.moved) {
       const tops = this.scene.topLevel([...this.selection]);
       if (d.target) this.scene.reparent(tops, d.target === 'root' ? null : d.target);
-      this.scene.commit(d.base);
-      this.changed();
+      if (this.scene.commit(d.base)) this.changed(); // a drag of Figma nodes alone changes nothing
     } else if (d.kind === 'draw') this.finishDraw(d, w);
     this.updateCursor(); this.redraw();
   }
@@ -479,7 +519,7 @@ export class Editor {
   onDouble(e) {
     if (this.tool !== 'select') return;
     const p = this.local(e), id = this.pick(p.x, p.y), n = id && this.scene.get(id);
-    if (n && n.type === 'TEXT') this.beginEdit(id, null);
+    if (n && n.type === 'TEXT' && !this.scene.fixed(id)) this.beginEdit(id, null);
   }
 
   onWheel(e) {
@@ -518,9 +558,10 @@ export class Editor {
     if (e.shiftKey && e.key === '2') { this.fit([...this.selection]); return; }
     if (k === 'v') this.setTool('select');
     else if (k === 'f') this.setTool('frame');
+    else if (k === 'h') this.setTool('hand');
     else if (k === 't') this.setTool('text');
     else if (k === 'i') { this.setTool('image'); this.ui.pickImage?.(); }
-    else if (k === 'enter' && this.selection.size === 1) { const n = this.scene.get([...this.selection][0]); if (n?.type === 'TEXT') { e.preventDefault(); this.beginEdit(n.id, null); } }
+    else if (k === 'enter' && this.selection.size === 1) { const n = this.scene.get([...this.selection][0]); if (n?.type === 'TEXT' && !this.scene.fixed(n.id)) { e.preventDefault(); this.beginEdit(n.id, null); } }
   }
   cancelDrag() {
     const d = this.drag; this.drag = null;

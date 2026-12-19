@@ -112,6 +112,8 @@ final class CanvasBrowser: NSObject, WKNavigationDelegate, WKUIDelegate {
     /// The page failed to load (no bundle, a script error before ready, the web process died).
     var failure: String?
     @ObservationIgnored var onMessage: (@MainActor (CanvasMessage) -> Void)?
+    /// What the page may send for the canvas it shows (a Figma page is bigger than a hand-made one); the model sets it on load.
+    @ObservationIgnored var caps: CanvasMessage.Caps = .standard
     /// Called when the page is ready again after a reload (the model sends the scene again).
     @ObservationIgnored private var queued: [String] = []
     @ObservationIgnored private let handler: CanvasSchemeHandler
@@ -153,7 +155,7 @@ final class CanvasBrowser: NSObject, WKNavigationDelegate, WKUIDelegate {
     }
 
     fileprivate func received(_ body: Any) {
-        guard let m = CanvasMessage.parse(body) else {
+        guard let m = CanvasMessage.parse(body, caps: caps) else {
             NSLog("[shephrd] canvas: dropped a malformed page message")
             return
         }
@@ -187,6 +189,15 @@ final class CanvasBrowser: NSObject, WKNavigationDelegate, WKUIDelegate {
     func saved(version: Int) { call("saved", [version]) }
 
     func setTheme(dark: Bool) { call("setTheme", [dark ? "dark" : "light"], replacing: "setTheme") }
+
+    /// Selects a node and brings it into view (the file panel, a chip).
+    func reveal(_ nodeId: String) { call("reveal", [nodeId]) }
+
+    /// The image for a Figma node the page asked for (`CanvasMessage.assets`).
+    func provideAsset(hash: String, data: Data) {
+        guard CanvasMessage.isAssetHash(hash) else { return }
+        call("provideAsset", [hash, data.base64EncodedString()])
+    }
 
     // MARK: Navigation: only the bundled page; a link the user clicks opens in the browser.
 

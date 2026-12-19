@@ -7,6 +7,8 @@ import { newId } from './ids.js';
 
 const HISTORY_LIMIT = 200;
 const r2 = (v) => Math.round(v * 100) / 100;
+/** Nodes imported from Figma (`props.figma`) are read-only: the page never moves, edits, reparents or deletes them (the next Update replaces them). */
+export const isFigma = (n) => !!n && n.props?.figma === true;
 export const isVisible = (n) => !(n.props && n.props.visible === false);
 const inLayout = (p) => !!p && p.type === 'FRAME' && !!p.props.layout && (p.props.layout.mode === 'HORIZONTAL' || p.props.layout.mode === 'VERTICAL');
 
@@ -14,6 +16,8 @@ export class Scene {
   /** `hooks.invalidate(ids | null)` tells the renderer which pictures went stale (null: all); `hooks.textColor` is the default text ink. */
   constructor(hooks = {}) {
     this.hooks = hooks;
+    this.assets = new Map(); // sha256 -> bytes, delivered by the host
+    this.hasFigma = false;
     this.rev = 0;
     this.past = [];
     this.future = [];
@@ -23,7 +27,7 @@ export class Scene {
     this.reset([]);
   }
 
-  get opts() { return { looseTextColor: this.hooks.looseTextColor?.() }; }
+  get opts() { return { looseTextColor: this.hooks.looseTextColor?.(), assets: this.assets }; }
 
   /** Replaces the whole scene (a load): history is cleared. */
   reset(nodes) {
@@ -36,7 +40,24 @@ export class Scene {
     this.props = propsOf(this.graph);
     this.types = typesOf(this.graph);
     this._last = new Map(nodes.map((n) => [n.id, n])); // a rebuilt scene shares its nodes with the list it was built from
+    this.hasFigma = nodes.some(isFigma);
     this.relayout();
+  }
+  /** True when the node is imported from Figma (read-only). */
+  fixed(id) { return this.props.get(id)?.figma === true; }
+  /** Stores image bytes for a hash and redraws the nodes that name it. Returns the number of nodes that now show it. */
+  setAsset(hash, bytes) {
+    this.assets.set(hash, bytes);
+    const ids = [];
+    for (const [id, p] of this.props) if (p.assetHash === hash && this.types.get(id) === 'IMAGE') { applyProps(this.graph, id); ids.push(id); }
+    if (ids.length) this.dirty(ids);
+    return ids.length;
+  }
+  /** Image nodes that name an asset, with their hash. */
+  assetNodes() {
+    const out = [];
+    for (const [id, p] of this.props) if (typeof p.assetHash === 'string' && this.types.get(id) === 'IMAGE') out.push([id, p.assetHash]);
+    return out;
   }
   /** Runs auto-layout (and sizes text) over the whole graph. */
   relayout() {
@@ -121,6 +142,7 @@ export class Scene {
   add(partial, index) {
     const id = partial.id || newId();
     const props = { ...(partial.props || {}) };
+    if (this.hasFigma) props.local = true; // the user's own mark on a Figma canvas: an Update keeps it
     const parentId = partial.parentId ?? null;
     const native = { FRAME: 'FRAME', TEXT: 'TEXT', IMAGE: 'RECTANGLE', RECT: 'RECTANGLE', VECTOR: 'VECTOR', GROUP: 'GROUP' }[partial.type];
     this.graph.createNodeWithId(id, native, parentId ?? this.page, { name: partial.name || partial.type.toLowerCase(), x: r2(partial.x || 0), y: r2(partial.y || 0), width: Math.max(0, r2(partial.w || 0)), height: Math.max(0, r2(partial.h || 0)) });
@@ -136,7 +158,7 @@ export class Scene {
     let layout = false, any = false;
     for (const [id, d] of patches) {
       const g = this.graph.getNode(id);
-      if (!g || !this.has(id)) continue;
+      if (!g || !this.has(id) || this.fixed(id)) continue;
       const ch = {};
       if (d.name !== undefined) ch.name = d.name;
       for (const [k, key] of [['x', 'x'], ['y', 'y'], ['w', 'width'], ['h', 'height']]) if (d[k] !== undefined) { ch[key] = r2(d[k]); if (k === 'w' || k === 'h') layout = true; }
@@ -167,10 +189,11 @@ export class Scene {
   }
   /** Sets absolute node positions (drag: start position + delta), no layout pass, no history. */
   setPositions(starts, dx, dy) {
-    for (const [id, p] of starts) this.graph.updateNode(id, { x: r2(p.x + dx), y: r2(p.y + dy) });
+    for (const [id, p] of starts) if (!this.fixed(id)) this.graph.updateNode(id, { x: r2(p.x + dx), y: r2(p.y + dy) });
     this.dirty(null);
   }
   remove(ids) {
+    ids = [...ids].filter((id) => !this.fixed(id));
     const gone = [...this.withDescendants(ids)];
     if (!gone.length) return false;
     for (const id of this.topLevel(ids)) this.graph.deleteNode(id);
@@ -182,7 +205,7 @@ export class Scene {
   reparent(ids, parentId) {
     const origin = parentId === null ? { x: 0, y: 0 } : this.rect(parentId);
     if (!origin) return false;
-    const moved = this.topLevel(ids).filter((id) => id !== parentId && !(parentId !== null && this.isDescendant(parentId, id)) && this.get(id).parentId !== parentId);
+    const moved = this.topLevel(ids).filter((id) => !this.fixed(id) && id !== parentId && !(parentId !== null && this.isDescendant(parentId, id)) && this.get(id).parentId !== parentId);
     if (!moved.length) return false;
     for (const id of moved) {
       const a = this.rect(id);

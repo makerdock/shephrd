@@ -117,3 +117,70 @@ test('1000 nodes: hit and relayout stay fast', () => {
   assert.ok(performance.now() - t < 1500, `took ${performance.now() - t}ms`);
   assert.equal(s.hit(5, 2), 'n0');
 });
+
+// ---- Figma canvases (F5): imported nodes are read-only, the user's own marks are not -----------------------------
+const fig = (id, type, x, y, w, h, parentId = null, props = {}) => node(id, type, x, y, w, h, parentId, { figma: true, figmaId: id, figmaType: type, ...props });
+const HASH = 'a'.repeat(64);
+
+test('figma nodes are read-only: update, move, remove, reparent and drag positions skip them', () => {
+  const s = scene([fig('F', 'FRAME', 0, 0, 200, 200, null, { fill: '#fff' }), fig('t', 'TEXT', 10, 10, 50, 20, 'F', { text: 'Hi', color: '#000' }), node('mine', 'RECT', 5, 5, 20, 20, 'F', { fill: '#f00', local: true })]);
+  const before = JSON.stringify(s.list);
+  assert.equal(s.update('F', { x: 50, name: 'renamed', props: { fill: '#000' } }), false);
+  assert.equal(s.move(['F', 't'], 30, 30), false);
+  assert.equal(s.remove(['F', 't']), false);
+  assert.equal(s.reparent(['t'], null), false);
+  s.setPositions(new Map([['F', { x: 0, y: 0 }]]), 40, 40);
+  assert.equal(JSON.stringify(s.list), before);
+  assert.equal(s.fixed('F'), true); assert.equal(s.fixed('mine'), false);
+  assert.equal(s.update('mine', { x: 9 }), true, 'a local annotation stays editable');
+  assert.equal(s.get('mine').x, 9);
+  assert.equal(s.remove(['mine']), true);
+  assert.equal(s.has('mine'), false); assert.equal(s.has('F'), true);
+});
+
+test('a node added on a figma canvas is marked local (so an Update keeps it); on a plain canvas it is not', () => {
+  const s = scene([fig('F', 'FRAME', 0, 0, 200, 200)]);
+  assert.equal(s.add({ type: 'TEXT', name: 'note', x: 5, y: 5, w: 0, h: 0, props: { text: 'x' } }).props.local, true);
+  const plain = scene([node('a', 'FRAME', 0, 0, 10, 10)]);
+  assert.equal(plain.add({ type: 'RECT', name: 'r', x: 0, y: 0, w: 5, h: 5 }).props.local, undefined);
+});
+
+test('a figma scene round-trips untouched through undo (history is rebuilt from lists)', () => {
+  const s = scene([fig('F', 'FRAME', 0, 0, 200, 200), fig('i', 'IMAGE', 0, 0, 50, 50, 'F', { assetHash: HASH, assetExt: 'png' })]);
+  const base = s.begin();
+  s.add({ type: 'RECT', name: 'r', x: 1, y: 1, w: 5, h: 5, parentId: 'F' });
+  assert.equal(s.commit(base), true);
+  s.undo();
+  assert.deepEqual(s.list, base);
+});
+
+test('image assets: named by hash, placeholder until the host delivers the bytes, then drawn', () => {
+  const s = scene([fig('F', 'FRAME', 0, 0, 200, 200), fig('i', 'IMAGE', 0, 0, 50, 50, 'F', { assetHash: HASH, assetExt: 'png' }), fig('j', 'IMAGE', 60, 0, 50, 50, 'F', { assetHash: 'b'.repeat(64) })]);
+  assert.deepEqual(s.assetNodes(), [['i', HASH], ['j', 'b'.repeat(64)]]);
+  const fills = (id) => s.graph.getNode(id).fills;
+  assert.equal(fills('i')[0].type, 'SOLID', 'a placeholder, not blank');
+  const png = Uint8Array.from(Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==', 'base64'));
+  assert.equal(s.setAsset(HASH, png), 1);
+  assert.equal(fills('i')[0].type, 'IMAGE');
+  assert.equal(fills('j')[0].type, 'SOLID', 'another hash is still waiting');
+  assert.equal(s.setAsset('c'.repeat(64), png), 0, 'bytes nobody names are kept but draw nothing');
+  assert.equal(JSON.stringify(s.get('i').props).includes('base64'), false, 'the bytes never enter the saved scene');
+});
+
+test('20,000 figma nodes: build, hit-test and a nudge of a local node stay interactive', () => {
+  const nodes = [];
+  for (let p = 0; p < 20; p++) {
+    nodes.push(fig('p' + p, 'FRAME', (p % 5) * 1200, Math.floor(p / 5) * 1200, 1000, 1000, null, { fill: '#fff' }));
+    for (let i = 0; i < 999; i++) nodes.push(fig(`p${p}n${i}`, 'RECT', (i % 30) * 30, Math.floor(i / 30) * 30, 25, 25, 'p' + p, { fill: '#123456' }));
+  }
+  assert.equal(nodes.length, 20000);
+  const t0 = performance.now();
+  const s = scene(nodes);
+  const build = performance.now() - t0;
+  const t1 = performance.now();
+  for (let i = 0; i < 200; i++) s.hit(1200 * (i % 5) + 15 + (i % 30) * 30, 15);
+  const hits = performance.now() - t1;
+  assert.equal(s.hit(15, 15), 'p0n0');
+  assert.ok(build < 8000, `build ${build | 0}ms`);
+  assert.ok(hits < 1500, `200 hits ${hits | 0}ms`);
+});

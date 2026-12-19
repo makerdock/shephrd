@@ -134,6 +134,61 @@ final class CanvasRealPageTests: XCTestCase {
         if let out { try text.write(toFile: out + "/canvas-real-timing.txt", atomically: true, encoding: .utf8) }
     }
 
+    /// F5: a Figma canvas in the real page. It asks for its image by hash, draws it once `provideAsset` answers, keeps imported nodes
+    /// read-only, and `reveal` selects. Writes `canvas-real-figma.png` to `$NOMAC_OUT`.
+    func testRealPageFigmaCanvasAssetsAndReveal() throws {
+        try XCTSkipUnless(ProcessInfo.processInfo.environment["CANVAS_REAL_PAGE"] == "1", "set CANVAS_REAL_PAGE=1")
+        let dir = try XCTUnwrap(CanvasResources.directory)
+        let hash = String(repeating: "c", count: 64)
+        let png = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=="
+        func node(_ id: String, _ type: String, _ x: Int, _ y: Int, _ w: Int, _ h: Int, _ parent: String?, _ props: [String: Any]) -> [String: Any] {
+            var p = props; p["figma"] = true; p["figmaId"] = id; p["figmaType"] = type
+            return ["id": id, "type": type, "name": id, "x": x, "y": y, "w": w, "h": h, "parentId": parent as Any? ?? NSNull(), "props": p]
+        }
+        let nodes: [[String: Any]] = [
+            node("F1", "FRAME", 0, 0, 390, 844, nil, ["fill": "#FFFFFF", "radius": 24]),
+            node("T1", "TEXT", 24, 40, 340, 40, "F1", ["text": "Welcome back", "fontSize": 28, "fontWeight": 700, "color": "#0A1112"]),
+            node("I1", "IMAGE", 24, 120, 342, 200, "F1", ["assetHash": hash, "assetExt": "png", "fit": "cover"]),
+            node("B1", "RECT", 24, 700, 342, 56, "F1", ["fill": "#1B7B80", "radius": 14]),
+        ]
+        let scene = try JSONDecoder().decode(CanvasScene.self, from: JSONSerialization.data(withJSONObject: ["schemaVersion": 1, "nodes": nodes]))
+        let browser = CanvasBrowser(directory: dir, persistent: false)
+        browser.caps = .figma
+        _ = TestWindow.make(host: browser.webView, size: NSSize(width: 900, height: 700))
+        var got: [CanvasMessage] = []
+        browser.onMessage = { got.append($0) }
+        waitFor("ready") { got.contains(.ready) }
+        browser.load(scene, version: 1)
+        waitFor("the page asks for the image") { got.contains(.assets(hashes: [hash])) }
+        browser.provideAsset(hash: hash, data: Data(base64Encoded: png)!)
+        func js(_ code: String) -> String {
+            var r = ""; var done = false
+            browser.webView.evaluateJavaScript(code) { v, e in r = (v as? String) ?? (e.map { "ERR \($0)" } ?? ""); done = true }
+            waitFor("js") { done }
+            return r
+        }
+        _ = js("window.shephrdCanvas.ready().then(() => { window.__ok = true }); 'started'")
+        waitFor("a drawn frame") { js("String(!!window.__ok && window.shephrdCanvas._editor.frames > 0)") == "true" }
+        browser.reveal("B1")
+        waitFor("reveal selects the node") { js("JSON.stringify([...window.shephrdCanvas._editor.selection])") == "[\"B1\"]" }
+        browser.reveal("missing")
+        RunLoop.main.run(until: Date().addingTimeInterval(0.3))
+        XCTAssertEqual(js("JSON.stringify([...window.shephrdCanvas._editor.selection])"), "[\"B1\"]", "an unknown node leaves the selection alone")
+        XCTAssertEqual(js("String(window.shephrdCanvas._editor.scene.fixed('B1'))"), "true", "imported nodes are read-only")
+        waitFor("image bytes arrived") { js("String(window.shephrdCanvas._editor.scene.assets.size)") == "1" }
+        XCTAssertFalse(got.contains { if case .error = $0 { return true } else { return false } }, "the page reported an error: \(got)")
+        RunLoop.main.run(until: Date().addingTimeInterval(0.4))
+        var image: NSImage?; var snapped = false
+        browser.webView.takeSnapshot(with: nil) { i, _ in image = i; snapped = true }
+        waitFor("snapshot") { snapped }
+        if let out = ProcessInfo.processInfo.environment["NOMAC_OUT"], let tiff = image?.tiffRepresentation, let rep = NSBitmapImageRep(data: tiff),
+           let data = rep.representation(using: .png, properties: [:]) {
+            try FileManager.default.createDirectory(atPath: out, withIntermediateDirectories: true)
+            try data.write(to: URL(fileURLWithPath: out + "/canvas-real-figma.png"))
+        }
+        browser.tearDown()
+    }
+
     /// A bundle without the Skia wasm: `ready()` must reject (not hang) and the host must get an `error` message.
     func testMissingWasmRejectsAndReportsToHost() throws {
         try XCTSkipUnless(ProcessInfo.processInfo.environment["CANVAS_REAL_PAGE"] == "1", "set CANVAS_REAL_PAGE=1")
