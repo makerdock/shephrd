@@ -1215,6 +1215,14 @@ describe('brand stage: other layouts, stuck, recheck', () => {
     assert.equal(w.item('brand').status, 'working');
   });
 
+  it('recheckIdea x3 concurrently with a tick on a running stage: idempotent, no redraw', async () => {
+    const w = await brandWorld();
+    const r = await Promise.all([w.pipeline.recheckIdea(w.id), w.pipeline.recheckIdea(w.id), w.pipeline.tick().then(() => w.pipeline.recheckIdea(w.id))]);
+    assert.deepEqual(r, ['Logo & branding', 'Logo & branding', 'Logo & branding']);
+    assert.equal(w.codexJobs.length, 1);
+    assert.equal(w.item('brand').status, 'working');
+  });
+
   it('recheck validates: only the brand, only a running or failed one', async () => {
     const w = await brandWorld();
     await assert.rejects(w.pipeline.answer(w.id, 'prd', 'recheck'), /recheck is for Logo & branding/);
