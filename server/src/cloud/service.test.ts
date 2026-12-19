@@ -7,7 +7,7 @@ import { beforeEach, test } from 'node:test';
 import { config } from '../config.ts';
 import { readCaps } from './caps.ts';
 import { chooseRunner } from './default-runner.ts';
-import { type CliResult, CliMissingError, VERIFIED_CLI, boxState, execResult, toBox, bundledCli, checkCli, checkedCli, findCli, linuxCost, type spawnCli } from './instabox.ts';
+import { type CliResult, CliMissingError, VERIFIED_CLI, locateCli, boxState, execResult, toBox, bundledCli, checkCli, checkedCli, findCli, linuxCost, type spawnCli } from './instabox.ts';
 import { readSettings } from './lifecycle.ts';
 import { readInstaboxPrefs, writeInstaboxPrefs } from './prefs.ts';
 import { Instabox, parseLogin, planOf } from './service.ts';
@@ -338,7 +338,7 @@ test('findCli: a PATH copy that is the npm wrapper (or a symlink to it) resolves
   fs.rmSync(l.native);
   fs.rmSync(l.own);
   fs.symlinkSync(l.wrapper, l.own);
-  assert.equal(findCli(l.bin, none), l.own, 'no native build: the candidate, for checkCli to name');
+  assert.equal(findCli(l.bin, none), null, 'no native build: the wrapper is skipped, never run');
   fs.rmSync(l.root, { recursive: true });
 });
 
@@ -411,4 +411,35 @@ test('linuxCost: on a real 0.8.805 period (Dec 1-19) runtimeUSD is vCPU + memory
   assert.ok(Math.abs(real.vcpuUSD + real.memUSD - real.runtimeUSD) < 1e-9, 'vcpuUSD and memUSD are inside runtimeUSD: not added again');
   assert.equal(linuxCost(real), real.runtimeUSD, 'no storage or egress given: runtime alone, macosUSD not added');
   assert.ok(Math.abs(linuxCost({ ...real, storageUSD: 1.5, egressUSD: 0.25 })! - (real.runtimeUSD + 1.75)) < 1e-9);
+});
+
+test('findCli: a wrapper with no native binary is skipped for the next PATH entry or the installed one', () => {
+  const l = npmLayout();
+  fs.rmSync(l.native);
+  fs.symlinkSync(l.wrapper, l.own);
+  const other = fs.mkdtempSync(path.join(config.dataDir, 'cli-'));
+  fs.writeFileSync(path.join(other, 'instabox'), '', { mode: 0o755 });
+  const sp = [l.bin, other].join(path.delimiter);
+  assert.equal(findCli(sp, path.join(l.root, 'none')), path.join(other, 'instabox'), 'a later native entry wins');
+  const ours = bundledCli(path.join(l.root, 'tools'));
+  fs.mkdirSync(path.dirname(ours), { recursive: true });
+  fs.writeFileSync(ours, '', { mode: 0o755 });
+  assert.equal(findCli(l.bin, ours), ours, 'else the installed one');
+  fs.rmSync(l.root, { recursive: true });
+  fs.rmSync(other, { recursive: true });
+});
+
+test('findCli: a bare .mjs or node-shebang script on PATH is a wrapper; with nothing native left it is reported, not run', () => {
+  const dir = fs.mkdtempSync(path.join(config.dataDir, 'cli-'));
+  const own = path.join(dir, 'instabox');
+  fs.writeFileSync(own, 'console.log(1)\n', { mode: 0o755 });
+  fs.renameSync(own, `${own}.mjs`);
+  fs.symlinkSync(`${own}.mjs`, own);
+  assert.deepEqual(locateCli(dir, path.join(dir, 'none')), { bin: null, wrapper: own });
+  fs.rmSync(own);
+  fs.writeFileSync(own, '#!/usr/bin/env node\nconsole.log(1)\n', { mode: 0o755 });
+  assert.deepEqual(locateCli(dir, path.join(dir, 'none')), { bin: null, wrapper: own }, 'a node shebang');
+  fs.writeFileSync(own, '#!/bin/sh\n', { mode: 0o755 });
+  assert.deepEqual(locateCli(dir, path.join(dir, 'none')), { bin: own, wrapper: null }, 'a shell script is not one');
+  fs.rmSync(dir, { recursive: true });
 });

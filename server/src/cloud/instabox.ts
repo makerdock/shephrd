@@ -41,38 +41,64 @@ function runnable(file: string): boolean {
   }
 }
 
+/** Whether `file` (after symlinks) is a Node script: an `.mjs`, the `bin/` of an instabox package, or a `#!…node` shebang. */
+function isNodeWrapper(real: string): boolean {
+  if (real.endsWith('.mjs')) return true;
+  const binDir = path.dirname(real);
+  if (path.basename(binDir) === 'bin' && path.basename(path.dirname(binDir)) === 'instabox') return true;
+  try {
+    const fd = fs.openSync(real, 'r');
+    try {
+      const buf = Buffer.alloc(120);
+      return /^#!.*\bnode\b/.test(buf.toString('utf8', 0, fs.readSync(fd, buf, 0, 120, 0)).split('\n')[0]!);
+    } finally {
+      fs.closeSync(fd);
+    }
+  } catch {
+    return false;
+  }
+}
+
 /**
  * When `file` is the npm package's Node wrapper (`<pkg>/bin/instabox.mjs`, or a symlink to it, which is what `npm i -g`
- * puts on PATH), the package's native build beside it; else null. The wrapper runs under `node`, and node itself parses
- * `--env-file -` (Dec 18: "node: -: not found"), so Shephrd never runs it.
+ * puts on PATH): `{native}` is the package's native build beside it (null when there is none for this machine). Null
+ * when `file` is not a wrapper. The wrapper runs under `node`, and node itself parses `--env-file -` (Dec 18:
+ * "node: -: not found"), so Shephrd never runs it.
  */
-export function nativeFromWrapper(file: string, platform: string = process.platform, arch: string = process.arch): string | null {
+export function npmWrapper(file: string, platform: string = process.platform, arch: string = process.arch): { native: string | null } | null {
   let real: string;
   try {
     real = fs.realpathSync(file);
   } catch {
     return null;
   }
-  const binDir = path.dirname(real);
-  const pkgDir = path.dirname(binDir);
-  const isWrapper = real.endsWith('.mjs') || (path.basename(binDir) === 'bin' && path.basename(pkgDir) === 'instabox');
-  if (!isWrapper) return null;
-  const native = path.join(pkgDir, 'cli', nativeName(platform, arch));
-  return runnable(native) ? fs.realpathSync(native) : null;
+  if (!isNodeWrapper(real)) return null;
+  const native = path.join(path.dirname(path.dirname(real)), 'cli', nativeName(platform, arch));
+  return { native: runnable(native) ? fs.realpathSync(native) : null };
 }
 
+/** The native binary for a wrapper, or null: not a wrapper, or a package with no build for this machine. */
+export const nativeFromWrapper = (file: string, platform: string = process.platform, arch: string = process.arch) => npmWrapper(file, platform, arch)?.native ?? null;
+
 /**
- * The CLI to run: `SHEPHRD_INSTABOX_BIN`, the user's own on PATH (an npm wrapper resolved to its native binary), then the
- * one Shephrd installed; null when there is none.
+ * Pick the CLI: `SHEPHRD_INSTABOX_BIN`, the user's own on PATH (an npm wrapper resolved to its native binary; a wrapper
+ * with none is skipped and reported as `wrapper`), then the one Shephrd installed. `bin` is null when there is none.
  */
-export function findCli(searchPath: string = cliEnv().PATH, installed = bundledCli(toolsDir())): string | null {
-  if (process.env.SHEPHRD_INSTABOX_BIN) return process.env.SHEPHRD_INSTABOX_BIN;
+export function locateCli(searchPath: string = cliEnv().PATH, installed = bundledCli(toolsDir())): { bin: string | null; wrapper: string | null } {
+  if (process.env.SHEPHRD_INSTABOX_BIN) return { bin: process.env.SHEPHRD_INSTABOX_BIN, wrapper: null };
+  let wrapper: string | null = null;
   for (const dir of searchPath.split(path.delimiter)) {
     const candidate = dir && path.join(dir, 'instabox');
-    if (candidate && runnable(candidate)) return nativeFromWrapper(candidate) ?? candidate;
+    if (!candidate || !runnable(candidate)) continue;
+    const w = npmWrapper(candidate);
+    if (!w) return { bin: candidate, wrapper };
+    if (w.native) return { bin: w.native, wrapper };
+    wrapper ??= candidate;
   }
-  return runnable(installed) ? installed : null;
+  return { bin: runnable(installed) ? installed : null, wrapper };
 }
+
+export const findCli = (searchPath?: string, installed?: string): string | null => locateCli(searchPath, installed).bin;
 
 export class CliMissingError extends Error {
   constructor() {
@@ -174,7 +200,8 @@ export function checkedCli(bin: string, probe: typeof checkCli = checkCli): CliC
 }
 
 function requireCli(): string {
-  const bin = findCli();
+  const { bin, wrapper } = locateCli();
+  if (!bin && wrapper) throw new CliUnsupportedError(`The instabox on PATH (${wrapper}) is the npm Node wrapper and its package has no native binary for ${process.platform}-${process.arch === 'x64' ? 'amd64' : process.arch}; reinstall instabox or put the native binary on PATH`);
   if (!bin) throw new CliMissingError();
   const r = checkedCli(bin);
   if (r?.problems.length) throw new CliUnsupportedError(`The instabox CLI at ${bin}${r.version ? ` (${r.version})` : ''} can't be used by Shephrd: ${r.problems.join('; ')}`);

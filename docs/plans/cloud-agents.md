@@ -623,7 +623,7 @@ On 2026-12-18 `npm install -g instabox` put the package's Node wrapper (`bin/ins
 returned it, `--env-file -` went to `node` instead of the CLI (`node: -: not found`), and two Moneta spawns failed.
 Since then (`server/src/cloud/instabox.ts`):
 
-- `findCli` resolves a wrapper, or a symlink to it, to the native `<pkg>/cli/instabox-<os>-<arch>` beside it.
+- `findCli` resolves a wrapper, or a symlink to it, to the native `<pkg>/cli/instabox-<os>-<arch>` beside it. A wrapper with no native build (or a bare `.mjs` / node-shebang script) is never run: it is skipped for the next PATH entry or the installed copy, else the spawn fails saying the PATH instabox is the Node wrapper with no native binary for this OS and arch.
 - `checkCli` runs once per CLI binary before its first spawn: `--version` and the `--help` of `create`, `exec`, `ls`, `rm`,
   `resume` and `secrets set` must list every flag Shephrd passes (`REQUIRED_FLAGS`). A missing flag throws
   `CliUnsupportedError` ("The instabox CLI at <path> (<version>) can't be used by Shephrd: `create` has no --env-file;
