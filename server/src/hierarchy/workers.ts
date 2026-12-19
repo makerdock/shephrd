@@ -1,6 +1,7 @@
 import { execFile } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { promisify } from 'node:util';
+import { LOCAL_REASONS, isLocalReason } from '@shephrd/shared';
 import type { RunnerChosenBy, SessionRunner, SpawnWorkerResult, TabAgentKind, Workspace } from '@shephrd/shared';
 import { deliverWhenReady, getSnapshot, stampPane } from '../herdr/client.ts';
 import { type CloudSpawned, type CloudWorkerInput, FLEET_PARENT_TOKEN, FLEET_ROLE_TOKEN, cloud, cloudWorkerFooter, startCloudWorker } from '../cloud/session.ts';
@@ -8,7 +9,8 @@ import { originDefault, originRepo } from '../cloud/repo.ts';
 import { readInstaboxPrefs } from '../cloud/prefs.ts';
 import { CloudError } from '../cloud/lifecycle.ts';
 import { nomacFooter, nomacSecret, nomacSignedIn, syncNomacSecret } from '../cloud/nomac.ts';
-import { chooseWorkerRunner, macVerdict, mentionsApple } from '../cloud/worker-runner.ts';
+import { capacityFallback } from '../cloud/default-runner.ts';
+import { chooseWorkerRunner, macVerdict, mentionsApple, needsMacRefusal } from '../cloud/worker-runner.ts';
 import { RUNNER_BY_TOKEN, RUNNER_NOTE_TOKEN, TODO_TOKEN } from '../herdr/model.ts';
 import { freeAgentName } from '../tabs/new-tab.ts';
 import { startWhenShellReady } from '../workspace-agent/sessions.ts';
@@ -53,6 +55,8 @@ export interface WorkerArgs {
   todoId?: string;
   /** `true`: it builds, tests or runs Swift/Xcode work, so it needs NoMac; `false`: it doesn't. Unset: judged from the title and brief (`appleWork`). */
   needsMac?: boolean;
+  /** Why `runner: local` is allowed (`LOCAL_REASONS`); without one it goes to Instabox. */
+  localReason?: string;
 }
 
 const MAX_TITLE = 80;
@@ -80,7 +84,10 @@ export function readWorkerArgs(body: unknown): WorkerArgs {
   const todoId = b.todoId === undefined || b.todoId === null || b.todoId === '' ? undefined : b.todoId;
   if (todoId !== undefined && (typeof todoId !== 'string' || !TODO_ID_RE.test(todoId))) throw new ScopeError(400, 'todoId: the todo id from report_plan (letters, digits, . _ -; at most 64)');
   if (b.needsMac !== undefined && b.needsMac !== null && typeof b.needsMac !== 'boolean') throw new ScopeError(400, 'needsMac: true or false');
-  return { title: b.title.trim().replace(/\s+/g, ' ').slice(0, MAX_TITLE), brief: b.brief.trim(), branch, base: branchArg(b.base, 'base'), ...(b.runner ? { runner: b.runner as SessionRunner } : {}), ...(todoId ? { todoId } : {}), ...(typeof b.needsMac === 'boolean' ? { needsMac: b.needsMac } : {}) };
+  if (b.localReason !== undefined && b.localReason !== null && !isLocalReason(b.localReason)) throw new ScopeError(400, `localReason: one of ${LOCAL_REASONS.join(', ')}`);
+  const refusal = needsMacRefusal(b.needsMac === true ? true : undefined, b.title, b.brief);
+  if (refusal) throw new ScopeError(422, refusal);
+  return { title: b.title.trim().replace(/\s+/g, ' ').slice(0, MAX_TITLE), brief: b.brief.trim(), branch, base: branchArg(b.base, 'base'), ...(b.runner ? { runner: b.runner as SessionRunner } : {}), ...(b.localReason ? { localReason: b.localReason as string } : {}), ...(todoId ? { todoId } : {}), ...(typeof b.needsMac === 'boolean' ? { needsMac: b.needsMac } : {}) };
 }
 
 /** Only a Project agent spawns Workers. */
@@ -121,6 +128,7 @@ export async function placeWorker(c: Caller, args: WorkerArgs, deps: WorkerDeps 
   const mac = macVerdict(args.needsMac, args.title, args.brief);
   return chooseWorkerRunner({
     runner: args.runner,
+    localReason: args.localReason,
     enabled: deps.instaboxOn(),
     repo: ws.root ? await deps.repo(ws.root) : null,
     harness: deps.workerHarness(),
@@ -159,7 +167,7 @@ export async function spawnWorker(c: Caller, args: WorkerArgs, deps: WorkerDeps 
     } catch (err) {
       // Asked for a box explicitly: say what failed. Otherwise this machine takes it, and the Session tab shows why.
       if (args.runner === 'cloud' || !(err instanceof CloudError)) throw err;
-      note = `Instabox couldn't start a box (${err.message}); running on this machine`;
+      note = err.status === 429 ? `${capacityFallback().reason} (${err.message}); running on this machine` : `Instabox couldn't start a box (${err.message}); running on this machine`;
       chosenBy = 'server-fallback';
     }
   }

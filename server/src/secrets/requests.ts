@@ -6,6 +6,8 @@ import { promisify } from 'node:util';
 import { isUtf8 } from 'node:buffer';
 import type { AttentionItem, Orchestrator, SecretAnswer, SecretRequest, Workspace } from '@shephrd/shared';
 import { config } from '../config.ts';
+import { nomacSecretRefusal } from './nomac-guard.ts';
+import { SERVER_SAVED_NOTE, saveServerSecret, savesAtServer } from './server-store.ts';
 import { BOX_ENV_PATH } from '../cloud/envwrite.ts';
 import { addLiteralSecret, redact } from '../redact.ts';
 import { SecretError, checkGitSafe, checkName, checkValue, formatFileText, hasKey, realRoots, resolveTarget, upsertEnv } from './envfile.ts';
@@ -40,7 +42,7 @@ import { recordSaved } from './registry.ts';
  * to it instead of `upsertEnv`. No writer → 409, never a fallback to a local file.
  */
 
-export type SecretOutcome = { saved: true; name: string; path: string } | { cancelled: true; name: string; reason?: string };
+export type SecretOutcome = { saved: true; name: string; path: string; serverSaved?: true; note?: string } | { cancelled: true; name: string; reason?: string };
 
 /** The largest file a card takes. */
 export const MAX_FILE_BYTES = 1024 * 1024;
@@ -241,6 +243,8 @@ export class SecretRequests {
   /** A new request, checked: a bad name or target is refused here, before any card shows. */
   async open(c: SecretCaller, input: { name?: unknown; why?: unknown; howTo?: unknown; target?: unknown; kind?: unknown; accept?: unknown }, roots: string[]): Promise<SecretRequest> {
     const name = checkName(input.name);
+    const refused = nomacSecretRefusal(name);
+    if (refused) throw new SecretError(400, refused);
     const why = typeof input.why === 'string' && input.why.trim() ? input.why.trim().slice(0, 500) : null;
     if (!why) throw new SecretError(400, 'why is required: one line on what the secret is for');
     const howTo = typeof input.howTo === 'string' && input.howTo.trim() ? input.howTo.trim().slice(0, HOW_TO_MAX) : null;
@@ -449,7 +453,17 @@ export class SecretRequests {
       const msg = redact((err as Error).message ?? '').split(value).join('[redacted]');
       throw new SecretError(502, `Could not write ${target} in the cloud box: ${msg || 'write failed'}`);
     }
-    const out: SecretOutcome = { saved: true, name, path: target };
+    // Also kept on this server, so the next box has it and nobody is asked again. A failure here never undoes the box write.
+    let serverSaved = false;
+    if (savesAtServer(name)) {
+      try {
+        saveServerSecret(name, value);
+        serverSaved = true;
+      } catch (err) {
+        console.error(`[secrets] could not save ${name} on the server:`, redact((err as Error).message).split(value).join('[redacted]'));
+      }
+    }
+    const out: SecretOutcome = { saved: true, name, path: target, ...(serverSaved ? { serverSaved: true as const, note: SERVER_SAVED_NOTE } : {}) };
     this.finish(id, e, out);
     return out;
   }
@@ -534,7 +548,7 @@ export const secretRequests = new SecretRequests();
 /** What the agent's tool returns: never the value. */
 export function toolResult(o: SecretOutcome | 'gone'): Record<string, unknown> {
   if (o === 'gone') return { cancelled: true, reason: 'the request is gone' };
-  return 'saved' in o ? { saved: true, name: o.name, path: o.path } : { cancelled: true, name: o.name, ...(o.reason ? { reason: o.reason } : {}) };
+  return 'saved' in o ? { saved: true, name: o.name, path: o.path, ...(o.serverSaved ? { serverSaved: true as const, note: o.note } : {}) } : { cancelled: true, name: o.name, ...(o.reason ? { reason: o.reason } : {}) };
 }
 
 /** Wait for a request to settle, polling in-process (a server-side waiter such as Prod watch's key connect). */

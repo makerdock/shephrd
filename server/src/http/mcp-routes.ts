@@ -5,6 +5,7 @@ import { deliveryNote, readPane } from '../herdr/client.ts';
 import { TOOL_LAUNCH_WAIT_MS, promptPane } from '../cloud/prompt.ts';
 import type { Interviews } from '../alignment/interview.ts';
 import type { Scheduler } from '../calendar/scheduler.ts';
+import { needsMacRefusal } from '../cloud/worker-runner.ts';
 import { ScopeError, canRead, describeScope, findInScope, resolveCaller, type Caller } from '../hierarchy/scope.ts';
 import { startProject, startProjectAs } from '../hierarchy/projects.ts';
 import { assertCanSpawnWorker, placeWorker, readWorkerArgs, spawnWorker } from '../hierarchy/workers.ts';
@@ -121,6 +122,8 @@ export function mcpRouter(fleet: Fleet, interviews: Interviews, scheduler: Sched
       if (typeof prompt !== 'string' || !prompt.trim()) throw new PlanError('prompt is required');
       if (needsMac !== undefined && needsMac !== null && typeof needsMac !== 'boolean') throw new PlanError('needsMac must be true or false');
       // The caller's own call on whether it builds Swift (worker-runner.ts macVerdict); only a cloud Session reads it.
+      const refusal = needsMacRefusal(needsMac === true ? true : undefined, label ?? prompt.slice(0, 48), prompt);
+      if (refusal) throw new ScopeError(422, refusal);
       const mac = typeof needsMac === 'boolean' ? { needsMac } : {};
       if (kind !== undefined && !TAB_AGENT_KINDS.includes(kind)) throw new PlanError(`kind must be one of ${TAB_AGENT_KINDS.join(', ')}`);
       const name = typeof label === 'string' ? label : undefined;
@@ -128,16 +131,18 @@ export function mcpRouter(fleet: Fleet, interviews: Interviews, scheduler: Sched
       // Settings → Instabox on: a Project is a cloud Session wherever its Workspace agent runs.
       const choice = await resolveRunner(c.workspace, { harness: kind as TabAgentKind | undefined });
       const preferCloud = choice.runner === 'cloud';
+      // A local Project is not a Session, so its reason rides on its pane (stamped at start) for the row's runner line.
+      const placement = { reason: choice.reason, by: choice.chosenBy, code: choice.code };
       const out = await startProjectAs(c, kind as TabAgentKind | undefined, prompt.trim(), name, {
-        cloud: (ws, p) => spawnSession(ws, { ...p, ...mac, kind: 'feature', runner: 'cloud', runnerReason: choice.reason, runnerBy: choice.chosenBy }),
+        cloud: (ws, p) => spawnSession(ws, { ...p, ...mac, kind: 'feature', runner: 'cloud', runnerReason: choice.reason, runnerBy: choice.chosenBy, runnerCode: choice.code }),
         // Queued while the Mac is overloaded (system/load-guard.ts): `{queued: true, …}`, and a note in your pane once it starts.
-        local: (ws, k, p, l) =>
+        local: (ws, k, p, l, pl) =>
           admitLocal(
-            { kind: 'project', label: l ?? p.slice(0, 48), workspaceId: ws.id, payload: { kind: k, prompt: p, label: l }, callerPaneId: c.paneId },
-            () => startProject(ws, k, p, [], l),
+            { kind: 'project', label: l ?? p.slice(0, 48), workspaceId: ws.id, payload: { kind: k, prompt: p, label: l, placement: pl ?? placement }, callerPaneId: c.paneId },
+            () => startProject(ws, k, p, [], l, pl ?? placement),
             (r, err) => void promptPane(c.paneId, systemTurn('shephrd', err ? `The queued Project could not start: ${err.message}` : `The queued Project started now that a local slot is free: ${JSON.stringify(r)}`)).catch(() => {}),
             // Over the limit with Instabox on: a cloud Session instead of waiting (a Project that asked for another harness stays local).
-            readInstaboxPrefs().enabled && (k === 'claude') ? () => spawnSession(ws, { title: l?.trim() || p.slice(0, 48), prompt: p, request: (p.split('\n')[0] ?? p).slice(0, 200), kind: 'feature', runner: 'cloud', ...mac }) : undefined,
+            readInstaboxPrefs().enabled && (k === 'claude') ? () => spawnSession(ws, { title: l?.trim() || p.slice(0, 48), prompt: p, request: (p.split('\n')[0] ?? p).slice(0, 200), kind: 'feature', runner: 'cloud', runnerReason: 'the local-agent limit was full, so a box instead of waiting', runnerBy: 'server-fallback', runnerCode: 'default', ...mac }) : undefined,
           ).then((o) => (o.queued ? o : o.result)),
       }, preferCloud);
       res.json(out);

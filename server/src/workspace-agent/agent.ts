@@ -1016,6 +1016,15 @@ export class WorkspaceAgent {
   }
 
   /**
+   * Whether this agent still owes a reply to the Supervisor's `requestId`: it holds the watch (a restart loses it, and then
+   * no reply ever comes) and has work in flight. Idle with nothing queued is not pending, whatever the watch says.
+   */
+  instructionPending(requestId: string): boolean {
+    if (!this.watches.has(requestId)) return false;
+    return this.state.queued > 0 || this.pending.size > 0 || this.state.status === 'working' || this.state.status === 'starting' || this.state.status === 'waiting';
+  }
+
+  /**
    * The Supervisor's instruction (supervisor/tools-write.ts `message_workspace_agent`): the only producer of the
    * `[from the Supervisor]` tag. Delivered as a `later` system turn through `report()`, so it never cuts into the user's turn;
    * when its turn ends the agent's final text is forwarded back under `requestId` (`onSupervisorReply`): the text eve says

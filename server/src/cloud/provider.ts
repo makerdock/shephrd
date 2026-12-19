@@ -50,6 +50,8 @@ export interface ExecResult {
   code: number;
   stdout: string;
   stderr: string;
+  /** The transport cut stdout/stderr short (`instabox exec --json` says so); what is here is not the whole output. */
+  truncated?: boolean;
 }
 
 export interface BoxProvider {

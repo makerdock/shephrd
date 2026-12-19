@@ -49,7 +49,7 @@ export function spawnInBackground<T>(d: SpawnInput & { run: () => Promise<T> }):
   const work = open(d, 'cloud');
   void (async () => d.run())().then(
     (out) => started(d, work, ' in a cloud box', out),
-    (err) => failed(d, work, ' in a cloud box', err, ', or with runner: local'),
+    (err) => failed(d, work, ' in a cloud box', err, ', or with runner: local and localReason: instabox-unavailable'),
   );
   return accepted(work);
 }
