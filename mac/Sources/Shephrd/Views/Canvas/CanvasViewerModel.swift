@@ -172,7 +172,7 @@ final class CanvasViewerModel {
     private func fetchAssets(_ hashes: [String]) {
         let fresh = hashes.filter { assetsAsked.insert($0).inserted }
         guard !fresh.isEmpty else { return }
-        let ref = ref, service = service
+        let ref = ref, service = service, backoff = backoff
         Task { [weak self] in
             for batch in stride(from: 0, to: fresh.count, by: 4).map({ Array(fresh[$0..<min($0 + 4, fresh.count)]) }) {
                 await withTaskGroup(of: (String, Data?).self) { group in
