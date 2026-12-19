@@ -36,12 +36,13 @@ export interface CapCardWiring {
 let wiring: CapCardWiring | null = null;
 export const wireNomacCapCard = (w: CapCardWiring | null) => void (wiring = w);
 
-type State = { requestId: string; usd: number; answered: boolean };
+type State = { requestId: string; usd: number; answered: boolean; declinedDay?: string };
+const utcDay = (now: number) => new Date(now).toISOString().slice(0, 10);
 const stateFile = () => path.join(config.dataDir, 'nomac-cap-card.json');
 const readState = (): State | null => {
   try {
     const v = JSON.parse(fs.readFileSync(stateFile(), 'utf8')) as Partial<State>;
-    return typeof v.requestId === 'string' && typeof v.usd === 'number' ? { requestId: v.requestId, usd: v.usd, answered: v.answered === true } : null;
+    return typeof v.requestId === 'string' && typeof v.usd === 'number' ? { requestId: v.requestId, usd: v.usd, answered: v.answered === true, ...(typeof v.declinedDay === 'string' ? { declinedDay: v.declinedDay } : {}) } : null;
   } catch {
     return null;
   }
@@ -56,10 +57,19 @@ const money = (n: number) => `$${Number.isInteger(n) ? n : n.toFixed(2)}`;
 export type CapDecisionResult = { ok: true; raised: boolean; card: string | null; suggestedUsd: number } | { ok: false; reason: string };
 
 /** `nomac_cap_decision`: raise the cap card unless it is already up. Refuses when today's cap is not what stops the box. */
-export async function raiseNomacCapDecision(): Promise<CapDecisionResult> {
+export function raiseNomacCapDecision(): Promise<CapDecisionResult> {
+  // Callers that arrive while one is deciding share its answer, so two keyless boxes asking at once make one card.
+  inFlight ??= raiseOnce().finally(() => void (inFlight = null));
+  return inFlight;
+}
+let inFlight: Promise<CapDecisionResult> | null = null;
+
+async function raiseOnce(): Promise<CapDecisionResult> {
   if (!wiring) return { ok: false, reason: 'the cap decision is not available on this server' };
   const now = (wiring.deps?.now ?? Date.now)();
   const spend = wiring.deps?.spend ?? liveNomacSpend;
+  // "Not today" holds until 00:00 UTC: no new card for the next keyless box.
+  if (readState()?.declinedDay === utcDay(now)) return { ok: false, reason: 'user said not today: the NoMac cap stays as it is until 00:00 UTC. Do not ask again today, and do not ask for the key.' };
   const cap = await nomacWithinCap(wiring.deps?.runner, spend, now);
   if (cap.ok) return { ok: false, reason: "today's NoMac cap is not reached: ask for the key again with nomac_key" };
   if (!/daily cap/.test(cap.reason)) return { ok: false, reason: `${cap.reason} Raising the cap would not help.` };
@@ -90,9 +100,10 @@ export async function onNomacCapEvent(requestId: string, chat: { chosen?: string
   if (!chat?.chosen) return;
   const st = readState();
   if (!st || st.requestId !== requestId || st.answered) return;
-  writeState({ ...st, answered: true });
   const label = chat.choices?.find((c) => c.key === chat.chosen)?.label ?? '';
-  if (!/^Raise/.test(label)) return;
+  const raise = /^Raise/.test(label);
+  writeState({ ...st, answered: true, ...(raise ? {} : { declinedDay: utcDay((wiring?.deps?.now ?? Date.now)()) }) });
+  if (!raise) return;
   await raiseNomacCapToday(st.usd);
 }
 

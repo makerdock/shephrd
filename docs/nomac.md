@@ -184,7 +184,7 @@ A box with no key because of the daily cap has one path:
    every box that was made, or refused, without a key (`<dataDir>/cloud/nomac-waiting.json`, ids) goes through `grantNomacKey`
    again (same checks: key, credit, cap, Swift/Xcode). The override counts only for that UTC day: the cap is back to the
    Machines page / `SHEPHRD_NOMAC_DAILY_USD` / $2 value at 00:00 UTC, and `nomac.json` is never touched. Raising the cap on the
-   Machines page (`PUT /api/machines/nomac/cap`) re-grants the waiting boxes too. "Not today" changes nothing.
+   Machines page (`PUT /api/machines/nomac/cap`) re-grants the waiting boxes too. "Not today" changes nothing and holds for the rest of the UTC day: the next keyless box gets `{ok: false, reason: "user said not today"}` and no new card, until 00:00 UTC.
 
 Order of the cap: today's override, `nomac.json`, `SHEPHRD_NOMAC_DAILY_USD`, $2 (`readNomacCap`).
 

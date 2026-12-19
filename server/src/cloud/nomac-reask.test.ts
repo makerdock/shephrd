@@ -118,6 +118,36 @@ describe('(b) over the cap there is one path: grant, then a cap decision', () =>
   });
 });
 
+describe('(b) races and "Not today"', () => {
+  beforeEach(clean);
+  it('two boxes asking at once make exactly one card', async () => {
+    const raised: unknown[] = [];
+    wireNomacCapCard({
+      workspaceId: () => 'w1',
+      raise: async (_w, body) => (await new Promise((r) => setTimeout(r, 10)), raised.push(body), { requestId: `req_${raised.length}`, card: `ask:req_${raised.length}` }),
+      pending: () => true,
+      deps: { runner: whoami, spend: { capUsd: () => 2, today: async () => 2.06 }, key: KEY, now: () => T, task: swift },
+    });
+    const [a, b] = await Promise.all([raiseNomacCapDecision(), raiseNomacCapDecision()]);
+    assert.equal(raised.length, 1);
+    assert.deepEqual(a, b);
+  });
+  it('"Not today" holds for the UTC day: no second card, and a new day asks again', async () => {
+    const c = wireCards({ cap: () => 2, spent: () => 2.06 }, () => T);
+    await raiseNomacCapDecision();
+    await pick('req_1', 'Not today');
+    c.pending.delete('req_1');
+    const again = await raiseNomacCapDecision();
+    assert.equal(again.ok, false);
+    assert.match((again as { reason: string }).reason, /user said not today/);
+    assert.equal(c.raised.length, 1);
+    const next = wireCards({ cap: () => 2, spent: () => 2.06 }, () => T_NEXT);
+    const r = await raiseNomacCapDecision();
+    assert.equal(r.ok && r.raised, true);
+    assert.equal(next.raised.length, 1);
+  });
+});
+
 describe('(c) a raise lasts the UTC day and re-grants the waiting boxes', () => {
   beforeEach(clean);
   it('the override reads today only and leaves the permanent cap alone', () => {
@@ -139,6 +169,8 @@ describe('(c) a raise lasts the UTC day and re-grants the waiting boxes', () => 
     assert.equal(readNomacCapToday(T), null);
     assert.equal(ids.some((id) => wroteKey(p, id)), false);
     c.pending.delete('req_1');
+    assert.equal((await raiseNomacCapDecision()).ok, false); // declined: holds for the day
+    fs.rmSync(path.join(config.dataDir, 'nomac-cap-card.json')); // as if it were a new day
     await raiseNomacCapDecision();
     await pick('req_2', 'Raise to $4 for today');
     await pick('req_2', 'Raise to $4 for today'); // a second event does nothing more
