@@ -47,6 +47,11 @@ import { artifactRouter } from '../artifacts/routes.ts';
 import { CANVAS_JSON_LIMIT, canvasRouter } from '../canvases/routes.ts';
 import { canvasMcpRouter } from '../canvases/mcp-routes.ts';
 import { workspaceAgentRouter } from '../workspace-agent/routes.ts';
+import { recordDecision } from '../workspace-agent/chat-ask.ts';
+import { agentPane } from '../workspace-agent/routes.ts';
+import { getRequest } from '../workspace-agent/ledger.ts';
+import { pendingChat } from '../workspace-agent/chat-cards.ts';
+import { onNomacCapEvent, wireNomacCapCard } from '../cloud/nomac-cap-card.ts';
 import { mountProdwatchConnect } from '../prodwatch/connect-route.ts';
 import { prodwatchSettingsRouter } from '../prodwatch/settings-route.ts';
 import { supervisorRouter } from '../supervisor/routes.ts';
@@ -559,6 +564,15 @@ export function apiRouter(fleet: Fleet, skills: Pick<SkillsRouterOptions, 'servi
   r.use(supervisor);
   // Prod watch's settings write (prodwatch/settings-route.ts): Mac only, like the Supervisor's.
   r.use(prodwatchSettingsRouter({ emit: (ev) => fleet.emit('event', ev) }));
+  // NoMac's cap decision card (cloud/nomac-cap-card.ts): a pick of "Raise" lifts today's cap and re-grants the waiting boxes.
+  wireNomacCapCard({
+    workspaceId: () => fleet.state.workspaces[0]?.id ?? null,
+    raise: (workspaceId, body) => recordDecision(fleet, workspaceId, body, agentPane(workspaceId), { fresh: true }),
+    pending: (id) => { const q = getRequest(id); return !!q && pendingChat(q); },
+  });
+  fleet.on('event', (ev) => {
+    if (ev.type === 'request') void onNomacCapEvent(ev.request.id, ev.request.chat);
+  });
   const prodwatchConnect = mountProdwatchConnect(fleet);
   r.use(prodwatchConnect);
   // Prod watch (prodwatch/): the scanner's 60 s tick and `GET /prodwatch`; read-only, its own tables.

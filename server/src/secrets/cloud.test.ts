@@ -193,11 +193,13 @@ describe('request_secret from a cloud box', () => {
 
     const saved = await post(port, `/api/secrets/${req.id}/answer`, { value: `${SECRET}\n` });
     assert.equal(saved.status, 200);
-    assert.deepEqual(saved.body, { ok: true, saved: true, name: 'OPENAI_API_KEY', path: BOX_ENV_PATH });
+    assert.deepEqual(saved.body, { ok: true, saved: true, name: 'OPENAI_API_KEY', path: BOX_ENV_PATH, serverSaved: true, note: 'Saved for all cloud boxes; remove it in Settings → Keys.' });
+    // (d) Also kept on this server for every later box: its env file, listed by name; the value is in neither log nor reply.
+    assert.match(fs.readFileSync(path.join(process.env.SHEPHRD_DATA_DIR!, '.env'), 'utf8'), /^OPENAI_API_KEY=/m);
 
     const out = await call;
     assert.equal(out.isError, undefined, out.text);
-    assert.deepEqual(JSON.parse(out.text), { saved: true, name: 'OPENAI_API_KEY', path: BOX_ENV_PATH });
+    assert.deepEqual(JSON.parse(out.text), { saved: true, name: 'OPENAI_API_KEY', path: BOX_ENV_PATH, serverSaved: true, note: 'Saved for all cloud boxes; remove it in Settings → Keys.' });
     console.log(`saved result: ${out.text}`);
 
     // The box's file: the old lines for the key replaced, every other line kept, 0600 in a 0700 folder.
@@ -219,10 +221,10 @@ describe('request_secret from a cloud box', () => {
     console.log('no-leak: exec argv/scripts hold no plain value; one stdin script carries it base64-only');
 
     // Nowhere else: not on this Mac (no core env file), not in the outbox, the inbox replies, the cards, any log.
-    assert.equal(fs.existsSync(path.join(process.env.SHEPHRD_DATA_DIR!, '.env')), false);
+    // Except the server's own env file: a pasted *_API_KEY is deliberately kept there for later boxes (secrets/server-store.ts).
     const grepTree = (dir: string): string[] =>
       fs.readdirSync(dir, { withFileTypes: true }).flatMap((d) => (d.isDirectory() ? grepTree(path.join(dir, d.name)) : fs.readFileSync(path.join(dir, d.name), 'utf8').includes(SECRET) ? [path.join(dir, d.name)] : []));
-    assert.deepEqual(grepTree(process.env.SHEPHRD_DATA_DIR!), []);
+    assert.deepEqual(grepTree(process.env.SHEPHRD_DATA_DIR!), [path.join(process.env.SHEPHRD_DATA_DIR!, '.env')]);
     assert.deepEqual(grepTree(path.join(home, '.shephrd')), []);
     const replies = execs.filter((e) => e.script.includes('SHEPHRD_INBOX_OK')).flatMap((e) => [...e.script.matchAll(/printf %s '([A-Za-z0-9+/=]*)'/g)].map((m) => Buffer.from(m[1]!, 'base64').toString()));
     assert.ok(replies.length > 0);

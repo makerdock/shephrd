@@ -17,6 +17,7 @@
 import type { CallContext, CallSpec, ReplyBody } from '../cloud/calls.ts';
 import { writeBoxEnv } from '../cloud/envwrite.ts';
 import { redact } from '../redact.ts';
+import { nomacSecretRefusal } from './nomac-guard.ts';
 import { NAME_RE } from './envfile.ts';
 import { INLINE_MS, type SecretRequests, pendingResult, secretRequests } from './requests.ts';
 
@@ -38,7 +39,7 @@ const errorOf = (body: unknown, status: number) =>
 /** The tool's result as the box may see it: only these keys, never anything else the route might carry. */
 function cleanResult(r: unknown): Record<string, unknown> {
   const o = (r && typeof r === 'object' ? r : {}) as Record<string, unknown>;
-  if (o.saved === true) return { saved: true, name: o.name, path: o.path };
+  if (o.saved === true) return { saved: true, name: o.name, path: o.path, ...(o.serverSaved === true ? { serverSaved: true, note: o.note } : {}) };
   return { cancelled: true, ...(typeof o.name === 'string' ? { name: o.name } : {}), ...(typeof o.reason === 'string' ? { reason: o.reason } : {}) };
 }
 
@@ -51,6 +52,8 @@ export function requestSecretCall(requests: SecretRequests = secretRequests, now
     async handler(args: Record<string, unknown>, ctx: CallContext): Promise<ReplyBody> {
       const name = typeof args.name === 'string' ? args.name : '';
       if (!NAME_RE.test(name) || name.length > 128) return { ok: false, status: 400, error: 'name must be an env var name: upper case letters, digits and _, starting with a letter (e.g. OPENAI_API_KEY)' };
+      const refused = nomacSecretRefusal(name);
+      if (refused) return { ok: false, status: 400, error: refused };
       const why = typeof args.why === 'string' ? args.why.slice(0, 500) : args.why;
       const howTo = typeof args.howTo === 'string' ? args.howTo.slice(0, 2000) : args.howTo;
       // `target` is passed through only so the route can refuse anything but the box's file with its own message.
