@@ -1,0 +1,16 @@
+Usage: instabox resume <id-or-name> [flags]
+
+Resume a paused sandbox where it left off, processes included.
+
+Flags:
+  --json          print the sandbox (with --no-wait: the operation) as JSON
+  --no-vault      turn off Vault delivery; Secret selections are unchanged
+  --no-wait       return once the operation is accepted
+  --output json   json (same as --json; -o and --format work too) or table (no JSON, even when piped)
+
+Environment:
+  INSTABOX_API_KEY   an API key (ibk_...) to use instead of the signed-in account
+  INSTABOX_API_URL   the API server (or INSTABOX_SERVER; default https://api.instabox.sh)
+
+Examples:
+  instabox resume dev

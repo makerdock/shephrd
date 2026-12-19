@@ -311,7 +311,7 @@ open local sessions for migration), but only these fields.
   (Claude's Anthropic-compatible endpoint: `provider` is `"Anthropic"` or the endpoint URL's **host only**, never its
   path or the token); `eve` `{defaultModel, provider, keySet}` (host only; the key as a boolean).
 - `sandbox` (Instabox; null when it couldn't be read): `installed`, `signedIn`, `githubSet`, `claudeSet`, `ready`,
-  `enabled`, `maxBoxes`, `dailyUsd`, `maxBoxesLimit` (50), `dailyUsdLimit` (500), `boxes`, `error` (redacted). No account
+  `enabled`, `maxBoxes`, `dailyUsd`, `maxBoxesLimit` (50), `dailyUsdLimit` (500), `boxes`, `error` (redacted; also says when the CLI can't run Shephrd's flags, naming the binary and the fix: `CliUnsupportedError`, docs/plans/cloud-agents.md "The Dec 18 CLI wrapper"). No account
   login, sign-in code or Secret name.
 
 `PUT` with `PhoneSettingsUpdate` (every part optional) → the new `PhoneSettings`:
