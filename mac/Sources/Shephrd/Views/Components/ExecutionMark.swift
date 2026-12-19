@@ -94,13 +94,19 @@ struct RunnerLine: View {
         return all.isEmpty ? nil : all
     }
 
+    /// One Text so the end of a long reason is what gets cut, never the runner or the code.
+    static func text(runner: String?, code: String?, reason: String?) -> Text {
+        let p = parts(runner: runner, code: code, reason: reason)
+        var t = Text(p.place ?? "").fontWeight(.medium)
+        if let label = p.label { t = t + Text((p.place == nil ? "" : " · ") + label) }
+        if let why = p.reason { t = t + Text((p.place == nil && p.label == nil ? "" : " — ") + why) }
+        return t
+    }
+
     var body: some View {
-        let p = Self.parts(runner: runner, code: code, reason: reason)
         if let full = Self.full(runner: runner, code: code, reason: reason) {
-            var t = Text(p.place ?? "").fontWeight(.medium)
-            if let label = p.label { t = t + Text((p.place == nil ? "" : " · ") + label) }
-            if let why = p.reason { t = t + Text((p.place == nil && p.label == nil ? "" : " — ") + why) }
-            t.font(.system(size: 11)).foregroundStyle(.secondary)
+            Self.text(runner: runner, code: code, reason: reason)
+                .font(.system(size: 11)).foregroundStyle(.secondary)
                 .lineLimit(lines).truncationMode(.tail).multilineTextAlignment(.leading)
                 .fixedSize(horizontal: false, vertical: true)
                 .help(full)
