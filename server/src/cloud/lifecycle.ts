@@ -27,7 +27,7 @@ import { recordBoxTask } from './nomac-grant.ts';
 import { spendWatch } from './spend.ts';
 import { type CloudSecretNames, plainEnv, redact, secretNames } from './secrets.ts';
 import { quoteEvidence } from './worker-runner.ts';
-import { SpawnTimer } from '../workspace-agent/spawn-timing.ts';
+import { SpawnTimer, errorReason } from '../workspace-agent/spawn-timing.ts';
 
 /** The label every Shephrd box carries, so caps and the reaper find them in the provider's own list. */
 export const SESSION_META = 'shephrd_session';
@@ -275,6 +275,24 @@ export class CloudBoxes {
     return null;
   }
 
+  /**
+   * A create that failed may still have made the machine (it died after Instabox accepted it, say), and that box would
+   * count against the quota with nothing to use it. Look for one by name; delete it only when this instance made it for
+   * this very Session. Best effort: it never throws and never touches another instance's or Session's box.
+   */
+  private async cleanOrphan(name: string, sessionId: string): Promise<void> {
+    let id = '?';
+    try {
+      const found = (await this.alive()).find((b) => b.name === name && this.owns(b) && b.meta[SESSION_META] === sessionId);
+      if (!found) return;
+      id = found.id;
+      await this.removeBox(found.id);
+      console.log(`[cloud] orphan cleanup box=${id} ok`);
+    } catch (e) {
+      console.error(`[cloud] orphan cleanup box=${id} failed: ${errorReason(e, 300)}`);
+    }
+  }
+
   async start(input: StartInput): Promise<Started> {
     const timer = input.timer ?? new SpawnTimer();
     // Watched from the start, so a brief that fails while the box is being made is this start's failure, never an unhandled one.
@@ -332,11 +350,17 @@ export class CloudBoxes {
         };
         let created: Box;
         try {
-          created = await this.provider.create(createOpts);
+          try {
+            created = await this.provider.create(createOpts);
+          } catch (err) {
+            // Only a name conflict is handled, once. Any other failure keeps its own message.
+            if (!(err instanceof BoxNameConflictError)) throw err;
+            created = (await this.resolveConflict(name, input.sessionId)) ?? (await this.provider.create(createOpts));
+          }
         } catch (err) {
-          // Only a name conflict is handled, once. Any other failure keeps its own message.
-          if (!(err instanceof BoxNameConflictError)) throw err;
-          created = (await this.resolveConflict(name, input.sessionId)) ?? (await this.provider.create(createOpts));
+          console.error(`[cloud] create failed box=${input.sessionId} name=${name}: ${errorReason(err, 300)}`);
+          await this.cleanOrphan(name, input.sessionId);
+          throw err;
         }
         return { box: created, warning: slot.warning, githubSecret: names.github, nomacReason: nomac ? null : (verdict.reason ?? 'no NoMac key') };
       } finally {

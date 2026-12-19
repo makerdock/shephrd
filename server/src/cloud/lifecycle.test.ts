@@ -370,3 +370,60 @@ test('an old-key box (shephrd-req-x, label = request id) is untouched by a new S
   assert.ok((await boxes.ours()).some((b) => b.id === 'legacy'));
   assert.deepEqual(await boxes.close('legacy', 'o/r', { discard: true }), { closed: true, deleted: true });
 });
+
+// --- a failed create: its reason is logged, a box it left behind is cleaned up, a quota "409" is not a name conflict ---
+const captureLog = async (fn: () => Promise<unknown>) => {
+  const out: string[] = [];
+  const e = console.error;
+  const l = console.log;
+  console.error = (...a: unknown[]) => void out.push(a.join(' '));
+  console.log = (...a: unknown[]) => void out.push(a.join(' '));
+  try {
+    await fn();
+  } finally {
+    console.error = e;
+    console.log = l;
+  }
+  return out;
+};
+
+test('a create refused with a bare 409 (a quota) is its own failure: one create, its reason logged redacted', async () => {
+  const { p, boxes } = setup();
+  p.failCreate = new Error('instabox create failed (exit 1): 409 machine quota exceeded token=ghp_abcdefghijklmnopqrstuvwxyz0123456789');
+  const log = await captureLog(() => assert.rejects(boxes.start(input(1)), /quota exceeded/));
+  assert.equal(creates(p), 1, 'not taken for a name conflict, so no second create');
+  const line = log.find((l) => l.includes('[cloud] create failed'))!;
+  assert.match(line, /quota exceeded/);
+  assert.ok(!line.includes('ghp_abcdefghij'), 'the token is redacted');
+});
+
+test('orphan: a create that failed after the machine existed deletes that box (ours, this Session), and says so', async () => {
+  const { p, boxes } = setup();
+  preexisting(p, boxes, 1, { state: 'creating' });
+  p.failCreate = new Error('instabox create failed (exit 1): not ready in 5m');
+  const log = await captureLog(() => assert.rejects(boxes.start(input(1)), /not ready/));
+  assert.ok(!p.boxes.has('old-1'));
+  assert.ok(log.some((l) => l.includes('[cloud] orphan cleanup box=old-1 ok')));
+});
+
+test('orphan: another instance’s or Session’s box of that name is never deleted', async () => {
+  for (const over of [{ instance: 'someone-else' }, { instance: null }, { session: 'r_other' }]) {
+    const { p, boxes } = setup();
+    preexisting(p, boxes, 1, { state: 'creating', ...over });
+    p.failCreate = new Error('instabox create failed (exit 1): boom');
+    await captureLog(() => assert.rejects(boxes.start(input(1)), /boom/));
+    assert.ok(p.boxes.has('old-1'));
+    assert.ok(!p.calls.some((c) => c.op === 'remove'));
+  }
+});
+
+test('orphan: a failed delete is logged and never replaces the create error', async () => {
+  const { p, boxes } = setup();
+  preexisting(p, boxes, 1, { state: 'creating' });
+  p.failCreate = new Error('instabox create failed (exit 1): boom');
+  p.remove = async () => {
+    throw new Error('instabox rm failed (exit 1): nope');
+  };
+  const log = await captureLog(() => assert.rejects(boxes.start(input(1)), /boom/));
+  assert.ok(log.some((l) => l.includes('[cloud] orphan cleanup box=old-1 failed: ') && l.includes('nope')));
+});

@@ -7,6 +7,19 @@
  * `name=<ms>@<start>`: the stage took `ms`, starting `start` ms after the spawn did. `box.*` are the setup script's own
  * timings, measured inside the box (no start). `!` marks a stage that failed, `…` one still running when the line was made.
  */
+import { redact } from '../redact.ts';
+
+/**
+ * Why a step failed, for one log line or a `[report]`: secrets redacted, whitespace and control characters collapsed to
+ * single spaces (one line, journald-safe), cut at `max` characters.
+ */
+export function errorReason(err: unknown, max = 200): string {
+  const raw = err instanceof Error ? err.message : String(err);
+  // eslint-disable-next-line no-control-regex
+  const one = redact(raw).replace(/[\u0000-\u001f\u007f\s]+/g, ' ').trim();
+  return one.length > max ? `${one.slice(0, max - 1)}…` : one;
+}
+
 export interface StageTime {
   name: string;
   /** Ms after the spawn began; absent for a stage measured elsewhere (inside the box). */
@@ -16,9 +29,9 @@ export interface StageTime {
   failed?: boolean;
 }
 
-export function timingLine(where: string, ok: boolean, totalMs: number, stages: readonly StageTime[], ref?: string): string {
+export function timingLine(where: string, ok: boolean, totalMs: number, stages: readonly StageTime[], ref?: string, err?: unknown): string {
   const one = (s: StageTime) => `${s.name}=${s.ms === null ? '…' : Math.round(s.ms)}${s.failed ? '!' : ''}${s.at === undefined ? '' : `@${Math.round(s.at)}`}`;
-  return [`[spawn] ${where} ${ok ? 'ok' : 'failed'}`, ...(ref ? [`request=${ref}`] : []), `total=${Math.round(totalMs)}ms`, ...stages.map(one)].join(' ');
+  return [`[spawn] ${where} ${ok ? 'ok' : 'failed'}`, ...(ref ? [`request=${ref}`] : []), `total=${Math.round(totalMs)}ms`, ...stages.map(one), ...(!ok && err !== undefined ? [`err=${JSON.stringify(errorReason(err))}`] : [])].join(' ');
 }
 
 export class SpawnTimer {
@@ -51,7 +64,7 @@ export class SpawnTimer {
     this.stages.push(...stages);
   }
 
-  line(where: string, ok: boolean, ref?: string): string {
-    return timingLine(where, ok, this.now() - this.began, this.stages, ref);
+  line(where: string, ok: boolean, ref?: string, err?: unknown): string {
+    return timingLine(where, ok, this.now() - this.began, this.stages, ref, err);
   }
 }

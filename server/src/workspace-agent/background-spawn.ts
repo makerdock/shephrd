@@ -1,3 +1,4 @@
+import { errorReason } from './spawn-timing.ts';
 import { openWork, workFor, type Work } from './background-work.ts';
 
 /**
@@ -39,7 +40,7 @@ function open(d: SpawnInput, runner: 'cloud' | 'local'): Work {
 
 const started = (d: SpawnInput, work: Work, where: string, out: unknown) => work.end(`Session "${d.title}" (${work.id}) started${where}: ${JSON.stringify(out)}`);
 const failed = (d: SpawnInput, work: Work, where: string, err: unknown, next: string) =>
-  work.end(`Session "${d.title}" (${work.id}) could not start${where}: ${(err as Error).message.replace(/\.$/, '')}. Nothing was started; spawn it again${next}.`);
+  work.end(`Session "${d.title}" (${work.id}) could not start${where}: ${errorReason(err, 400).replace(/\.$/, '')}. Nothing was started; spawn it again${next}.`);
 
 /** A cloud start: `run` is `spawnSession` with `runner: 'cloud'`. */
 export function spawnInBackground<T>(d: SpawnInput & { run: () => Promise<T> }): SpawnAccepted {
