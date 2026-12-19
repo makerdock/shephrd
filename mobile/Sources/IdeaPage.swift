@@ -329,7 +329,7 @@ struct IdeaItemRow: View {
                     Spacer()
                     Text(item.phrase).font(.caption.weight(.semibold)).foregroundStyle(item.color)
                 }
-                if item.stuck {
+                if item.onPrompt {
                     Text("Its agent is stuck on a prompt in its terminal. Answer it on the card above.")
                         .font(.footnote).foregroundStyle(Theme.text2).fixedSize(horizontal: false, vertical: true)
                 } else if let detail = item.detail, !detail.isEmpty {
