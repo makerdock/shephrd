@@ -19,6 +19,5 @@ describe('adversarial resolveIdeaJob', () => {
   it('cwd via symlink escaping the idea is refused', () => assert.equal(resolveIdeaJob(mk({ [IDEA_JOB_TOKEN]: 'alpha' }, path.join(a, 'link')), 'w:p1', rootOf), null));
   it('cwd deleted from disk is refused', () => assert.equal(resolveIdeaJob(mk({ [IDEA_JOB_TOKEN]: 'alpha' }, path.join(a, 'gone')), 'w:p1', rootOf), null));
   it('null tokens refused', () => assert.equal(resolveIdeaJob(mk(null, a), 'w:p1', rootOf), null));
-  it('real alpha job accepted (control)', () => assert.equal(resolveIdeaJob(mk({ [IDEA_JOB_TOKEN]: 'alpha' }, path.join(a, 'docs')), 'w:p1', rootOf) === null, true /* docs missing => realpath fails */));
-  it('real alpha job in subdir that exists accepted', () => { fs.mkdirSync(path.join(a, 'docs')); assert.equal(resolveIdeaJob(mk({ [IDEA_JOB_TOKEN]: 'alpha' }, path.join(a, 'docs')), 'w:p1', rootOf)?.ideaId, 'alpha'); });
+  it('real alpha job accepted (control), in a subdir that exists', () => { fs.mkdirSync(path.join(a, 'docs')); assert.equal(resolveIdeaJob(mk({ [IDEA_JOB_TOKEN]: 'alpha' }, path.join(a, 'docs')), 'w:p1', rootOf)?.ideaId, 'alpha'); });
 });
