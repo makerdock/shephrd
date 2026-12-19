@@ -19,7 +19,7 @@ itself and was on the _Avoid_ list; the hierarchy is now Supervisor → Workspac
   read-only. Only the Mac can change it.
 - **`server/src/http/guard.ts` is unchanged.** The Supervisor gets no new way past it.
 - **Harness:** its own setting, not the Workspace agents' (amended by ADR 0008).
-- **Caps** on Supervisor instructions: 5 per turn, 6 per Workspace per hour, 1 unanswered per Workspace, and 60 turns
+- **Caps** on Supervisor instructions: 5 per turn, 6 per Workspace per hour, 1 unanswered per Workspace (never held against an idle target: an entry clears on the reply, when the target is idle or restarted, or after 30 minutes), and 60 turns
   per day.
 - **Kill switch:** Settings → Supervisor is On / Read-only / Off. Read-only refuses every write tool on the server; Off
   stops the agent and refuses messages and tool calls. Every write, done or refused, leaves an audit row.
