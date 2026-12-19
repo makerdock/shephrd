@@ -9,6 +9,7 @@ import { needsMacRefusal } from '../cloud/worker-runner.ts';
 import { ScopeError, canRead, describeScope, findInScope, resolveCaller, type Caller } from '../hierarchy/scope.ts';
 import { startProject, startProjectAs } from '../hierarchy/projects.ts';
 import { assertCanSpawnWorker, placeWorker, readWorkerArgs, spawnWorker } from '../hierarchy/workers.ts';
+import { assertNotCloudSession } from '../hierarchy/relay-guard.ts';
 import { CloudError } from '../cloud/lifecycle.ts';
 import { closeWorker, messageWorker, realControlDeps } from '../hierarchy/worker-control.ts';
 import { resolveRunner, spawnSession } from '../workspace-agent/sessions.ts';
@@ -117,6 +118,7 @@ export function mcpRouter(fleet: Fleet, interviews: Interviews, scheduler: Sched
   r.post('/projects', async (req, res) => {
     try {
       const c = caller(fleet, req);
+      assertNotCloudSession(c);
       if (c.level !== 'workspace') throw new ScopeError(403, `only the Workspace agent can start Projects${c.level === 'project' ? '; to hand off part of your work, use spawn_worker' : ''}`);
       const { prompt, kind, label, needsMac } = req.body ?? {};
       if (typeof prompt !== 'string' || !prompt.trim()) throw new PlanError('prompt is required');
@@ -161,6 +163,7 @@ export function mcpRouter(fleet: Fleet, interviews: Interviews, scheduler: Sched
   r.post('/workers', async (req, res) => {
     try {
       const c = caller(fleet, req);
+      assertNotCloudSession(c);
       assertCanSpawnWorker(c);
       const args = readWorkerArgs(req.body);
       // A box takes no local slot and needs no Mac load admitted (the cloud caps refuse instead); a Worker that lands
