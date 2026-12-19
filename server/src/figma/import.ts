@@ -76,6 +76,35 @@ export async function linkFile(deps: ImportDeps, workspaceId: string, key: strin
   });
 }
 
+/**
+ * The re-import's scene: Figma's nodes, then the user's own (`props.local`), which draw above them. Room for the user's nodes
+ * is reserved: if both don't fit in `cap`, the last Figma nodes are dropped (never the user's). A local node whose id equals a
+ * Figma node's is renamed (`<id>-local`), and so are the `parentId`s that pointed at it, so both are kept; a local node whose
+ * parent is gone moves to the top level.
+ */
+export function mergeLocalNodes(figma: CanvasNode[], existing: CanvasNode[], cap: number): { nodes: CanvasNode[]; truncated: boolean } {
+  const local = existing.filter((n) => n.props.local === true);
+  const kept = figma.slice(0, Math.max(0, cap - local.length));
+  const taken = new Set(kept.map((n) => n.id));
+  const localIds = new Set(local.map((n) => n.id));
+  const rename = new Map<string, string>();
+  for (const n of local) {
+    let id = n.id;
+    if (taken.has(id)) {
+      const base = `${n.id}-local`.slice(0, 58);
+      id = base;
+      for (let i = 2; taken.has(id) || (localIds.has(id) && id !== n.id); i++) id = `${base}-${i}`;
+      rename.set(n.id, id);
+    }
+    taken.add(id);
+  }
+  const out = local.map((n) => {
+    const parent = n.parentId !== null && localIds.has(n.parentId) ? (rename.get(n.parentId) ?? n.parentId) : n.parentId;
+    return { ...n, id: rename.get(n.id) ?? n.id, parentId: parent !== null && !taken.has(parent) ? null : parent };
+  });
+  return { nodes: [...kept, ...out], truncated: kept.length < figma.length };
+}
+
 /** Download the image fills the page uses (budgeted), keyed by `imageRef`. */
 async function fetchFills(deps: ImportDeps, key: string, refs: string[], warn: (w: string) => void) {
   const got = new Map<string, { hash: string; ext: string; bytes: Buffer }>();
@@ -165,14 +194,10 @@ export async function importPage(deps: ImportDeps, workspaceId: string, key: str
   const cid = pageRef.canvasId ?? findFigmaCanvas(workspaceId, key, pageId)?.id ?? null;
   const existing = cid ? getCanvas(workspaceId, cid) : null;
 
-  let nodes = mapped.nodes;
-  if (existing) {
-    // The user's own nodes survive a re-import; one whose parent was a Figma node that is gone moves to the top level.
-    const local = existing.scene.nodes.filter((n) => n.props.local === true);
-    const ids = new Set([...nodes.map((n) => n.id), ...local.map((n) => n.id)]);
-    nodes = [...nodes, ...local.filter((n) => !nodes.some((m) => m.id === n.id)).map((n) => (n.parentId && !ids.has(n.parentId) ? { ...n, parentId: null } : n))];
-  }
-  if (nodes.length > CANVAS_FIGMA_LIMITS.nodes) throw new CanvasError(413, `a Figma page holds at most ${CANVAS_FIGMA_LIMITS.nodes} nodes`);
+  const merged = mergeLocalNodes(mapped.nodes, existing?.scene.nodes ?? [], CANVAS_FIGMA_LIMITS.nodes);
+  const nodes = merged.nodes;
+  const truncated = mapped.truncated || merged.truncated;
+  if (merged.truncated && !mapped.truncated) warnings.push(`the page plus your own nodes is over ${CANVAS_FIGMA_LIMITS.nodes}: the last Figma nodes are left out`);
   const scene = { schemaVersion: 1 as const, nodes };
   const canvas = existing ? saveImportedCanvas(workspaceId, existing.id, existing.version, scene, source, author, now) : createCanvas(workspaceId, { name, scene }, author, now, source);
   for (const [hash, bytes] of assets) putAsset(workspaceId, canvas.id, hash, bytes);
@@ -180,7 +205,7 @@ export async function importPage(deps: ImportDeps, workspaceId: string, key: str
   const updated = putFigmaFile({
     ...file,
     lastOpenedAt: now,
-    pages: file.pages.map((p) => (p.id === pageId ? { ...p, canvasId: canvas.id, nodeCount: nodes.length, truncated: mapped.truncated, importedVersion: version } : p)),
+    pages: file.pages.map((p) => (p.id === pageId ? { ...p, canvasId: canvas.id, nodeCount: nodes.length, truncated, importedVersion: version } : p)),
   });
   const { scene: _scene, ...summary } = canvas;
   return {
@@ -188,6 +213,6 @@ export async function importPage(deps: ImportDeps, workspaceId: string, key: str
     canvas: summary,
     stats: { nodes: nodes.length, images: fills.size, rasterized: renders.size, unknownTypes: mapped.unknownTypes, approximated: mapped.approximated },
     warnings: [...mapped.warnings, ...warnings].slice(0, 50),
-    truncated: mapped.truncated,
+    truncated,
   };
 }

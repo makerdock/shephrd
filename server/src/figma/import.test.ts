@@ -8,7 +8,7 @@ import type { CanvasNode } from '@shephrd/shared';
 import { assetFile, createCanvas, deleteCanvas, getCanvas, saveCanvas, validateScene } from '../canvases/store.ts';
 import type { FigmaClient } from './client.ts';
 import { FigmaError } from './client.ts';
-import { MAX_RENDERS, importPage, linkFile } from './import.ts';
+import { MAX_RENDERS, importPage, linkFile, mergeLocalNodes } from './import.ts';
 import { colorHex, mapPage, sceneId } from './map.ts';
 import { getFigmaFile, listFigmaFiles, touchFigmaFile } from './store.ts';
 
@@ -197,4 +197,48 @@ test('the Figma caps apply only to canvases with a Figma source', () => {
   const c = createCanvas('ws-f2f', { name: 'figma', scene: { schemaVersion: 1, nodes } }, 'user', Date.now(), { kind: 'figma', fileKey: KEY, pageId: '0:1', fileVersion: '1' });
   assert.equal(c.nodeCount, 5001);
   deleteCanvas('ws-f2f', c.id);
+});
+
+test('mergeLocalNodes: a local node with a Figma id is renamed and both are kept, children follow, orphans go to the top', () => {
+  const n = (id: string, parentId: string | null, local = false): CanvasNode => ({ id, type: 'RECT', name: id, x: 0, y: 0, w: 1, h: 1, parentId, props: local ? { local: true } : { figma: true } });
+  const figma = [n('a', null), n('b', 'a')];
+  const existing = [n('a', null, true), n('kid', 'a', true), n('stray', 'gone', true), n('onfig', 'b', true), n('oldfig', null)];
+  const { nodes, truncated } = mergeLocalNodes(figma, existing, 100);
+  assert.equal(truncated, false);
+  assert.deepEqual(nodes.map((x) => x.id), ['a', 'b', 'a-local', 'kid', 'stray', 'onfig']);
+  assert.equal(nodes.find((x) => x.id === 'kid')!.parentId, 'a-local'); // its parent was the local one
+  assert.equal(nodes.find((x) => x.id === 'stray')!.parentId, null);
+  assert.equal(nodes.find((x) => x.id === 'onfig')!.parentId, 'b'); // a Figma parent stays
+  assert.equal(new Set(nodes.map((x) => x.id)).size, nodes.length);
+});
+
+test('mergeLocalNodes: room is reserved for the user\'s nodes at the cap', () => {
+  const rect = (id: string, local: boolean): CanvasNode => ({ id, type: 'RECT', name: id, x: 0, y: 0, w: 1, h: 1, parentId: null, props: local ? { local: true } : {} });
+  const figma = Array.from({ length: 10 }, (_, i) => rect(`f${i}`, false));
+  const existing = [rect('l1', true), rect('l2', true)];
+  const { nodes, truncated } = mergeLocalNodes(figma, existing, 10);
+  assert.equal(nodes.length, 10);
+  assert.equal(truncated, true);
+  assert.deepEqual(nodes.slice(-2).map((x) => x.id), ['l1', 'l2']);
+  assert.equal(nodes[7]!.id, 'f7');
+});
+
+test('importPage: a re-import of a page at the cap plus local nodes still saves (the last Figma nodes make room)', async () => {
+  const ws = 'ws-f2g';
+  const big = fx('nodes-page1.json');
+  const kids = Array.from({ length: 20000 }, (_, i) => ({ id: `3:${i}`, name: 'r', type: 'RECTANGLE', absoluteBoundingBox: { x: i, y: 0, width: 1, height: 1 }, fills: [] }));
+  big.nodes['0:1'].document.children = kids;
+  const { client } = fake({ fileNodes: () => big });
+  await linkFile({ client }, ws, KEY);
+  const first = await importPage({ client }, ws, KEY, '0:1');
+  assert.equal(first.canvas.nodeCount, 20000);
+  const c = getCanvas(ws, first.canvas.id)!;
+  const mine: CanvasNode[] = [1, 2, 3].map((i) => ({ id: `3:${i}`, type: 'TEXT', name: 'mine', x: 0, y: 0, w: 1, h: 1, parentId: null, props: { local: true, text: 'x' } })); // ids collide with Figma ids too
+  saveCanvas(ws, c.id, { baseVersion: 1, scene: { schemaVersion: 1, nodes: [...c.scene.nodes.filter((n) => !['3:1', '3:2', '3:3'].includes(n.id)).slice(0, 19997), ...mine] } });
+  const again = await importPage({ client }, ws, KEY, '0:1');
+  assert.equal(again.canvas.nodeCount, 20000);
+  assert.equal(again.truncated, true);
+  const c3 = getCanvas(ws, c.id)!;
+  assert.equal(c3.scene.nodes.filter((n) => n.props.local === true).length, 3);
+  assert.equal(new Set(c3.scene.nodes.map((n) => n.id)).size, 20000);
 });
