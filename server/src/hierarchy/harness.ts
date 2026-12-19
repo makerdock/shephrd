@@ -17,6 +17,14 @@ const NAMES: Record<TabAgentKind, string> = { claude: 'Claude Code', codex: 'Cod
 export const harnessName = (kind: string) => NAMES[kind as TabAgentKind] ?? kind;
 
 /**
+ * Relay Phase 1: a Codex pane starts no subagents. Both feature flags exist in Codex 0.174 (`codex features list`):
+ * `multi_agent` (deprecated, on by default) and `multi_agent_v2` (stable, off by default). A `-c features.<name>=false`
+ * for each is accepted at startup and `codex features list` then reports both false. Codex has no hook for a custom
+ * message, so this is the whole block for it.
+ */
+export const CODEX_NO_SUBAGENTS = ['-c', 'features.multi_agent=false', '-c', 'features.multi_agent_v2=false'];
+
+/**
  * Extra arguments a harness is started with, so it reaches its prompt without a startup menu nobody is watching. Codex:
  * `--no-daemon` (never attach to the shared app-server daemon, Codex Desktop's, which stops a fresh start on "Background
  * server has incompatible feature settings") and no update check (its "Update available" menu). Given a Workspace,
@@ -24,7 +32,7 @@ export const harnessName = (kind: string) => NAMES[kind as TabAgentKind] ?? kind
  * publish its configured capabilities).
  */
 export function launchArgs(kind: string, workspaceId?: string, opts: SessionLaunchOptions = {}): string[] {
-  const base = kind === 'codex' ? ['--no-daemon', '-c', 'check_for_update_on_startup=false', '-c', 'forced_login_method="chatgpt"', '-c', 'model_provider="openai"'] : [];
+  const base = kind === 'codex' ? ['--no-daemon', '-c', 'check_for_update_on_startup=false', '-c', 'forced_login_method="chatgpt"', '-c', 'model_provider="openai"', ...CODEX_NO_SUBAGENTS] : [];
   // With a Workspace: its Agent tools policy, enforced at launch (Claude `--settings` deny, Codex `-c` disable).
   return workspaceId ? [...base, ...sessionLaunchArgs(kind, workspaceId, opts)] : base;
 }

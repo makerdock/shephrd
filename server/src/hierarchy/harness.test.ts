@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { firstMessageArgs, trustWorktreeFolder, unattendedArgs, writePromptFile } from './harness.ts';
+import { firstMessageArgs, launchArgs, trustWorktreeFolder, unattendedArgs, writePromptFile } from './harness.ts';
 
 // Runs under `npm test` (a temp SHEPHRD_DATA_DIR). The trust-seeding tests give the harnesses a temp home through
 // CLAUDE_CONFIG_DIR / CODEX_HOME, so the user's real ~/.claude.json and ~/.codex/config.toml are never touched.
@@ -133,4 +133,12 @@ test('setupWarning: a Claude Session without the shephrd plugin is flagged at sp
     if (prev === undefined) delete process.env.CLAUDE_CONFIG_DIR;
     else process.env.CLAUDE_CONFIG_DIR = prev;
   }
+});
+
+test('relay: every Codex launch turns subagents off; Claude Code is not given Codex flags', () => {
+  const joined = launchArgs('codex').join(' ');
+  assert.match(joined, /-c features\.multi_agent=false/);
+  assert.match(joined, /-c features\.multi_agent_v2=false/);
+  assert.match(launchArgs('codex', 'w1').join(' '), /features\.multi_agent=false/);
+  assert.ok(!launchArgs('claude').join(' ').includes('multi_agent'));
 });
