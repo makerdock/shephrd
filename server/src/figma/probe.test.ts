@@ -1,3 +1,4 @@
+import './test-isolate.ts';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { parseFigmaLink, nodeIdOf } from './link.ts';

@@ -1,3 +1,4 @@
+import './test-isolate.ts';
 import assert from 'node:assert/strict';
 import { beforeEach, test } from 'node:test';
 import { FigmaError, createFigmaClient, isFigmaImageUrl, observedState, resetObserved } from './client.ts';
