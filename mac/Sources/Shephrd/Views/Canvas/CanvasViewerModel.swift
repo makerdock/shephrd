@@ -107,6 +107,7 @@ final class CanvasViewerModel {
     }
 
     @ObservationIgnored private var pageNeedsScene = false
+    @ObservationIgnored private var isFigmaCanvas = false
 
     /// Reloads the page itself (it failed to load or its process died); the scene is read and handed over again once it is ready.
     func reloadPage() {
@@ -132,13 +133,27 @@ final class CanvasViewerModel {
 
     // MARK: Load
 
+    /// Loads on first appearance only. A canvas already shown (or being edited) is not fetched again when its tab comes back.
+    func loadIfNeeded() async {
+        if scene == nil || { if case .loadFailed = status { return true }; return false }() { await load() }
+    }
+
     func load() async {
+        // Never replace edits the server doesn't have yet (a page that came up again after its process died): hand them back.
+        if let mine = unsaved {
+            scene = mine
+            sceneRevision += 1
+            browser.load(mine, version: version, figma: isFigmaCanvas)
+            return
+        }
         status = .loading
         do {
             let c = try await service.canvas(workspaceId: ref.workspaceId, id: ref.id)
             show(c)
             status = .ready
         } catch {
+            // The tab was left while it loaded: not a failure; the next appearance loads it.
+            if error is CancellationError || (error as? URLError)?.code == .cancelled { return }
             status = .loadFailed(error.localizedDescription)
         }
     }
@@ -146,7 +161,8 @@ final class CanvasViewerModel {
     private func show(_ c: DesignCanvas) {
         scene = c.scene
         sceneRevision += 1
-        browser.caps = c.source?.isFigma == true ? .figma : .standard
+        isFigmaCanvas = c.source?.isFigma == true
+        browser.caps = isFigmaCanvas ? .figma : .standard
         assetsAsked = []
         assetsFailed = 0
         version = c.version

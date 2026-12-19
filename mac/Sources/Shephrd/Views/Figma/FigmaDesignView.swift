@@ -58,6 +58,11 @@ struct FigmaDesignView: View {
         }
     }
 
+    /// The cache keys of the open page tabs (a closed tab, or a page that was updated, loses its model).
+    private var openCanvasKeys: Set<String> {
+        Set(model.openPages.compactMap { id in model.page(id)?.canvasId.map { "\($0)#\(model.pageRevision[id] ?? 0)" } })
+    }
+
     /// The canvas model of the selected page, if it has one.
     private var currentCanvas: CanvasViewerModel? {
         guard case .page(let id) = model.tab, let p = model.page(id), let cid = p.canvasId, !model.importing.contains(id), model.importErrors[id] == nil else { return nil }
@@ -304,24 +309,31 @@ struct FigmaDesignOverlay: ViewModifier {
             // Picking another page (tab, Workspace, Overview, idea) or opening another reader leaves it, as the other readers do.
             .onChange(of: ShellRoute.of(store)) { old, new in if !ShellRoute.samePage(old, new) { store.closeFigma() } }
             .onChange(of: store.viewingArtifact?.id) { if store.viewingArtifact != nil { store.closeFigma() } }
+            .onChange(of: openCanvasKeys) { _, keys in canvases.retain(keys) }
+            .onDisappear { canvases.removeAll() }
             .onChange(of: store.viewingPR?.id) { if store.viewingPR != nil { store.closeFigma() } }
             .onChange(of: store.viewingCanvas?.id) { if store.viewingCanvas != nil { store.closeFigma() } }
     }
 }
 
-/// The one canvas model the design workspace keeps alive: asking for another key drops (and tears down) the old one.
+/// One canvas model per open page tab: coming back to a tab shows the same model (no new download, no lost unsaved edit).
+/// `retain` drops (and tears down) the models of tabs that were closed or refreshed.
 @MainActor
 final class CanvasModelCache {
-    private var key: String?
-    private var current: CanvasViewerModel?
+    private(set) var models: [String: CanvasViewerModel] = [:]
 
     func model(_ key: String, make: () -> CanvasViewerModel) -> CanvasViewerModel {
-        if self.key == key, let current { return current }
-        current?.tearDown()
+        if let m = models[key] { return m }
         let m = make()
-        self.key = key; current = m
+        models[key] = m
         return m
     }
 
-    func existing(_ key: String) -> CanvasViewerModel? { self.key == key ? current : nil }
+    func existing(_ key: String) -> CanvasViewerModel? { models[key] }
+
+    func retain(_ keys: Set<String>) {
+        for (k, m) in models where !keys.contains(k) { m.tearDown(); models[k] = nil }
+    }
+
+    func removeAll() { retain([]) }
 }
