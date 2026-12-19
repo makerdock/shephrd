@@ -1,3 +1,4 @@
+import { isRunnerCode } from '@shephrd/shared';
 import type { Agent, HarnessId, Orchestrator, RunnerChosenBy, SessionInfo, SpawnCount, SpawnTally, SpawnedAgent, SessionOutcome, UnattributedCount, WorkKind, Workspace } from '@shephrd/shared';
 import type { RepoRef } from '../workspaces/repo-identity.ts';
 import type { HerdrAgent, HerdrPane, HerdrSnapshot, HerdrTab, HerdrTokens, HerdrWorkspace, RawHerdrAgent, RawHerdrSnapshot } from './types.ts';
@@ -295,6 +296,7 @@ export const RUNNER_NOTE_TOKEN = 'shephrd_runner_note';
 /** Why a Session/Worker runs where it does (one line) and who decided (`RunnerChosenBy`); `cloud/default-runner.ts`. */
 export const RUNNER_REASON_TOKEN = 'shephrd_runner_reason';
 export const RUNNER_BY_TOKEN = 'shephrd_runner_by';
+export const RUNNER_CODE_TOKEN = 'shephrd_runner_code';
 /** A Session's name in 2–4 words (`store/session-records.ts`). */
 export const SHORT_NAME_TOKEN = 'shephrd_short_name';
 /** The plan todo a Worker works on (`spawn_worker {todoId}`); read into `SpawnedAgent.todoId`. */
@@ -334,6 +336,15 @@ const chosenByStamp = (v: string | undefined): RunnerChosenBy | null =>
 const workKind = (v: string | undefined): WorkKind | null => (v === 'feature' || v === 'bug' ? v : null);
 const outcomeStamp = (v: string | undefined): SessionOutcome | null => (v === 'pr' || v === 'plan' || v === 'ops' || v === 'answer' ? v : null);
 
+/** The runner stamps of a Project tab that is not a Session (`start_project` local), or null when it has none. */
+function placementOf(lead: HerdrAgent, pane: HerdrPane | undefined): NonNullable<Orchestrator['placement']> | null {
+  const t = { ...(pane?.tokens ?? {}), ...(lead.tokens ?? {}) } as Record<string, string | undefined>;
+  const by = chosenByStamp(t[RUNNER_BY_TOKEN]);
+  const code = isRunnerCode(t[RUNNER_CODE_TOKEN]) ? t[RUNNER_CODE_TOKEN] : null;
+  if (!t[RUNNER_REASON_TOKEN] && !by && !code) return null;
+  return { ...(t[RUNNER_REASON_TOKEN] ? { runnerReason: t[RUNNER_REASON_TOKEN].slice(0, 300) } : {}), ...(by ? { runnerBy: by } : {}), ...(code ? { runnerCode: code } : {}) };
+}
+
 /**
  * A tab Session: a tab in a Workspace whose Lead pane is stamped `shephrd_parent` with that same Workspace. Its Claude
  * Code runs in the Session's worktree (the pane's cwd).
@@ -342,7 +353,7 @@ function tabSession(workspaceId: string, lead: HerdrAgent, pane: HerdrPane | und
   const t = { ...(pane?.tokens ?? {}), ...(lead.tokens ?? {}) } as Record<string, string | undefined>;
   if (t[PARENT_TOKEN] !== workspaceId) return null;
   const cloud = t[RUNNER_TOKEN] === 'cloud' && t[BOX_TOKEN] ? { box: t[BOX_TOKEN], provider: 'instabox' as const } : undefined;
-  return { herdrWorkspaceId: workspaceId, branch: t[BRANCH_TOKEN] || null, path: lead.cwd ?? pane?.cwd ?? '', requestId: t[REQUEST_TOKEN] ?? null, inTab: true, kind: workKind(t[KIND_TOKEN]), outcome: outcomeStamp(t[OUTCOME_TOKEN]), ...(t[SHORT_NAME_TOKEN] ? { shortName: t[SHORT_NAME_TOKEN].slice(0, 40) } : {}), ...(cloud ? { cloud } : {}), ...(t[RUNNER_REASON_TOKEN] ? { runnerReason: t[RUNNER_REASON_TOKEN].slice(0, 300) } : {}), ...(chosenByStamp(t[RUNNER_BY_TOKEN]) ? { runnerBy: chosenByStamp(t[RUNNER_BY_TOKEN])! } : {}) };
+  return { herdrWorkspaceId: workspaceId, branch: t[BRANCH_TOKEN] || null, path: lead.cwd ?? pane?.cwd ?? '', requestId: t[REQUEST_TOKEN] ?? null, inTab: true, kind: workKind(t[KIND_TOKEN]), outcome: outcomeStamp(t[OUTCOME_TOKEN]), ...(t[SHORT_NAME_TOKEN] ? { shortName: t[SHORT_NAME_TOKEN].slice(0, 40) } : {}), ...(cloud ? { cloud } : {}), ...(t[RUNNER_REASON_TOKEN] ? { runnerReason: t[RUNNER_REASON_TOKEN].slice(0, 300) } : {}), ...(chosenByStamp(t[RUNNER_BY_TOKEN]) ? { runnerBy: chosenByStamp(t[RUNNER_BY_TOKEN])! } : {}), ...(isRunnerCode(t[RUNNER_CODE_TOKEN]) ? { runnerCode: t[RUNNER_CODE_TOKEN] } : {}) };
 }
 
 /**
@@ -469,6 +480,7 @@ export function buildWorkspaces(
           needsYou: agents[0]!.status === 'blocked' || spawnCount.planners.blocked > 0 || spawnCount.tasks.blocked > 0,
           level: isWorkspaceAgent(lead, paneById.get(lead.pane_id), tab) ? 'workspace' : 'project',
           ...(session ? { session } : {}),
+          ...(!session && placementOf(lead, paneById.get(lead.pane_id)) ? { placement: placementOf(lead, paneById.get(lead.pane_id))! } : {}),
           // Filled from the plan store by Fleet after the snapshot is built.
           plan: null,
         });

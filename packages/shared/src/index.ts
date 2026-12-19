@@ -174,6 +174,8 @@ export interface Orchestrator extends ListItemFields {
   execution?: ExecutionInfo;
   /** Set when this Project is a Session the Workspace agent spawned in its own worktree workspace. */
   session?: SessionInfo;
+  /** Why a Project that is not a Session (a local tab from `start_project`) runs where it does; read by `execution`. */
+  placement?: Pick<SessionInfo, 'runnerReason' | 'runnerBy' | 'runnerCode'>;
   /**
    * Whose turn it is (workspace-agent/phase.ts): `needs-you` (blocked), `working`, `handed-off` (you or the Workspace
    * agent sent it something and it hasn't finished since), `ready-for-review` (finished with an open PR) or `idle`.
@@ -961,3 +963,5 @@ export interface PaChat {
   status: PaStatus;
   messages: PaMessage[];
 }
+export { LOCAL_REASONS, LOCAL_REASON_TEXT, RUNNER_CODE_LABEL, RUNNER_CODES, isLocalReason, isRunnerCode, runnerOrderText } from './runner-policy.ts';
+export type { LocalReason, RunnerCode } from './runner-policy.ts';

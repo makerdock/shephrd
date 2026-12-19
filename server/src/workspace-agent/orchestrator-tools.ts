@@ -9,7 +9,10 @@ import type { Fleet } from '../fleet.ts';
 import { createMeeting, readMeeting } from '../store/meetings.ts';
 import { getRequest, recallAsync, remember, saveRequest } from './ledger.ts';
 import { attachReleaseAsset } from '../handoff/release.ts';
-import { NEEDS } from '@shephrd/shared';
+import { LOCAL_REASONS, NEEDS, runnerOrderText } from '@shephrd/shared';
+import { CloudError } from '../cloud/lifecycle.ts';
+import { capacityFallback as capacityChoice } from '../cloud/default-runner.ts';
+import { needsMacRefusal } from '../cloud/worker-runner.ts';
 import { parseNeeds, needsNote } from '../machines/caps.ts';
 import { closeInBackground, readAgentText, resolveRunner, sendInBackground, spawnSession } from './sessions.ts';
 import { reopenSession, reopenable } from './archive.ts';
@@ -128,8 +131,31 @@ const realOps: SessionOps = { resolveRunner, spawn: spawnSession, admit: admitLo
 export function orchestratorTools(ctx: OrchestratorToolContext, ops: SessionOps = realOps): OrchestratorToolDef[] {
   const ref = z.string().describe('The Session or Project: its tab id, branch, request id, or name (from list_sessions).');
   const report = (m: string) => ctx.report(m);
-  const startInBackground = (opts: Parameters<typeof spawnSession>[1]) =>
-    spawnInBackground({ workspaceId: ctx.workspaceId, title: opts.title, run: () => ops.spawn(ctx.ws(), opts), report });
+  /** A box refused by the cloud caps (429) falls back to this machine through the local queue, with the reason on the Session. */
+  const capacityFallback = async (opts: Parameters<typeof spawnSession>[1], err: CloudError) => {
+    const c = capacityChoice();
+    const local = { ...opts, runner: 'local' as const, runnerReason: c.reason, runnerBy: c.chosenBy, runnerCode: c.code };
+    const out = await ops.admit(
+      { kind: 'session', label: opts.title, workspaceId: ctx.workspaceId, payload: local, callerPaneId: null, explicitLocal: true },
+      () => ops.spawn(ctx.ws(), local),
+      (s, e) => report(e ? `Queued Session "${opts.title}" could not start: ${e.message}` : `Queued Session "${opts.title}" started now that a local slot is free: ${JSON.stringify(s)}`),
+    );
+    return { ...out, runnerNote: `Instabox at capacity (${err.message.slice(0, 160)}), so this runs on this machine.` };
+  };
+  const startInBackground = (opts: Parameters<typeof spawnSession>[1], fallBack = false) =>
+    spawnInBackground({
+      workspaceId: ctx.workspaceId,
+      title: opts.title,
+      run: async () => {
+        try {
+          return await ops.spawn(ctx.ws(), opts);
+        } catch (err) {
+          if (fallBack && err instanceof CloudError && err.status === 429 && (opts.harness ?? 'claude') === 'claude') return capacityFallback(opts, err);
+          throw err;
+        }
+      },
+      report,
+    });
   /** No such Session: it may be one whose start was accepted and that isn't there yet. */
   const noSession = (session: string) => {
     const w = workById(session);
@@ -197,25 +223,27 @@ export function orchestratorTools(ctx: OrchestratorToolContext, ops: SessionOps 
             runner: z
               .enum(['local', 'cloud'])
               .optional()
-              .describe('Where it runs. Leave it out and Shephrd picks: this Workspace\'s pinned runner (Auto / This machine / Instabox), else an Instabox box when the user turned that on (Settings → Instabox), else this Mac (`runnerNote` in the result says why when a box was on but not used). Pass `local` when the work needs this machine: the iOS/macOS Simulator, local services or ports, uncommitted work, files outside the repo, or a repo with no GitHub origin; or when the user asked for it, or a box was refused. Pass `cloud` when a box is the right place. Whenever you pass `runner` you must also pass `runnerReason`. Swift/Xcode builds do not need a local Session: use NoMac (docs/nomac.md), a cloud Mac. Whatever runner the Session has, its Workers (`spawn_worker`) start on Instabox boxes by default, and fall back to this Mac with a reason shown in the Session tab. `local`: a git worktree on this Mac. `cloud`: its own Instabox sandbox box (Claude Code only; the repo needs a GitHub origin), shown as a ☁︎ tab; it delivers through a pushed branch and PR. Refused past the cloud caps (boxes at once, daily spend); then run it locally.'),
+              .describe(`Where it runs. Leave it out and Shephrd picks Instabox (a box), unless this Workspace is pinned to this machine or a box cannot run it (the reason is recorded; \`runnerNote\` in the result says why). ${runnerOrderText()} Swift/Xcode builds do not need a local Session: use NoMac (docs/nomac.md), a cloud Mac. Whatever runner the Session has, its Workers (\`spawn_worker\`) start on Instabox boxes by default. \`cloud\`: its own Instabox sandbox box (Claude Code only; the repo needs a GitHub origin), shown as a ☁︎ tab; it delivers through a pushed branch and PR. When the cloud caps refuse a box, it falls back to this machine through the local queue ("Instabox at capacity").`),
+            localReason: z.enum(LOCAL_REASONS).optional().describe('Required with `runner: local`, else the Session goes to Instabox: one of the fixed reasons. "Needs local files" is not one: put that evidence in the brief.'),
             needs: z.array(z.string()).optional().describe(`What the work needs from its machine, from: ${NEEDS.join(', ')}. Recorded in the Session's runner reason for now; it does not change where the Session runs yet. An unknown value is an error.`),
-            runnerReason: z.string().max(200).optional().describe('Required with `runner`: one line on why, shown in the Session tab ("needs this machine: uses the Simulator", "no local state needed, a box is fine").'),
+            runnerReason: z.string().max(200).optional().describe('Optional detail beside `localReason`, one line, shown in the Session tab.'),
             needsMac: z.boolean().optional().describe('Whether it builds, tests or runs Swift/Xcode/simulator work, so its box needs NoMac. Leave it out and Shephrd judges from the title, request and prompt: only a build/test/simulator command, wording that asks to build, test or run Swift/Xcode, or a Swift edit counts; reading Swift, research, planning and server work never do, and a `plan` or `answer` Session never needs NoMac. `true`: with no NoMac key a box is refused (409, saying why); `false`: it starts on a box without NoMac. A Session can still build later through a Worker (`spawn_worker` with `needsMac: true`).'),
           },
           async (a) => {
-            if (a.runner && !a.runnerReason?.trim()) throw new Error('runnerReason is required whenever you pass runner: give one line on why (e.g. "needs this machine: uses the Simulator").');
             // A cloud box doesn't load this Mac. A local one waits in the load guard's queue while the Mac is overloaded
             // (system/load-guard.ts): `{queued: true, …}` now, and a [report] here once it has started.
+            const macRefusal = needsMacRefusal(a.needsMac, a.title, `${a.request}\n${a.prompt}`, a.outcome);
+            if (macRefusal) throw new Error(macRefusal);
             const parsed = parseNeeds(a.needs);
             if (!parsed.ok) throw new Error(parsed.error);
             if (!ctx.ws().root) throw new Error(`${ctx.ws().name} has no folder`);
-            const { runner, note, reason: choiceReason, chosenBy: runnerBy } = await ops.resolveRunner(ctx.ws(), a);
+            const { runner, note, reason: choiceReason, chosenBy: runnerBy, code: runnerCode } = await ops.resolveRunner(ctx.ws(), a);
             // `needs` is audit only (placement phase 0): it joins the stored reason after the choice is made.
             const runnerReason = choiceReason + needsNote(parsed.needs);
             const { needs: _needs, ...rest } = a;
-            const placed = { ...rest, runner, runnerReason, runnerBy };
+            const placed = { ...rest, runner, runnerReason, runnerBy, runnerCode };
             // Either way: answer at once, report how it went (background-spawn.ts).
-            if (runner === 'cloud') return text(JSON.stringify({ ...startInBackground(placed), ...(note ? { runnerNote: note } : {}) }));
+            if (runner === 'cloud') return text(JSON.stringify({ ...startInBackground(placed, runnerBy !== 'user'), ...(note ? { runnerNote: note } : {}) }));
             // Local on purpose (the agent asked, or the Workspace is pinned to this machine) never moves to a box, and neither
             // does a Session that fell back here because a box can't run it (no GitHub origin, no commit, another harness).
             const deliberate = a.runner === 'local' || runnerBy === 'workspace-default' || runnerBy === 'server-fallback';
@@ -231,7 +259,7 @@ export function orchestratorTools(ctx: OrchestratorToolContext, ops: SessionOps 
                   (s, err) => report(err ? `Queued Session "${a.title}" could not start: ${err.message}` : `Queued Session "${a.title}" started now that a local slot is free: ${JSON.stringify(s)}`),
                   // The limit is full and Instabox is on: a box instead of waiting, unless it is local on purpose (above).
                   readInstaboxPrefs().enabled && !deliberate && (a.harness ?? 'claude') === 'claude'
-                    ? async () => startInBackground({ ...rest, runner: 'cloud', runnerReason: 'the local-agent limit was full, so a box instead of waiting', runnerBy: 'server-fallback' })
+                    ? async () => startInBackground({ ...rest, runner: 'cloud', runnerReason: 'the local-agent limit was full, so a box instead of waiting', runnerBy: 'server-fallback', runnerCode: 'default' })
                     : undefined,
                 ),
             });
