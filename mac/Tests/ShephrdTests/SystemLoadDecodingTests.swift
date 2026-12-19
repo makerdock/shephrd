@@ -73,7 +73,7 @@ final class SystemLoadDecodingTests: XCTestCase {
         XCTAssertEqual(r.accepted, true)
         XCTAssertEqual(r.id, "sq_1")
         XCTAssertEqual(r.slots.queue.first?.moving, true)
-        let pinned = try JSONDecoder().decode(SlotActionResult.self, from: Data(#"{"ok": true, "error": null, "slots": {"limit": 3, "agents": [{"paneId": "wG:p7", "status": "blocked", "counted": false, "released": "released (blocked > 30 min)", "ideas": true}], "queue": [{"id": "sq_2", "kind": "session", "label": "y", "canMoveToCloud": false, "explicitLocal": true, "canOverrideToCloud": true, "localOnly": {"code": "local-only-secret", "reason": "needs the Vercel token"}}]}}"#.utf8))
+        let pinned = try JSONDecoder().decode(SlotActionResult.self, from: Data(#"{"ok": true, "error": null, "slots": {"limit": 3, "agents": [{"paneId": "wG:p7", "name": "codex", "workspaceId": "wG", "source": "shephrd", "status": "blocked", "counted": false, "released": "released (blocked > 30 min)", "ideas": true}], "queue": [{"id": "sq_2", "kind": "session", "label": "y", "workspaceId": null, "queuedAt": 1, "position": 1, "reason": "full", "canMoveToCloud": false, "explicitLocal": true, "canOverrideToCloud": true, "localOnly": {"code": "local-only-secret", "reason": "needs the Vercel token"}}]}}"#.utf8))
         XCTAssertEqual(pinned.slots.queue.first?.localOnly?.code, "local-only-secret")
         XCTAssertEqual(pinned.slots.queue.first?.canOverrideToCloud, true)
         XCTAssertEqual(pinned.slots.agents.first?.counted, false)
