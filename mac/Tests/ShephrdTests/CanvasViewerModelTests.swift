@@ -71,16 +71,18 @@ final class CanvasViewerModelTests: XCTestCase {
         s.stored.source = CanvasSource(kind: "figma", fileKey: "K", pageId: "0:1", fileVersion: "v1")
         s.assets[h1] = Data([0x89, 0x50])
         let m = make(s)
+        m.backoff = .milliseconds(5)
         XCTAssertEqual(m.browser.caps, .standard)
         await m.load()
         XCTAssertEqual(m.browser.caps, .figma)
         m.handle(.assets(hashes: [h1, h2]))
         await settle()
         XCTAssertEqual(Set(s.assetCalls), [h1, h2])
+        XCTAssertEqual(s.assetCalls.filter { $0 == h2 }.count, 2, "a failed image is tried once more after a backoff")
         XCTAssertEqual(m.assetsFailed, 1, "the missing one stays a placeholder and is counted")
         m.handle(.assets(hashes: [h1]))
         await settle()
-        XCTAssertEqual(s.assetCalls.count, 2, "each hash is fetched once per load")
+        XCTAssertEqual(s.assetCalls.count, 3, "each hash is asked of the page once per load (the retry is the only repeat)")
     }
 
     func testAHandMadeCanvasKeepsTheStandardCaps() async {

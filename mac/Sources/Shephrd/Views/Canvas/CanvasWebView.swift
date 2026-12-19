@@ -183,7 +183,8 @@ final class CanvasBrowser: NSObject, WKNavigationDelegate, WKUIDelegate {
     }
 
     /// Replaces the page's scene; `version` becomes the base of its later saves.
-    func load(_ scene: CanvasScene, version: Int) { call("load", [scene, version], replacing: "load") }
+    /// `figma`: the canvas has a Figma source, so what the user adds is theirs (`props.local`) even on a page with no node yet.
+    func load(_ scene: CanvasScene, version: Int, figma: Bool = false) { call("load", [scene, version, ["figma": figma]], replacing: "load") }
 
     /// The host stored the last save: later saves carry `baseVersion = version`.
     func saved(version: Int) { call("saved", [version]) }
