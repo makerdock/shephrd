@@ -19,7 +19,7 @@ import { randomUUID } from 'node:crypto';
 import { type CapDecision, CapGate, type CloudCaps, checkCaps, readCaps } from './caps.ts';
 import { type BoxPlan, readInstaboxPrefs } from './prefs.ts';
 import { enabledCloudSkills } from '../skills/cloud-spec.ts';
-import { type BoxSkillSpec, type PreworkInput, PLUGIN_SKILLS, builtinSkillSpecs, describeUnpushed, launchScript, parseStages, parseUnpushed, prepareScript, preworkScript, unpushedScript } from './prework.ts';
+import { type BoxSkillSpec, type PreworkInput, NET_DIAG_PREFIX, PLUGIN_SKILLS, builtinSkillSpecs, describeUnpushed, launchScript, parseStages, parseUnpushed, prepareScript, preworkScript, unpushedScript } from './prework.ts';
 import { type Box, type BoxProvider, type ExecResult, BoxNameConflictError } from './provider.ts';
 import { nomacForBox, type NomacVerdict } from './nomac.ts';
 import { writeBoxEnv } from './envwrite.ts';
@@ -126,9 +126,13 @@ export function mergeBoxSkills(registry: readonly BoxSkillSpec[]): BoxSkillSpec[
 }
 
 /** Throws unless the script got to its last line. */
-function setupOk(out: ExecResult): void {
+export function setupOk(out: ExecResult): void {
   if (out.code === 0 && out.stdout.includes('SHEPHRD_PREWORK_OK')) return;
-  throw new CloudError(502, `Setting up the box failed (exit ${out.code}): ${(out.stderr || out.stdout).trim().split('\n').slice(-6).join(' | ')}`);
+  const lines = (out.stderr || out.stdout).trim().split('\n');
+  // The network-state line (`net_diag`, prework.ts) is pinned: the box prints it before its last words, and the slice would cut it.
+  const net = lines.findLast((l) => l.startsWith(NET_DIAG_PREFIX));
+  const shown = net === undefined ? lines.slice(-6) : [...lines.filter((l) => l !== net).slice(-5), net];
+  throw new CloudError(502, `Setting up the box failed (exit ${out.code}): ${shown.join(' | ')}`);
 }
 
 export class CloudBoxes {
