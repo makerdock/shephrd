@@ -14,6 +14,7 @@ import { loadGuard } from '../system/live.ts';
 import { originRepo } from '../cloud/repo.ts';
 import { cloud } from '../cloud/session.ts';
 import { stopNomac, nomacWithinCap, readNomacCap, validNomacCap, writeNomacCap } from '../cloud/nomac.ts';
+import { regrantWaitingBoxes } from '../cloud/nomac-grant.ts';
 import { type BoxControlDeps, controlBox } from './control.ts';
 import { assembleMachines, type MachineDeps } from './assemble.ts';
 import { fetchLiveMacs, readLeases, readStarters } from './nomac-macs.ts';
@@ -86,10 +87,14 @@ export function machinesRouter(fleet: Fleet, deps: MachineDeps = liveMachineDeps
     const out = await stopNomac(deps.nomac);
     res.status(out.stopped ? 200 : 409).json(out.stopped ? { ok: true, wasRunning: out.wasRunning } : { error: out.reason });
   });
+  const raiseNomacRegrant = () => regrantWaitingBoxes(new InstaboxProvider()).catch(() => undefined);
   r.put('/machines/nomac/cap', async (req, res) => {
     const v = (req.body as { dailyUsd?: unknown } | undefined)?.dailyUsd;
     if (v !== null && !validNomacCap(v)) return void res.status(400).json({ error: 'dailyUsd must be above 0 and at most 500, or null for the default' });
+    const before = readNomacCap();
     writeNomacCap(v);
+    // A higher cap frees the boxes that were waiting for a key.
+    if (readNomacCap() > before) void raiseNomacRegrant();
     res.json({ dailyUsd: readNomacCap(), ...(((await nomacWithinCap(deps.nomac)).ok) ? {} : { overCap: true }) });
   });
   return r;
