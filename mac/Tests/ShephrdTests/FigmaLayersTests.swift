@@ -58,4 +58,32 @@ final class FigmaLayersTests: XCTestCase {
         XCTAssertEqual(t.rows(expanded: [], query: "Layer 998", limit: 5).rows.count, 5)
         XCTAssertEqual(t.rows(expanded: [], query: "Layer 998", limit: 5).hidden, 15)
     }
+
+    /// A chain 20,000 deep with every node open: flattening is iterative (it overflowed the stack), and a layer at the bottom opens all its ancestors.
+    func testADeepChainIsFlattenedWithoutOverflowAndAncestorsHaveNoLimit() {
+        let depth = 20_000
+        var nodes = [n("d0", "L0", .frame)]
+        for i in 1..<depth { nodes.append(n("d\(i)", "L\(i)", .frame, parent: "d\(i - 1)")) }
+        let t = FigmaLayerTree(nodes: nodes)
+        let open = Set(nodes.map(\.id))
+        let r = t.rows(expanded: open)
+        XCTAssertEqual(r.rows.count, 600)
+        XCTAssertEqual(r.hidden, depth - 600)
+        XCTAssertEqual(r.rows.last?.depth, 599)
+        let anc = t.ancestors(of: "d\(depth - 1)")
+        XCTAssertEqual(anc.count, depth - 1, "no 64-level limit")
+        XCTAssertEqual(anc.first, "d0"); XCTAssertEqual(anc.last, "d\(depth - 2)")
+    }
+
+    func testAParentLoopEndsInsteadOfSpinning() {
+        let t = FigmaLayerTree(nodes: [n("a", "A", parent: "b"), n("b", "B", parent: "a")])
+        XCTAssertEqual(Set(t.ancestors(of: "a")), ["b"])
+    }
+
+    func testIndentKeepsStepping() {
+        XCTAssertEqual(FigmaLayerRow.indent(8), 96)
+        XCTAssertGreaterThan(FigmaLayerRow.indent(9), FigmaLayerRow.indent(8))
+        XCTAssertGreaterThan(FigmaLayerRow.indent(30), FigmaLayerRow.indent(12))
+        XCTAssertLessThanOrEqual(FigmaLayerRow.indent(20_000), 170)
+    }
 }

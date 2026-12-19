@@ -58,6 +58,11 @@ struct FigmaDesignView: View {
         }
     }
 
+    /// The cache keys of the open page tabs (a closed tab, or a page that was updated, loses its model).
+    private var openCanvasKeys: Set<String> {
+        Set(model.openPages.compactMap { id in model.page(id)?.canvasId.map { "\($0)#\(model.pageRevision[id] ?? 0)" } })
+    }
+
     /// The canvas model of the selected page, if it has one.
     private var currentCanvas: CanvasViewerModel? {
         guard case .page(let id) = model.tab, let p = model.page(id), let cid = p.canvasId, !model.importing.contains(id), model.importErrors[id] == nil else { return nil }
@@ -149,6 +154,7 @@ struct FigmaDesignView: View {
 
     @ViewBuilder private var addMenu: some View {
         let pages = model.closedPages
+        let allOpen = model.file != nil && pages.isEmpty && !model.openPages.isEmpty
         Menu {
             ForEach(pages) { p in Button(String(p.name.prefix(80))) { model.openPage(p.id) } }
         } label: {
@@ -156,15 +162,16 @@ struct FigmaDesignView: View {
         }
         .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
         .disabled(pages.isEmpty)
-        .help(model.file == nil ? "Open a file first" : pages.isEmpty ? "Every page is open" : "Open another page")
+        .help(model.file == nil ? "Open a file first" : model.livePages.isEmpty ? "This file has no pages" : allOpen ? "Every page is open" : pages.isEmpty ? "No other pages to open" : "Open another page")
         .accessibilityLabel("Open another page")
     }
 
     @ViewBuilder private var updateButton: some View {
+        // Ticks every second while a wait is on (the label counts down), and once a minute otherwise.
         if model.limitedUntil != nil {
             TimelineView(.periodic(from: .now, by: 1)) { ctx in updateLabelButton(ctx.date) }
         } else {
-            updateLabelButton(Date())
+            TimelineView(.everyMinute) { ctx in updateLabelButton(ctx.date) }
         }
     }
 
@@ -190,7 +197,12 @@ struct FigmaDesignView: View {
     @ViewBuilder private var content: some View {
         switch model.tab {
         case .files:
-            FigmaFilesGrid(model: model, openSettings: showKeys)
+            if let f = model.file, f.livePages.isEmpty {
+                state(spinner: false, "“\(Self.clip(f.name))” has no pages", "Figma lists no pages in this file. Update to check again, or pick another file.",
+                      action: ("Back to Files", { model.closeFile() }))
+            } else {
+                FigmaFilesGrid(model: model, openSettings: showKeys)
+            }
         case .page(let id):
             pageContent(id)
         }
@@ -297,24 +309,31 @@ struct FigmaDesignOverlay: ViewModifier {
             // Picking another page (tab, Workspace, Overview, idea) or opening another reader leaves it, as the other readers do.
             .onChange(of: ShellRoute.of(store)) { old, new in if !ShellRoute.samePage(old, new) { store.closeFigma() } }
             .onChange(of: store.viewingArtifact?.id) { if store.viewingArtifact != nil { store.closeFigma() } }
+            .onChange(of: openCanvasKeys) { _, keys in canvases.retain(keys) }
+            .onDisappear { canvases.removeAll() }
             .onChange(of: store.viewingPR?.id) { if store.viewingPR != nil { store.closeFigma() } }
             .onChange(of: store.viewingCanvas?.id) { if store.viewingCanvas != nil { store.closeFigma() } }
     }
 }
 
-/// The one canvas model the design workspace keeps alive: asking for another key drops (and tears down) the old one.
+/// One canvas model per open page tab: coming back to a tab shows the same model (no new download, no lost unsaved edit).
+/// `retain` drops (and tears down) the models of tabs that were closed or refreshed.
 @MainActor
 final class CanvasModelCache {
-    private var key: String?
-    private var current: CanvasViewerModel?
+    private(set) var models: [String: CanvasViewerModel] = [:]
 
     func model(_ key: String, make: () -> CanvasViewerModel) -> CanvasViewerModel {
-        if self.key == key, let current { return current }
-        current?.tearDown()
+        if let m = models[key] { return m }
         let m = make()
-        self.key = key; current = m
+        models[key] = m
         return m
     }
 
-    func existing(_ key: String) -> CanvasViewerModel? { self.key == key ? current : nil }
+    func existing(_ key: String) -> CanvasViewerModel? { models[key] }
+
+    func retain(_ keys: Set<String>) {
+        for (k, m) in models where !keys.contains(k) { m.tearDown(); models[k] = nil }
+    }
+
+    func removeAll() { retain([]) }
 }

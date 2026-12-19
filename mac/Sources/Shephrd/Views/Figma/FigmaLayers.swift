@@ -11,6 +11,11 @@ struct FigmaLayerRow: Identifiable, Equatable {
     /// Imported from Figma (read-only on the canvas) or the user's own mark.
     var isFigma: Bool
     var isLocal: Bool
+
+    /// The indent for a depth: 12 pt a level for the first 8, then 2 pt a level (so deeper layers still step in), up to 170 pt.
+    static func indent(_ depth: Int) -> CGFloat {
+        depth <= 8 ? CGFloat(depth) * 12 : min(170, 96 + CGFloat(depth - 8) * 2)
+    }
 }
 
 /// The open page's nodes as a tree for the Layers list. Built once per scene in O(n); rows are made on demand and capped, so a
@@ -61,25 +66,30 @@ struct FigmaLayerTree {
             }
             return (out, hidden)
         }
-        func walk(_ ids: [String], _ depth: Int) {
-            for id in ids {
-                guard let n = nodes[id] else { continue }
-                if out.count >= limit { hidden += 1 + (expanded.contains(id) ? subtreeSize(id) - 1 : 0); continue }
-                out.append(row(n, depth, flat: false))
-                if expanded.contains(id), let c = children[id] { walk(c, depth + 1) }
-            }
+        // Iterative: a chain 20,000 deep must not overflow the stack.
+        var stack: [(id: String, depth: Int)] = roots.reversed().map { ($0, 0) }
+        while let (id, depth) = stack.popLast() {
+            guard let n = nodes[id] else { continue }
+            if out.count >= limit { hidden += 1 + (expanded.contains(id) ? subtreeSize(id) - 1 : 0); continue }
+            out.append(row(n, depth, flat: false))
+            if expanded.contains(id), let c = children[id] { stack.append(contentsOf: c.reversed().map { ($0, depth + 1) }) }
         }
-        walk(roots, 0)
         return (out, hidden)
     }
 
-    private func subtreeSize(_ id: String) -> Int { 1 + (children[id] ?? []).reduce(0) { $0 + subtreeSize($1) } }
+    private func subtreeSize(_ id: String) -> Int {
+        var n = 0
+        var stack = [id]
+        while let x = stack.popLast() { n += 1; stack.append(contentsOf: children[x] ?? []) }
+        return n
+    }
 
     /// The ancestors of a node, outermost first (to open the branches that hold a selected layer).
     func ancestors(of id: String) -> [String] {
         var out: [String] = []
         var p = nodes[id]?.parentId
-        while let a = p, nodes[a] != nil, out.count < 64 { out.insert(a, at: 0); p = nodes[a]?.parentId }
-        return out
+        var seen = Set<String>([id])   // a malformed scene with a parent loop ends here instead of spinning
+        while let a = p, nodes[a] != nil, seen.insert(a).inserted { out.append(a); p = nodes[a]?.parentId }
+        return out.reversed()
     }
 }

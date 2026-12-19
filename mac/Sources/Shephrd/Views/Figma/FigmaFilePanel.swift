@@ -52,7 +52,7 @@ struct FigmaFilePanel: View {
             LazyVStack(spacing: 1) {
                 ForEach(list) { p in
                     PanelRow(icon: p.isImported ? "doc.fill" : "doc", title: p.name, trailing: p.removed == true ? "removed" : (p.isImported ? nil : "not imported"),
-                             selected: model.tab == .page(p.id), dim: p.removed == true) { model.openPage(p.id) }
+                             selected: model.tab == .page(p.id)) { model.openPage(p.id) }
                 }
                 if list.isEmpty { empty("This file has no pages.") }
             }.padding(6)
@@ -115,7 +115,7 @@ struct FigmaFilePanel: View {
             LazyVStack(spacing: 1) {
                 ForEach(list) { c in
                     let target = tree.nodeId(figmaId: c.id)
-                    PanelRow(icon: "puzzlepiece.extension", title: c.name, trailing: nil, selected: false, dim: target == nil,
+                    PanelRow(icon: "puzzlepiece.extension", title: c.name, trailing: nil, selected: false, onPage: target != nil,
                              help: target == nil ? "Not on the open page" : (c.description ?? "Show on the canvas")) { if let t = target { canvas?.reveal(t) } }
                 }
                 if list.isEmpty { empty("This file has no components.") }
@@ -134,7 +134,8 @@ private struct PanelRow: View {
     var title: String
     var trailing: String?
     var selected: Bool
-    var dim = false
+    /// A positive marker (an accent dot and "On this page"), not a dimmed row: dimming reads as disabled in dark mode.
+    var onPage = false
     var help: String?
     var action: () -> Void
     @State private var hover = false
@@ -145,9 +146,17 @@ private struct PanelRow: View {
                 Image(systemName: icon).font(.system(size: 11)).foregroundStyle(Theme.icon).frame(width: 16)
                 Text(title).font(Theme.font(12.5, selected ? .semibold : .regular)).lineLimit(1).truncationMode(.middle)
                 Spacer(minLength: 4)
+                if onPage {
+                    HStack(spacing: 4) {
+                        Circle().fill(Theme.accent).frame(width: 6, height: 6)
+                        Text("On this page").font(Theme.font(10.5, .medium)).foregroundStyle(Theme.text).lineLimit(1)
+                    }
+                    .fixedSize()
+                    .accessibilityElement(children: .combine)
+                }
                 if let trailing { Text(trailing).font(Theme.font(10.5)).foregroundStyle(Theme.textFaint).lineLimit(1) }
             }
-            .foregroundStyle(dim ? Theme.textFaint : Theme.textStrong)
+            .foregroundStyle(Theme.textStrong)
             .padding(.horizontal, 8).frame(height: 28)
             .background(RoundedRectangle(cornerRadius: 7, style: .continuous).fill(selected ? Theme.ink3 : hover ? Theme.ink1 : .clear))
             .contentShape(Rectangle())
@@ -166,7 +175,7 @@ private struct LayerRowView: View {
 
     var body: some View {
         HStack(spacing: 2) {
-            Color.clear.frame(width: CGFloat(min(row.depth, 8)) * 12)
+            Color.clear.frame(width: FigmaLayerRow.indent(row.depth))
             Button(action: toggle) {
                 Image(systemName: "chevron.right").font(.system(size: 8, weight: .bold)).rotationEffect(.degrees(row.expanded ? 90 : 0))
                     .frame(width: 14, height: 20).foregroundStyle(Theme.textFaint).opacity(row.hasChildren ? 1 : 0).contentShape(Rectangle())

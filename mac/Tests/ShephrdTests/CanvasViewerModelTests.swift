@@ -13,13 +13,14 @@ private final class FakeCanvasService: CanvasService {
     var holdSaves = false
     var assets: [String: Data] = [:]
     var assetCalls: [String] = []
+    var canvasCalls = 0
 
     init(version: Int = 3, nodes: [CanvasNode] = []) {
         stored = DesignCanvas(id: "cnv-0123456789ab", workspaceId: "w1", name: "Home", version: version, nodeCount: nodes.count, bytes: 10,
                               createdAt: 1, updatedAt: 2, scene: CanvasScene(nodes: nodes))
     }
 
-    func canvas(workspaceId: String, id: String) async throws -> DesignCanvas { stored }
+    func canvas(workspaceId: String, id: String) async throws -> DesignCanvas { canvasCalls += 1; return stored }
 
     func save(workspaceId: String, id: String, baseVersion: Int, scene: CanvasScene) async throws -> DesignCanvas {
         saves.append((baseVersion, scene))
@@ -91,6 +92,54 @@ final class CanvasViewerModelTests: XCTestCase {
         m.browser.caps = .figma
         await m.load()
         XCTAssertEqual(m.browser.caps, .standard)
+    }
+
+    /// A tab that comes back is not downloaded again, and an edit the server doesn't have yet survives it.
+    func testReappearingDoesNotFetchAgainAndKeepsAnUnsavedEdit() async {
+        let s = FakeCanvasService(version: 3)
+        let m = make(s)
+        await m.loadIfNeeded()
+        await m.loadIfNeeded()
+        XCTAssertEqual(s.canvasCalls, 1, "the second appearance reuses the loaded model")
+        s.failNext = URLError(.notConnectedToInternet)
+        m.handle(.save(baseVersion: 3, scene: scene("mine")))
+        await settle()
+        XCTAssertNotNil(m.unsaved)
+        await m.loadIfNeeded()
+        await m.load()   // even an explicit load (the page came up again) hands the edit back instead of fetching
+        XCTAssertEqual(s.canvasCalls, 1)
+        XCTAssertEqual(m.scene?.nodes.map(\.id), ["mine"])
+        XCTAssertNotNil(m.unsaved)
+    }
+
+    func testAFailedLoadIsTriedAgainOnTheNextAppearance() async {
+        let s = FakeCanvasService(version: 3)
+        let m = make(s)
+        await m.load()
+        XCTAssertEqual(s.canvasCalls, 1)
+        await m.reloadTheirs()
+        XCTAssertEqual(s.canvasCalls, 2)
+    }
+
+    func testTheCacheKeepsOneModelPerOpenPage() {
+        let cache = CanvasModelCache()
+        var made = 0
+        func mk(_ id: String) -> CanvasViewerModel {
+            made += 1
+            return CanvasViewerModel(ref: CanvasRef(workspaceId: "w1", id: id, name: id), service: FakeCanvasService(),
+                                     browser: CanvasBrowser(directory: nil, persistent: false))
+        }
+        let a1 = cache.model("A#0") { mk("A") }
+        let b = cache.model("B#0") { mk("B") }
+        let a2 = cache.model("A#0") { mk("A") }
+        XCTAssertTrue(a1 === a2, "A, then B, then A: the same model")
+        XCTAssertFalse(a1 === b)
+        XCTAssertEqual(made, 2)
+        cache.retain(["A#0"])
+        XCTAssertNil(cache.existing("B#0"), "a closed tab's model is dropped")
+        XCTAssertNotNil(cache.existing("A#0"))
+        cache.retain(["A#1"])
+        XCTAssertNil(cache.existing("A#0"), "an updated page (new revision) is loaded fresh")
     }
 
     func testAnEditIsSavedAgainstTheHeldVersionAndTheVersionAdvances() async {
