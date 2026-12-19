@@ -10,6 +10,8 @@ struct FigmaDesignView: View {
     var ref: FigmaRef
     var onClose: () -> Void
     @State private var model: FigmaDesignModel
+    /// The open page's canvas model, owned here so the file panel can read its layers; one at a time (a page's web view is heavy).
+    @State private var canvases = CanvasModelCache()
 
     init(ref: FigmaRef, api: APIClient, onClose: @escaping () -> Void) {
         self.ref = ref
@@ -28,10 +30,18 @@ struct FigmaDesignView: View {
         VStack(spacing: 0) {
             toolbar
             Rectangle().fill(Theme.line).frame(height: 1)
-            tabStrip
-            Rectangle().fill(Theme.line).frame(height: 1)
-            content
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            HStack(spacing: 0) {
+                if model.file != nil {
+                    FigmaFilePanel(model: model, canvas: currentCanvas)
+                    Rectangle().fill(Theme.line).frame(width: 1)
+                }
+                VStack(spacing: 0) {
+                    tabStrip
+                    Rectangle().fill(Theme.line).frame(height: 1)
+                    content
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                }
+            }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(Theme.surface)
@@ -46,6 +56,18 @@ struct FigmaDesignView: View {
             Button("") { onClose() }.keyboardShortcut("[", modifiers: .command).disabled(store.showPalette)
                 .buttonStyle(.plain).frame(width: 0, height: 0).opacity(0).accessibilityHidden(true)
         }
+    }
+
+    /// The canvas model of the selected page, if it has one.
+    private var currentCanvas: CanvasViewerModel? {
+        guard case .page(let id) = model.tab, let p = model.page(id), let cid = p.canvasId, !model.importing.contains(id), model.importErrors[id] == nil else { return nil }
+        return canvases.model("\(cid)#\(model.pageRevision[id] ?? 0)") { canvasModel(cid, p.name) }
+    }
+
+    private func canvasModel(_ cid: String, _ name: String) -> CanvasViewerModel {
+        let m = CanvasViewerModel(ref: CanvasRef(workspaceId: model.workspaceId, id: cid, name: name), service: store.api)
+        m.onSaved = { store.noteCanvasSaved($0) }
+        return m
     }
 
     private func showKeys() {
@@ -184,9 +206,9 @@ struct FigmaDesignView: View {
                 VStack(spacing: 0) {
                     if p.removed == true { banner("Figma no longer lists this page. This is the last copy that was imported.") }
                     else if p.truncated { banner("This page is larger than the 20,000-node limit, so part of it is left out.") }
-                    CanvasViewer(ref: CanvasRef(workspaceId: model.workspaceId, id: cid, name: p.name), api: store.api, embedded: true,
-                                 onSaved: { store.noteCanvasSaved($0) }, onClose: {})
-                        .id("\(cid)#\(model.pageRevision[id] ?? 0)")
+                    let key = "\(cid)#\(model.pageRevision[id] ?? 0)"
+                    CanvasViewer(model: canvases.model(key) { canvasModel(cid, p.name) }, embedded: true)
+                        .id(key)
                 }
             } else {
                 state(spinner: false, "“\(Self.clip(p.name))” is not imported yet", "Import it to open it here as a canvas.", action: ("Import page", { Task { await model.importPage(id) } }))
@@ -278,4 +300,21 @@ struct FigmaDesignOverlay: ViewModifier {
             .onChange(of: store.viewingPR?.id) { if store.viewingPR != nil { store.closeFigma() } }
             .onChange(of: store.viewingCanvas?.id) { if store.viewingCanvas != nil { store.closeFigma() } }
     }
+}
+
+/// The one canvas model the design workspace keeps alive: asking for another key drops (and tears down) the old one.
+@MainActor
+final class CanvasModelCache {
+    private var key: String?
+    private var current: CanvasViewerModel?
+
+    func model(_ key: String, make: () -> CanvasViewerModel) -> CanvasViewerModel {
+        if self.key == key, let current { return current }
+        current?.tearDown()
+        let m = make()
+        self.key = key; current = m
+        return m
+    }
+
+    func existing(_ key: String) -> CanvasViewerModel? { self.key == key ? current : nil }
 }

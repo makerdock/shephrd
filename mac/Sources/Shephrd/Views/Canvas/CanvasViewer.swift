@@ -25,8 +25,9 @@ struct CanvasViewer: View {
     }
 
     /// Off-screen renders and tests: a model built by the caller.
-    init(model: CanvasViewerModel, onClose: @escaping () -> Void = {}) {
+    init(model: CanvasViewerModel, embedded: Bool = false, onClose: @escaping () -> Void = {}) {
         self.onClose = onClose
+        self.embedded = embedded
         _model = State(initialValue: model)
     }
 

@@ -75,6 +75,11 @@ final class CanvasViewerModel {
     let browser: CanvasBrowser
     private(set) var status: Status = .loading
     private(set) var selectionCount = 0
+    /// The selected node ids (at most 200, as the page sends them): the Layers list highlights them.
+    private(set) var selectedIds: [String] = []
+    /// The newest scene the page holds (loaded, or its last save): the file panel's Layers list reads it. `sceneRevision` counts changes.
+    private(set) var scene: CanvasScene?
+    private(set) var sceneRevision = 0
     /// The server version the page's scene is based on.
     private(set) var version = 0
     /// A page-side error worth showing (the page posts at most 5).
@@ -110,7 +115,9 @@ final class CanvasViewerModel {
     }
 
     /// Off-screen renders: the viewer in a given state.
-    func showForSnapshot(status: Status, version: Int, selection: Int) {
+    func showForSnapshot(status: Status, version: Int, selection: Int, scene: CanvasScene? = nil, selectedIds: [String] = []) {
+        self.scene = scene
+        self.selectedIds = selectedIds
         self.status = status
         self.version = version
         selectionCount = selection
@@ -137,6 +144,8 @@ final class CanvasViewerModel {
     }
 
     private func show(_ c: DesignCanvas) {
+        scene = c.scene
+        sceneRevision += 1
         browser.caps = c.source?.isFigma == true ? .figma : .standard
         assetsAsked = []
         assetsFailed = 0
@@ -155,10 +164,13 @@ final class CanvasViewerModel {
             browser.setTheme(dark: dark)
         case .save(_, let scene):
             unsaved = scene
+            self.scene = scene
+            sceneRevision += 1
             if case .conflict = status { return }   // held until Reload / Keep mine
             Task { await flush() }
-        case .selection(let count, _):
+        case .selection(let count, let ids):
             selectionCount = count
+            selectedIds = ids
         case .copy(let svg, let png):
             Self.copyToPasteboard(svg: svg, png: png)
         case .error(let message):

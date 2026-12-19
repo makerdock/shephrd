@@ -6,6 +6,12 @@ import SwiftUI
 /// Update in each state, a file with no pages). No window, no server. The page area is blank: a web view does not draw off screen.
 @MainActor
 enum FigmaSnapshot {
+    private struct CanvasSnapshotService: CanvasService {
+        func canvas(workspaceId: String, id: String) async throws -> DesignCanvas { throw URLError(.cancelled) }
+        func save(workspaceId: String, id: String, baseVersion: Int, scene: CanvasScene) async throws -> DesignCanvas { throw URLError(.cancelled) }
+        func asset(workspaceId: String, id: String, hash: String) async throws -> Data { throw URLError(.cancelled) }
+    }
+
     private struct NoService: FigmaService {
         func figmaStatus(check: Bool) async throws -> FigmaStatus { throw URLError(.cancelled) }
         func figmaFiles(workspaceId: String) async throws -> [FigmaFile] { throw URLError(.cancelled) }
@@ -71,6 +77,33 @@ enum FigmaSnapshot {
         tabs("13-update-up-to-date", big, open: ["0:1"], tab: .page("0:1"), update: .upToDate(Date()), importing: ["0:1"])
         tabs("14-no-pages", file("K4", "Brand", pages: []), open: [], tab: .files)
         tabs("15-update-no-token", big, open: ["0:1"], tab: .page("0:1"), importing: ["0:1"], st: status(.unconfigured))
+
+        // The file panel (F7): Pages, Layers (open branches, search, selection, 20,000-node cap note), Components.
+        func node(_ id: String, _ name: String, _ type: CanvasNodeType, _ parent: String? = nil, local: Bool = false) -> CanvasNode {
+            CanvasNode(id: id, type: type, name: name, x: 0, y: 0, w: 10, h: 10, parentId: parent, props: local ? ["local": .bool(true)] : ["figma": .bool(true), "figmaId": .string("1:\(id)")])
+        }
+        var nodes = [node("f1", "Onboarding / welcome back — a really, really long frame name", .frame), node("t1", "Title", .text, "f1"), node("i1", "Hero image", .image, "f1"),
+                     node("g1", "Buttons", .group, "f1"), node("b1", "Primary", .rect, "g1"), node("v1", "Arrow", .vector, "g1"),
+                     node("n1", "check spacing", .text, "f1", local: true), node("f2", "日本語のフレーム 🎨", .frame), node("t2", "ホーム", .text, "f2"), node("f3", "", .frame)]
+        for i in 0..<40 { nodes.append(node("x\(i)", "Layer \(i)", .rect, "f2")) }
+        let scene = CanvasScene(nodes: nodes)
+        let panelFile = file("K1", "Design system", pages: [page("0:1", "Cover"), page("0:2", "Onboarding / welcome back — a screen with a really long page name", imported: false), page("0:3", "Icons")])
+        var withComponents = panelFile
+        withComponents.components = [FigmaComponentRef(id: "1:b1", name: "Button / Primary", description: "The main call to action"), FigmaComponentRef(id: "1:zz", name: "Card / Article, with a very long component name that keeps going", description: nil)]
+        func panel(_ name: String, _ f: FigmaFile?, section: FigmaFilePanel.Section, canvas: Bool, query: String = "", expanded: Set<String> = [], selected: [String] = [], tab: FigmaDesignModel.Tab = .page("0:1")) {
+            let m = FigmaDesignModel(workspaceId: "wA", service: NoService())
+            m.showForSnapshot(status: status(.ok), files: files, file: f, openPages: ["0:1"], tab: tab)
+            let c = CanvasViewerModel(ref: CanvasRef(workspaceId: "wA", id: "cnv-a1b2c3d4e6", name: "Cover"), service: CanvasSnapshotService(), browser: CanvasBrowser(directory: nil, persistent: false))
+            if canvas { c.showForSnapshot(status: .ready, version: 3, selection: selected.count, scene: scene, selectedIds: selected) }
+            draw(name, FigmaFilePanel(model: m, canvas: canvas ? c : nil, section: section, query: query, expanded: expanded).frame(height: 460).environment(store).environment(\.renderingSnapshot, true).background(Theme.surface), out)
+        }
+        panel("16-panel-pages", withComponents, section: .pages, canvas: true)
+        panel("17-panel-layers", withComponents, section: .layers, canvas: true, expanded: ["f1", "g1"], selected: ["b1"])
+        panel("18-panel-layers-search", withComponents, section: .layers, canvas: true, query: "layer 3")
+        panel("19-panel-layers-none", withComponents, section: .layers, canvas: true, query: "zzz")
+        panel("20-panel-layers-no-page", withComponents, section: .layers, canvas: false, tab: .files)
+        panel("21-panel-components", withComponents, section: .components, canvas: true)
+        panel("22-panel-components-empty", panelFile, section: .components, canvas: true)
         exit(0)
     }
 
