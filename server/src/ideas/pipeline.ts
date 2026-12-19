@@ -472,6 +472,19 @@ export class IdeaPipeline {
     }
   }
 
+  /**
+   * An agent of the idea reported: look at the idea now, as a tick would (finish runs whose output is there, start what is
+   * next), instead of waiting for the next one. Returns the label of the stage that is running (or stuck) for it, else null.
+   */
+  async recheckIdea(id: string): Promise<string | null> {
+    await this.locked(id, () => this.tickIdea(id));
+    this.publishCards();
+    const idea = this.deps.home.get(id);
+    const stored = getStoredIdea(id);
+    const open = idea?.items.find((it) => it.status !== 'done' && (stored?.items?.[it.id]?.status === 'working' || stored?.items?.[it.id]?.status === 'failed'));
+    return open ? labelOn(idea!, open.id) : null;
+  }
+
   private async tickIdea(id: string): Promise<void> {
     const idea = this.deps.home.get(id);
     const root = this.deps.home.root(id);
