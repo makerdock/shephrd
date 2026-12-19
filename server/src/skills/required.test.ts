@@ -1,93 +1,56 @@
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { describe, it } from 'node:test';
-import { ensureRequiredSkills, managedSkillDir, requiredBoxSkills, requiredSkillPresent, userSkillDir } from './required.ts';
-import { computedHash } from './hash.ts';
+import { requiredSkillPresent } from './required.ts';
 
-function box() {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'req-skills-'));
-  const home = path.join(root, 'home');
-  const dataDir = path.join(root, 'data');
-  fs.mkdirSync(home, { recursive: true });
-  fs.mkdirSync(dataDir, { recursive: true });
-  return { home, dataDir, opts: { home, dataDir } };
-}
-const put = (file: string, body: string) => {
-  fs.mkdirSync(path.dirname(file), { recursive: true });
-  fs.writeFileSync(file, body);
-};
-const tree = (dir: string): string[] => fs.readdirSync(dir, { recursive: true }).map(String).sort();
+const REPO = path.resolve(import.meta.dirname, '../../..');
+const SKILL = path.join(REPO, 'plugins/claude-code/skills/awwwards/SKILL.md');
+const home = () => fs.mkdtempSync(path.join(os.tmpdir(), 'req-skills-'));
 
-describe('required user skills', () => {
-  it('reports a missing skill when there is no source anywhere', () => {
-    const b = box();
-    assert.deepEqual(ensureRequiredSkills(b.opts), [{ name: 'awwwards', state: 'missing' }]);
-    assert.equal(requiredSkillPresent('awwwards', b.opts), false);
+describe('the awwwards skill is committed in the repo', () => {
+  it('has the user\'s exact text: name "awwwards", the Source line last, pinned hash', () => {
+    const text = fs.readFileSync(SKILL, 'utf8');
+    assert.match(text, /^---\nname: "awwwards"\ndescription: "Apply Awwwards-winning design principles/);
+    assert.ok(text.endsWith('that are not included here.\n'));
+    assert.ok(text.split('\n').at(-2)!.startsWith('Source: github.com/tponscr-debug/claude-skill-awwwards (MIT).'));
+    assert.equal(createHash('sha256').update(text).digest('hex'), 'e53aec26a5990c2b56be0a159080c72bca3a44c28eed737815dfe421148f1b02');
   });
 
-  it('a present user skill is kept and copied to the managed copy and ~/.agents/skills', () => {
-    const b = box();
-    put(path.join(userSkillDir('awwwards', b.opts), 'SKILL.md'), 'mine');
-    assert.deepEqual(ensureRequiredSkills(b.opts), [{ name: 'awwwards', state: 'present' }]);
-    assert.equal(fs.readFileSync(path.join(managedSkillDir('awwwards', b.opts), 'SKILL.md'), 'utf8'), 'mine');
-    assert.equal(fs.readFileSync(path.join(b.home, '.agents/skills/awwwards/SKILL.md'), 'utf8'), 'mine');
-    put(path.join(userSkillDir('awwwards', b.opts), 'SKILL.md'), 'edited');
-    ensureRequiredSkills(b.opts);
-    assert.equal(fs.readFileSync(path.join(managedSkillDir('awwwards', b.opts), 'SKILL.md'), 'utf8'), 'edited');
+  it('the checkout\'s .claude/skills/awwwards is a symlink to the same file', () => {
+    const link = path.join(REPO, '.claude/skills/awwwards');
+    assert.ok(fs.lstatSync(link).isSymbolicLink());
+    assert.equal(fs.realpathSync(path.join(link, 'SKILL.md')), SKILL);
+  });
+});
+
+describe('requiredSkillPresent', () => {
+  it('links the repo copy into a home that has none, so /awwwards resolves with no install', () => {
+    const h = home();
+    assert.equal(requiredSkillPresent('awwwards', { home: h, repoRoot: REPO }), true);
+    assert.equal(fs.realpathSync(path.join(h, '.claude/skills/awwwards/SKILL.md')), SKILL);
   });
 
-  it('restores from the managed copy after the skill vanishes', () => {
-    const b = box();
-    put(path.join(userSkillDir('awwwards', b.opts), 'SKILL.md'), 'mine');
-    ensureRequiredSkills(b.opts);
-    fs.rmSync(userSkillDir('awwwards', b.opts), { recursive: true });
-    assert.deepEqual(ensureRequiredSkills(b.opts), [{ name: 'awwwards', state: 'restored', from: 'managed' }]);
-    assert.equal(fs.readFileSync(path.join(userSkillDir('awwwards', b.opts), 'SKILL.md'), 'utf8'), 'mine');
+  it('is false (the landing step fails loudly) when the repo has no copy and none is installed', () => {
+    const empty = home();
+    assert.equal(requiredSkillPresent('awwwards', { home: home(), repoRoot: empty }), false);
   });
 
-  it('restores from the newest trash copy by copying: the trash is left exactly as it was', () => {
-    const b = box();
-    const trash = path.join(b.home, '.claude/plugins/.trash');
-    put(path.join(trash, '1-1-x-a/awwwards/skills/awwwards/SKILL.md'), 'old');
-    put(path.join(trash, '1-1-x-a/awwwards/.claude-plugin/plugin.json'), '{}');
-    fs.utimesSync(path.join(trash, '1-1-x-a/awwwards/skills/awwwards/SKILL.md'), new Date(1e12), new Date(1e12));
-    put(path.join(trash, '2-2-x-b/awwwards/skills/awwwards/SKILL.md'), 'new');
-    const before = tree(trash);
-    assert.deepEqual(ensureRequiredSkills(b.opts), [{ name: 'awwwards', state: 'restored', from: 'trash' }]);
-    assert.equal(fs.readFileSync(path.join(userSkillDir('awwwards', b.opts), 'SKILL.md'), 'utf8'), 'new');
-    assert.deepEqual(tree(trash), before);
-    assert.equal(fs.readFileSync(path.join(trash, '1-1-x-a/awwwards/skills/awwwards/SKILL.md'), 'utf8'), 'old');
-    // Restored once, then it comes from the managed copy even if the trash is gone.
-    fs.rmSync(userSkillDir('awwwards', b.opts), { recursive: true });
-    fs.rmSync(trash, { recursive: true });
-    assert.equal(ensureRequiredSkills(b.opts)[0]?.from, 'managed');
-  });
-
-  it('restores from the synced bucket when the trash has nothing', () => {
-    const b = box();
-    put(path.join(b.home, '.claude/plugins/synced/bucket1/awwwards/skills/awwwards/SKILL.md'), 'synced');
-    assert.equal(ensureRequiredSkills(b.opts)[0]?.from, 'synced');
-  });
-
-  it('never overwrites a folder that exists', () => {
-    const b = box();
-    put(path.join(userSkillDir('awwwards', b.opts), 'notes.txt'), 'not a skill');
-    put(path.join(managedSkillDir('awwwards', b.opts), 'SKILL.md'), 'managed');
-    assert.equal(ensureRequiredSkills(b.opts)[0]?.state, 'missing');
-    assert.equal(fs.readFileSync(path.join(userSkillDir('awwwards', b.opts), 'notes.txt'), 'utf8'), 'not a skill');
-    assert.equal(fs.existsSync(path.join(userSkillDir('awwwards', b.opts), 'SKILL.md')), false);
-  });
-
-  it('a cloud box gets it as a hashed tarball, and nothing when it is missing', () => {
-    const b = box();
-    assert.deepEqual(requiredBoxSkills(b.opts), []);
-    put(path.join(userSkillDir('awwwards', b.opts), 'SKILL.md'), 'mine');
-    const [spec] = requiredBoxSkills(b.opts);
-    assert.ok(spec && 'hash' in spec);
-    assert.equal(spec.name, 'awwwards');
-    assert.equal(spec.hash, computedHash(userSkillDir('awwwards', b.opts)));
-    assert.ok(fs.existsSync(spec.tarPath));
+  it('keeps a different local copy; replaces one identical to the repo\'s', () => {
+    const h = home();
+    const dir = path.join(h, '.claude/skills/awwwards');
+    fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(path.join(dir, 'SKILL.md'), 'mine');
+    assert.equal(requiredSkillPresent('awwwards', { home: h, repoRoot: REPO }), true);
+    assert.equal(fs.readFileSync(path.join(dir, 'SKILL.md'), 'utf8'), 'mine');
+    assert.ok(!fs.lstatSync(dir).isSymbolicLink());
+    const h2 = home();
+    const dir2 = path.join(h2, '.claude/skills/awwwards');
+    fs.mkdirSync(dir2, { recursive: true });
+    fs.copyFileSync(SKILL, path.join(dir2, 'SKILL.md'));
+    assert.equal(requiredSkillPresent('awwwards', { home: h2, repoRoot: REPO }), true);
+    assert.ok(fs.lstatSync(dir2).isSymbolicLink());
   });
 });
