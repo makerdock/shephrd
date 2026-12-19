@@ -205,7 +205,7 @@ final class FigmaDesignModelTests: XCTestCase {
     }
 
     func testWaitsAreSaidInPlainUnits() {
-        XCTAssertEqual(FigmaDesignModel.duration(1), "1 s"); XCTAssertEqual(FigmaDesignModel.duration(45), "45 s"); XCTAssertEqual(FigmaDesignModel.duration(120), "2 min")
+        XCTAssertEqual(FigmaDesignModel.duration(1), "1 s"); XCTAssertEqual(FigmaDesignModel.duration(45), "45 s"); XCTAssertEqual(FigmaDesignModel.duration(59), "59 s"); XCTAssertEqual(FigmaDesignModel.duration(60), "1 min"); XCTAssertEqual(FigmaDesignModel.duration(120), "2 min")
         XCTAssertEqual(FigmaDesignModel.duration(3600), "1 h"); XCTAssertEqual(FigmaDesignModel.duration(3900), "1 h 5 min")
     }
 
