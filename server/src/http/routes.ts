@@ -1,3 +1,4 @@
+import { sweepOpen } from '../supervisor/limits.ts';
 import express, { type Request, type Response } from 'express';
 import os from 'node:os';
 import { TAB_AGENT_KINDS, type CloseResult, type KnownWorkspaces, type NewTabResult, type ServerEvent, type TabAgentKind, type VerdictName } from '@shephrd/shared';
@@ -59,7 +60,7 @@ import { prodwatchRouter } from '../prodwatch/routes.ts';
 import { anomalyRouter } from '../prodwatch/anomaly-routes.ts';
 import { livePipeline } from '../prodwatch/pipeline-wire.ts';
 import { supervisorLink } from '../workspace-agent/card-reply.ts';
-import { supervisorReplyReport } from '../supervisor/reply.ts';
+import { safeReplyReport } from '../supervisor/reply.ts';
 import { playbookRouter } from '../playbook/routes.ts';
 import { logoRouter } from '../workspaces/logo-routes.ts';
 import { runnerPinRouter } from '../workspaces/runner-pin-routes.ts';
@@ -557,7 +558,9 @@ export function apiRouter(fleet: Fleet, skills: Pick<SkillsRouterOptions, 'servi
   // The Supervisor (supervisor/): one headless agent above every Workspace agent; its own tables, never `workspace_agents`.
   const supervisor = supervisorRouter(fleet, { agents: workspaceAgents.agents });
   // A Workspace agent's reply to a Supervisor instruction goes back as `[report] <Workspace> replied: …` (workspace-agent/agent.ts `instruct`).
-  workspaceAgents.agents.onSupervisorReply = (reply) => supervisor.agent.replied(reply, supervisorReplyReport(fleet, reply));
+  workspaceAgents.agents.onSupervisorReply = (reply) => supervisor.agent.replied(reply, safeReplyReport(fleet, reply));
+  // After a restart no reply can come for an instruction the new agents know nothing about: none counts as unanswered (supervisor/limits.ts).
+  sweepOpen((ws, requestId) => workspaceAgents.agents.get(ws).instructionPending(requestId));
   // Typed replies on a Needs-you card land in its chat; button picks are reported to it (workspace-agent/card-reply.ts).
   supervisorLink.deliver = (message) => supervisor.agent.send(message);
   supervisorLink.report = (message) => supervisor.agent.report(message);

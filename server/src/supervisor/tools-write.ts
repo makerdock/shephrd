@@ -169,7 +169,7 @@ export const writeTools: SupervisorToolBuilder = (ctx) => {
           if (!ws.root) throw new Error(`${ws.name} has no folder, so it has no Workspace agent.`);
           const agents = needed(ctx.agents, 'agents');
           if (ctx.turn) {
-            const why = checkInstruction(ws.id, ws.profile?.name ?? ws.name, caps(), ctx.turn);
+            const why = checkInstruction(ws.id, ws.profile?.name ?? ws.name, caps(), ctx.turn, Date.now(), (id, rid) => ctx.agents?.get(id).instructionPending?.(rid) ?? true);
             if (why) return { outcome: 'refused', detail: why, result: why };
           }
           agents.get(ws.id).instruct(instructionText(body, kind, subject || undefined), requestId, subject || undefined);
