@@ -219,9 +219,9 @@ const checkId = (id: string) => {
  */
 export function execResult(r: CliResult): ExecResult {
   try {
-    const j = JSON.parse(r.stdout) as { stdout?: string; stderr?: string; exitCode?: number; error?: { message?: unknown } };
+    const j = JSON.parse(r.stdout) as { stdout?: string; stderr?: string; exitCode?: number; truncated?: boolean; error?: { message?: unknown } };
     const why = typeof j.error?.message === 'string' ? j.error.message : '';
-    return { code: typeof j.exitCode === 'number' ? j.exitCode : r.code || (why ? 1 : 0), stdout: j.stdout ?? '', stderr: redact(j.stderr ?? why) };
+    return { code: typeof j.exitCode === 'number' ? j.exitCode : r.code || (why ? 1 : 0), stdout: j.stdout ?? '', stderr: redact(j.stderr ?? why), ...(j.truncated ? { truncated: true } : {}) };
   } catch {
     return { code: r.code || 1, stdout: '', stderr: redact(r.stderr.trim().slice(0, 2000)) };
   }
