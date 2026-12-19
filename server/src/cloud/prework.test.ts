@@ -141,7 +141,7 @@ test('no box script ever rm -rf an empty variable, $HOME, ~ or /', async () => {
     inboxWriteScript: [[{ id: 'a-1', json: '{}' }]],
     unpushedScript: ['makerdock/shephrd'],
     pluginRefreshScript: ['main'],
-    pluginSkillsInstallScript: [['plan-lens']],
+    pluginSkillsInstallScript: [['plan-lens', 'awwwards']],
     skillsInstallScript: [],
     ensureToolsScript: [],
     ensureNomacScript: [],

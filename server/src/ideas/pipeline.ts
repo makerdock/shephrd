@@ -1154,7 +1154,7 @@ export class IdeaPipeline {
 }
 
 /** The landing item's error when the /awwwards skill is not installed. */
-export const LANDING_SKILL_ERROR = 'awwwards skill not installed. Install it as a user skill (~/.claude/skills/awwwards), then Retry.';
+export const LANDING_SKILL_ERROR = 'awwwards skill not installed. It ships in the repo at plugins/claude-code/skills/awwwards; check that ~/.claude/skills/awwwards links to it (restart Shephrd), then Retry.';
 
 /** What a document run's item says while its agent works. */
 function workingDetail(item: IdeaItemId, file: string): string {
