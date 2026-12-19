@@ -12,6 +12,7 @@ import { MAX_UPLOAD_BYTES, UPLOADS_PER_MINUTE, UPLOAD_TYPES, UploadError, attach
 import { IDEAS_UPLOAD_KEY, newIdea, startIdeaAgent } from './agent.ts';
 import { IdeaError, ideaFile, ideasHome } from './home.ts';
 import { IdeaPipeline, fleetDeps } from './pipeline.ts';
+import { setLiveIdeaPipeline } from './job-caller.ts';
 import { IdeaArchiver, fleetArchiveDeps } from './archive.ts';
 import { type GraduateDeps, graduateDeps, graduateIdea, previewGraduation } from './graduate.ts';
 import { deleteNote, editNote, jotIdea, startNote } from './notes.ts';
@@ -83,6 +84,7 @@ export function ideasRouter(fleet: Fleet, opts: { now?: () => number; pipeline?:
   if (!opts.pipeline) {
     pipeline.start();
     ideasHome.on('ideas', () => void pipeline.tick());
+    setLiveIdeaPipeline(pipeline);
   }
 
   /** The idea's live agent pane, or a 404 already sent. */

@@ -283,7 +283,37 @@ export const MAX_NOMAC_DAILY_USD = 500;
 const prefsFile = () => path.join(config.dataDir, 'nomac.json');
 export const validNomacCap = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v) && v > 0 && v <= MAX_NOMAC_DAILY_USD;
 
-export function readNomacCap(env: NodeJS.ProcessEnv = process.env): number {
+const todayFile = () => path.join(config.dataDir, 'nomac-today.json');
+const utcDay = (now: number | Date) => new Date(now).toISOString().slice(0, 10);
+
+/** Today's (UTC) raised cap, or null: another day's file is ignored, so the override reverts at 00:00 UTC with no cleanup. */
+export function readNomacCapToday(now: number | Date = Date.now()): number | null {
+  try {
+    const o = JSON.parse(fs.readFileSync(todayFile(), 'utf8')) as { day?: unknown; dailyUsd?: unknown };
+    return o.day === utcDay(now) && validNomacCap(o.dailyUsd) ? o.dailyUsd : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Raise (or set) the cap for today (UTC) only. The permanent value (`nomac.json`, the Machines page) is not touched. */
+export function writeNomacCapToday(dailyUsd: number, now: number | Date = Date.now()): void {
+  if (!validNomacCap(dailyUsd)) throw new Error('dailyUsd must be above 0 and at most 500');
+  fs.mkdirSync(config.dataDir, { recursive: true });
+  const tmp = `${todayFile()}.${process.pid}.tmp`;
+  fs.writeFileSync(tmp, `${JSON.stringify({ day: utcDay(now), dailyUsd })}\n`, { mode: 0o600 });
+  fs.renameSync(tmp, todayFile());
+}
+
+/** The cap in force now: today's override, else `nomac.json`, else the environment, else the default. */
+export function readNomacCap(env: NodeJS.ProcessEnv = process.env, now: number | Date = Date.now()): number {
+  const today = readNomacCapToday(now);
+  if (today !== null) return today;
+  return readNomacCapBase(env);
+}
+
+/** The permanent cap (no day override): what the Machines page sets. */
+export function readNomacCapBase(env: NodeJS.ProcessEnv = process.env): number {
   try {
     const v = (JSON.parse(fs.readFileSync(prefsFile(), 'utf8')) as { dailyUsd?: unknown }).dailyUsd;
     if (validNomacCap(v)) return v;

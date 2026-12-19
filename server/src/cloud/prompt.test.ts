@@ -168,6 +168,7 @@ describe('messages to a cloud mirror pane', () => {
     const r = execResult({ code: 1, stdout: JSON.stringify({ error: { code: 'cli_error', message: 'sandbox m_1 is paused; run `instabox resume m_1`' } }), stderr: 'instabox: error' });
     assert.deepEqual(r, { code: 1, stdout: '', stderr: 'sandbox m_1 is paused; run `instabox resume m_1`' });
     assert.deepEqual(execResult({ code: 0, stdout: '{"stdout":"a","stderr":"b","exitCode":3}', stderr: '' }), { code: 3, stdout: 'a', stderr: 'b' });
+    assert.deepEqual(execResult({ code: 0, stdout: '{"stdout":"a","stderr":"","exitCode":0,"truncated":true}', stderr: '' }), { code: 0, stdout: 'a', stderr: '', truncated: true });
     down = r.stderr;
     const out = await send('hello?');
     down = null;
