@@ -21,6 +21,10 @@ struct WorkspaceCanvasesSection: View {
                         .contentTransition(.numericText())
                 }
                 Spacer()
+                Button { store.openFigma(workspaceId: workspace.id) } label: { Label("Figma", systemImage: "square.on.square") }
+                    .buttonStyle(OutlineCapsuleButtonStyle(size: 12, horizontal: 10, height: 24))
+                    .disabled(store.demo)
+                    .help("Open Figma files in this Workspace")
                 Button { create() } label: { Label("New", systemImage: "plus") }
                     .buttonStyle(OutlineCapsuleButtonStyle(size: 12, horizontal: 10, height: 24))
                     .disabled(creating || store.demo)
@@ -65,7 +69,7 @@ struct WorkspaceCanvasRow: View {
     @State private var hover = false
 
     var body: some View {
-        Button { store.openCanvas(canvas) } label: {
+        Button { store.openCanvasOrFigma(canvas) } label: {
             VStack(alignment: .leading, spacing: 3) {
                 Text(canvas.name).font(Theme.font(13.5, .semibold)).foregroundStyle(Theme.textStrong).lineLimit(2)
                     .multilineTextAlignment(.leading)

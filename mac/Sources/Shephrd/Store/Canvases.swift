@@ -33,7 +33,7 @@ extension AppStore {
     /// A stored version (create or save): the list's row follows it.
     func noteCanvasSaved(_ c: DesignCanvas) {
         let row = CanvasSummary(id: c.id, workspaceId: c.workspaceId, name: c.name, version: c.version, nodeCount: c.nodeCount,
-                                bytes: c.bytes, createdAt: c.createdAt, updatedAt: c.updatedAt)
+                                bytes: c.bytes, createdAt: c.createdAt, updatedAt: c.updatedAt, source: c.source)
         var list = canvases[c.workspaceId] ?? []
         list.removeAll { $0.id == c.id }
         list.append(row)

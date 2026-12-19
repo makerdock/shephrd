@@ -10,12 +10,15 @@ struct CanvasViewer: View {
     @Environment(AppStore.self) private var store
     @Environment(\.colorScheme) private var scheme
     var onClose: () -> Void
+    /// Inside the Figma design workspace: no toolbar or Back of its own (that view has them); the save status floats at the corner.
+    var embedded = false
     @State private var model: CanvasViewerModel
     /// Back with a change the server never stored: asks before dropping it.
     @State private var confirmClose = false
 
-    init(ref: CanvasRef, api: APIClient, onSaved: ((DesignCanvas) -> Void)? = nil, onClose: @escaping () -> Void) {
+    init(ref: CanvasRef, api: APIClient, embedded: Bool = false, onSaved: ((DesignCanvas) -> Void)? = nil, onClose: @escaping () -> Void) {
         self.onClose = onClose
+        self.embedded = embedded
         let model = CanvasViewerModel(ref: ref, service: api)
         model.onSaved = onSaved
         _model = State(initialValue: model)
@@ -29,8 +32,10 @@ struct CanvasViewer: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            toolbar
-            Rectangle().fill(Theme.line).frame(height: 1)
+            if !embedded {
+                toolbar
+                Rectangle().fill(Theme.line).frame(height: 1)
+            }
             if case .conflict = model.status {
                 ConflictBar(reload: { Task { await model.reloadTheirs() } }, keepMine: { Task { await model.keepMine() } })
                     .motionTransition(Motion.item)
@@ -41,6 +46,9 @@ struct CanvasViewer: View {
                 overlay
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .overlay(alignment: .topTrailing) {
+                if embedded, !Self.chip(model.status).text.isEmpty { statusChip.padding(.horizontal, 10).padding(.vertical, 5).background(.thinMaterial, in: Capsule()).padding(10) }
+            }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(Theme.surface)
@@ -51,8 +59,10 @@ struct CanvasViewer: View {
         .onChange(of: scheme) { model.setDark(scheme == .dark) }
         .onDisappear { model.tearDown() }
         .background {
-            Button("") { close() }.keyboardShortcut("[", modifiers: .command).disabled(store.showPalette || confirmClose)
-                .buttonStyle(.plain).frame(width: 0, height: 0).opacity(0).accessibilityHidden(true)
+            if !embedded {
+                Button("") { close() }.keyboardShortcut("[", modifiers: .command).disabled(store.showPalette || confirmClose)
+                    .buttonStyle(.plain).frame(width: 0, height: 0).opacity(0).accessibilityHidden(true)
+            }
         }
         .confirmationDialog("Close without saving?", isPresented: $confirmClose, titleVisibility: .visible) {
             Button("Discard changes", role: .destructive) { onClose() }
