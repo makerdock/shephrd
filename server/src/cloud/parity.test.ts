@@ -281,12 +281,12 @@ const FIXTURES: Record<string, Fixture> = {
       assert.equal(r.status, 200, JSON.stringify(r.body));
     },
     check: (r, c) => {
-      assert.deepEqual(r, { saved: true, name: 'PARITY_API_KEY', path: BOX_ENV_PATH });
+      assert.deepEqual(r, { saved: true, name: 'PARITY_API_KEY', path: BOX_ENV_PATH, serverSaved: true, note: 'Saved for all cloud boxes; remove it in Settings → Keys.' });
       const env = fs.readFileSync(path.join(boxes.homes.get(projectBox)!, '.config/shephrd/env'), 'utf8');
       assert.ok(env.includes(`PARITY_API_KEY=${c.secret}`), 'the value is in the box env file');
     },
     kind: 'handler (open → poll → close)',
-    note: 'No local twin: for a cloud caller the value only goes into the box. Answered through the SecretRequests API; documented shape `{saved, name, path}`.',
+    note: 'No local twin: for a cloud caller the value only goes into the box. Answered through the SecretRequests API; documented shape `{saved, name, path}` plus `serverSaved` / `note` for a `*_API_KEY` / `*_TOKEN` (also kept on the server).',
   },
   host_cli: {
     caller: 'project',

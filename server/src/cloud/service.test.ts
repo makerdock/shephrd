@@ -7,7 +7,7 @@ import { beforeEach, test } from 'node:test';
 import { config } from '../config.ts';
 import { readCaps } from './caps.ts';
 import { chooseRunner } from './default-runner.ts';
-import { type CliResult, CliMissingError, bundledCli, findCli, linuxCost, type spawnCli } from './instabox.ts';
+import { type CliResult, CliMissingError, VERIFIED_CLI, locateCli, boxState, execResult, toBox, bundledCli, checkCli, checkedCli, findCli, linuxCost, type spawnCli } from './instabox.ts';
 import { readSettings } from './lifecycle.ts';
 import { readInstaboxPrefs, writeInstaboxPrefs } from './prefs.ts';
 import { Instabox, parseLogin, planOf } from './service.ts';
@@ -154,8 +154,10 @@ test('default runner: a box when on and possible; an explicit choice wins; other
   };
   assert.equal(pick(on), 'cloud/global-default');
   assert.equal(pick({ ...on, harness: 'claude' }), 'cloud/global-default');
-  assert.equal(pick({ ...on, runner: 'local' }), 'local/workspace-agent');
+  assert.equal(pick({ ...on, runner: 'local', localReason: 'user-asked' }), 'local/workspace-agent');
+  assert.equal(pick({ ...on, runner: 'local' }), 'cloud/global-default');
   assert.equal(pick({ ...on, enabled: false }), 'local/global-default');
+  assert.equal(chooseRunner({ ...on, enabled: false }).reason, 'Instabox unavailable (turned off in Settings)');
   assert.equal(pick({ ...on, enabled: false, runner: 'cloud' }), 'cloud/workspace-agent');
   assert.match(chooseRunner({ ...on, harness: 'codex' }).note!, /codex/);
   assert.match(chooseRunner({ ...on, repo: null }).note!, /GitHub origin/);
@@ -166,7 +168,9 @@ test('default runner: agent → Workspace pin → auto, and the server fallbacks
   const on = { enabled: true, repo: 'o/r', committed: true };
   const reason = 'needs this machine: uses the Simulator';
   // The agent's explicit runner and reason beat any pin.
-  assert.deepEqual(chooseRunner({ ...on, pin: 'cloud', runner: 'local', reason }), { runner: 'local', note: null, reason, chosenBy: 'workspace-agent' });
+  const asked = chooseRunner({ ...on, pin: 'cloud', runner: 'local', localReason: 'local-only-secret', reason });
+  assert.deepEqual([asked.runner, asked.chosenBy, asked.code, asked.note], ['local', 'workspace-agent', 'local-only-secret', null]);
+  assert.ok(asked.reason.endsWith(reason));
   assert.equal(chooseRunner({ ...on, pin: 'local', runner: 'cloud', reason: 'no local state' }).runner, 'cloud');
   // A pin beats auto, in both directions, even with Instabox on/off.
   const local = chooseRunner({ ...on, pin: 'local' });
@@ -179,7 +183,7 @@ test('default runner: agent → Workspace pin → auto, and the server fallbacks
     [{ ...on, pin: 'cloud' as const, repo: null }, /GitHub origin/],
     [{ ...on, pin: 'cloud' as const, committed: false }, /no commits/],
     [{ ...on, pin: 'cloud' as const, harness: 'codex' as const }, /codex/],
-    [{ ...on, pin: 'cloud' as const, enabled: false }, /Instabox is off/],
+    [{ ...on, pin: 'cloud' as const, enabled: false }, /turned off in Settings/],
   ] as const) {
     const c = chooseRunner(facts);
     assert.deepEqual([c.runner, c.chosenBy], ['local', 'server-fallback']);
@@ -189,7 +193,7 @@ test('default runner: agent → Workspace pin → auto, and the server fallbacks
   assert.equal(chooseRunner({ ...on, pin: 'auto', repo: null }).chosenBy, 'server-fallback');
   assert.equal(chooseRunner({ ...on, pin: 'auto' }).chosenBy, 'global-default');
   // An agent's runner with no reason still records one.
-  assert.match(chooseRunner({ ...on, runner: 'local' }).reason, /Workspace agent/);
+  assert.match(chooseRunner({ ...on, runner: 'cloud' }).reason, /Workspace agent/);
 });
 
 // ---- Sign-in -----------------------------------------------------------------------------------------------------
@@ -305,4 +309,141 @@ test('parseLogin: only an instabox.sh page counts', () => {
   assert.equal(parseLogin('open https://evil.example/instabox.sh and enter the code: ABCD-1234'), null);
   assert.equal(parseLogin('open https://auth.instabox.sh.evil.example/x code: ABCD-1234'), null);
   assert.equal(parseLogin('open https://auth.instabox.sh/device'), null);
+});
+
+/** A fake `npm i -g instabox` layout: <root>/lib/node_modules/instabox/{bin/instabox.mjs,cli/<native>} and a PATH dir. */
+function npmLayout() {
+  const root = fs.mkdtempSync(path.join(config.dataDir, 'npm-'));
+  const pkg = path.join(root, 'lib', 'node_modules', 'instabox');
+  const wrapper = path.join(pkg, 'bin', 'instabox.mjs');
+  const native = path.join(pkg, 'cli', `instabox-${process.platform}-${process.arch === 'x64' ? 'amd64' : process.arch}`);
+  for (const f of [wrapper, native]) {
+    fs.mkdirSync(path.dirname(f), { recursive: true });
+    fs.writeFileSync(f, '#!/bin/sh\n', { mode: 0o755 });
+  }
+  const bin = path.join(root, 'bin');
+  fs.mkdirSync(bin);
+  return { root, pkg, wrapper, native: fs.realpathSync(native), bin, own: path.join(bin, 'instabox') };
+}
+
+test('findCli: a PATH copy that is the npm wrapper (or a symlink to it) resolves to the native binary', () => {
+  const l = npmLayout();
+  const none = path.join(l.root, 'none');
+  fs.symlinkSync(l.wrapper, l.own);
+  assert.equal(findCli(l.bin, none), l.native, 'symlink to the .mjs');
+  fs.rmSync(l.own);
+  fs.symlinkSync('../lib/node_modules/instabox/bin/instabox.mjs', l.own);
+  assert.equal(findCli(l.bin, none), l.native, 'relative symlink, as npm makes it');
+  fs.rmSync(l.own);
+  fs.copyFileSync(l.wrapper, path.join(l.pkg, 'bin', 'instabox'));
+  assert.equal(findCli(path.join(l.pkg, 'bin'), none), l.native, 'the wrapper named instabox inside bin/');
+  fs.symlinkSync(l.native, l.own);
+  assert.equal(fs.realpathSync(findCli(l.bin, none)!), l.native, 'a symlink to the native binary runs that binary');
+  fs.rmSync(l.native);
+  fs.rmSync(l.own);
+  fs.symlinkSync(l.wrapper, l.own);
+  assert.equal(findCli(l.bin, none), null, 'no native build: the wrapper is skipped, never run');
+  fs.rmSync(l.root, { recursive: true });
+});
+
+test('findCli: a native binary in a plain bin dir is left alone; SHEPHRD_INSTABOX_BIN wins unresolved', () => {
+  const dir = fs.mkdtempSync(path.join(config.dataDir, 'cli-'));
+  fs.mkdirSync(path.join(dir, 'bin'));
+  const own = path.join(dir, 'bin', 'instabox');
+  fs.writeFileSync(own, '', { mode: 0o755 });
+  assert.equal(findCli(path.join(dir, 'bin'), path.join(dir, 'x')), own);
+  process.env.SHEPHRD_INSTABOX_BIN = '/bin/false';
+  try {
+    assert.equal(findCli(path.join(dir, 'bin')), '/bin/false');
+    assert.equal(checkedCli('/bin/false', () => assert.fail('not probed')), null);
+  } finally {
+    delete process.env.SHEPHRD_INSTABOX_BIN;
+  }
+  fs.rmSync(dir, { recursive: true });
+});
+
+const FIX = path.join(import.meta.dirname, 'fixtures', 'instabox-0.8.805');
+const fixture = (n: string) => fs.readFileSync(path.join(FIX, n), 'utf8');
+/** The real 0.8.805 `--version` and `--help` output, as the fake CLI. */
+const real0805 = (_bin: string, args: string[]) => {
+  if (args[0] === '--version') return fixture('version.txt');
+  return fixture(`help-${args.slice(0, -1).join('-')}.txt`);
+};
+
+test('checkCli: the real 0.8.805 help passes; the verified version is recorded', () => {
+  const r = checkCli('/x/instabox', real0805);
+  assert.deepEqual([r.problems, r.warnings, r.version], [[], [], VERIFIED_CLI]);
+  assert.equal(JSON.parse(fixture('signed-out.json')).error.code, 'not_logged_in');
+});
+
+test('checkCli: a missing flag names the binary and the fix; another version only warns', () => {
+  const old = (b: string, a: string[]) => (a[0] === '--version' ? 'instabox 0.8.338+abc\n' : real0805(b, a).replace(/^\s+--env-file\b.*$/m, ''));
+  const r = checkCli('/x/instabox', old);
+  assert.match(r.problems[0]!, /`create` has no --env-file/);
+  assert.match(r.problems.at(-1)!, /native binary .*instabox update/);
+  assert.match(r.warnings[0]!, /older than 0\.8\.805/);
+  const newer = checkCli('/x/instabox', (b, a) => (a[0] === '--version' ? 'instabox 0.9.1+abc\n' : real0805(b, a)));
+  assert.deepEqual([newer.problems.length, newer.warnings.length], [0, 1]);
+  const wrapper = checkCli('/x/instabox', () => { throw new Error('node: -: not found'); });
+  assert.match(wrapper.problems[0]!, /did not run \(node: -: not found\)/);
+});
+
+test('0.8.805 fixtures: ls, secrets ls, usage and exec parse into what Shephrd reads', () => {
+  const ls = JSON.parse(fixture('ls.json')) as Parameters<typeof toBox>[0][];
+  assert.ok(Array.isArray(ls), 'ls is a top-level array, not {items}');
+  const boxes = ls.map(toBox);
+  assert.deepEqual(boxes.map((b) => [b.state, b.meta.shephrd, typeof b.createdAt]), [['running', '1', 'number'], ['paused', '1', 'number']]);
+  assert.equal(boxState('suspended'), 'paused');
+
+  const items = (JSON.parse(fixture('secrets-ls.json')) as { items: { name: string; hosts: string[] }[] }).items;
+  assert.deepEqual([items[0]!.name, items[0]!.hosts], ['GH_TOKEN', ['api.github.com', 'github.com']]);
+
+  // No `costUSD` in 0.8.805: runtime + storage + egress, leased Macs left out ($12 in the fixture).
+  const usage = JSON.parse(fixture('usage.json')) as { cost: Parameters<typeof linuxCost>[0] };
+  assert.ok(Math.abs(linuxCost(usage.cost)! - 0.8) < 1e-9);
+  assert.equal(linuxCost({ costUSD: 13, macosUSD: 12 }), 1, '0.8.338 sent a total');
+  assert.equal(linuxCost({}), null);
+
+  const ran = execResult({ code: 0, stdout: fixture('exec.json'), stderr: '' });
+  assert.deepEqual([ran.code, ran.stdout, ran.stderr], [0, 'hi\n', '']);
+  const failed = execResult({ code: 7, stdout: JSON.stringify({ stdout: '', stderr: 'boom', exitCode: 7, truncated: true }), stderr: '' });
+  assert.deepEqual([failed.code, failed.stderr], [7, 'boom']);
+});
+
+test('linuxCost: on a real 0.8.805 period (Dec 1-19) runtimeUSD is vCPU + memory, and leased Macs stay out', () => {
+  const real = { vcpuUSD: 7.448721630453333, memUSD: 8.379811834260014, runtimeUSD: 15.828533464713347, macosUSD: 0.3275 };
+  assert.ok(Math.abs(real.vcpuUSD + real.memUSD - real.runtimeUSD) < 1e-9, 'vcpuUSD and memUSD are inside runtimeUSD: not added again');
+  assert.equal(linuxCost(real), real.runtimeUSD, 'no storage or egress given: runtime alone, macosUSD not added');
+  assert.ok(Math.abs(linuxCost({ ...real, storageUSD: 1.5, egressUSD: 0.25 })! - (real.runtimeUSD + 1.75)) < 1e-9);
+});
+
+test('findCli: a wrapper with no native binary is skipped for the next PATH entry or the installed one', () => {
+  const l = npmLayout();
+  fs.rmSync(l.native);
+  fs.symlinkSync(l.wrapper, l.own);
+  const other = fs.mkdtempSync(path.join(config.dataDir, 'cli-'));
+  fs.writeFileSync(path.join(other, 'instabox'), '', { mode: 0o755 });
+  const sp = [l.bin, other].join(path.delimiter);
+  assert.equal(findCli(sp, path.join(l.root, 'none')), path.join(other, 'instabox'), 'a later native entry wins');
+  const ours = bundledCli(path.join(l.root, 'tools'));
+  fs.mkdirSync(path.dirname(ours), { recursive: true });
+  fs.writeFileSync(ours, '', { mode: 0o755 });
+  assert.equal(findCli(l.bin, ours), ours, 'else the installed one');
+  fs.rmSync(l.root, { recursive: true });
+  fs.rmSync(other, { recursive: true });
+});
+
+test('findCli: a bare .mjs or node-shebang script on PATH is a wrapper; with nothing native left it is reported, not run', () => {
+  const dir = fs.mkdtempSync(path.join(config.dataDir, 'cli-'));
+  const own = path.join(dir, 'instabox');
+  fs.writeFileSync(own, 'console.log(1)\n', { mode: 0o755 });
+  fs.renameSync(own, `${own}.mjs`);
+  fs.symlinkSync(`${own}.mjs`, own);
+  assert.deepEqual(locateCli(dir, path.join(dir, 'none')), { bin: null, wrapper: own });
+  fs.rmSync(own);
+  fs.writeFileSync(own, '#!/usr/bin/env node\nconsole.log(1)\n', { mode: 0o755 });
+  assert.deepEqual(locateCli(dir, path.join(dir, 'none')), { bin: null, wrapper: own }, 'a node shebang');
+  fs.writeFileSync(own, '#!/bin/sh\n', { mode: 0o755 });
+  assert.deepEqual(locateCli(dir, path.join(dir, 'none')), { bin: own, wrapper: null }, 'a shell script is not one');
+  fs.rmSync(dir, { recursive: true });
 });

@@ -25,6 +25,7 @@ import { type CallEntry, OUTBOX_ROUTES } from './outbox.ts';
 import type { BoxProvider } from './provider.ts';
 import { recordMacLease, recordMacStarter } from '../machines/nomac-macs.ts';
 import { grantNomacKey } from './nomac-grant.ts';
+import { raiseNomacCapDecision } from './nomac-cap-card.ts';
 import { requestSecretCall } from '../secrets/cloud.ts';
 import { uploadFromBox } from '../handoff/from-box.ts';
 import { PULL_ARTIFACT_MAX_BYTES, PULL_MEDIA_MAX_BYTES, PullError, checkCwd, cloudPullDir, pullPath, safeRel } from './pull.ts';
@@ -347,6 +348,13 @@ export const CLOUD_CALLS: Record<string, CallSpec> = {
       const g = await grantNomacKey(ctx.provider, ctx.boxId);
       return { ok: true, status: 200, result: g };
     },
+  },
+
+  // Over the NoMac cap: one cap-decision card for the user (never a key request). Raising it re-grants every waiting box.
+  nomac_cap_decision: {
+    method: 'POST',
+    route: () => '',
+    handler: async () => ({ ok: true, status: 200, result: await raiseNomacCapDecision() }),
   },
 
   // Request / response.

@@ -1,0 +1,14 @@
+> spawn_session {"runner":"local","runnerReason":"needs local files"}
+{
+  "accepted": true,
+  "id": "spawn_c3dd7112",
+  "runner": "cloud",
+  "note": "Started, not done. Its Session id, branch and request arrive as a [report], or why it failed. Do not call spawn_session again for it.",
+  "runnerNote": "runner: 'local' needs a localReason from local-only-secret, instabox-unavailable, instabox-at-capacity, user-asked, so this was sent to Instabox. Needs local files is not a reason: put that evidence in the brief."
+}
+> spawn_session {"runner":"local","localReason":"user-asked"}
+{}
+> spawn_session {"needsMac":true,"prompt":"Update the README"}
+ERROR: needsMac: true was refused: nothing in the title or brief is a Swift/Xcode build, test or simulator run. NoMac is only for Swift/Xcode builds, tests and simulator runs: a toolchain command (swift build|test|run, xcodebuild, xcrun, simctl, xcodegen, nomac run), a build/test/run/screenshot verb near Swift, Xcode, the simulator, iOS or the Mac app, or an edit to Swift source. Reading Swift, research, planning, server TypeScript and docs run on Linux. Pass needsMac: false (or leave it out), or say in the brief what it builds or tests.
+(node:88037) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+(Use `node --trace-warnings ...` to show where the warning was created)

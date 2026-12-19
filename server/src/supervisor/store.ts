@@ -133,8 +133,8 @@ export interface InstructionLedger {
   open: Record<string, { requestId: string; at: number; subject?: string }[]>;
 }
 
-/** An instruction with no reply after this long counts as answered, so a lost reply cannot block a Workspace forever. */
-export const UNANSWERED_TIMEOUT_MS = 2 * 60 * 60_000;
+/** An instruction with no reply after this long counts as answered, so a lost reply cannot block a Workspace for long (limits.ts also drops one the target no longer works on). */
+export const UNANSWERED_TIMEOUT_MS = 30 * 60_000;
 
 export function readLedger(): InstructionLedger {
   const saved = readKv<Partial<InstructionLedger>>('ledger');

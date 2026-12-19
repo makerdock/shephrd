@@ -43,3 +43,12 @@ export function supervisorReplyReport(fleet: Pick<Fleet, 'state'>, reply: Superv
   if (reply.subject && reply.flag) lines.push(`⚠ This reply may not answer request ${reply.requestId} (${reply.flag.reason}); do not treat it as the answer, ask again.`);
   return lines.join('\n');
 }
+
+/** `supervisorReplyReport`, but a failure to build it yields a plain line: the reply still ends the instruction (limits.ts `markAnswered`). */
+export function safeReplyReport(fleet: Pick<Fleet, 'state'>, reply: SupervisorReply): string {
+  try {
+    return supervisorReplyReport(fleet, reply);
+  } catch (err) {
+    return `${reply.workspaceId} replied (request ${reply.requestId}); its report could not be built: ${(err as Error).message}`;
+  }
+}

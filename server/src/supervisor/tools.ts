@@ -24,7 +24,7 @@ export interface SupervisorToolContext {
   mode(): SupervisorMode;
   /** The Workspace agents, as narrow as the write tools need: the Supervisor's instruction channel (`WorkspaceAgent.instruct`).
    * The three below are the write tools' (tools-write.ts); the read tools' context omits them and the write tools refuse without them. */
-  readonly agents?: { get(workspaceId: string): { instruct(text: string, requestId: string, subject?: string): void } };
+  readonly agents?: { get(workspaceId: string): { instruct(text: string, requestId: string, subject?: string): void; instructionPending?(requestId: string): boolean } };
   /** The user's message of the turn running now, or null when the turn began with a `[report]` (no consent from one). */
   userTurn?(): string | null;
   /** Ask the user to confirm on a card and wait for the answer (`SupervisorAgent.ask`): true when they said yes. */
