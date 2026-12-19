@@ -16,7 +16,7 @@ export interface RunnerFacts {
   reason?: string;
   /** Why `runner: 'local'` is allowed (`LOCAL_REASONS`); without one an explicit local request goes to Instabox. */
   localReason?: LocalReason | string;
-  /** The cloud caps refuse a box right now (known before the start; a refusal at start falls back in the spawn path). */
+  /** The cloud caps refused a box (a 429 at the start): set only through `capacityFallback`. */
   atCapacity?: boolean;
   /** The Workspace's pinned default; absent is `auto`. */
   pin?: RunnerPin;
@@ -52,6 +52,9 @@ function boxBlocker(f: RunnerFacts): string | null {
   return null;
 }
 
+/** What a start that the cloud caps refused (429) runs as instead: this machine, "Instabox at capacity". The one place `atCapacity` is set. */
+export const capacityFallback = (): RunnerChoice => chooseRunner({ enabled: true, repo: 'any', committed: true, atCapacity: true });
+
 export function chooseRunner(f: RunnerFacts): RunnerChoice {
   let moved: string | null = null;
   if (f.runner === 'cloud') return { runner: 'cloud', note: null, reason: f.reason?.trim() || 'the Workspace agent chose Instabox', chosenBy: 'workspace-agent', code: 'default' };
@@ -77,5 +80,5 @@ function place(f: RunnerFacts): RunnerChoice {
   if (f.atCapacity) return { runner: 'local', note: `Instabox is at capacity, so this runs on this machine.`, reason: AT_CAPACITY, chosenBy: 'server-fallback', code: 'instabox-at-capacity' };
   const why = boxBlocker(f);
   if (why) return { runner: 'local', note: `${pin === 'cloud' ? 'This Workspace is set to Instabox' : 'Instabox is on'}, but this runs on this machine: ${why}.`, reason: why, chosenBy: 'server-fallback', code: 'box-blocked' };
-  return { runner: 'cloud', note: null, reason: pin === 'cloud' ? 'this Workspace runs new Sessions on Instabox' : 'Instabox is the default', chosenBy: pin === 'cloud' ? 'workspace-default' : 'global-default', code: 'default' };
+  return { runner: 'cloud', note: null, reason: pin === 'cloud' ? 'this Workspace runs new Sessions on Instabox' : 'Instabox first', chosenBy: pin === 'cloud' ? 'workspace-default' : 'global-default', code: 'default' };
 }

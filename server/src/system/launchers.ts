@@ -17,6 +17,9 @@ import { systemTurn } from '../transcripts/notice.ts';
 type What = AdmitOpts<unknown>['what'];
 type GuardOut = { queued: false; result: unknown } | QueuedSpawnResult;
 
+/** What a queued launch moved to a box is stamped with (the row shows it): not a placement the agent chose, so `user`. */
+export const MOVED_TO_BOX = { runner: 'cloud', runnerReason: 'moved to a box from the local-agent queue', runnerBy: 'user', runnerCode: 'default' } as const;
+
 export async function admitLocal<T, C = T>(
   what: What,
   start: () => Promise<T>,
@@ -72,7 +75,7 @@ export function registerLaunchers(fleet: Fleet) {
   type SessionPayload = Parameters<typeof spawnSession>[1];
   // Moved to a box from the queue: the reason it was local no longer applies, so it says what happened instead.
   const sessionCloud = (rec: QueueRecord) =>
-    spawnSession(ws(rec.workspaceId), { ...(rec.payload as SessionPayload), runner: 'cloud', runnerReason: 'moved to a box from the local-agent queue', runnerBy: 'user' });
+    spawnSession(ws(rec.workspaceId), { ...(rec.payload as SessionPayload), ...MOVED_TO_BOX });
   localSlots.register('session', { start: (rec) => run(rec, () => spawnSession(ws(rec.workspaceId), rec.payload as SessionPayload)), notify: after, toCloud: sessionCloud });
 
   type ProjectPayload = { kind: TabAgentKind; prompt: string; label?: string; placement?: Parameters<typeof startProject>[5] };
@@ -84,7 +87,7 @@ export function registerLaunchers(fleet: Fleet) {
     notify: after,
     toCloud: (rec) => {
       const p = rec.payload as ProjectPayload;
-      return spawnSession(ws(rec.workspaceId), { title: p.label?.trim() || p.prompt.slice(0, 48), prompt: p.prompt, request: (p.prompt.split('\n')[0] ?? p.prompt).slice(0, 200), kind: 'feature', runner: 'cloud' });
+      return spawnSession(ws(rec.workspaceId), { title: p.label?.trim() || p.prompt.slice(0, 48), prompt: p.prompt, request: (p.prompt.split('\n')[0] ?? p.prompt).slice(0, 200), kind: 'feature', ...MOVED_TO_BOX });
     },
   });
 

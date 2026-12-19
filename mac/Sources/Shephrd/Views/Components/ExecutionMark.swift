@@ -81,9 +81,15 @@ struct RunnerLine: View {
     /// The parts, trimmed; an unknown code (a newer server) and an empty reason are dropped.
     static func parts(runner: String?, code: String?, reason: String?) -> (place: String?, label: String?, reason: String?) {
         let place: String? = switch runner { case "cloud": "☁︎ Instabox"; case "local": "This Mac"; default: nil }
-        let label = code.flatMap { RunnerCodes.labels[$0] }
-        let why = reason?.trimmingCharacters(in: .whitespacesAndNewlines)
-        return (place, label, (why?.isEmpty ?? true) ? nil : why)
+        var label = code.flatMap { RunnerCodes.labels[$0] }
+        var why = reason?.trimmingCharacters(in: .whitespacesAndNewlines)
+        if why?.isEmpty == true { why = nil }
+        // The reason only shows when it says more than the label: "Instabox at capacity — Instabox at capacity" is one phrase,
+        // and "Instabox unavailable — Instabox unavailable (turned off in Settings)" is the longer one.
+        if let l = label?.lowercased(), let w = why?.lowercased() {
+            if l.hasPrefix(w) { why = nil } else if w.hasPrefix(l) { label = nil }
+        }
+        return (place, label, why)
     }
 
     /// The whole text, for hover and VoiceOver.

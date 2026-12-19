@@ -136,10 +136,10 @@ export function mcpRouter(fleet: Fleet, interviews: Interviews, scheduler: Sched
       const out = await startProjectAs(c, kind as TabAgentKind | undefined, prompt.trim(), name, {
         cloud: (ws, p) => spawnSession(ws, { ...p, ...mac, kind: 'feature', runner: 'cloud', runnerReason: choice.reason, runnerBy: choice.chosenBy, runnerCode: choice.code }),
         // Queued while the Mac is overloaded (system/load-guard.ts): `{queued: true, …}`, and a note in your pane once it starts.
-        local: (ws, k, p, l) =>
+        local: (ws, k, p, l, pl) =>
           admitLocal(
-            { kind: 'project', label: l ?? p.slice(0, 48), workspaceId: ws.id, payload: { kind: k, prompt: p, label: l, placement }, callerPaneId: c.paneId },
-            () => startProject(ws, k, p, [], l, placement),
+            { kind: 'project', label: l ?? p.slice(0, 48), workspaceId: ws.id, payload: { kind: k, prompt: p, label: l, placement: pl ?? placement }, callerPaneId: c.paneId },
+            () => startProject(ws, k, p, [], l, pl ?? placement),
             (r, err) => void promptPane(c.paneId, systemTurn('shephrd', err ? `The queued Project could not start: ${err.message}` : `The queued Project started now that a local slot is free: ${JSON.stringify(r)}`)).catch(() => {}),
             // Over the limit with Instabox on: a cloud Session instead of waiting (a Project that asked for another harness stays local).
             readInstaboxPrefs().enabled && (k === 'claude') ? () => spawnSession(ws, { title: l?.trim() || p.slice(0, 48), prompt: p, request: (p.split('\n')[0] ?? p).slice(0, 200), kind: 'feature', runner: 'cloud', runnerReason: 'the local-agent limit was full, so a box instead of waiting', runnerBy: 'server-fallback', runnerCode: 'default', ...mac }) : undefined,

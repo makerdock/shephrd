@@ -299,9 +299,10 @@ enum WorkspaceSessionsSnapshot {
 
     static func mixed() -> [AgentSessionRow] {
         [
-            row(1, "Session tracker in the Workspace agent", .running, minutes: 4, reason: "Instabox is the default", code: "default"),
-            row(2, "Fix the cloud tab reattach", .needsYou, minutes: 18, prs: [pr(488, "open", checks: "failing")], reason: "Instabox is the default", code: "default"),
+            row(1, "Session tracker in the Workspace agent", .running, minutes: 4, reason: "Instabox first", code: "default"),
+            row(2, "Fix the cloud tab reattach", .needsYou, minutes: 18, prs: [pr(488, "open", checks: "failing")], reason: "Instabox first", code: "default"),
             row(7, "Retry the flaky upload", .blocked, minutes: 25, reason: "Instabox at capacity", code: "instabox-at-capacity"),
+            row(8, "Rebuild the search index", .running, minutes: 40, reason: "Instabox unavailable (turned off in Settings)", code: "instabox-unavailable"),
             row(3, "Image carousel in chat", .queued, minutes: 1, reason: "the local-agent limit was full, so a box instead of waiting", code: "default"),
             row(4, "Reply quotes, no rules in the right column", .done, minutes: 120, prs: [pr(485, "merged")], reason: "runner: 'local' needs a localReason, so this was sent to Instabox", code: "rerouted"),
             row(5, "Bump version to 0.4.0", .done, minutes: 60 * 26, prs: [pr(484, "merged")]),  // no runner: an older Session draws nothing

@@ -9,6 +9,7 @@ import { originDefault, originRepo } from '../cloud/repo.ts';
 import { readInstaboxPrefs } from '../cloud/prefs.ts';
 import { CloudError } from '../cloud/lifecycle.ts';
 import { nomacFooter, nomacSecret, nomacSignedIn, syncNomacSecret } from '../cloud/nomac.ts';
+import { capacityFallback } from '../cloud/default-runner.ts';
 import { chooseWorkerRunner, macVerdict, mentionsApple, needsMacRefusal } from '../cloud/worker-runner.ts';
 import { RUNNER_BY_TOKEN, RUNNER_NOTE_TOKEN, TODO_TOKEN } from '../herdr/model.ts';
 import { freeAgentName } from '../tabs/new-tab.ts';
@@ -166,7 +167,7 @@ export async function spawnWorker(c: Caller, args: WorkerArgs, deps: WorkerDeps 
     } catch (err) {
       // Asked for a box explicitly: say what failed. Otherwise this machine takes it, and the Session tab shows why.
       if (args.runner === 'cloud' || !(err instanceof CloudError)) throw err;
-      note = err.status === 429 ? `Instabox at capacity (${err.message}); running on this machine` : `Instabox couldn't start a box (${err.message}); running on this machine`;
+      note = err.status === 429 ? `${capacityFallback().reason} (${err.message}); running on this machine` : `Instabox couldn't start a box (${err.message}); running on this machine`;
       chosenBy = 'server-fallback';
     }
   }

@@ -95,3 +95,29 @@ describe('a local Project (start_project) carries its runner reason', () => {
     assert.equal(executionOf({ spawned: [] }, null).reason, undefined);
   });
 });
+
+describe('capacityFallback: the one place atCapacity is set', () => {
+  it('is local, "Instabox at capacity", by the server, with its code', async () => {
+    const { capacityFallback } = await import('./default-runner.ts');
+    const c = capacityFallback();
+    assert.deepEqual([c.runner, c.reason, c.chosenBy, c.code], ['local', 'Instabox at capacity', 'server-fallback', 'instabox-at-capacity']);
+  });
+
+  it('start_project: a 429 from the box falls back to a local Project stamped with the capacity reason', async () => {
+    const { startProjectAs } = await import('../hierarchy/projects.ts');
+    const { CloudError } = await import('./lifecycle.ts');
+    const seen: unknown[] = [];
+    const caller = { workspace: { id: 'w', name: 'W', root: '/r' } as never, orchestrator: { session: null } };
+    await startProjectAs(caller, undefined, 'do it', undefined, { local: async (_w, _k, _p, _l, pl) => (seen.push(pl), {}), cloud: async () => { throw new CloudError(429, 'caps'); } }, true);
+    assert.deepEqual(seen, [{ reason: 'Instabox at capacity', by: 'server-fallback', code: 'instabox-at-capacity' }]);
+    // Another cloud error is not a capacity fallback; a box caller never gets a Mac Project.
+    await assert.rejects(startProjectAs(caller, undefined, 'x', undefined, { local: async () => ({}), cloud: async () => { throw new CloudError(502, 'down'); } }, true), /down/);
+    const inBox = { ...caller, orchestrator: { session: { cloud: {} } } };
+    await assert.rejects(startProjectAs(inBox, undefined, 'x', undefined, { local: async () => ({}), cloud: async () => { throw new CloudError(429, 'caps'); } }), /caps/);
+  });
+});
+
+it('a launch moved to a box from the queue is stamped with a code, for sessions and projects alike', async () => {
+  const { MOVED_TO_BOX } = await import('../system/launchers.ts');
+  assert.deepEqual(MOVED_TO_BOX, { runner: 'cloud', runnerReason: 'moved to a box from the local-agent queue', runnerBy: 'user', runnerCode: 'default' });
+});

@@ -4,6 +4,8 @@ import { startWhenShellReady } from '../workspace-agent/sessions.ts';
 import { freeAgentName, tabLabelFrom, withImagePaths } from '../tabs/new-tab.ts';
 import { firstMessageArgs, launchArgs, rolePreamble, trustWorktreeFolder, unattendedArgs, writePromptFile } from './harness.ts';
 import { RUNNER_BY_TOKEN, RUNNER_CODE_TOKEN, RUNNER_REASON_TOKEN } from '../herdr/model.ts';
+import { capacityFallback } from '../cloud/default-runner.ts';
+import { CloudError } from '../cloud/lifecycle.ts';
 import { readHarnessSettings } from '../settings.ts';
 
 /**
@@ -46,7 +48,7 @@ export async function startProject(ws: Workspace, kind: TabAgentKind, prompt: st
 
 /** How `startProjectAs` starts the Project: a local tab, or a cloud Session (tests pass their own). */
 export interface ProjectStarters {
-  local(ws: Workspace, kind: TabAgentKind, prompt: string, label?: string): Promise<unknown>;
+  local(ws: Workspace, kind: TabAgentKind, prompt: string, label?: string, placement?: ProjectPlacement): Promise<unknown>;
   cloud(ws: Workspace, input: { title: string; prompt: string; request: string }): Promise<unknown>;
 }
 
@@ -61,5 +63,12 @@ export function startProjectAs(caller: { workspace: Workspace; orchestrator: { s
   // A cloud Session runs Claude Code only; an omitted `kind` is not a choice, the configured default never reaches here.
   if (kind !== undefined && kind !== 'claude') throw new Error('A Project started from a cloud box is a cloud Session, which runs Claude Code only; drop `kind`.');
   const title = label?.trim() || tabLabelFrom(prompt);
-  return starters.cloud(caller.workspace, { title, prompt, request: (prompt.split('\n')[0] ?? prompt).slice(0, 200) });
+  const started = starters.cloud(caller.workspace, { title, prompt, request: (prompt.split('\n')[0] ?? prompt).slice(0, 200) });
+  // The cloud caps refused a box (429): this machine takes it, with the reason on its pane. A box caller keeps its Projects off this Mac.
+  if (caller.orchestrator.session?.cloud) return started;
+  return Promise.resolve(started).catch((err: unknown) => {
+    if (!(err instanceof CloudError && err.status === 429)) throw err;
+    const c = capacityFallback();
+    return starters.local(caller.workspace, kind ?? readHarnessSettings().orchestrator, prompt, label, { reason: c.reason, by: c.chosenBy, code: c.code });
+  });
 }

@@ -11,6 +11,7 @@ import { getRequest, recallAsync, remember, saveRequest } from './ledger.ts';
 import { attachReleaseAsset } from '../handoff/release.ts';
 import { LOCAL_REASONS, NEEDS, runnerOrderText } from '@shephrd/shared';
 import { CloudError } from '../cloud/lifecycle.ts';
+import { capacityFallback as capacityChoice } from '../cloud/default-runner.ts';
 import { needsMacRefusal } from '../cloud/worker-runner.ts';
 import { parseNeeds, needsNote } from '../machines/caps.ts';
 import { closeInBackground, readAgentText, resolveRunner, sendInBackground, spawnSession } from './sessions.ts';
@@ -132,7 +133,8 @@ export function orchestratorTools(ctx: OrchestratorToolContext, ops: SessionOps 
   const report = (m: string) => ctx.report(m);
   /** A box refused by the cloud caps (429) falls back to this machine through the local queue, with the reason on the Session. */
   const capacityFallback = async (opts: Parameters<typeof spawnSession>[1], err: CloudError) => {
-    const local = { ...opts, runner: 'local' as const, runnerReason: 'Instabox at capacity', runnerBy: 'server-fallback' as const, runnerCode: 'instabox-at-capacity' as const };
+    const c = capacityChoice();
+    const local = { ...opts, runner: 'local' as const, runnerReason: c.reason, runnerBy: c.chosenBy, runnerCode: c.code };
     const out = await ops.admit(
       { kind: 'session', label: opts.title, workspaceId: ctx.workspaceId, payload: local, callerPaneId: null, explicitLocal: true },
       () => ops.spawn(ctx.ws(), local),
