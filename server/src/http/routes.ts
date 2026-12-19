@@ -1,4 +1,6 @@
 import { sweepOpen } from '../supervisor/limits.ts';
+import { ChipError, hasChips, withCanvasChips } from '../canvases/chips.ts';
+import { UploadError, withAttachments } from '../uploads/uploads.ts';
 import express, { type Request, type Response } from 'express';
 import os from 'node:os';
 import { TAB_AGENT_KINDS, type CloseResult, type KnownWorkspaces, type NewTabResult, type ServerEvent, type TabAgentKind, type VerdictName } from '@shephrd/shared';
@@ -252,10 +254,22 @@ export function apiRouter(fleet: Fleet, skills: Pick<SkillsRouterOptions, 'servi
   });
 
   r.post('/agents/:paneId/prompt', async (req, res) => {
-    const text = typeof req.body?.text === 'string' ? req.body.text.trim() : '';
-    if (!text) return void res.status(400).json({ error: 'text is required' });
+    let text = typeof req.body?.text === 'string' ? req.body.text.trim() : '';
+    if (!text && !hasChips(req.body?.canvasChips)) return void res.status(400).json({ error: 'text is required' });
     // Workers (stamped panes) can be messaged too: "@ a todo to talk to the subagent working on it".
     if (!fleet.channel(req.params.paneId) && !fleet.herdrAgent(req.params.paneId)) return void res.status(404).json({ error: 'agent not found' });
+    // Canvas chips (canvases/chips.ts) for a Project's Lead: the Workspace's own canvases; their fenced data follows the text and
+    // their pictures go as attachment paths, as on /sessions/:id/messages.
+    if (hasChips(req.body?.canvasChips)) {
+      const o = fleet.orchestratorOf(req.params.paneId);
+      if (!o) return void res.status(400).json({ error: 'canvasChips go to a Workspace agent or a Project, not to this agent' });
+      try {
+        const chips = await withCanvasChips(o.workspaceId, text, req.body.canvasChips);
+        text = withAttachments(chips.text, chips.images);
+      } catch (err) {
+        return void res.status(err instanceof ChipError || err instanceof UploadError ? err.status : 500).json({ error: (err as Error).message });
+      }
+    }
     // A Retry of a message that did go through is not typed twice (client-ids.ts).
     const clientId = clientIdOf(req.body);
     const scope = `pane:${req.params.paneId}`;
