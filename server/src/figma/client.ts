@@ -220,7 +220,7 @@ export function createFigmaClient(deps: ClientDeps = {}) {
     fileMeta: (key: string) => getJson(`/v1/files/${key}/meta`),
     file: (key: string, q: { depth?: number; ids?: string; geometry?: 'paths'; version?: string } = {}) => getJson(`/v1/files/${key}`, q),
     fileNodes: (key: string, ids: string[], q: { depth?: number; geometry?: 'paths' } = {}) => getJson(`/v1/files/${key}/nodes`, { ids: ids.join(','), ...q }),
-    renderImages: (key: string, ids: string[], q: { format?: 'png' | 'svg' | 'jpg' | 'pdf'; scale?: number } = {}) => getJson(`/v1/images/${key}`, { ids: ids.join(','), format: q.format ?? 'png', scale: q.scale }),
+    renderImages: (key: string, ids: string[], q: { format?: 'png' | 'svg' | 'jpg' | 'pdf'; scale?: number; version?: string } = {}) => getJson(`/v1/images/${key}`, { ids: ids.join(','), format: q.format ?? 'png', scale: q.scale, version: q.version }),
     fileImages: (key: string) => getJson(`/v1/files/${key}/images`),
     fileComponents: (key: string) => getJson(`/v1/files/${key}/components`),
   };

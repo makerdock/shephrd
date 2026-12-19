@@ -26,6 +26,8 @@ export interface PngResult {
   height: number;
   /** The SVG the PNG was made from, when the engine goes through one (`canvas_export` svg). */
   svg?: string;
+  /** Who drew it: `figma` (Figma's own render of the node) or `approximate` (our resvg drawing). */
+  renderer?: 'figma' | 'approximate';
 }
 
 /** `nodeIds` empty = the whole scene; otherwise those nodes and their descendants. */
