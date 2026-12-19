@@ -223,7 +223,18 @@ struct SlotAgent: Codable, Hashable, Sendable, Identifiable {
     var name: String = ""
     var workspaceId: String = ""
     var source: String = "seen"
+    /// herdr's agent status; `counted` false means it no longer holds a slot (`released` says why). The pane stays open.
+    var status: String? = nil
+    var counted: Bool? = nil
+    var released: String? = nil
+    var ideas: Bool? = nil
     var id: String { paneId }
+}
+
+/// Why a queued launch is pinned to this machine (`SlotQueueItem.localOnly`).
+struct LocalOnly: Codable, Hashable, Sendable {
+    var code: String = ""
+    var reason: String = ""
 }
 
 /// A local launch waiting for a slot (`SlotQueueItem`).
@@ -238,6 +249,10 @@ struct SlotQueueItem: Codable, Hashable, Sendable, Identifiable {
     var reason: String = ""
     var canMoveToCloud: Bool = false
     var explicitLocal: Bool = false
+    /// Pinned to this machine on purpose: the fixed code and its reason (`localOnly` is absent otherwise).
+    var localOnly: LocalOnly? = nil
+    /// A pinned item can still go to a box with an explicit, confirmed override.
+    var canOverrideToCloud: Bool? = nil
     /// A move to the cloud is running for it (`moving` is absent otherwise).
     var moving: Bool? = nil
 }

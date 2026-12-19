@@ -1773,8 +1773,8 @@ softer signal and still pauses builds):
   stays local and queued. A start the limit admits still passes the load guard.
 - `GET /system/slots` → `LocalSlots {limit, defaultLimit, custom, used, agents[], queue[]}` (also `SystemLoad.slots`, SSE
   `load`). `PUT /system/slots/limit {limit: 1…64 | null}` (Mac only). `POST /system/slots/cancel {id}` and
-  `/system/slots/move-to-cloud {id}` → `SlotActionResult {ok, error, accepted?, id?, slots}` (409 when refused; both also on
-  the phone's allowlist). **`move-to-cloud` returns at once** with `{ok: true, accepted: true, id}`: the launch is claimed
+  `/system/slots/move-to-cloud {id, override?}` → `SlotActionResult {ok, error, accepted?, id?, slots}` (409 when refused; both also on
+  the phone's allowlist). **A launch pinned to this machine on purpose (`explicitLocal`: `runner: 'local'` with a reason, a Workspace pin, a fallback) is never moved**: the queue row carries `localOnly {code, reason}` and `canMoveToCloud: false`, and `move-to-cloud` answers 409 unless the apps send `override: true` after the user confirms (`canOverrideToCloud`); agents have no override. **Slots count working agents** (`server/src/system/slot-count.ts`): `working`/`unknown` always count, `blocked` for 30 min, `idle`/`done` for a 5 min grace, Ideas panes only while working (+5 min); each `SlotAgent` has `status`, `counted`, `released` ("released (blocked > 30 min)"), `ideas`. Counting only: no pane is closed. **`move-to-cloud` returns at once** with `{ok: true, accepted: true, id}`: the launch is claimed
   synchronously (`SlotQueueItem.moving: true`; a second call for it, `cancel` and the queue's own start all refuse or skip
   it, so one launch makes one Session), and the box is made in the background. The outcome reaches the Workspace agent as
   a `[report]` ("… moved to the cloud: {Session}" or "… could not move to the cloud: {why}. It is still queued locally."); a
