@@ -23,8 +23,8 @@ extension APIClient {
     /// The first message starts the agent; there is no separate start. `clientId`: the message's own id, the same on
     /// Retry. True when the server already had it (`duplicate`: not sent twice).
     @discardableResult
-    func sendToWorkspaceAgent(_ workspaceId: String, text: String, clientId: String? = nil) async throws -> Bool {
-        let body = WorkspaceAgentMessageRequest(text: text, attachments: nil, clientId: clientId)
+    func sendToWorkspaceAgent(_ workspaceId: String, text: String, clientId: String? = nil, chips: [CanvasChip] = []) async throws -> Bool {
+        let body = WorkspaceAgentMessageRequest(text: text, attachments: nil, clientId: clientId, canvasChips: chips.isEmpty ? nil : chips)
         let data = try await raw("POST", "\(Self.agentRoute(workspaceId))/messages", body: body, timeout: APIClient.slowTimeout)
         return (try? JSONDecoder().decode(MessageSendResult.self, from: data))?.duplicate == true
     }
@@ -142,7 +142,7 @@ extension AppStore {
     }
 
     /// Called by `send` for `agent:` panes: the pending bubble is already shown.
-    func sendToAgent(workspaceId: String, text: String, pendingId: String) {
+    func sendToAgent(workspaceId: String, text: String, pendingId: String, chips: [CanvasChip] = []) {
         let pane = AppStore.agentPane(workspaceId)
         var a = agentState(workspaceId)
         if a.status == .off || a.status == .idle { a.status = .starting }
@@ -154,7 +154,7 @@ extension AppStore {
         pendingWire[pendingId] = text
         Task {
             do {
-                try await api.sendToWorkspaceAgent(workspaceId, text: text, clientId: pendingId)
+                try await api.sendToWorkspaceAgent(workspaceId, text: text, clientId: pendingId, chips: chips)
                 scheduleConfirm(pendingId, workspaceId: workspaceId)
             } catch {
                 // Not dropped: a restart or a respawn is what this usually is. It shows "Not sent" with the reason and Retry,
@@ -234,13 +234,14 @@ extension AppStore {
     /// arrive (then the chat is read again for its echo).
     func retryPending(_ id: String, paneId: String) {
         guard let text = pendingWire[id] else { return }
+        let wireChips = (pendingChips[id] ?? []).map(\.chip)
         pendingFailed.remove(id)
         pendingReason[id] = nil
         // A Session's Lead or a Worker: its own pane, until its echo comes back in that chat.
         if let target = pendingTarget[id] {
             Task {
                 do {
-                    let duplicate = try await api.prompt(paneId: target, text: text, clientId: id)
+                    let duplicate = try await api.prompt(paneId: target, text: text, clientId: id, chips: wireChips)
                     if duplicate { await loadContent(paneId: paneId) }
                 } catch {
                     if pending[paneId]?.contains(where: { $0.id == id }) == true { failSend(id, error) }
@@ -251,7 +252,7 @@ extension AppStore {
         guard let workspaceId = AppStore.workspaceId(ofAgentPane: paneId) else { return }
         Task {
             do {
-                let duplicate = try await api.sendToWorkspaceAgent(workspaceId, text: text, clientId: id)
+                let duplicate = try await api.sendToWorkspaceAgent(workspaceId, text: text, clientId: id, chips: wireChips)
                 scheduleConfirm(id, workspaceId: workspaceId)
                 if duplicate { await loadAgent(workspaceId: workspaceId) }
             } catch {
@@ -268,6 +269,7 @@ extension AppStore {
         pendingTarget[id] = nil
         autoRetried.remove(id)
         pendingWire[id] = nil
+        pendingChips[id] = nil
         pendingSends[id] = nil
     }
 

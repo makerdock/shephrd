@@ -6,6 +6,7 @@ import SwiftUI
 struct FigmaFilePanel: View {
     enum Section: String, CaseIterable, Identifiable { case pages = "Pages", layers = "Layers", components = "Components"; var id: String { rawValue } }
 
+    @Environment(AppStore.self) private var store
     var model: FigmaDesignModel
     /// The open page's canvas model (nil: no page open or not loaded yet).
     var canvas: CanvasViewerModel?
@@ -93,6 +94,10 @@ struct FigmaFilePanel: View {
         .onChange(of: canvas?.selectedIds ?? []) { _, ids in
             // A layer picked on the canvas opens the branches above it, so the row is there to see.
             for id in ids.prefix(1) { expanded.formUnion(tree.ancestors(of: id)) }
+            if let c = canvas {
+                store.designSelection[c.ref.workspaceId] = ids.isEmpty ? nil
+                    : ComposerChip(chip: CanvasChip(canvasId: c.ref.id, version: c.version, nodeIds: ids), canvasName: c.ref.name)
+            }
         }
     }
 

@@ -104,6 +104,12 @@ enum FigmaSnapshot {
         panel("20-panel-layers-no-page", withComponents, section: .layers, canvas: false, tab: .files)
         panel("21-panel-components", withComponents, section: .components, canvas: true)
         panel("22-panel-components-empty", panelFile, section: .components, canvas: true)
+        // F8: the composer's chip strip (with a selection and a long name) and the chips under a sent message.
+        let whole = ComposerChip(chip: CanvasChip(canvasId: "cnv-a1b2c3d4e6", version: 3, nodeIds: []), canvasName: "Cover")
+        let sel = ComposerChip(chip: CanvasChip(canvasId: "cnv-a1b2c3d4e6", version: 3, nodeIds: ["f1", "g1", "b1"]), canvasName: "Onboarding / welcome back — a screen with a really long page name")
+        store.composerChips["wA"] = [whole, sel]
+        draw("23-composer-chips", CanvasChipStrip(workspaceId: "wA", chips: [whole, sel]).padding(12).frame(width: 520).environment(store).environment(\.renderingSnapshot, true).background(Theme.surface), out)
+        draw("24-sent-chips", SentChipsRow(chips: [whole, sel]).padding(12).frame(width: 520, alignment: .trailing).environment(store).background(Theme.surface), out)
         exit(0)
     }
 
