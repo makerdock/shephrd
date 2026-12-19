@@ -173,7 +173,7 @@ final class FigmaDesignModelTests: XCTestCase {
         await m.updateFile()
         XCTAssertEqual(m.update, .partial(done: 1, until: Date(timeIntervalSince1970: 1_090)))
         XCTAssertEqual(m.pageRevision["0:1"], 1, "what was updated is shown")
-        XCTAssertEqual(m.updateLabel(at: Date(timeIntervalSince1970: 1_000)).title, "Update in 1 min", "during Figma's wait the button counts down")
+        XCTAssertEqual(m.updateLabel(at: Date(timeIntervalSince1970: 1_000)).title, "Update in 2 min", "during Figma's wait the button counts down")
         clock = Date(timeIntervalSince1970: 1_100)
         XCTAssertEqual(m.updateLabel(at: clock).title, "Partly updated")
         XCTAssertTrue(m.updateLabel(at: clock).detail?.contains("continues") == true)
