@@ -77,6 +77,17 @@ describe('gh_retry', () => {
   });
 });
 
+describe('retry lines', () => {
+  it('name the step and the code or class, never the URL or a token', () => {
+    const tok = 'x-access-token:ghp_SECRET123';
+    for (const e of [`fatal: unable to access 'https://${tok}@github.com/a/b.git/': The requested URL returned error: 502`, `fatal: unable to access 'https://${tok}@github.com/a/b.git/': Could not resolve host: github.com`]) {
+      const r = run(`${GIT_RETRY_SCRIPT}e=$(mktemp); gh_retry "$e" git clone --quiet https://${tok}@github.com/a/b.git y || true`, [FAIL(e), OK]);
+      assert.match(r.stderr, /prework: git clone: GitHub unreachable \((HTTP 502|Could not resolve host)\); retry 1 of 3/);
+      assert.doesNotMatch(r.stderr, /ghp_|x-access-token|github\.com/);
+    }
+  });
+});
+
 describe('net_diag', () => {
   it('prints one line with names only and no credential', () => {
     const r = run(`${GIT_RETRY_SCRIPT}export HTTPS_PROXY=http://user:hunter2@proxy.example:3128 NO_PROXY=localhost\nnet_diag`, [OK]);

@@ -475,14 +475,16 @@ export const NET_DIAG_PREFIX = 'prework-net:';
  * timings. Only the status/error line of `curl -v` is kept (its header lines would carry credentials). Never fails.
  */
 export const GIT_RETRY_SCRIPT = `gh_retry() {
-  local errf="$1" rc=0 n=1 delay=2 wait start=$SECONDS; shift
+  local errf="$1" rc=0 n=1 delay=2 wait why step start=$SECONDS; shift
   while :; do
     rc=0; "$@" 2>"$errf" || rc=$?
     [ "$rc" = 0 ] && return 0
     if [ "$n" -ge 4 ] || grep -qiE '${GIT_AUTH_ERE}' "$errf" || ! grep -qiE '${GIT_5XX_ERE}|${GIT_NET_ERE}' "$errf"; then return "$rc"; fi
     wait=$(( delay + RANDOM % 2 ))
     if [ $(( SECONDS - start + wait )) -gt "\${SHEPHRD_GIT_RETRY_CAP:-30}" ]; then return "$rc"; fi
-    echo "prework: GitHub unreachable or 5xx (\$(tail -n 1 "$errf" | cut -c1-200)); retry $n of 3 in \${SHEPHRD_GIT_RETRY_SLEEP:-$wait}s" >&2
+    why=$(grep -oiE '${GIT_5XX_ERE}' "$errf" | grep -oE '5[0-9][0-9]' | head -n 1 || true); [ -n "$why" ] && why="HTTP $why" || why=$(grep -oiE '${GIT_NET_ERE}' "$errf" | head -n 1 || true)
+    step=git; for a in "$@"; do case "$a" in clone|fetch|ls-remote) step="git $a"; break;; esac; done
+    echo "prework: $step: GitHub unreachable (\${why:-network error}); retry $n of 3 in \${SHEPHRD_GIT_RETRY_SLEEP:-$wait}s" >&2
     sleep "\${SHEPHRD_GIT_RETRY_SLEEP:-$wait}"
     n=$((n + 1)); delay=$((delay * 2))
   done
