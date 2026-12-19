@@ -157,6 +157,8 @@ export function trackSessions(input: TrackInput): AgentSessionRow[] {
       closedId: null,
       archived: !!o.archivedAt,
       cloud: !!o.session?.cloud,
+      ...(o.session?.runnerReason ? { runnerReason: o.session.runnerReason } : {}),
+      ...(o.session?.runnerCode ? { runnerCode: o.session.runnerCode } : {}),
     });
   }
 

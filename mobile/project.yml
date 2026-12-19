@@ -38,6 +38,9 @@ targets:
       - path: Sources
       - path: ../mac/Sources/Shephrd/Models/Wire.swift
         group: Shared
+      # Generated labels for `runnerCode` (scripts/runner-docs.ts), which the Session row reads.
+      - path: ../mac/Sources/Shephrd/Models/RunnerCodes.swift
+        group: Shared
       # The server's updates, and `ServerLifecycle` / `ServerNotice`, which `ServerEvent` in Wire.swift needs (Foundation only).
       - path: ../mac/Sources/Shephrd/Models/Updates.swift
         group: Shared

@@ -15,6 +15,7 @@ import { pageOf, pageQuery } from '../transcripts/page.ts';
 import { withAcks } from '../transcripts/ack.ts';
 import { stripSupervisorTag } from '../transcripts/notice.ts';
 import { ScopeError, resolveCaller } from '../hierarchy/scope.ts';
+import { acknowledgeIdeaReport, liveIdeaPipeline, resolveIdeaJob } from '../ideas/job-caller.ts';
 import { WorkspaceAgents } from './agent.ts';
 import { OrchestratorModelError, orchestratorModelStatus, parseOrchestratorModel, updateOrchestratorModel } from './model.ts';
 import { applyOrchestratorHarness, followPrimaryHarness, parseOrchestratorHarness, previewOrchestratorHarness } from './orchestrator-harness.ts';
@@ -1233,6 +1234,15 @@ export function workspaceAgentRouter(fleet: Fleet, prompts: PromptParser) {
   r.post('/mcp/report', async (req, res) => {
     try {
       const pane = req.headers['x-shephrd-pane'];
+      // A pane Shephrd started for an idea (a Codex job) belongs to no Orchestrator: it is acknowledged and its idea
+      // re-checked, nothing else (ideas/job-caller.ts). Any other unknown pane is the 403 below.
+      if (typeof pane === 'string' && pane && !fleet.orchestratorOf(pane)) {
+        const job = resolveIdeaJob(fleet.snapshot, pane);
+        if (job) {
+          console.log(`[ideas] ${job.ideaId}: ${pane} reported ${String((req.body ?? {}).status ?? '')}`);
+          return void res.json(await acknowledgeIdeaReport(job, liveIdeaPipeline()));
+        }
+      }
       const caller = resolveCaller(fleet, typeof pane === 'string' ? pane : undefined);
       const o = caller.orchestrator;
       const body = (req.body ?? {}) as Record<string, unknown>;

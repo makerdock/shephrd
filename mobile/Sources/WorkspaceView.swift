@@ -200,7 +200,7 @@ struct SessionRow: View {
                     if o.session?.cloud != nil { Text("☁︎").font(.caption).foregroundStyle(Theme.text2).accessibilityLabel("Cloud") }
                     ExecutionMark(execution: o.execution, size: 11)
                 }
-                if let why = o.execution?.whyLine { Text(why).font(.caption2).foregroundStyle(Theme.text3).lineLimit(2) }
+                RunnerLine(runner: o.execution?.runner, code: o.execution?.code, reason: o.execution?.reason, lines: 2)
                 HStack(spacing: 8) {
                     if let pr = o.plan?.pullRequests.last {
                         PRPill(number: pr.number, state: pr.state)

@@ -1,0 +1,72 @@
+{
+  "computedAt": "2026-12-19T12:00:00Z",
+  "logicalBytes": 0,
+  "storedBytes": 0,
+  "exclusiveBytes": 0,
+  "machines": 2,
+  "snapshots": 0,
+  "images": 0,
+  "limits": {
+    "maxMachines": 500,
+    "machineSpec": {
+      "vcpus": 4,
+      "memMiB": 8192
+    },
+    "machineSpecs": [
+      {
+        "vcpus": 4,
+        "memMiB": 8192
+      }
+    ],
+    "maxSnapshots": 50,
+    "maxStoredGiB": 1000,
+    "maxImages": 50,
+    "liveSnapshots": 10,
+    "vault": {
+      "maxItems": 50,
+      "maxBytes": 65536
+    },
+    "orgSecrets": 100,
+    "unlimited": []
+  },
+  "allocatedDiskGiB": 40,
+  "cost": {
+    "periodStart": "2026-12-01T00:00:00Z",
+    "periodEnd": "2027-01-01T00:00:00Z",
+    "machines": 2,
+    "freeMachines": 0,
+    "freeSandboxHours": 0,
+    "running": 1,
+    "snapshots": 0,
+    "vcpuHours": 100.5,
+    "memGiBHours": 200.25,
+    "storageGiBHours": 3000.0,
+    "egressGiB": 1.5,
+    "runtimeUSD": 0.5,
+    "vcpuUSD": 0.25,
+    "memUSD": 0.25,
+    "storageUSD": 0.2,
+    "egressUSD": 0.1,
+    "macos": [
+      {
+        "pool": "mac",
+        "macHours": 24,
+        "hourUSD": 0.5,
+        "usd": 12
+      }
+    ],
+    "macosUSD": 12,
+    "starts": {
+      "windows": [
+        {
+          "window": "day",
+          "included": 100,
+          "used": 3,
+          "max": 200,
+          "charge": 0,
+          "calendar": true
+        }
+      ]
+    }
+  }
+}

@@ -4,7 +4,9 @@ import { SUPERVISOR_DEFAULT_SETTINGS, type SupervisorCaps, type Workspace } from
 import { listActions } from '../audit.ts';
 import type { AgentBackend } from '../workspace-agent/backend.ts';
 import { SupervisorAgent } from './agent.ts';
-import { TurnBudget, checkInstruction, markAnswered, recordInstruction } from './limits.ts';
+import { safeReplyReport } from './reply.ts';
+import { WorkspaceAgent } from '../workspace-agent/agent.ts';
+import { TurnBudget, checkInstruction, markAnswered, recordInstruction, sweepOpen } from './limits.ts';
 import { readSupervisorSettings, readSupervisorState, writeSupervisorSettings } from './store.ts';
 import { supervisorTools, type SupervisorToolContext } from './tools.ts';
 
@@ -61,11 +63,83 @@ describe('instruction caps (limits.ts)', () => {
     assert.equal(sent.length, 2);
   });
 
-  it('a lost reply stops counting after two hours', () => {
+  it('a lost reply stops counting after 30 minutes, and the refusal says when to retry', () => {
     const turn = new TurnBudget();
     recordInstruction('wLost', 'sup-lost', turn, 1_000);
-    assert.match(checkInstruction('wLost', 'X', caps(), new TurnBudget(), 2_000)!, /unanswered/);
-    assert.equal(checkInstruction('wLost', 'X', caps(), new TurnBudget(), 1_000 + 2 * 60 * 60_000 + 1), null);
+    const why = checkInstruction('wLost', 'X', caps(), new TurnBudget(), 2_000)!;
+    assert.match(why, /unanswered \(request sup-lost, sent \d\d:\d\d; at most 1 at a time\) and X is still working on it\. It counts as answered when its \[report\] reply arrives, when X is idle, or at \d\d:\d\d; retry then/);
+    assert.equal(checkInstruction('wLost', 'X', caps(), new TurnBudget(), 1_000 + 30 * 60_000 - 1)?.startsWith('cap reached'), true);
+    assert.equal(checkInstruction('wLost', 'X', caps(), new TurnBudget(), 1_000 + 30 * 60_000 + 1), null);
+  });
+
+  it('an idle target never blocks: its stale entry is dropped and the send goes out', async () => {
+    const turn = new TurnBudget();
+    const t0 = Date.now() - 60_000;
+    recordInstruction('wIdle', 'sup-idle', turn, t0);
+    // Working on it: still refused, with the reason.
+    assert.match(checkInstruction('wIdle', 'X', caps(), new TurnBudget(), Date.now(), () => true)!, /still working on it/);
+    // Idle, nothing owed: allowed, and the entry is gone from the state too.
+    assert.equal(checkInstruction('wIdle', 'X', caps(), new TurnBudget(), Date.now(), () => false), null);
+    assert.equal(readSupervisorState().unanswered.wIdle, undefined);
+    // Through the tool, with an agent that says it is idle.
+    const { msg, turn: t } = rig(['wIdle2'], { agents: { get: () => ({ instruct: () => {}, instructionPending: () => false }) } });
+    assert.match(await msg('wIdle2'), /"ok":true/);
+    t.reset();
+    assert.match(await msg('wIdle2'), /"ok":true/);
+  });
+
+  it('after a restart with a pending message the sweep clears it, and so does the next send', () => {
+    recordInstruction('wRestart', 'sup-r1', new TurnBudget(), Date.now() - 120_000);
+    recordInstruction('wRestartB', 'sup-r2', new TurnBudget(), Date.now() - 120_000);
+    // The fresh agents hold no watch for either request.
+    const fresh = new Set<string>();
+    assert.ok(sweepOpen((ws, rid) => fresh.has(`${ws}/${rid}`)) >= 2);
+    assert.equal(readSupervisorState().unanswered.wRestartB, undefined);
+    assert.equal(readSupervisorState().unanswered.wRestart, undefined);
+    recordInstruction('wRestart2', 'sup-r3', new TurnBudget(), Date.now() - 120_000);
+    assert.equal(checkInstruction('wRestart2', 'X', caps(), new TurnBudget(), Date.now(), (ws, rid) => fresh.has(`${ws}/${rid}`)), null);
+  });
+
+  it('a real WorkspaceAgent that was never told of the request is not pending (a restart loses its watches)', () => {
+    const agent = new WorkspaceAgent('wReal', { state: { workspaces: [ws('wReal')] } } as never, () => {});
+    assert.equal(agent.instructionPending('sup-gone'), false);
+  });
+
+  it('a reply with no text (the agent only used tool calls) clears the counter', async () => {
+    const { sent, msg, turn } = rig(['wTool']);
+    assert.match(await msg('wTool'), /"ok":true/);
+    const sup = new SupervisorAgent(rig([]).ctx.fleet, () => {}, { get: () => ({ instruct: () => {} }) });
+    // A stub harness, so the turn `replied` starts spawns no real SDK child.
+    sup.makeBackend = (ev) => ({
+      kind: 'acpx', supportsImages: false,
+      start: () => queueMicrotask(() => ev.sessionReady('sess-limits')),
+      pushUser: () => ev.turnEnded(null),
+      pushSystem: () => ev.turnEnded(null),
+      interrupt: async () => {},
+      close: () => {},
+    }) as never;
+    try {
+      sup.replied({ workspaceId: 'wTool', requestId: sent[0]!.requestId }, 'Name wTool replied: (no text reply) (request x)');
+      assert.equal(readSupervisorState().unanswered.wTool, undefined);
+    } finally {
+      sup.stop(); // `replied` starts a turn, hence a real harness child
+    }
+    turn.reset();
+    assert.match(await msg('wTool'), /"ok":true/);
+  });
+
+  it('a flood to an idle target still hits the hourly cap', async () => {
+    const { turn, msg } = rig(['wFlood'], { agents: { get: () => ({ instruct: () => {}, instructionPending: () => false }) } });
+    for (let i = 0; i < 6; i++) {
+      assert.match(await msg('wFlood'), /"ok":true/);
+      turn.reset();
+    }
+    assert.match(await msg('wFlood'), /in the last hour \(limit 6\); next allowed at/);
+  });
+
+  it('a reply report that cannot be built still yields a line, so the reply can end the instruction', () => {
+    const boom = { get state(): never { throw new Error('boom'); } };
+    assert.match(safeReplyReport(boom as never, { workspaceId: 'wBoom', requestId: 'sup-b', text: 'x', error: null }), /wBoom replied \(request sup-b\); its report could not be built: boom/);
   });
 
   it('at most 5 instructions in one turn (opening a Workspace counts too); a new turn starts over', async () => {

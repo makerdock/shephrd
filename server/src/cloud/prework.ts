@@ -279,7 +279,7 @@ export const CLOUD_SKILLS: readonly PinnedSkill[] = [
  * box (the playbook and briefs say "plan-lens"), as a symlink to the same files. Local Sessions get the same link from
  * `skills/builtin-link.ts`.
  */
-export const PLUGIN_SKILLS: readonly string[] = ['plan-lens'];
+export const PLUGIN_SKILLS: readonly string[] = ['plan-lens', 'awwwards'];
 
 /**
  * Never in a box, whatever the allowlist says: they need the Mac (simulators, the screen, App Store Connect), an LSP the
