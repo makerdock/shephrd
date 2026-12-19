@@ -1,11 +1,13 @@
 import assert from 'node:assert/strict';
 import type { AddressInfo } from 'node:net';
-import { after, before, describe, test } from 'node:test';
+import { after, before, beforeEach, describe, test } from 'node:test';
+import fs from 'node:fs';
 import express from 'express';
 import type { Fleet } from '../fleet.ts';
-import { mcpRouter } from '../http/mcp-routes.ts';
+import { mcpRouter, type McpSpawners } from '../http/mcp-routes.ts';
 import { RELAY_REFUSAL, isCloudSessionCaller } from './relay-guard.ts';
 import type { Caller } from './scope.ts';
+import { CLOUD_CALLS } from '../cloud/calls.ts';
 
 /** Panes: C1 = Lead of a cloud Session, L1 = Lead of a local Project, W0 = the Workspace agent. */
 const mk = (id: string, level: 'workspace' | 'project', cloud: boolean) =>
@@ -14,12 +16,22 @@ const orchs: Record<string, ReturnType<typeof mk>> = { W0: mk('W0', 'workspace',
 const ws = { id: 'ws', name: 'ws', root: '/x', orchestrators: Object.values(orchs) };
 const fleet = { orchestratorOf: (p: string) => orchs[p], workspaceOf: () => ws } as unknown as Fleet;
 
+/** Fake spawners: what was started, and by which pane, without a herdr or a box. */
+const started: { what: string; paneId: string }[] = [];
+const fakes = {
+  resolveRunner: async () => ({ runner: 'cloud', reason: 'test', chosenBy: 'test', code: 'default' }),
+  startProjectAs: async (c: Caller) => (started.push({ what: 'project', paneId: c.paneId }), { tabId: 'wN', paneId: 'wN:p1' }),
+  placeWorker: async () => ({ runner: 'cloud' }),
+  spawnWorker: async (c: Caller, a: { title: string }) => (started.push({ what: `worker:${a.title}`, paneId: c.paneId }), { workerId: 'w1', paneId: 'wL:p2' }),
+} as unknown as McpSpawners;
+beforeEach(() => (started.length = 0));
+
 let server: import('node:http').Server;
 let base = '';
 before(async () => {
   const app = express();
   app.use(express.json());
-  app.use('/', mcpRouter(fleet, {} as never, {} as never));
+  app.use('/', mcpRouter(fleet, {} as never, {} as never, fakes));
   server = app.listen(0);
   base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
 });
@@ -27,7 +39,7 @@ after(() => server.close());
 
 const post = async (route: string, pane: string, body: object = {}) => {
   const r = await fetch(base + route, { method: 'POST', headers: { 'content-type': 'application/json', 'x-shephrd-pane': pane }, body: JSON.stringify(body) });
-  return { status: r.status, json: (await r.json()) as { error?: string } };
+  return { status: r.status, json: (await r.json().catch(() => ({}))) as { error?: string } };
 };
 
 describe('relay guard: a cloud Session never starts another agent', () => {
@@ -62,5 +74,30 @@ describe('relay guard: a cloud Session never starts another agent', () => {
     const w = await post('/workers', 'W0', {});
     assert.equal(w.status, 403);
     assert.notEqual(w.json.error, RELAY_REFUSAL);
+  });
+
+  test('allowed: a local Project agent really spawns a Worker through the guard', async () => {
+    const r = await post('/workers', 'L1', { title: 'Slice 1', brief: 'Do the slice.' });
+    assert.equal(r.status, 200);
+    assert.deepEqual(started, [{ what: 'worker:Slice 1', paneId: 'L1' }]);
+  });
+
+  test('allowed: the Workspace agent really starts a Project through the guard', async () => {
+    const r = await post('/projects', 'W0', { prompt: 'Build the thing' });
+    assert.equal(r.status, 200);
+    assert.deepEqual(started, [{ what: 'project', paneId: 'W0' }]);
+  });
+
+  test('blocked: a cloud Session with a full, valid request starts nothing', async () => {
+    assert.equal((await post('/workers', 'C1', { title: 'Slice 1', brief: 'Do the slice.' })).status, 403);
+    assert.equal((await post('/projects', 'C1', { prompt: 'Build the thing' })).status, 403);
+    assert.deepEqual(started, []);
+  });
+
+  test('spawn_session is not reachable from a Session: no route, no box call, no plugin tool', async () => {
+    for (const route of ['/spawn_session', '/sessions', '/spawn-session']) assert.equal((await post(route, 'C1', { prompt: 'x' })).status, 404, route);
+    assert.equal(Object.hasOwn(CLOUD_CALLS, 'spawn_session'), false, 'no cloud call maps to it');
+    const plugin = fs.readFileSync(new URL('../../../plugins/claude-code/mcp/shephrd-mcp.mjs', import.meta.url), 'utf8');
+    assert.doesNotMatch(plugin, /spawn_session/, 'the shephrd MCP server (what a Session sees as tools) does not list it');
   });
 });
