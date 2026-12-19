@@ -165,13 +165,19 @@ final class FigmaDesignModelTests: XCTestCase {
 
     func testAPartialUpdateKeepsTheWorkAndSaysTheNextOneContinues() async {
         let s = FakeFigma(); s.files = [file("A")]
-        let m = model(s); await m.load(); await m.open(key: "A")
+        var clock = Date(timeIntervalSince1970: 1_000)
+        let m = FigmaDesignModel(workspaceId: "w1", service: s, now: { clock })
+        await m.load(); await m.open(key: "A")
         s.updateResult = .success(result(.limited, pages: [FigmaPageUpdate(id: "0:1", name: "Cover", result: .updated, canvasId: "cnv-0123456789ab", nodeCount: 1, error: nil),
                                                            FigmaPageUpdate(id: "0:2", name: "Flows", result: .skipped, canvasId: nil, nodeCount: nil, error: nil)], retry: 90))
         await m.updateFile()
         XCTAssertEqual(m.update, .partial(done: 1, until: Date(timeIntervalSince1970: 1_090)))
         XCTAssertEqual(m.pageRevision["0:1"], 1, "what was updated is shown")
-        XCTAssertTrue(m.updateLabel(at: Date(timeIntervalSince1970: 1_000)).detail?.contains("continues") == true)
+        XCTAssertEqual(m.updateLabel(at: Date(timeIntervalSince1970: 1_000)).title, "Update in 1 min", "during Figma's wait the button counts down")
+        clock = Date(timeIntervalSince1970: 1_100)
+        XCTAssertEqual(m.updateLabel(at: clock).title, "Partly updated")
+        XCTAssertTrue(m.updateLabel(at: clock).detail?.contains("continues") == true)
+        XCTAssertTrue(m.canUpdate)
     }
 
     func testAFailedUpdateIsShownAndRetriableAndOnlyOneRunsAtATime() async {
