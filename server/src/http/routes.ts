@@ -591,7 +591,7 @@ export function apiRouter(fleet: Fleet, skills: Pick<SkillsRouterOptions, 'servi
   r.use(canvasRouter(fleet));
   r.use(canvasMcpRouter(fleet));
   // Figma connection (figma/): status and link parsing; the client is the only code that holds the token.
-  r.use(figmaRouter());
+  r.use(figmaRouter(fleet));
   // Shells on this machine: a Workspace's Terminal tab in the Mac app (terminal/routes.ts). Full-scope devices only over the LAN.
   r.use(terminalRouter(fleet));
   // Take over a Session's real terminal (takeover/routes.ts): the app only (agents refused), full scope over the LAN.

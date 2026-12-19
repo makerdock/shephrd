@@ -727,6 +727,21 @@ F1 of docs/plans/figma-integration. The server holds `FIGMA_TOKEN` (Settings →
 | GET | `/figma/status[?check=1]` | `FigmaStatus` `{configured, hint (last 4), state: unconfigured/unknown/ok/invalid/limited, user, rate: {planTier, limitType, limitedUntil, observedAt}, lastError, checkedAt}`. Never calls Figma unless `check=1` (one `/v1/me`). A token without `current_user:read` still reads `ok` with `user: null`. `rate` is what Figma's 429 headers (`X-Figma-Plan-Tier`, `X-Figma-Rate-Limit-Type`) said, kept as observed. |
 | POST | `/figma/parse-link` `{url}` | `FigmaLink` `{fileKey, nodeId ("1:2" form), kind, name}`. 400 for anything that is not an https figma.com design/file/proto/board link. Pure: nothing is fetched. A branch link yields the branch's key. |
 
+### Linked files and page import (F2)
+
+A Figma file is linked to a Workspace by link; its pages become canvases with a Figma `source` (`CanvasSummary.source` `{kind: 'figma', fileKey, pageId, fileVersion}`, set only by the server's importer, never by a request). Types: `FigmaFile`, `FigmaPageRef`, `FigmaComponentRef`, `LinkFigmaFileRequest`, `ImportFigmaPageResult`. Localhost only; all Workspace-scoped (another Workspace's file is a 404; an agent caller with `X-Shephrd-Pane` must be of that Workspace). Figma is called only by link and import; list and open read the cache.
+
+| Method | Path | |
+|---|---|---|
+| POST | `/workspaces/:id/figma/files` `{url}` | Links (or re-links) a file: two Figma calls (meta, page list). 201 `FigmaFile` `{key, name, owner, editorType, version, lastModified, pages[], components[] (≤ 500), linkedAt, fetchedAt, lastOpenedAt}`. 400 for a bad link; a Figma 429 comes back as 429 with `Retry-After`. |
+| GET | `/workspaces/:id/figma/files` | `FigmaFile[]`, most recently opened first (the Recent list). |
+| GET | `/workspaces/:id/figma/files/:key` | One file; opening it moves it to the top of Recent. 404 when not linked in this Workspace. |
+| POST | `/workspaces/:id/figma/files/:key/pages/:pageId/import` | Imports one page (`0:1` form): fetches its nodes with path geometry, downloads the image fills it uses, asks Figma to render leaves the page can't draw, then creates the canvas (201 semantics, 200 here) or saves a new version when the page was imported before. Re-import replaces the Figma nodes and keeps nodes with `props.local = true`. Returns `{file, canvas: CanvasSummary, stats {nodes, images, rasterized, unknownTypes, approximated}, warnings[], truncated}`. |
+
+Mapping (`figma/map.ts`): FRAME/COMPONENT/INSTANCE/SECTION → FRAME, GROUP → GROUP, TEXT → TEXT, RECTANGLE/ELLIPSE → RECT (an image fill makes it IMAGE; on a container it adds an IMAGE child behind), VECTOR with path geometry → VECTOR, anything else a leaf (boolean op, no geometry, sticky…) → IMAGE with a Figma render (`props.rendered`). Positions are Figma's resolved boxes, parent-relative; auto-layout is kept as `props.figmaLayout` but not applied. Every imported node has `props.figma = true`, `figmaId`, `figmaType` (Figma ids like `I12:3;45:6` are rewritten for the scene, the original is `figmaId`); images are `props.assetHash` + `assetExt` into the canvas's assets. Gradients use their first colour (`props.approx`). Budgets per page: 150 image fills, 60 renders, 80 MB of images; past a budget the node is a placeholder and `warnings` says so.
+
+**Caps.** A canvas with a Figma source holds up to **20,000 nodes and 20 MB** (`CANVAS_FIGMA_LIMITS`); hand-made canvases keep `SHEPHRD_CANVAS_MAX_*` (5,000 / 5 MB). The JSON body limit of the canvas routes follows the larger one. The Mac's `CanvasMessage.parse` still enforces 5,000 / 5 MB on what the page saves: F5/F6 raise it for Figma canvases.
+
 Client rules (`figma/client.ts`): only allowlisted read paths on `api.figma.com`; the token is sent only there, as `X-Figma-Token`; a `Retry-After` of 5 s or less is slept and retried (twice at most), a longer one fails with 429 and every later call fails without a request until it passes; one retry on 5xx; 20 s timeout; bodies capped at 64 MB (images 25 MB); image downloads go only to Figma's image hosts over https, carry no credentials, re-check every redirect and accept only png/jpeg/gif/webp; errors are one redacted line (`figd_…` tokens are a typed redaction rule).
 
 ## Canvases (design canvas scenes)

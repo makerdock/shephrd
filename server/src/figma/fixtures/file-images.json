@@ -1,0 +1,10 @@
+{
+ "error": false,
+ "status": 200,
+ "meta": {
+  "images": {
+   "ref-photo": "https://s3-alpha.figma.com/img/photo",
+   "ref-bg": "https://s3-alpha.figma.com/img/bg"
+  }
+ }
+}

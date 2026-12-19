@@ -342,7 +342,7 @@ Add a Workspace from GitHub (`/api/github/*`, docs/API.md "GitHub"): `GithubOwne
 
 ## figma.ts
 
-Figma connection (docs/API.md "Figma"), re-exported from `index.ts`: `FigmaState`, `FigmaRateObserved`, `FigmaStatus`, `FigmaLink`, `ParseFigmaLinkRequest`. The token is never in a type. **No Swift mirror yet**: the first Swift consumer is the design workspace ticket (F6), which adds `FigmaStatus` and `FigmaLink` to `Wire.swift` in its own commit.
+Figma connection (docs/API.md "Figma"), re-exported from `index.ts`: `FigmaState`, `FigmaRateObserved`, `FigmaStatus`, `FigmaLink`, `ParseFigmaLinkRequest`, and (F2) `FigmaFile`, `FigmaPageRef`, `FigmaComponentRef`, `LinkFigmaFileRequest`, `ImportFigmaPageResult`. `canvases.ts` gains `CanvasSource` (`CanvasSummary.source?`) and `CANVAS_FIGMA_LIMITS` (20,000 nodes, 20 MB). The token is never in a type. **No Swift mirror yet**: the first Swift consumer is the design workspace ticket (F6), which adds the Figma types and `CanvasSummary.source` to `Wire.swift` (the Mac's decoder ignores the unknown `source` key until then) in its own commit.
 
 ## canvases.ts
 
