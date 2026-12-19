@@ -14,6 +14,7 @@ const $ = (id) => document.getElementById(id);
 let saveTimer = null, baseVersion = 0, editor = null, booting = null;
 let pending = null;  // the scene the host loaded, until the editor exists (getScene answers with it)
 let theme = 'light';
+let figma = false;
 
 const ui = {
   editor: $('edit'), overlay: $('overlay'),
@@ -45,7 +46,7 @@ function ensure() {
       editor = e;
       if (theme !== 'light') editor.setTheme(theme);
       bindToolbar();
-      if (pending) { editor.load(pending); pending = null; } else editor.fit();
+      if (pending) { editor.load(pending, { figma }); pending = null; } else editor.fit();
       $('empty').firstChild.textContent = 'Empty canvas';
       window.shephrdCanvas._editor = editor;
       stage('main: editor ready');
@@ -73,12 +74,13 @@ document.addEventListener('visibilitychange', () => { if (document.hidden && sav
 window.shephrdCanvas = {
   schemaVersion: SCHEMA_VERSION,
   /** Loads a scene (JSON string or object). `version` (or the scene's own `version`) becomes the baseVersion of later saves. Returns whether it parsed; the draw follows once the renderer is up. */
-  load(sceneJson, version) {
+  load(sceneJson, version, meta) {
     try {
       const parsed = parseScene(sceneJson);
       clearTimeout(saveTimer); saveTimer = null; // the host's scene wins over an unsent edit
       baseVersion = typeof version === 'number' ? version : parsed.version;
-      if (editor) { editor.load(parsed); $('undo').disabled = $('redo').disabled = true; }
+      figma = !!meta && meta.figma === true; // from the canvas's source: an imported page with no node yet is still a Figma canvas
+      if (editor) { editor.load(parsed, { figma }); $('undo').disabled = $('redo').disabled = true; }
       else { pending = parsed; ensure().catch(() => {}); }
       return true;
     } catch (e) {

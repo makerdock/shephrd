@@ -80,7 +80,7 @@ Swift → page (`window.shephrdCanvas`):
 
 | call | |
 |---|---|
-| `load(sceneJson, version?)` | JSON string or object. Returns `true`/`false` (on `false` an `error` is posted and the canvas is untouched). Replaces the scene and history, drops an unsent save, keeps the view after the first load (the first load fits the content). `version` (else the scene's `version`) becomes the `baseVersion` of later saves. |
+| `load(sceneJson, version?, {figma?})` | JSON string or object. Returns `true`/`false` (on `false` an `error` is posted and the canvas is untouched). Replaces the scene and history, drops an unsent save, keeps the view after the first load (the first load fits the content). `version` (else the scene's `version`) becomes the `baseVersion` of later saves. |
 | `saved(version)` | The host stored the last `save`; later saves carry `baseVersion = version`. (Not in the original brief: without it a second save would reuse a stale base.) |
 | `paste({html?, svg?, png?})` | `png` (base64 or data URL) wins over `svg` (markup) over `html` (its text). Adds the node at the viewport centre, selects it. Resolves to whether something was added. |
 | `setTheme('light'|'dark')` | |
@@ -111,7 +111,7 @@ A canvas the server imported from Figma (`CanvasSummary.source.kind == 'figma'`;
 - **Read-only.** Nodes with `props.figma: true` can be selected, hovered, copied and revealed, but never moved, nudged, edited, reparented or
   deleted (the next Update replaces them, so an edit would silently vanish). The selection label says `· Figma`. A drag of Figma nodes
   saves nothing.
-- **Annotations.** What the user adds on such a canvas (frames, text, images) gets `props.local: true`; an Update keeps those nodes and
+- **Annotations.** `load(…, {figma: true})` (the canvas has a Figma `source`) makes new nodes local even when the imported page has no node at all. What the user adds on such a canvas (frames, text, images) gets `props.local: true`; an Update keeps those nodes and
   draws them above Figma's. A local node can sit inside a Figma frame.
 - **Images by hash.** Figma images are IMAGE nodes with `props.assetHash` (sha256) and no `src`. The page draws a pale placeholder, asks the
   host for the hashes near the viewport (`assets` message, ≤ 50 at a time, 120 ms after the view settles) and draws each image when

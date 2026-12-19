@@ -164,9 +164,9 @@ export class Editor {
   }
 
   // --- scene changes ---------------------------------------------------------------------------------------------
-  load(parsed, { keepView = false } = {}) {
+  load(parsed, { keepView = false, figma = false } = {}) {
     this.cancelEdit(); this.drag = null;
-    this.scene.reset(parsed.nodes);
+    this.scene.reset(parsed.nodes, { figma });
     this.asked.clear();
     for (const id of [...this.selection]) if (!this.scene.get(id)) this.selection.delete(id);
     if (!keepView && !this.loaded) this.fit();

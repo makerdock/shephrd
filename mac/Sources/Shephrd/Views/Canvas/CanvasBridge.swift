@@ -119,6 +119,10 @@ enum CanvasMessage: Equatable {
         var ids = Set<String>()
         var out: [CanvasNode] = []
         out.reserveCapacity(nodes.count)
+        // The scene's size is summed per node as each is checked (its props JSON, which is read anyway, plus its strings and keys),
+        // never by encoding the whole scene again: for a 20 MB Figma page that second pass stalled the main thread. The server
+        // measures exactly and answers 413 for the rare scene this undercounts.
+        var bytes = 32
         for n in nodes {
             guard let d = n as? [String: Any], Set(d.keys).isSubset(of: nodeKeys), nodeKeys.subtracting(["parentId"]).isSubset(of: Set(d.keys)),
                   let id = d["id"] as? String, !id.isEmpty, id.utf8.count <= Limit.idLength, ids.insert(id).inserted,
@@ -133,10 +137,10 @@ enum CanvasMessage: Equatable {
             }
             guard let data = try? JSONSerialization.data(withJSONObject: props),
                   let json = try? JSONDecoder().decode([String: CanvasJSON].self, from: data) else { return nil }
+            bytes += data.count + id.utf8.count + name.utf8.count + (parent?.utf8.count ?? 4) + 110
+            guard bytes <= caps.sceneBytes else { return nil }
             out.append(CanvasNode(id: id, type: type, name: name, x: x, y: y, w: w, h: h, parentId: parent, props: json))
         }
-        // The whole scene's size, as the server counts it (its JSON).
-        guard let size = try? JSONEncoder().encode(CanvasScene(nodes: out)).count, size <= caps.sceneBytes else { return nil }
         return CanvasScene(nodes: out)
     }
 

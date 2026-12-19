@@ -18,6 +18,7 @@ export class Scene {
     this.hooks = hooks;
     this.assets = new Map(); // sha256 -> bytes, delivered by the host
     this.hasFigma = false;
+    this.figmaCanvas = false;
     this.rev = 0;
     this.past = [];
     this.future = [];
@@ -30,7 +31,8 @@ export class Scene {
   get opts() { return { looseTextColor: this.hooks.looseTextColor?.(), assets: this.assets }; }
 
   /** Replaces the whole scene (a load): history is cleared. */
-  reset(nodes) {
+  reset(nodes, { figma = false } = {}) {
+    this.figmaCanvas = figma; // the canvas came from Figma (its `source`): annotations are local even when the page has no Figma node
     this.past = []; this.future = [];
     this._build(nodes);
   }
@@ -40,7 +42,7 @@ export class Scene {
     this.props = propsOf(this.graph);
     this.types = typesOf(this.graph);
     this._last = new Map(nodes.map((n) => [n.id, n])); // a rebuilt scene shares its nodes with the list it was built from
-    this.hasFigma = nodes.some(isFigma);
+    this.hasFigma = this.figmaCanvas || nodes.some(isFigma);
     this.relayout();
   }
   /** True when the node is imported from Figma (read-only). */

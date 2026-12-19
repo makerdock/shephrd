@@ -184,3 +184,11 @@ test('20,000 figma nodes: build, hit-test and a nudge of a local node stay inter
   assert.ok(build < 8000, `build ${build | 0}ms`);
   assert.ok(hits < 1500, `200 hits ${hits | 0}ms`);
 });
+
+test('a figma canvas with zero nodes still marks new annotations local (flag from the canvas source)', () => {
+  const s = new Scene(); s.reset([], { figma: true });
+  assert.equal(s.add({ type: 'TEXT', name: 'n', x: 0, y: 0, w: 0, h: 0, props: { text: 'x' } }).props.local, true);
+  s.undo(); // history rebuilds the graph: the flag survives
+  assert.equal(s.add({ type: 'RECT', name: 'r', x: 0, y: 0, w: 5, h: 5 }).props.local, true);
+  s.reset([]); assert.equal(s.add({ type: 'RECT', name: 'r', x: 0, y: 0, w: 5, h: 5 }).props.local, undefined, 'a plain canvas is not marked');
+});

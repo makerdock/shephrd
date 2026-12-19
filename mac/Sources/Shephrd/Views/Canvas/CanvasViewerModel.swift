@@ -82,6 +82,8 @@ final class CanvasViewerModel {
     /// Figma images the server could not give (404, offline): the page keeps a grey placeholder for them.
     private(set) var assetsFailed = 0
     @ObservationIgnored private var assetsAsked = Set<String>()
+    /// The wait before the one retry of a failed image (tests shorten it).
+    @ObservationIgnored var backoff: Duration = .seconds(2)
     @ObservationIgnored private let service: CanvasService
     @ObservationIgnored private var inFlight = false
     /// The newest scene not stored yet (also the one "Keep mine" saves).
@@ -140,7 +142,7 @@ final class CanvasViewerModel {
         assetsFailed = 0
         version = c.version
         unsaved = nil
-        browser.load(c.scene, version: c.version)
+        browser.load(c.scene, version: c.version, figma: c.source?.isFigma == true)
     }
 
     // MARK: Page → app
@@ -170,12 +172,12 @@ final class CanvasViewerModel {
     private func fetchAssets(_ hashes: [String]) {
         let fresh = hashes.filter { assetsAsked.insert($0).inserted }
         guard !fresh.isEmpty else { return }
-        let ref = ref, service = service
+        let ref = ref, service = service, backoff = backoff
         Task { [weak self] in
             for batch in stride(from: 0, to: fresh.count, by: 4).map({ Array(fresh[$0..<min($0 + 4, fresh.count)]) }) {
                 await withTaskGroup(of: (String, Data?).self) { group in
                     for hash in batch {
-                        group.addTask { @MainActor in (hash, try? await service.asset(workspaceId: ref.workspaceId, id: ref.id, hash: hash)) }
+                        group.addTask { @MainActor in (hash, await Self.fetchAsset(service, ref, hash, backoff: backoff)) }
                     }
                     for await (hash, data) in group {
                         guard let self else { return }
@@ -184,6 +186,13 @@ final class CanvasViewerModel {
                 }
             }
         }
+    }
+
+    /// One try, then one more after `backoff` (a network blip, Figma's host busy); a second failure leaves the placeholder.
+    private static func fetchAsset(_ service: CanvasService, _ ref: CanvasRef, _ hash: String, backoff: Duration) async -> Data? {
+        if let d = try? await service.asset(workspaceId: ref.workspaceId, id: ref.id, hash: hash) { return d }
+        try? await Task.sleep(for: backoff)
+        return try? await service.asset(workspaceId: ref.workspaceId, id: ref.id, hash: hash)
     }
 
     /// Selects a node on the canvas and brings it into view.

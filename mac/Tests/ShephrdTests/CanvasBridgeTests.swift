@@ -28,6 +28,17 @@ final class CanvasBridgeTests: XCTestCase {
         XCTAssertNil(CanvasMessage.parse(["type": "assets", "hashes": [5]]))
     }
 
+    /// Measured in the NoMac run (printed): a 20,000-node Figma page is validated without a second whole-scene encode.
+    func testAFigmaSizedSaveIsCheckedQuickly() {
+        let nodes = (0..<20000).map { node("n\($0)", extra: ["props": ["fill": "#123456", "figma": true, "figmaId": "1:\($0)", "text": String(repeating: "x", count: 200)]]) }
+        let t = Date()
+        let m = CanvasMessage.parse(save(nodes: nodes), caps: .figma)
+        let ms = Date().timeIntervalSince(t) * 1000
+        print("figma 20,000-node parse: \(Int(ms)) ms")
+        XCTAssertNotNil(m)
+        XCTAssertLessThan(ms, 5000)
+    }
+
     func testFigmaCapsAreLargerButOnlyWhenAsked() {
         let many = (0..<6000).map { node("n\($0)") }
         XCTAssertNil(CanvasMessage.parse(save(nodes: many)), "a hand-made canvas stops at 5,000")
