@@ -79,3 +79,12 @@ struct SentChipsRow: View {
         }
     }
 }
+
+/// `SentChipsRow` for a pending message, from what `AppStore.pendingChips` kept for it (nothing: no row).
+struct PendingChipsRow: View {
+    @Environment(AppStore.self) private var store
+    var messageId: String
+    var body: some View {
+        if let chips = store.pendingChips[messageId], !chips.isEmpty { SentChipsRow(chips: chips) }
+    }
+}

@@ -184,7 +184,7 @@ struct TranscriptRow: View {
             VStack(alignment: .trailing, spacing: 6) {
                 MessageView(message: m, orchestratorId: orchestratorId, workspaceId: workspaceId, paneId: paneId)
                     .equatable()
-                if let chips = store.pendingChips[m.id], !chips.isEmpty { SentChipsRow(chips: chips) }
+                PendingChipsRow(messageId: m.id)
                 if let paneId { PendingFailedRow(messageId: m.id, paneId: paneId) }
             }
             .frame(maxWidth: .infinity, alignment: .trailing)
