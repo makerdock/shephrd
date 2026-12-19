@@ -287,6 +287,7 @@ cat "$HOME/.shephrd/context.json" 2>/dev/null | sed 's/^/context=/'
     publish_artifact: { args: { title: 'E2E page from the driver', path: '__HOME__/e2e/site/index.html' }, expect: 'ok' },
     list_artifacts: { args: {}, expect: 'ok' },
     canvas_read: { args: { canvasId: 'cnv-000000000000' }, expect: { error: /no such canvas/, why: 'no such canvas: a 404, same as local' } },
+    figma_files: { args: {}, expect: 'ok' },
     canvas_export: { args: { canvasId: 'cnv-000000000000' }, expect: { error: /no such canvas/, why: 'no such canvas: a 404, same as local' } },
     add_routine: { args: { title: 'E2E routine', question: 'Is the e2e green?', everyMin: 60 }, expect: 'ok' },
     add_reminder: { args: { title: 'E2E', task: 'e2e', when: '3d' }, expect: WS_ONLY },
