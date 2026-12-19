@@ -53,7 +53,37 @@ export function recordBoxTask(sessionId: string, title: string, text: string): v
 /** A box's repeated asks inside this window get the last answer, so a loop can't hammer `nomac whoami`. */
 export const GRANT_COOLDOWN_MS = 60_000;
 
-export type NomacGrant = { granted: true; path: string } | { granted: false; reason: string; resetsAt?: string };
+/**
+ * Boxes without a key (made over the cap, or refused over it): `regrantWaitingBoxes` walks them when the cap is raised.
+ * Kept in `<dataDir>/cloud/nomac-waiting.json` (ids only) so a restart does not forget them; pruned to live boxes there.
+ */
+const waitingFile = () => path.join(config.dataDir, 'cloud', 'nomac-waiting.json');
+const readWaiting = (): string[] => {
+  try {
+    const v: unknown = JSON.parse(fs.readFileSync(waitingFile(), 'utf8'));
+    return Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string') : [];
+  } catch {
+    return [];
+  }
+};
+const writeWaiting = (ids: string[]) => {
+  try {
+    fs.mkdirSync(path.dirname(waitingFile()), { recursive: true });
+    fs.writeFileSync(waitingFile(), JSON.stringify(ids.slice(-200)), { mode: 0o600 });
+  } catch (err) {
+    console.error('[cloud] could not record the keyless box:', (err as Error).message);
+  }
+};
+export function markNomacWaiting(boxId: string): void {
+  const ids = readWaiting();
+  if (!ids.includes(boxId)) writeWaiting([...ids, boxId]);
+}
+const clearWaiting = (boxId: string) => {
+  const ids = readWaiting();
+  if (ids.includes(boxId)) writeWaiting(ids.filter((x) => x !== boxId));
+};
+
+export type NomacGrant = { granted: true; path: string } | { granted: false; reason: string; resetsAt?: string; capDecision?: true };
 
 export interface GrantDeps {
   runner?: NomacRunner;
@@ -68,7 +98,7 @@ const last = new Map<string, { at: number; out: NomacGrant }>();
 /** Test hook. */
 export const resetNomacGrants = () => last.clear();
 
-const refuse = (reason: string, resetsAt?: string): NomacGrant => ({ granted: false, reason, ...(resetsAt ? { resetsAt } : {}) });
+const refuse = (reason: string, resetsAt?: string, capDecision?: boolean): NomacGrant => ({ granted: false, reason, ...(resetsAt ? { resetsAt } : {}), ...(capDecision ? { capDecision: true as const } : {}) });
 
 export async function grantNomacKey(provider: BoxProvider, boxId: string, deps: GrantDeps = {}): Promise<NomacGrant> {
   const now = (deps.now ?? Date.now)();
@@ -93,14 +123,50 @@ async function decide(provider: BoxProvider, boxId: string, deps: GrantDeps, now
     const cap = await nomacWithinCap(deps.runner ?? realNomac, deps.spend ?? liveNomacSpend, now);
     console.log(`[cloud] nomac_key box=${boxId}: ${cap.ok ? 'cap allows, key granted' : 'refused, over the cap or low credit'}`);
     if (!cap.ok) {
-      const reason = scrub(cap.reason);
+      // Over the cap (not low credit): the one way forward is a cap decision, never a key request.
+      const overCap = /daily cap/.test(cap.reason);
+      const reason = scrub(overCap ? `Never ask the user for NOMAC_API_KEY (this server holds it): run \`nomac-grant.sh --cap\` to raise the cap decision. ${cap.reason}` : cap.reason);
       await provider.exec(boxId, nomacStatusScript(reason), { timeoutMs: 30_000 }).catch(() => undefined);
-      return refuse(reason, nextNomacReset(now).toISOString());
+      markNomacWaiting(boxId);
+      return refuse(reason, nextNomacReset(now).toISOString(), overCap);
     }
     await writeBoxEnv(provider, boxId, 'NOMAC_API_KEY', key);
     await provider.exec(boxId, nomacStatusScript(null), { timeoutMs: 30_000 }).catch(() => undefined);
+    clearWaiting(boxId);
     return { granted: true, path: BOX_ENV_PATH };
   } catch (err) {
     return refuse(scrub(`NoMac's key could not be put on the box (${(err as Error).message})`));
   }
+}
+
+/** Forget a box's cached answer, so the next grant is a fresh check (the cap just changed). */
+export const forgetNomacGrant = (boxId: string) => void last.delete(boxId);
+
+/**
+ * The cap was raised: grant the key to every box still waiting for one. Each goes through `grantNomacKey` (key, credit,
+ * cap, Swift/Xcode judgement), so a box that is refused for another reason stays refused. Never throws; the key is never logged.
+ */
+export async function regrantWaitingBoxes(provider: BoxProvider, deps: GrantDeps = {}): Promise<{ granted: string[]; refused: string[] }> {
+  const out = { granted: [] as string[], refused: [] as string[] };
+  let live: Set<string>;
+  try {
+    live = new Set((await provider.list({ [APP_META]: '1' })).map((b) => b.id));
+  } catch (err) {
+    console.error('[cloud] nomac regrant: could not list boxes:', (err as Error).message);
+    return out;
+  }
+  const waiting = readWaiting();
+  writeWaiting(waiting.filter((id) => live.has(id)));
+  const ids = waiting.filter((id) => live.has(id));
+  const queue = [...ids];
+  const worker = async () => {
+    for (let id = queue.shift(); id; id = queue.shift()) {
+      forgetNomacGrant(id);
+      const g = await grantNomacKey(provider, id, deps).catch(() => null);
+      (g?.granted ? out.granted : out.refused).push(id);
+    }
+  };
+  await Promise.all([worker(), worker(), worker()]);
+  console.log(`[cloud] nomac regrant: ${out.granted.length} of ${ids.length} waiting boxes granted${out.refused.length ? `, refused: ${out.refused.join(', ')}` : ''}`);
+  return out;
 }

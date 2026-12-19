@@ -65,7 +65,7 @@ export function secretRouter(fleet: FleetLike, requests: SecretRequests) {
   r.post('/secrets/:id/answer', async (req, res) => {
     try {
       const out = await requests.answer(req.params.id, (req.body ?? {}) as Record<string, unknown>);
-      const body: SecretAnswerResult = 'saved' in out ? { ok: true, saved: true, name: out.name, path: out.path } : { ok: true, cancelled: true, name: out.name };
+      const body: SecretAnswerResult = 'saved' in out ? { ok: true, saved: true, name: out.name, path: out.path, ...(out.serverSaved ? { serverSaved: true as const, note: out.note } : {}) } : { ok: true, cancelled: true, name: out.name };
       res.json(body);
     } catch (err) {
       fail(res, err);
@@ -84,7 +84,7 @@ export function secretRouter(fleet: FleetLike, requests: SecretRequests) {
     try {
       const filename = typeof req.query.filename === 'string' ? req.query.filename.slice(0, 200) : '';
       const out = await requests.answerFile(req.params.id, filename, Buffer.isBuffer(req.body) ? req.body : Buffer.alloc(0));
-      const body: SecretAnswerResult = 'saved' in out ? { ok: true, saved: true, name: out.name, path: out.path } : { ok: true, cancelled: true, name: out.name };
+      const body: SecretAnswerResult = 'saved' in out ? { ok: true, saved: true, name: out.name, path: out.path, ...(out.serverSaved ? { serverSaved: true as const, note: out.note } : {}) } : { ok: true, cancelled: true, name: out.name };
       res.json(body);
     } catch (err) {
       fail(res, err);
