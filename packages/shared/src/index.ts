@@ -961,3 +961,4 @@ export interface PaChat {
   status: PaStatus;
   messages: PaMessage[];
 }
+export * from './figma.ts';
