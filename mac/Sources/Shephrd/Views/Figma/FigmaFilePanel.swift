@@ -20,7 +20,9 @@ struct FigmaFilePanel: View {
         self.canvas = canvas
         _section = State(initialValue: section)
         _query = State(initialValue: query)
-        _expanded = State(initialValue: expanded)
+        let t = FigmaLayerTree(nodes: canvas?.scene?.nodes ?? [])
+        _tree = State(initialValue: t)
+        _expanded = State(initialValue: expanded.isEmpty ? Set(t.roots.prefix(3)) : expanded)
     }
 
     var body: some View {
@@ -35,7 +37,7 @@ struct FigmaFilePanel: View {
             }
         }
         .frame(width: 252)
-        .frame(maxHeight: .infinity)
+        .frame(maxHeight: .infinity, alignment: .top)
         .background(Theme.sheet)
         .accessibilityElement(children: .contain)
         .accessibilityLabel("File panel")
