@@ -1,9 +1,10 @@
-import type { RunnerChosenBy, RunnerPin, SessionRunner, TabAgentKind } from '@shephrd/shared';
+import { LOCAL_REASONS, LOCAL_REASON_TEXT, isLocalReason, type LocalReason, type RunnerChosenBy, type RunnerCode, type RunnerPin, type SessionRunner, type TabAgentKind } from '@shephrd/shared';
 
 /**
  * Where a Session the orchestrator starts runs. Pure, unit-tested; `sessions.ts` `resolveRunner` gathers the facts.
- * Precedence: what the Workspace agent asked for (with its one-line reason) → the Workspace's pin (`local` / `cloud`) →
- * auto (Instabox on: a box when it can run there, else this machine). A box that can't work (no GitHub repo to clone, a
+ * Runner order (`packages/shared/src/runner-policy.ts`): Instabox first; `runner: 'local'` only with a
+ * `localReason` from `LOCAL_REASONS`, else it is moved to Instabox (`rerouted`, with a note); then the Workspace's pin
+ * (`local` / `cloud`) → auto (Instabox on: a box when it can run there, else this machine). A box that can't work (no GitHub repo to clone, a
  * harness boxes don't run) falls back to this machine and says why (`server-fallback`); a box that is refused or fails to
  * start is an error, never a silent local run. Every decision carries `{reason, chosenBy}`.
  */
@@ -13,6 +14,10 @@ export interface RunnerFacts {
   runner?: SessionRunner;
   /** The caller's one-line reason for `runner` (the Workspace agent must give one). */
   reason?: string;
+  /** Why `runner: 'local'` is allowed (`LOCAL_REASONS`); without one an explicit local request goes to Instabox. */
+  localReason?: LocalReason | string;
+  /** The cloud caps refuse a box right now (known before the start; a refusal at start falls back in the spawn path). */
+  atCapacity?: boolean;
   /** The Workspace's pinned default; absent is `auto`. */
   pin?: RunnerPin;
   /** A harness the caller named (the configured default is not a choice: boxes run Claude Code). */
@@ -32,7 +37,12 @@ export interface RunnerChoice {
   /** Why it runs where it does, one line. */
   reason: string;
   chosenBy: RunnerChosenBy;
+  /** The reason as a fixed code (`RunnerCode`), stored on the Session and shown on its row. */
+  code: RunnerCode;
 }
+
+const INSTABOX_OFF = 'Instabox unavailable (turned off in Settings)';
+const AT_CAPACITY = 'Instabox at capacity';
 
 /** Whether a box can run this Session: the reason it can't, or null. */
 function boxBlocker(f: RunnerFacts): string | null {
@@ -43,16 +53,29 @@ function boxBlocker(f: RunnerFacts): string | null {
 }
 
 export function chooseRunner(f: RunnerFacts): RunnerChoice {
-  if (f.runner) return { runner: f.runner, note: null, reason: f.reason?.trim() || `the Workspace agent chose ${f.runner === 'cloud' ? 'Instabox' : 'this machine'}`, chosenBy: 'workspace-agent' };
-  const pin = f.pin ?? 'auto';
-  if (pin === 'local') return { runner: 'local', note: null, reason: 'this Workspace runs new Sessions on this machine', chosenBy: 'workspace-default' };
-  if (pin === 'cloud') {
-    const why = f.enabled ? boxBlocker(f) : 'Instabox is off (Settings → Instabox)';
-    if (why) return { runner: 'local', note: `This Workspace is set to Instabox, but this runs on this machine: ${why}.`, reason: why, chosenBy: 'server-fallback' };
-    return { runner: 'cloud', note: null, reason: 'this Workspace runs new Sessions on Instabox', chosenBy: 'workspace-default' };
+  let moved: string | null = null;
+  if (f.runner === 'cloud') return { runner: 'cloud', note: null, reason: f.reason?.trim() || 'the Workspace agent chose Instabox', chosenBy: 'workspace-agent', code: 'default' };
+  if (f.runner === 'local') {
+    if (isLocalReason(f.localReason)) {
+      const detail = f.reason?.trim();
+      return { runner: 'local', note: null, reason: `${LOCAL_REASON_TEXT[f.localReason]}${detail ? `: ${detail}` : ''}`, chosenBy: 'workspace-agent', code: f.localReason };
+    }
+    moved = `runner: 'local' needs a localReason from ${LOCAL_REASONS.join(', ')}${f.localReason ? ` ("${String(f.localReason).slice(0, 60)}" is not one)` : ''}, so this was sent to Instabox. Needs local files is not a reason: put that evidence in the brief.`;
   }
-  if (!f.enabled) return { runner: 'local', note: null, reason: 'Instabox is off, so Sessions run on this machine', chosenBy: 'global-default' };
+  const c = place(f);
+  if (!moved) return c;
+  // Rerouted: Instabox if a box can take it; otherwise the server's own fallback stands (and says why).
+  return { ...c, note: `${moved}${c.runner === 'local' ? ` It still runs on this machine: ${c.reason}.` : ''}`, code: c.runner === 'cloud' ? 'rerouted' : c.code };
+}
+
+/** Pin → auto, with Instabox first; every local result carries the reason it is local. */
+function place(f: RunnerFacts): RunnerChoice {
+  const pin = f.pin ?? 'auto';
+  if (pin === 'local') return { runner: 'local', note: null, reason: 'this Workspace runs new Sessions on this machine', chosenBy: 'workspace-default', code: 'pinned' };
+  const off = (note: string | null): RunnerChoice => ({ runner: 'local', note, reason: INSTABOX_OFF, chosenBy: pin === 'cloud' ? 'server-fallback' : 'global-default', code: 'instabox-unavailable' });
+  if (!f.enabled) return off(pin === 'cloud' ? `This Workspace is set to Instabox, but this runs on this machine: ${INSTABOX_OFF}.` : null);
+  if (f.atCapacity) return { runner: 'local', note: `Instabox is at capacity, so this runs on this machine.`, reason: AT_CAPACITY, chosenBy: 'server-fallback', code: 'instabox-at-capacity' };
   const why = boxBlocker(f);
-  if (why) return { runner: 'local', note: `Instabox is on, but this runs on this machine: ${why}.`, reason: why, chosenBy: 'server-fallback' };
-  return { runner: 'cloud', note: null, reason: 'Instabox is the default', chosenBy: 'global-default' };
+  if (why) return { runner: 'local', note: `${pin === 'cloud' ? 'This Workspace is set to Instabox' : 'Instabox is on'}, but this runs on this machine: ${why}.`, reason: why, chosenBy: 'server-fallback', code: 'box-blocked' };
+  return { runner: 'cloud', note: null, reason: pin === 'cloud' ? 'this Workspace runs new Sessions on Instabox' : 'Instabox is the default', chosenBy: pin === 'cloud' ? 'workspace-default' : 'global-default', code: 'default' };
 }

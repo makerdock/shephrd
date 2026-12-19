@@ -1,3 +1,4 @@
+import { isRunnerCode } from '@shephrd/shared';
 import type { Agent, HarnessId, Orchestrator, RunnerChosenBy, SessionInfo, SpawnCount, SpawnTally, SpawnedAgent, SessionOutcome, UnattributedCount, WorkKind, Workspace } from '@shephrd/shared';
 import type { RepoRef } from '../workspaces/repo-identity.ts';
 import type { HerdrAgent, HerdrPane, HerdrSnapshot, HerdrTab, HerdrTokens, HerdrWorkspace, RawHerdrAgent, RawHerdrSnapshot } from './types.ts';
@@ -295,6 +296,7 @@ export const RUNNER_NOTE_TOKEN = 'shephrd_runner_note';
 /** Why a Session/Worker runs where it does (one line) and who decided (`RunnerChosenBy`); `cloud/default-runner.ts`. */
 export const RUNNER_REASON_TOKEN = 'shephrd_runner_reason';
 export const RUNNER_BY_TOKEN = 'shephrd_runner_by';
+export const RUNNER_CODE_TOKEN = 'shephrd_runner_code';
 /** A Session's name in 2–4 words (`store/session-records.ts`). */
 export const SHORT_NAME_TOKEN = 'shephrd_short_name';
 /** The plan todo a Worker works on (`spawn_worker {todoId}`); read into `SpawnedAgent.todoId`. */
@@ -342,7 +344,7 @@ function tabSession(workspaceId: string, lead: HerdrAgent, pane: HerdrPane | und
   const t = { ...(pane?.tokens ?? {}), ...(lead.tokens ?? {}) } as Record<string, string | undefined>;
   if (t[PARENT_TOKEN] !== workspaceId) return null;
   const cloud = t[RUNNER_TOKEN] === 'cloud' && t[BOX_TOKEN] ? { box: t[BOX_TOKEN], provider: 'instabox' as const } : undefined;
-  return { herdrWorkspaceId: workspaceId, branch: t[BRANCH_TOKEN] || null, path: lead.cwd ?? pane?.cwd ?? '', requestId: t[REQUEST_TOKEN] ?? null, inTab: true, kind: workKind(t[KIND_TOKEN]), outcome: outcomeStamp(t[OUTCOME_TOKEN]), ...(t[SHORT_NAME_TOKEN] ? { shortName: t[SHORT_NAME_TOKEN].slice(0, 40) } : {}), ...(cloud ? { cloud } : {}), ...(t[RUNNER_REASON_TOKEN] ? { runnerReason: t[RUNNER_REASON_TOKEN].slice(0, 300) } : {}), ...(chosenByStamp(t[RUNNER_BY_TOKEN]) ? { runnerBy: chosenByStamp(t[RUNNER_BY_TOKEN])! } : {}) };
+  return { herdrWorkspaceId: workspaceId, branch: t[BRANCH_TOKEN] || null, path: lead.cwd ?? pane?.cwd ?? '', requestId: t[REQUEST_TOKEN] ?? null, inTab: true, kind: workKind(t[KIND_TOKEN]), outcome: outcomeStamp(t[OUTCOME_TOKEN]), ...(t[SHORT_NAME_TOKEN] ? { shortName: t[SHORT_NAME_TOKEN].slice(0, 40) } : {}), ...(cloud ? { cloud } : {}), ...(t[RUNNER_REASON_TOKEN] ? { runnerReason: t[RUNNER_REASON_TOKEN].slice(0, 300) } : {}), ...(chosenByStamp(t[RUNNER_BY_TOKEN]) ? { runnerBy: chosenByStamp(t[RUNNER_BY_TOKEN])! } : {}), ...(isRunnerCode(t[RUNNER_CODE_TOKEN]) ? { runnerCode: t[RUNNER_CODE_TOKEN] } : {}) };
 }
 
 /**

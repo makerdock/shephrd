@@ -14,6 +14,7 @@ export function executionOf(o: Pick<Orchestrator, 'session' | 'spawned'>, nomac:
     workers: { cloud: boxes.length, local: tasks.length - boxes.length, boxes },
     localReason: tasks.find((w) => w.runner !== 'cloud' && w.note)?.note ?? null,
     ...(o.session?.runnerReason ? { reason: o.session.runnerReason } : {}),
+    ...(o.session?.runnerCode ? { code: o.session.runnerCode } : {}),
     ...(o.session?.runnerBy ? { chosenBy: o.session.runnerBy } : {}),
     nomac,
   };

@@ -2,6 +2,7 @@
 // Terms follow CONTEXT.md: Workspace agent (namespace level), Project agent (feature/bug level), Worker.
 // Type-only, like the rest of this package.
 
+import type { RunnerCode } from './runner-policy.ts';
 import type { SupervisorEvent } from './supervisor.ts';
 import type { ProdWatchEvent } from './prodwatch.ts';
 import type { AgentStatus, ChatMessage } from './index.ts';
@@ -605,6 +606,8 @@ export interface SessionInfo {
   /** Why it runs where it does (`shephrd_runner_reason` stamp) and who decided (`shephrd_runner_by`); absent on Sessions from before M7. */
   runnerReason?: string | null;
   runnerBy?: RunnerChosenBy | null;
+  /** The reason as a fixed code (`shephrd_runner_code` stamp, `RUNNER_CODES`); absent on Sessions from before runner order was enforced. */
+  runnerCode?: RunnerCode | null;
   /** Its name in 2–4 words ("Image viewer"), as the Workspace agent gave it or Shephrd shortened the title (`shephrd_short_name` stamp); absent on Sessions from before short names. */
   shortName?: string | null;
 }
@@ -656,6 +659,8 @@ export interface ExecutionInfo {
   reason?: string | null;
   /** Who chose it; null/absent on older Sessions. */
   chosenBy?: RunnerChosenBy | null;
+  /** The reason as a fixed code; null/absent on older Sessions. */
+  code?: RunnerCode | null;
   /** NoMac (cloud Macs for Swift builds): null when it isn't set up on this server. */
   nomac: NomacInfo | null;
 }
