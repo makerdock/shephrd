@@ -85,6 +85,7 @@ Sessions. The server decides the caller's level and scope from the herdr snapsho
 | `list_artifacts` | GET `/mcp/artifacts[?scope=workspace]` | anyone: a Project agent its own (or the Workspace's with `scope: 'workspace'`), the Workspace agent its Workspace's |
 | `read_artifact` | GET `/mcp/artifacts/:id[?file=]` | anyone, artifacts of their own Workspace only: the Markdown source or page as text (works from a cloud box) |
 | `canvas_read` | GET `/mcp/canvases/:cid[?nodeIds=]` | anyone, canvases of their own Workspace only: the nodes (and descendants) as capped JSON in an untrusted-data fence |
+| `figma_files` | GET `/mcp/figma/files[/:key]` | anyone, files linked to their own Workspace only: the list, or one file's pages, top frames and components, from the cache, in an untrusted-data fence (never calls Figma) |
 | `canvas_export` | GET `/mcp/canvases/:cid/export[?nodeIds=&format=]` | as `canvas_read`: svg as fenced text, png written by the plugin to a temp file (`{path, width, height}`; works from a cloud box) |
 | `list_open_cards` | GET `/mcp/cards` | anyone: the caller's Workspace's open "Needs you" cards and recently answered decisions, so `updates` / `supersedes` can be passed on purpose |
 | `pr_list` | GET `/mcp/prs` | anyone: every PR of the caller's Workspace repo (state, author, checks, mergeable, ready, draft, query, limit), from the server's cached `gh pr list`; a box's call is allowlisted in `cloud/calls.ts` |

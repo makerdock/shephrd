@@ -3,6 +3,7 @@ import type { CallToolResult } from '@modelcontextprotocol/sdk/types.js';
 import type { Orchestrator, Workspace } from '@shephrd/shared';
 import { ARTIFACT_ACTIONS_HELP, ARTIFACT_TOOL_HELP, publishAndAnnounce, publishReply, tempRoots } from '../artifacts/routes.ts';
 import { canvasExport, canvasRead } from '../canvases/mcp-routes.ts';
+import { figmaFiles } from '../figma/tools.ts';
 import { storeUpload } from '../uploads/uploads.ts';
 import { compactArtifact, listArtifacts } from '../artifacts/store.ts';
 import type { Fleet } from '../fleet.ts';

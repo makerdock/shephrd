@@ -28,7 +28,11 @@ const cachePath = (canvas: Canvas, figmaId: string, version: string) => path.joi
 
 const dims = (png: Buffer) => (png.length >= 24 ? { width: png.readUInt32BE(16), height: png.readUInt32BE(20) } : { width: 0, height: 0 });
 
-export async function figmaRenderPng(canvas: Canvas, nodeIds: readonly string[], client: FigmaClient = createFigmaClient()): Promise<FigmaRender> {
+/** A test seam: the client chips and `canvas_export` use for Figma renders (null = the real one, built from FIGMA_TOKEN). */
+let shared: FigmaClient | null = null;
+export const setFigmaRenderClient = (c: FigmaClient | null) => void (shared = c);
+
+export async function figmaRenderPng(canvas: Canvas, nodeIds: readonly string[], client: FigmaClient = shared ?? createFigmaClient()): Promise<FigmaRender> {
   const src = canvas.source;
   if (src?.kind !== 'figma') return { ok: false, reason: null };
   if (!nodeIds.length) return { ok: false, reason: 'the whole page is drawn approximately; pick a frame for Figma\'s render' };

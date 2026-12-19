@@ -743,6 +743,17 @@ Mapping (`figma/map.ts`): FRAME/COMPONENT/INSTANCE/SECTION → FRAME, GROUP → 
 
 **Caps.** A canvas with a Figma source holds up to **20,000 nodes and 20 MB** (`CANVAS_FIGMA_LIMITS`); hand-made canvases keep `SHEPHRD_CANVAS_MAX_*` (5,000 / 5 MB). The JSON body limit of the canvas routes follows the larger one. The Mac's `CanvasMessage.parse` still enforces 5,000 / 5 MB on what the page saves: F5/F6 raise it for Figma canvases.
 
+### Figma tools and Figma pictures (F4)
+
+Agents read linked Figma files from the cache only (the tool never calls Figma and never sees the token). Scoped to the caller's own Workspace; another Workspace's file is a 404. Names are untrusted: capped, control/bidi characters dropped, shown in a fenced data block like `canvas_read`.
+
+| Tool | Route | |
+|---|---|---|
+| `figma_files` | `GET /mcp/figma/files` | `{files[{key, name, owner, version, lastModified, pages[{id, name, canvasId, imported, nodeCount, truncated, removed?}], components}], text}`: every file linked to the Workspace, most recently opened first. |
+| `figma_files {key}` | `GET /mcp/figma/files/:key` | `{file, text}`: pages with `canvasVersion` and `topFrames[{nodeId, name, type, w, h, parentId?}]` (the root nodes of an imported page, and the frames inside a root SECTION; at most 40), and up to 100 components. Then `canvas_read(canvasId, nodeIds)` reads a subtree. |
+
+**Pictures.** For a canvas with a Figma source, a canvas chip and `canvas_export` (png) use **Figma's own render** when the selection is exactly one Figma node (descendants of a chosen node don't count as more): the server asks Figma for it at the file version the page was imported at (`GET /v1/images/:key?ids=&version=&scale=2`, then 1 if over 3 MB), downloads it from Figma's image hosts and keeps it under `<canvas>/renders/` (keyed by version and node: the next chip on it makes no Figma call). An empty selection (whole page), several roots, a node the user drew, a rate limit, no token or no URL fall back to the approximate resvg drawing, and say why (a note appended to the message; `renderer: "approximate"` and `note` on `canvas_export`). `canvas_export` png always returns `renderer` (`figma` or `approximate`). The chip's text block names the Figma file, page and imported version.
+
 Client rules (`figma/client.ts`): only allowlisted read paths on `api.figma.com`; the token is sent only there, as `X-Figma-Token`; a `Retry-After` of 5 s or less is slept and retried (twice at most), a longer one fails with 429 and every later call fails without a request until it passes; one retry on 5xx; 20 s timeout; bodies capped at 64 MB (images 25 MB); image downloads go only to Figma's image hosts over https, carry no credentials, re-check every redirect and accept only png/jpeg/gif/webp; errors are one redacted line (`figd_…` tokens are a typed redaction rule).
 
 ## Canvases (design canvas scenes)
