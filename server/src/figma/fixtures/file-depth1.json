@@ -1,0 +1,43 @@
+{
+ "name": "Herdr Dashboard",
+ "lastModified": "2026-12-18T10:00:00Z",
+ "version": "2001",
+ "editorType": "figma",
+ "thumbnailUrl": "https://s3-alpha.figma.com/thumbs/x",
+ "role": "owner",
+ "document": {
+  "id": "0:0",
+  "name": "Document",
+  "type": "DOCUMENT",
+  "children": [
+   {
+    "id": "0:1",
+    "name": "Page 1",
+    "type": "CANVAS",
+    "children": []
+   },
+   {
+    "id": "0:2",
+    "name": "Earlier explorations",
+    "type": "CANVAS",
+    "children": []
+   },
+   {
+    "id": "9:9",
+    "name": "Not a page",
+    "type": "SECTION"
+   }
+  ]
+ },
+ "components": {
+  "1:20": {
+   "key": "k1",
+   "name": "Button/Primary",
+   "description": "The main button",
+   "componentSetId": null
+  }
+ },
+ "componentSets": {},
+ "schemaVersion": 0,
+ "styles": {}
+}

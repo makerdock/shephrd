@@ -1,5 +1,6 @@
 import fs from 'node:fs';
 import express, { type Request, type Response } from 'express';
+import { CANVAS_FIGMA_LIMITS } from '@shephrd/shared';
 import { ScopeError, resolveCaller } from '../hierarchy/scope.ts';
 import type { Fleet } from '../fleet.ts';
 import { CanvasError, LIMITS, assetFile, createCanvas, deleteCanvas, getCanvas, listCanvases, listVersions, putAsset, restoreCanvas, saveCanvas } from './store.ts';
@@ -12,7 +13,7 @@ import { CanvasError, LIMITS, assetFile, createCanvas, deleteCanvas, getCanvas, 
  */
 
 /** A scene is JSON up to the scene cap, plus the request's own fields. */
-export const CANVAS_JSON_LIMIT = LIMITS.sceneBytes + 4096;
+export const CANVAS_JSON_LIMIT = Math.max(LIMITS.sceneBytes, CANVAS_FIGMA_LIMITS.sceneBytes) + 4096;
 
 export const CANVAS_ASSET_HEADERS: Record<string, string> = {
   'Content-Security-Policy': "default-src 'none'; sandbox",
