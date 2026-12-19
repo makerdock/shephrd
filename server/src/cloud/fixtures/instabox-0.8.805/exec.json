@@ -1,0 +1,9 @@
+{
+  "stdout": "hi\n",
+  "stderr": "",
+  "exitCode": 0,
+  "timedOut": false,
+  "truncated": false,
+  "oomKilled": false,
+  "durationMs": 42
+}

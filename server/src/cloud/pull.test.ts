@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { EventEmitter } from 'node:events';
+import { createHash, randomBytes } from 'node:crypto';
 import fs from 'node:fs';
 import http from 'node:http';
 import type { AddressInfo } from 'node:net';
@@ -43,6 +44,7 @@ const put = (rel: string, data: string | Buffer, root = home) => {
 const unb64 = (s: string) => Buffer.from(s, 'base64').toString('utf8');
 const b64 = (s: string | Buffer) => Buffer.from(s).toString('base64');
 const inside = (p: string) => p.startsWith(`${home}/`);
+const sha = (b: Buffer) => createHash('sha256').update(b).digest('hex');
 
 /** A fake box whose exec answers pull scripts from `home`. `reads` counts read execs. */
 function box() {
@@ -77,6 +79,18 @@ function box() {
       };
       visit(real);
       return { code: 0, stdout: `${lines.join('\n')}\n`, stderr: '' };
+    },
+  });
+  p.handlers.push({
+    match: 'SHEPHRD_PULL_SUMS_OK',
+    reply: (_id, script) => {
+      const out: string[] = [];
+      for (const m of script.matchAll(/^sm '([^']*)'$/gm)) {
+        const f = unb64(m[1]!);
+        if (!fs.existsSync(f) || !inside(f)) out.push('SHEPHRD_PULL_ERR');
+        else out.push(`S ${sha(fs.readFileSync(f))} ${fs.statSync(f).size}`);
+      }
+      return { code: 0, stdout: `${out.join('\n')}\nSHEPHRD_PULL_SUMS_OK\n`, stderr: '' };
     },
   });
   p.handlers.push({
@@ -203,6 +217,79 @@ describe('pullPath', () => {
       const asked = [...String(c.args[1]).matchAll(/^rd '[^']*' \d+ (\d+)$/gm)].reduce((n, m) => n + Number(m[1]), 0);
       assert.ok(asked <= 256, `one exec asked for ${asked} bytes`);
     }
+  });
+
+  /** A provider whose exec stdout is cut at `cap` characters with `truncated: true`, like `instabox exec --json` (1 MiB). */
+  const capped = (p: InstanceType<typeof FakeProvider>, cap: number, stats = { cut: 0, execs: 0 }) => {
+    const exec = p.exec.bind(p);
+    p.exec = async (id: string, script: string) => {
+      stats.execs++;
+      const r = await exec(id, script);
+      if (r.stdout.length <= cap) return r;
+      stats.cut++;
+      return { ...r, stdout: r.stdout.slice(0, cap), truncated: true };
+    };
+    return stats;
+  };
+  const MIB = 1048576;
+
+  for (const mbs of [3, 10]) {
+    it(`pulls a ${mbs} MB file intact through a 1 MiB stdout cap`, async () => {
+      const { p } = box();
+      const bytes = randomBytes(mbs * MIB);
+      put(`big${mbs}/page.html`, bytes);
+      const stats = capped(p, MIB);
+      const got = await pull.pullPath(p, 'box-1', `~/big${mbs}/page.html`, { maxBytes: pull.PULL_ARTIFACT_MAX_BYTES, maxFiles: 1 });
+      assert.ok(got.kind === 'file' && got.bytes.equals(bytes));
+      assert.equal(stats.cut, 0, 'no chunk exceeds the cap');
+      assert.ok(stats.execs >= mbs * 2, `${stats.execs} execs`);
+    });
+  }
+
+  it('with the old 4 MiB chunk a 3 MB file would be cut (the bug), and says so instead of "incompletely"', async () => {
+    const { p } = box();
+    put('bug/page.html', randomBytes(3 * MIB));
+    capped(p, MIB);
+    await assert.rejects(pull.pullPath(p, 'box-1', '~/bug/page.html', { maxBytes: pull.PULL_ARTIFACT_MAX_BYTES, maxFiles: 1, chunk: 4 * MIB }), /chunk 1\/1 of .*page\.html at byte 0 was cut off twice: the box's exec output was cut off/);
+  });
+
+  it('retries a cut chunk once, then succeeds', async () => {
+    const { p } = box();
+    const bytes = randomBytes(600 * 1024);
+    put('flaky.bin', bytes);
+    let cut = false;
+    const exec = p.exec.bind(p);
+    p.exec = async (id: string, script: string) => {
+      const r = await exec(id, script);
+      if (!cut && script.includes('SHEPHRD_PULL_OK')) {
+        cut = true;
+        return { ...r, stdout: r.stdout.slice(0, 1000), truncated: true };
+      }
+      return r;
+    };
+    const got = await pull.pullPath(p, 'box-1', '~/flaky.bin', { maxBytes: pull.PULL_ARTIFACT_MAX_BYTES, maxFiles: 1 });
+    assert.ok(got.kind === 'file' && got.bytes.equals(bytes));
+    assert.ok(cut);
+  });
+
+  it('a read missing its OK marker is retried once, then fails with the counts', async () => {
+    const { p } = box();
+    put('short.bin', randomBytes(2000));
+    p.handlers.unshift({ match: 'SHEPHRD_PULL_OK', reply: () => ({ code: 0, stdout: 'AAAA', stderr: '' }) });
+    await assert.rejects(pull.pullPath(p, 'box-1', '~/short.bin', { maxBytes: 5000, maxFiles: 1 }), /chunk 1\/1 of .*short\.bin at byte 0 was cut off twice: .*incompletely \(got 4 base64 characters, 0 of 1 slices, for 2000 bytes asked\)/);
+  });
+
+  it('a checksum mismatch names the file', async () => {
+    const { p } = box();
+    put('sum.bin', Buffer.from('aaaa'));
+    p.handlers.unshift({ match: 'SHEPHRD_PULL_OK', reply: () => ({ code: 0, stdout: `${b64('aaab')}\nSHEPHRD_PULL_OK\n`, stderr: '' }) });
+    await assert.rejects(pull.pullPath(p, 'box-1', '~/sum.bin', { maxBytes: 5000, maxFiles: 1 }), /sum\.bin: checksum mismatch/);
+  });
+
+  it('refuses over the limit with the size and the limit (one decimal under 10 MB)', async () => {
+    const { p } = box();
+    put('toobig.html', randomBytes(2.6 * MIB));
+    await assert.rejects(pull.pullPath(p, 'box-1', '~/toobig.html', { maxBytes: 2 * MIB, maxFiles: 1 }), /2\.6 MB \(\d+ bytes\), over the 2 MB/);
   });
 
   it('refuses a file that changed between the manifest and the read', async () => {
@@ -419,5 +506,72 @@ describe('report_to_workspace media from a box', () => {
     assert.match(skipped[1]!, /fake\.png: .*over the 50 MB/);
     assert.match(skipped[2]!, /outside the box home/);
     assert.match(skipped[3]!, /no "\.\."/);
+  });
+});
+
+/** Independent test hop for #612: a fake exec with the real instabox cap (1,048,576 bytes, truncated:true beyond). */
+describe('pullPath #612 verification', () => {
+  const MIB = 1048576;
+  const CAP = MIB;
+  const LIM = 10 * MIB;
+  const opts = { maxBytes: LIM, maxFiles: 1 };
+  const wrap = (p: InstanceType<typeof FakeProvider>, hook?: (n: number, script: string) => boolean) => {
+    const exec = p.exec.bind(p);
+    const st = { reads: 0, maxOut: 0, maxRaw: 0, cutAt: [] as number[] };
+    p.exec = async (id: string, script: string) => {
+      const r = await exec(id, script);
+      const isRead = script.includes('SHEPHRD_PULL_OK') && script.includes('rd()');
+      if (isRead) st.reads++;
+      st.maxOut = Math.max(st.maxOut, Buffer.byteLength(r.stdout));
+      if (isRead && hook?.(st.reads, script)) { st.cutAt.push(st.reads); return { ...r, stdout: r.stdout.slice(0, 5000), truncated: true }; }
+      if (Buffer.byteLength(r.stdout) > CAP) return { ...r, stdout: Buffer.from(r.stdout).subarray(0, CAP).toString(), truncated: true };
+      return r;
+    };
+    return st;
+  };
+  for (const [name, size] of [['2.6 MB', Math.round(2.6 * MIB)], ['9.9 MB', Math.round(9.9 * MIB)], ['exactly 10 MB', LIM]] as const) {
+    it(`${name} is byte-identical`, async () => {
+      const { p } = box();
+      const bytes = randomBytes(size);
+      put(`v/${size}.bin`, bytes);
+      const st = wrap(p);
+      const got = await pull.pullPath(p, 'box-1', `~/v/${size}.bin`, opts);
+      assert.ok(got.kind === 'file');
+      assert.equal(sha(got.bytes), sha(bytes));
+      console.log(`EVIDENCE ${name}: reads=${st.reads} maxStdoutBytes=${st.maxOut} sha=${sha(bytes).slice(0, 16)}`);
+      assert.ok(st.maxOut < CAP);
+    });
+  }
+  it('10 MB + 1 refused with size and limit, before any read', async () => {
+    const { p } = box();
+    put('v/over.bin', randomBytes(LIM + 1));
+    const st = wrap(p);
+    await assert.rejects(pull.pullPath(p, 'box-1', '~/v/over.bin', opts), (e: Error) => { console.log(`EVIDENCE over-limit message: ${e.message}`); return /10\.0 MB \(10485761 bytes\), over the 10 MB a cloud/.test(e.message); });
+    assert.equal(st.reads, 0);
+  });
+  it('chunk #3 cut once recovers', async () => {
+    const { p } = box();
+    const bytes = randomBytes(3 * MIB);
+    put('v/c1.bin', bytes);
+    const st = wrap(p, (n) => n === 3);
+    const got = await pull.pullPath(p, 'box-1', '~/v/c1.bin', opts);
+    assert.ok(got.kind === 'file' && got.bytes.equals(bytes));
+    assert.deepEqual(st.cutAt, [3]);
+  });
+  it('chunk #3 cut twice fails clearly, nothing left on disk', async () => {
+    const { p } = box();
+    put('v/c2.bin', randomBytes(3 * MIB));
+    wrap(p, (n) => n === 3 || n === 4);
+    const before = fs.readdirSync(tmp).sort().join();
+    await assert.rejects(pull.pullPath(p, 'box-1', '~/v/c2.bin', opts), (e: Error) => { console.log(`EVIDENCE double-cut message: ${e.message}`); return /cut off/.test(e.message); });
+    assert.equal(fs.readdirSync(tmp).sort().join(), before);
+  });
+  it('framing: 512 KiB chunk -> base64 line + marker + newline under 1 MiB', () => {
+    const s = [{ file: '/x', offset: 0, length: 512 * 1024 }];
+    const line = Buffer.alloc(512 * 1024, 255).toString('base64');
+    const out = `${line}\nSHEPHRD_PULL_OK\n`;
+    console.log(`EVIDENCE framing: b64=${line.length} total=${out.length} cap=${CAP}`);
+    assert.ok(out.length < CAP);
+    assert.equal(pull.parseRead(out, s)[0]!.length, 512 * 1024);
   });
 });

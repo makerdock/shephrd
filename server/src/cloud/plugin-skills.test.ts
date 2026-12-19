@@ -15,7 +15,7 @@ const tmp = () => fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'shephrd
 const git = (...a: string[]) => execFileSync('git', a, { cwd: REPO, encoding: 'utf8' });
 
 test('plan-lens is a built-in plugin skill: one source in the plugin, the repo copy is a symlink to it', () => {
-  assert.deepEqual([...PLUGIN_SKILLS], ['plan-lens']);
+  assert.deepEqual([...PLUGIN_SKILLS], ['plan-lens', 'awwwards']);
   const link = path.join(REPO, '.claude/skills/plan-lens');
   assert.ok(fs.lstatSync(link).isSymbolicLink());
   assert.equal(fs.realpathSync(link), SRC);
@@ -91,7 +91,7 @@ test('a Session in a Workspace that is not shephrd sees plan-lens, as shephrd:pl
   fs.writeFileSync(path.join(home, '.claude/settings.json'), JSON.stringify({ enabledPlugins: { 'shephrd@shephrd': true } }));
   fs.writeFileSync(path.join(home, '.claude/plugins/installed_plugins.json'), JSON.stringify({ version: 2, plugins: { 'shephrd@shephrd': [{ scope: 'user', installPath: path.join(REPO, 'plugins/claude-code') }] } }));
   const linked = linkBuiltinSkills({ repoRoot: REPO, home });
-  assert.equal(linked.length, 2);
+  assert.equal(linked.length, 4);
   assert.deepEqual(linkBuiltinSkills({ repoRoot: REPO, home }), [], 'second run changes nothing');
   const inv = buildInventory({ home, dataDir: path.join(root, 'data'), projectDirs: [other] });
   const names = inv.skills.map((k) => k.name);
@@ -101,7 +101,7 @@ test('a Session in a Workspace that is not shephrd sees plan-lens, as shephrd:pl
   // A user's own folder is never replaced.
   const home2 = path.join(root, 'home2');
   fs.mkdirSync(path.join(home2, '.claude/skills/plan-lens'), { recursive: true });
-  assert.equal(linkBuiltinSkills({ repoRoot: REPO, home: home2 }).length, 1);
+  assert.equal(linkBuiltinSkills({ repoRoot: REPO, home: home2 }).length, 3);
   assert.ok(!fs.lstatSync(path.join(home2, '.claude/skills/plan-lens')).isSymbolicLink());
 });
 
@@ -114,4 +114,21 @@ test('build.py runs with python3 -I and no network, on the shipped example', () 
   // Only the standard library: no pip package, no fetch.
   const imports = [...fs.readFileSync(path.join(SRC, 'scripts/build.py'), 'utf8').matchAll(/^(?:import|from) (\w+)/gm)].map((m) => m[1]);
   assert.deepEqual(imports.sort(), ['json', 'pathlib', 're', 'sys']);
+});
+
+test('a fresh box: the install script alone makes /awwwards resolve from the checkout, with no other step', () => {
+  const root = tmp();
+  const home = path.join(root, 'home');
+  const plugin = path.join(root, 'plugin');
+  fs.mkdirSync(home, { recursive: true });
+  fs.mkdirSync(path.join(plugin, 'plugins/claude-code'), { recursive: true });
+  fs.cpSync(path.join(REPO, 'plugins/claude-code/skills'), path.join(plugin, 'plugins/claude-code/skills'), { recursive: true });
+  const r = spawnSync('bash', ['-s'], { input: pluginSkillsInstallScript().replaceAll(PLUGIN_DIR, plugin), env: { ...process.env, HOME: home }, encoding: 'utf8' });
+  assert.equal(r.status, 0, r.stderr);
+  for (const sub of ['.claude', '.agents']) {
+    const file = path.join(home, sub, 'skills/awwwards/SKILL.md');
+    assert.equal(fs.readFileSync(file, 'utf8'), fs.readFileSync(path.join(REPO, 'plugins/claude-code/skills/awwwards/SKILL.md'), 'utf8'));
+  }
+  // No tarball path: a registry skill of that name is not sent, and nothing else carries it.
+  assert.ok(!mergeBoxSkills([]).some((k) => k.name === 'awwwards'));
 });

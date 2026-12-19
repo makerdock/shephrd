@@ -37,7 +37,7 @@ describe('nomac_key: a keyless box asks again', () => {
     assert.ok(!JSON.stringify(g).includes(KEY));
     // The stale status text is replaced with the refusal and its reset time.
     const status = p.calls.filter((c) => c.op === 'exec').map((c) => String(c.args[1])).find((s) => s.includes('nomac-status'));
-    assert.ok(status && status.includes(Buffer.from(`missing: ${(g as { reason: string }).reason}`.replace(/\s+/g, ' ').slice(0, 400)).toString('base64')));
+    assert.ok(status && status.includes(Buffer.from(`missing: ${(g as { reason: string }).reason.replace(/\s+/g, ' ').slice(0, 400)}`).toString('base64')));
   });
 
   it('over the cap → reset → granted: the key goes into the env file and the status is ok, never into the reply', async () => {
