@@ -73,7 +73,7 @@ export interface AdmitOpts<T> {
   start: () => Promise<T>;
   /** Called when a queued launch finally starts, or fails. */
   onStart?: (result: T | null, err: Error | null) => void;
-  /** Tried first when the box is full (Instabox on and not `runner: 'local'`); if it throws, the launch queues. */
+  /** Tried first when the box is full (Instabox on and not `runner: 'local'`); if it throws, the launch queues. Ignored for an `explicitLocal` launch. */
   cloud?: () => Promise<T>;
 }
 
@@ -124,7 +124,8 @@ export class LocalSlotQueue {
   /** Run `opts.start` now when a slot is free (and nobody is queued ahead), else queue it (or send it to the cloud). */
   async admit<T>(opts: AdmitOpts<T>): Promise<{ queued: false; result: T; routed?: 'cloud' } | SlotQueuedResult> {
     if (this.queue.length === 0 && this.free()) return { queued: false, result: await this.run(opts.start) };
-    if (opts.cloud) {
+    // A launch pinned to this machine on purpose is never routed to the cloud here: only the apps' override moves it.
+    if (opts.cloud && opts.what.explicitLocal !== true) {
       try {
         return { queued: false, result: await opts.cloud(), routed: 'cloud' };
       } catch (err) {

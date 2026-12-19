@@ -265,3 +265,13 @@ test('released agents do not hold a slot, so a queued item starts while their pa
   assert.equal(q.snapshot().queue.length, 0);
   assert.equal(agents.length, 5, 'released panes were not closed');
 });
+
+test('admit never routes an explicitLocal launch to the cloud, even when a cloud route is passed', async () => {
+  const { q, agents } = rig(1, undefined, true);
+  await q.admit(launch(q, agents, 'a'));
+  let cloudCalls = 0;
+  const l = launch(q, agents, 'pinned');
+  const out = await q.admit({ ...l, what: { ...l.what, explicitLocal: true }, cloud: async () => (cloudCalls++, 'box') });
+  assert.equal(out.queued, true);
+  assert.equal(cloudCalls, 0);
+});

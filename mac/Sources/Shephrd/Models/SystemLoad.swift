@@ -229,12 +229,32 @@ struct SlotAgent: Codable, Hashable, Sendable, Identifiable {
     var released: String? = nil
     var ideas: Bool? = nil
     var id: String { paneId }
+
+    /// Every key but `paneId` may be absent (an older server sends only the first four), so a missing one never drops the reading.
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        paneId = try c.decode(String.self, forKey: .paneId)
+        name = try c.decodeIfPresent(String.self, forKey: .name) ?? ""
+        workspaceId = try c.decodeIfPresent(String.self, forKey: .workspaceId) ?? ""
+        source = try c.decodeIfPresent(String.self, forKey: .source) ?? "seen"
+        status = try c.decodeIfPresent(String.self, forKey: .status)
+        counted = try c.decodeIfPresent(Bool.self, forKey: .counted)
+        released = try c.decodeIfPresent(String.self, forKey: .released)
+        ideas = try c.decodeIfPresent(Bool.self, forKey: .ideas)
+    }
 }
 
 /// Why a queued launch is pinned to this machine (`SlotQueueItem.localOnly`).
 struct LocalOnly: Codable, Hashable, Sendable {
     var code: String = ""
     var reason: String = ""
+
+    init(code: String = "", reason: String = "") { self.code = code; self.reason = reason }
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        code = try c.decodeIfPresent(String.self, forKey: .code) ?? ""
+        reason = try c.decodeIfPresent(String.self, forKey: .reason) ?? ""
+    }
 }
 
 /// A local launch waiting for a slot (`SlotQueueItem`).
@@ -255,6 +275,27 @@ struct SlotQueueItem: Codable, Hashable, Sendable, Identifiable {
     var canOverrideToCloud: Bool? = nil
     /// A move to the cloud is running for it (`moving` is absent otherwise).
     var moving: Bool? = nil
+
+    init(id: String, kind: String, label: String, workspaceId: String? = nil) {
+        self.id = id; self.kind = kind; self.label = label; self.workspaceId = workspaceId
+    }
+
+    /// The server always sends the first group; the rest default so a newer or older server never drops the queue.
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(String.self, forKey: .id)
+        kind = try c.decodeIfPresent(String.self, forKey: .kind) ?? "session"
+        label = try c.decodeIfPresent(String.self, forKey: .label) ?? ""
+        workspaceId = try c.decodeIfPresent(String.self, forKey: .workspaceId)
+        queuedAt = try c.decodeIfPresent(Double.self, forKey: .queuedAt) ?? 0
+        position = try c.decodeIfPresent(Int.self, forKey: .position) ?? 0
+        reason = try c.decodeIfPresent(String.self, forKey: .reason) ?? ""
+        canMoveToCloud = try c.decodeIfPresent(Bool.self, forKey: .canMoveToCloud) ?? false
+        explicitLocal = try c.decodeIfPresent(Bool.self, forKey: .explicitLocal) ?? false
+        localOnly = try c.decodeIfPresent(LocalOnly.self, forKey: .localOnly)
+        canOverrideToCloud = try c.decodeIfPresent(Bool.self, forKey: .canOverrideToCloud)
+        moving = try c.decodeIfPresent(Bool.self, forKey: .moving)
+    }
 }
 
 /// The hard local-agent limit (Settings → "Local agents at once"): `GET /api/system/slots`, also `SystemLoad.slots`.
