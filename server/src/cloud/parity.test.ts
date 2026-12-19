@@ -224,10 +224,8 @@ const FIXTURES: Record<string, Fixture> = {
   spawn_worker: {
     caller: 'project',
     args: (c) => ({ title: `Parity slice ${++c.n}`, brief: 'Do the parity slice.', runner: 'cloud' }),
-    expect: 'ok',
-    withRoot: true,
-    check: (r) => assert.match(String(r.box), /^box-\d+$/),
-    note: 'From a cloud Project both ways: a sibling Worker box (FakeProvider) and its ☁︎ tab. Detached handler.',
+    expect: { error: /Cloud Sessions don't start other agents[\s\S]*report_to_workspace/ },
+    note: 'Relay Phase 1: the Project caller is a cloud Session, so 403 with the relay text both ways (the allowed path, a local Project agent, is in hierarchy/relay-guard.test.ts; the worker box start in workers.test.ts).',
   },
   close_worker: { caller: 'project', args: () => ({ worker: 'wP:p99' }), expect: { error: /no Worker wP:p99 under you/ }, note: "Same refusal both ways: the fixture's herdr has no Worker (the real close is in worker-control.test.ts)." },
   message_worker: { caller: 'project', args: () => ({ worker: 'wP:p99', text: 'Parity check.' }), expect: { error: /no Worker wP:p99 under you/ }, note: 'Same refusal both ways (delivery is in worker-control.test.ts).' },
@@ -530,7 +528,7 @@ describe('cloud parity: every tool in tools/list', () => {
     const args = { prompt: 'Not mine to start', label: 'Nope' };
     const [box, here] = [await mcp.cloud.project.call('start_project', args), await mcp.local.project.call('start_project', args)];
     assert.equal(box.isError, true);
-    assert.match(box.text, /only the Workspace agent can start Projects/);
+    assert.match(box.text, /Cloud Sessions don't start other agents/);
     assert.equal(box.text, here.text);
     assert.ok(seen.some((s) => s.route === '/api/mcp/projects' && s.paneId === PROJECT_PANE && s.status === 403));
   });

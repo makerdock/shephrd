@@ -51,7 +51,7 @@ export function markDispatched(r: IntakeResult): void {
 /** What the planner Session is told, prepended to its prompt. */
 export const PLAN_FIRST_NOTE = [
   'Intake triage routed this request as **planned** (non-trivial, multi-part or ambiguous), so nothing is built until a plan exists and is approved.',
-  'Use the fleet-planner skill: turn the request into a PRD and ticket breakdown, re-verify it against the codebase, check it adversarially, and publish it. Do not change code or open a PR yet.',
-  'Deliver the plan (`report_to_workspace` status `delivered`, outcome `plan`): it is recorded in the plan registry. The Workspace agent approves it for the user and the build follows from your plan with fleet-dispatch (several tickets) or fleet-task / one Session (one ticket).',
+  'Use the fleet-planner skill, without its subagent fan-out (a box refuses it; read and check the code yourself): turn the request into a PRD and ticket breakdown, re-verify it against the codebase, check it adversarially, and publish it. Do not change code or open a PR yet.',
+  'Deliver the plan (`report_to_workspace` status `delivered`, outcome `plan`): it is recorded in the plan registry. The Workspace agent approves it for the user and the build follows from your plan: one Session per ticket, started by the Workspace agent. Do not start agents yourself (Sessions on a box cannot): write the tickets so each stands alone.',
   '',
 ].join('\n');

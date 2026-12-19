@@ -152,18 +152,16 @@ Attach the media with `media` on the same `report_to_workspace` call:
 - An entry Shephrd can't use is skipped and named in the tool result (`mediaSkipped`); one that is a box file it couldn't
   copy still gets a tile saying "Image not kept: <why>", so the gap isn't silent. The rest of the report still goes.
 
-## Workers from a cloud box (`spawn_worker`)
+## No Workers from a cloud box
 
-In a cloud box (`SHEPHRD_CLOUD=1`: no herdr, no `herdr worktree` / `herdr pane`), fleet-dispatch's "one agent per
-worktree" step is `spawn_worker` instead. Call it once per issue in the wave, with `title` (the tab label, e.g. the
-ticket id and name), `brief` (the Worker's whole first message: the ticket, its Touches list, the base branch, the
-visual-proof rule above), `branch` (the issue's branch) and `todoId` (the todo's `id` in your plan: Shephrd then shows that
-todo running and owned by the Worker while it lives, so the Todos list stays true between your reports). `base` defaults to your own branch when it is pushed, so push
-your root branch first. Shephrd starts each Worker in its own **sibling** box, never inside yours, and lists it under you
-in `hierarchy` (`workers`); its result's `paneId` is the todo's `paneId`. It can take minutes: on `pending: true`, don't
-call it again, check `hierarchy`. Past the cloud caps it fails with the reason; run fewer at once, never retry in a loop.
-Follow a Worker with `read_agent <paneId>`; it reports through `report_to_workspace` and delivers a PR against `base`.
-Outside a box `spawn_worker` works too, and it is the default way to start a Worker: **Workers run on Instabox boxes
+A cloud Session (`SHEPHRD_CLOUD=1`) never starts another agent. `spawn_worker` and `start_project` return 403 ("Cloud
+Sessions don't start other agents"), the `Agent`, `Task` and `Workflow` tools and the `fleet-dispatch` / `fleet-review`
+skills are denied, and a hook refuses `herdr pane|tab|workspace|worktree`, `claude -p`, `codex exec` and `tmux new-session`
+in Bash. Do the work yourself in this box, in order. When your step is done, push, open the PR, and call
+`report_to_workspace` saying what should happen next (a test Session, a fix, a follow-up ticket): the Workspace agent starts
+that Session. Don't look for a way round the block.
+
+Outside a box (a local Project agent) `spawn_worker` works, and it is the default way to start a Worker: **Workers run on Instabox boxes
 whatever your own runner is**, so a local Session no longer loads this machine. If Instabox is off, over its caps or
 failing, or the task is Swift/Xcode work and boxes have no NoMac, the Worker runs locally and the result's `note` says
 why (the Session tab shows it). Pass `runner: "local"` only when the Worker needs this machine itself. For Swift work
