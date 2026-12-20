@@ -226,6 +226,41 @@ final class CanvasViewerModelTests: XCTestCase {
         XCTAssertNil(g.asked())
     }
 
+    /// Closing a clean tab must not ask about another page's edit, and a failed edit is never torn down unless discarded.
+    func testTheGuardIsScopedToTheClosingTabsAndAFailedEditIsNeverTornDown() async {
+        let bad = FakeCanvasService(version: 3)
+        let good = FakeCanvasService(version: 3)
+        let mBad = make(bad), mGood = make(good)
+        await mBad.load(); await mGood.load()
+        let cache = CanvasModelCache()
+        _ = cache.model("BAD#0") { mBad }
+        _ = cache.model("GOOD#0") { mGood }
+        bad.failAlways = URLError(.notConnectedToInternet)
+        mBad.handle(.save(baseVersion: 3, scene: scene("mine")))
+        await settle()
+        var asked: [String]?
+        var closed = false
+        cache.leave(["GOOD#0"], { closed = true }, ask: { names, _ in asked = names })
+        await settle(); await settle()
+        XCTAssertTrue(closed, "closing the clean tab is not blocked by the other page's edit")
+        XCTAssertNil(asked)
+        // Dropping the failing page's model without the user's say-so parks it instead of tearing it down.
+        cache.retain(["GOOD#0"])
+        await settle(); await settle()
+        XCTAssertTrue(mBad.hasUnsaved, "the edit is still held")
+        XCTAssertNil(cache.existing("BAD#0"))
+        // Asked about it, then Discard: allowed.
+        var proceed: (() -> Void)?
+        cache.leave(["GOOD#0"], {}, ask: { _, _ in })
+        let cache2 = CanvasModelCache()
+        _ = cache2.model("BAD#0") { mBad }
+        cache2.leave(["BAD#0"], { closed = false }, ask: { names, p in asked = names; proceed = p })
+        await settle(); await settle()
+        XCTAssertEqual(asked, ["Home"])
+        proceed?()
+        XCTAssertFalse(closed)
+    }
+
     func testTheCacheKeepsOneModelPerOpenPage() {
         let cache = CanvasModelCache()
         var made = 0
