@@ -169,6 +169,11 @@ export class OutboxDedupe {
     this.max = max;
   }
 
+  /** True when `admit` would accept the id (it was never delivered), without admitting it. */
+  peek(box: string, id: string): boolean {
+    return !this.seen.get(box)?.has(id);
+  }
+
   /** True the first time an id is offered for a box; false after. */
   admit(box: string, id: string): boolean {
     let s = this.seen.get(box);

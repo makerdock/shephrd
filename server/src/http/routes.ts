@@ -39,6 +39,7 @@ import { onHarnessSettingsChange, readHarnessSettings } from '../settings.ts';
 import { Interviews } from '../alignment/interview.ts';
 import { Scheduler } from '../calendar/scheduler.ts';
 import { shephrdRouter } from './shephrd-routes.ts';
+import { ingestRouter } from '../cloud/ingest.ts';
 import { mcpRouter } from './mcp-routes.ts';
 import { artifactRouter } from '../artifacts/routes.ts';
 import { workspaceAgentRouter } from '../workspace-agent/routes.ts';
@@ -172,6 +173,18 @@ export function apiRouter(fleet: Fleet, skills: Pick<SkillsRouterOptions, 'servi
   // QA media on cards and in chat: image/video files under the data dir or a /tmp/claude-* scratch dir, and images under
   // the Session worktree and screenshot roots, only (media.ts).
   r.use(mediaRouter());
+  // Box-push ingest (cloud/ingest.ts): a cloud box pushes outbox entries instead of waiting for the bridge's poll.
+  r.use(
+    ingestRouter({
+      bridge: () => {
+        try {
+          return cloud().bridge;
+        } catch {
+          return null;
+        }
+      },
+    }),
+  );
   // A Session's own chat (the todo list opens it): read and message its Lead, read a closed one (session-chat.ts).
   r.use(sessionChatRouter(fleet));
   // Images attached to a chat message (raw bytes, cleaned and stored under <dataDir>/uploads; uploads.ts).

@@ -40,6 +40,8 @@ import { ArtifactSuggestions, SUGGEST_MODEL, artifactActionRouter } from '../art
 import { promptPane } from '../cloud/prompt.ts';
 import { askHaiku } from './cheap-model.ts';
 import { wireReports } from './reports.ts';
+import { sessionStates, wireSessionState } from './session-state.ts';
+import { sseFrame } from '../http/redact-out.ts';
 import { FeedbackError, feedbackReportText, readFeedbackBody, submitFeedback } from './feedback.ts';
 import { mediaWarning } from './visual-proof.ts';
 import { deliveryTap, reportTap } from '../prodwatch/pipeline.ts';
@@ -179,6 +181,10 @@ export function workspaceAgentRouter(fleet: Fleet, prompts: PromptParser) {
   });
 
   const note = wireReports(fleet, agents);
+  // The state plane (session-state.ts): one projection row per Session, updated off the same fleet events, streamed
+  // as the `session-state` event and read at `GET /workspaces/:id/sessions/state`.
+  const stateStore = wireSessionState(fleet);
+  stateStore.onChange((session) => emit({ type: 'session-state', workspaceId: session.workspaceId, session }));
   const activity = new Activity(fleet, note);
   agents.activity = activity;
   new Routines(fleet, agents, activity);
@@ -462,6 +468,48 @@ export function workspaceAgentRouter(fleet: Fleet, prompts: PromptParser) {
     const w = ws(req, res);
     if (!w) return;
     res.json(listRequests(w.id, Number(req.query.limit ?? 50)));
+  });
+
+  // ---- The session state plane (session-state.ts) ------------------------------------------
+  /** Every projection in the Workspace (`SessionStateList`), live and recently closed, freshest first. */
+  r.get('/workspaces/:id/sessions/state', (req, res) => {
+    const w = ws(req, res);
+    if (!w) return;
+    res.json({ sessions: stateStore.list(w.id) });
+  });
+
+  /**
+   * The live channel: the current list, then every projection write in this Workspace as it happens, one
+   * `session-state` frame each. The same events are on the global `/events` stream; this one is the narrow pipe the
+   * decision-model layer and a single-Workspace view can hold open.
+   */
+  r.get('/workspaces/:id/sessions/state/stream', (req: Request, res: Response) => {
+    const w = ws(req, res);
+    if (!w) return;
+    res.writeHead(200, {
+      'Content-Type': 'text/event-stream',
+      'Cache-Control': 'no-cache, no-transform',
+      Connection: 'keep-alive',
+      'X-Accel-Buffering': 'no',
+    });
+    for (const session of stateStore.list(w.id)) res.write(sseFrame({ type: 'session-state', workspaceId: w.id, session }));
+    const ping = setInterval(() => res.write(': ping\n\n'), 20_000);
+    const off = stateStore.onChange((session) => {
+      if (session.workspaceId === w.id) res.write(sseFrame({ type: 'session-state', workspaceId: w.id, session }));
+    });
+    req.on('close', () => {
+      clearInterval(ping);
+      off();
+    });
+  });
+
+  /** One Session's projection (`SessionState`), 404 while nothing was ever projected for it. */
+  r.get('/workspaces/:id/sessions/:sessionId/state', (req, res) => {
+    const w = ws(req, res);
+    if (!w) return;
+    const session = stateStore.get(String(req.params.sessionId));
+    if (!session || session.workspaceId !== w.id) return void res.status(404).json({ error: 'no state for this session' });
+    res.json(session);
   });
 
   // The plan registry (plan-registry.ts): every plan fleet-planner produced, with its request and status.
@@ -1102,6 +1150,8 @@ export function workspaceAgentRouter(fleet: Fleet, prompts: PromptParser) {
       attention.recoveryReported(o.id, { status: typeof status === 'string' ? status : '', summary: summary.trim(), needs: typeof needs === 'string' ? needs : null, askCard: decisionCard });
       const text = `"${o.name}" (${o.id}) reports [${typeof status === 'string' ? status : 'update'}]: ${summary.trim()}${typeof needs === 'string' && needs.trim() ? ` — needs: ${needs.trim()}` : ''}${delivered}${asked}`;
       remember({ kind: 'report', ref: o.id, workspaceId: o.workspaceId, text });
+      // The state plane counts it unread (until the Session is re-engaged) and takes the summary as its last response.
+      sessionStates.reported(o.id, summary.trim());
       agents.get(o.workspaceId).report(`${text}${reqRec ? ` (request ${reqRec.id})` : ''}`);
       res.json({ ok: true, delivered: 'workspace agent', ...(decisionCard ? { decision: decisionCard } : {}), ...(cardResult ? { card: cardResult } : {}), ...(media.length ? { media: media.length } : {}), ...(skipped.length ? { mediaSkipped: skipped } : {}), ...(mediaMissing ? { warning: mediaMissing } : {}), ...(reqRec?.delivery && status === 'delivered' ? { outcome: reqRec.delivery.outcome, artifactId: reqRec.delivery.artifactId ?? null } : {}) });
     } catch (err) {

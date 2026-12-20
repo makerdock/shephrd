@@ -647,6 +647,8 @@ final class AppStore {
             skillsOverview = o
         case .serverLifecycle(let l):
             applyLifecycle(l)
+        case .sessionState:
+            break // The state plane's events decode and round-trip; no view reads them yet (HF-2 built the server side).
         case .unknown:
             break
         }

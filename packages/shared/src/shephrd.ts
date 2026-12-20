@@ -270,7 +270,56 @@ export type ShephrdEvent =
   /** A Needs-you card appeared for the first time (server `notify/notifier.ts`): the Mac posts a notification for it. */
   | { type: 'notify'; notification: AttentionNotification }
   /** The load guard's reading changed (level, pauses, queue, or the numbers moved): replaces `GET /api/system/load` whole. */
-  | { type: 'load'; load: SystemLoad };
+  | { type: 'load'; load: SystemLoad }
+  /** A Session's projected state changed (workspace-agent/session-state.ts): upsert it by `session.id` in the Workspace's list. */
+  | { type: 'session-state'; workspaceId: string; session: SessionState };
+
+// ---- Session state projection (the state plane) ---------------------------------------------
+
+/**
+ * What a Session is doing right now, materialized: one row per project-level Orchestrator, updated event-driven by the
+ * server's projection (server/src/workspace-agent/session-state.ts) off herdr status events, report arrivals, todo
+ * writes and the spawn/close lifecycle — never re-derived by polling. `GET /api/workspaces/:id/sessions/state` lists
+ * a Workspace's, `GET /api/workspaces/:id/sessions/:sessionId/state` reads one, and changes stream as the
+ * `session-state` event (and on `GET /api/workspaces/:id/sessions/state/stream`). `status` `done` covers both a
+ * finished agent and a closed tab (the row is kept so the close is visible; rows prune after a week).
+ */
+export interface SessionState {
+  /** The Orchestrator (herdr tab) id, e.g. `wH:t85`. */
+  id: string;
+  workspaceId: string;
+  /** The tab label. */
+  name: string;
+  /** Feature or bug as classified at spawn; null for Sessions from before classification and plain Project tabs. */
+  kind: WorkKind | null;
+  /** The Lead agent's herdr status. */
+  status: AgentStatus;
+  /** The last thing the agent said (its closing reply at a turn end, or a report's summary), when one was seen. */
+  lastResponse: { text: string; at: number } | null;
+  /** Items on the Session's todo list still pending or in progress. */
+  openTodos: number;
+  /**
+   * Derived at read time, never stored: `stalled` while `working` with no event for 15 minutes (a turn can run long,
+   * so not sooner), `unknown` when the agent's status is unknown, else `ok`.
+   */
+  health: 'ok' | 'stalled' | 'unknown';
+  /** Where it runs: a git worktree on this Mac or a cloud box. */
+  runner: SessionRunner;
+  branch: string | null;
+  /** The first PR this Session opened, once seen. */
+  prUrl: string | null;
+  /** Reports arrived since the Session was last re-engaged (went back to `working`). */
+  unreadReports: number;
+  /** The last time anything was heard from or about this Session (epoch ms). */
+  lastEventAt: number;
+  /** The last projection write (epoch ms). */
+  updatedAt: number;
+}
+
+/** `GET /api/workspaces/:id/sessions/state`: every projection in the Workspace, live and recently closed. */
+export interface SessionStateList {
+  sessions: SessionState[];
+}
 
 // ---- Workspace agent (Claude Agent SDK, one per Workspace) ---------------------------
 

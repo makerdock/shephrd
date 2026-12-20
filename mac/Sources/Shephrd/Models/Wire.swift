@@ -2891,6 +2891,106 @@ struct RunArtifactActionResult: Codable, Sendable {
     var name: String
 }
 
+// MARK: - Session state projection (the state plane)
+
+/// What a Session is doing right now (`SessionState` in shephrd.ts), from the server's event-driven projection:
+/// `GET /api/workspaces/:id/sessions/state`, and live as the `session-state` event. `status` `.done` covers both a
+/// finished agent and a closed tab.
+struct SessionState: Codable, Hashable, Sendable, Identifiable {
+    /// The Orchestrator (herdr tab) id.
+    var id: String
+    var workspaceId: String
+    var name: String
+    var kind: WorkKind?
+    var status: AgentStatus
+    /// The last thing the agent said (closing reply or report summary), when one was seen.
+    var lastResponse: SessionStateResponse?
+    var openTodos: Int
+    /// Derived server-side at read time: `stalled` while working with no event for 15 minutes.
+    var health: SessionStateHealth?
+    /// `local` or `cloud` (a plain string, as everywhere else a runner appears).
+    var runner: String?
+    var branch: String?
+    var prUrl: String?
+    var unreadReports: Int
+    var lastEventAt: Double
+    var updatedAt: Double
+}
+
+struct SessionStateResponse: Codable, Hashable, Sendable {
+    var text: String
+    var at: Double
+}
+
+enum SessionStateHealth: String, LenientEnum {
+    case ok, stalled, unknown
+    static let unknownCase = SessionStateHealth.unknown
+}
+
+/// `GET /api/workspaces/:id/sessions/state`: every projection in the Workspace.
+struct SessionStateList: Codable, Hashable, Sendable {
+    @DefaultEmpty var sessions: [SessionState]
+}
+
+// MARK: - Box-push ingest
+
+/// A loose JSON value, for wire objects the app passes through without looking inside (the box-push entries).
+indirect enum JSONValue: Codable, Hashable, Sendable {
+    case string(String)
+    case number(Double)
+    case bool(Bool)
+    case object([String: JSONValue])
+    case array([JSONValue])
+    case null
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.singleValueContainer()
+        if c.decodeNil() { self = .null; return }
+        if let b = try? c.decode(Bool.self) { self = .bool(b); return }
+        if let n = try? c.decode(Double.self) { self = .number(n); return }
+        if let str = try? c.decode(String.self) { self = .string(str); return }
+        if let arr = try? c.decode([JSONValue].self) { self = .array(arr); return }
+        self = .object(try c.decode([String: JSONValue].self))
+    }
+
+    func encode(to encoder: Encoder) throws {
+        var c = encoder.singleValueContainer()
+        switch self {
+        case .string(let v): try c.encode(v)
+        case .number(let v): try c.encode(v)
+        case .bool(let v): try c.encode(v)
+        case .object(let v): try c.encode(v)
+        case .array(let v): try c.encode(v)
+        case .null: try c.encodeNil()
+        }
+    }
+}
+
+/// What a box pushes to `POST /api/ingest/outbox` (`OutboxPushRequest` in cloud.ts). The app never sends it; mirrored
+/// so the wire type has one home per platform.
+struct OutboxPushRequest: Codable, Hashable, Sendable {
+    var box: String
+    @DefaultEmpty var entries: [OutboxPushEntry]
+}
+
+/// One pushed outbox line; loose on purpose, the strict check is the server's.
+struct OutboxPushEntry: Codable, Hashable, Sendable {
+    var id: String
+    var ts: Double
+    var kind: String
+    var v: Int?
+    var body: [String: JSONValue]?
+    var tool: String?
+    var args: [String: JSONValue]?
+}
+
+/// The ingest endpoint's answer: counts only, never entry content.
+struct OutboxPushResult: Codable, Hashable, Sendable {
+    var accepted: Int
+    var duplicate: Int
+    var rejected: Int
+}
+
 enum ServerEvent: Decodable, Sendable {
     case state(FleetState)
     /// Part of the state changed (`FleetState.applying`); a whole `state` follows on anything else.
@@ -2930,10 +3030,12 @@ enum ServerEvent: Decodable, Sendable {
     case skills(SkillsOverview)
     /// The server is updating itself, or about to exit and come back (`ServerLifecycle`, Updates.swift).
     case serverLifecycle(ServerLifecycle)
+    /// A Session's projected state changed (session-state.ts): upsert by `session.id` in the Workspace's list.
+    case sessionState(workspaceId: String, session: SessionState)
     /// Any type this build doesn't know (the PA's events, `playbook` until the app reloads on it, future ones). Ignored.
     case unknown(String)
 
-    private enum Keys: String, CodingKey { case type, state, workspaces, updatedAt, paneIds, sessionId, messages, post, plan, meetings, alignment, agent, workspaceId, items, snoozed, cleared, recovering, request, artifact, standups, notification, ideas, summary, load, skills, phase, step }
+    private enum Keys: String, CodingKey { case type, state, workspaces, updatedAt, paneIds, sessionId, messages, post, plan, meetings, alignment, agent, workspaceId, items, snoozed, cleared, recovering, request, artifact, standups, notification, ideas, summary, load, skills, phase, step, session }
 
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: Keys.self)
@@ -2971,6 +3073,7 @@ enum ServerEvent: Decodable, Sendable {
         case "ideas": self = .ideas(DecodeIssues.list(c, .ideas))
         case "capabilities": self = .capabilities(try c.decode(AgentCapabilities.self, forKey: .agent))
         case "load": self = .load(try c.decode(SystemLoad.self, forKey: .load))
+        case "session-state": self = .sessionState(workspaceId: try c.decode(String.self, forKey: .workspaceId), session: try c.decode(SessionState.self, forKey: .session))
         case "skills": self = .skills(try c.decode(SkillsOverview.self, forKey: .skills))
         case "server-lifecycle":
             self = .serverLifecycle(ServerLifecycle(phase: try c.decode(String.self, forKey: .phase), step: try c.decodeIfPresent(String.self, forKey: .step)))

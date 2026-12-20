@@ -271,7 +271,32 @@ export class CloudBridge {
     }
     // More left than one read takes: come back on the fast poll.
     if (r.size > t.offset) t.hotUntil = Math.max(t.hotUntil, this.now() + (this.deps.fastPollMs ?? 1000));
-    const fresh = parsed.entries.filter((e) => this.dedupe.admit(t.boxId, e.id));
+    await this.processEntries(t, parsed.entries);
+  }
+
+  /**
+   * Entries pushed straight to `POST /api/ingest/outbox` (ingest.ts) instead of waiting for the poll: already
+   * validated by the exact `readEntry` the poll uses, they run through the same dedupe, so a line that arrives both
+   * ways is delivered once. Returns the counts the ingest endpoint answers. `null` when this box isn't tracked here:
+   * a box may only push as itself, and "itself" is what the bridge already tracks, never an id the caller made up.
+   */
+  async acceptPush(boxId: string, entries: OutboxEntry[]): Promise<{ accepted: number; duplicate: number } | null> {
+    const t = this.boxes.get(boxId);
+    if (!t) return null;
+    // Counted before processing (which admits): already-delivered ids, and repeats within this one push, are duplicates.
+    const inPush = new Set<string>();
+    let duplicate = 0;
+    for (const e of entries) {
+      if (inPush.has(e.id) || !this.dedupe.peek(boxId, e.id)) duplicate++;
+      inPush.add(e.id);
+    }
+    await this.processEntries(t, entries);
+    return { accepted: entries.length - duplicate, duplicate };
+  }
+
+  /** Deliver fresh entries once: the dedupe filter, calls before events, replies back in one write. Shared by the poll and the push. */
+  private async processEntries(t: Tracked, allEntries: OutboxEntry[]): Promise<void> {
+    const fresh = allEntries.filter((e) => this.dedupe.admit(t.boxId, e.id));
     const calls = fresh.filter((e): e is CallEntry => e.kind === 'call');
     const events = fresh.filter((e): e is EventEntry => e.kind !== 'call');
     // Calls first, so their replies don't wait behind a backlog of hook lines.

@@ -59,3 +59,42 @@ export interface SpawnWorkerResult {
   /** Why it runs locally although Instabox is the default (off, over the caps, a failed start, Swift work, forced); absent on a box. Also `shephrd_runner_note`, shown in the Session tab. */
   note?: string;
 }
+
+/**
+ * What a box pushes to `POST /api/ingest/outbox` (HF-2) instead of waiting for the bridge's byte-offset polling (which
+ * stays as the fallback). The envelope is zod-validated server-side (server/src/cloud/ingest.ts); every entry is then
+ * re-validated by the exact parser the file poll uses, so a pushed line can do nothing a file line couldn't. The box
+ * names only itself (`box`): which pane it is, and so which scope its entries run in, is resolved server-side from the
+ * bridge's tracking — a box can never speak as another pane.
+ */
+export interface OutboxPushRequest {
+  /** The pushing box's provider id. */
+  box: string;
+  /** Outbox lines, in write order, at most 100 per push. Same shape as one line of `~/.shephrd/outbox.jsonl`. */
+  entries: OutboxPushEntry[];
+}
+
+/**
+ * One pushed outbox line. `body` for `report` / `plan` / `hook`, `tool` + `args` for `call` — loose here on purpose:
+ * the strict shape check is the server's (the same `readEntry` the byte-offset poll uses), this type is what the wire
+ * carries. Optional fields are absent rather than null.
+ */
+export interface OutboxPushEntry {
+  id: string;
+  ts: number;
+  kind: 'report' | 'plan' | 'hook' | 'call';
+  v?: number | null;
+  body?: Record<string, unknown>;
+  tool?: string;
+  args?: Record<string, unknown>;
+}
+
+/** The ingest endpoint's answer: counts only, never entry content. */
+export interface OutboxPushResult {
+  /** Valid entries delivered (or, for calls, run). */
+  accepted: number;
+  /** Already delivered once — a retried push or lines the bridge's poll read first. */
+  duplicate: number;
+  /** Lines that weren't valid entries. */
+  rejected: number;
+}
