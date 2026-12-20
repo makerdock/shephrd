@@ -88,6 +88,7 @@ import { systemRouter } from '../system/routes.ts';
 import { machinesRouter } from '../machines/routes.ts';
 import { terminalRouter } from '../terminal/routes.ts';
 import { takeoverRouter } from '../takeover/routes.ts';
+import { carriesChips } from '../canvases/chips.ts';
 
 /** Keys the UI may send to a blocked agent (approval menus, interrupts). */
 /** Harnesses a tab opened from the app can start. */
@@ -252,6 +253,9 @@ export function apiRouter(fleet: Fleet, skills: Pick<SkillsRouterOptions, 'servi
   });
 
   r.post('/agents/:paneId/prompt', async (req, res) => {
+    // Canvas chips ride on the Workspace agent and Session message routes only; accepting them here and typing the message
+    // without them would let a caller think they were sent.
+    if (carriesChips(req.body?.canvasChips)) return void res.status(400).json({ error: 'canvasChips are not taken here: send them with a Workspace agent or Session message' });
     const text = typeof req.body?.text === 'string' ? req.body.text.trim() : '';
     if (!text) return void res.status(400).json({ error: 'text is required' });
     // Workers (stamped panes) can be messaged too: "@ a todo to talk to the subagent working on it".

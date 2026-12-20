@@ -17,6 +17,9 @@ export interface WithChips {
   notes: string[];
 }
 
+/** A `canvasChips` field is present at all (even an empty list or a non-list), for routes that must refuse it. */
+export const carriesChips = (raw: unknown) => raw !== undefined && raw !== null;
+
 /** Whether a message carries chips. A `canvasChips` that is not a list counts as carrying them, so `parseChips` refuses it (400) instead of the message going out without. */
 export const hasChips = (raw: unknown) => (raw === undefined || raw === null ? false : !Array.isArray(raw) || raw.length > 0);
 

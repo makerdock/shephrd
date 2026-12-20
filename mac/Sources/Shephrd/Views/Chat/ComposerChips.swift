@@ -8,7 +8,7 @@ struct CanvasChipStrip: View {
     var chips: [ComposerChip]
 
     var body: some View {
-        HStack(spacing: 8) {
+        AttachmentFlow(spacing: 8) {
             ForEach(chips) { c in
                 HStack(spacing: 6) {
                     Image(systemName: c.chip.nodeIds.isEmpty ? "square.on.square" : "cursorarrow.rays").font(.system(size: 11))
@@ -24,8 +24,8 @@ struct CanvasChipStrip: View {
                 .motionTransition(Motion.item)
             }
             addMenu
-            Spacer(minLength: 0)
         }
+        .frame(maxWidth: .infinity, alignment: .leading)
         .motion(value: chips.map(\.id))
     }
 
@@ -72,7 +72,7 @@ struct SentChipsRow: View {
     var failed = false
     var onRemove: ((ComposerChip) -> Void)?
     var body: some View {
-        HStack(spacing: 6) {
+        AttachmentFlow(spacing: 6) {
             ForEach(chips) { c in
                 HStack(spacing: 5) {
                     Image(systemName: failed ? "exclamationmark.triangle.fill" : "square.on.square").font(.system(size: 10))

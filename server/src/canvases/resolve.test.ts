@@ -15,7 +15,7 @@ process.env.SHEPHRD_DATA_DIR = path.join(tmp, 'data');
 const store = await import('./store.ts');
 const { CHIP_LIMITS, ChipError, parseChips, resolveChip, subtreeText, loadCanvas } = await import('./resolve.ts');
 const { renderPng, sceneToSvg } = await import('./render.ts');
-const { hasChips, withCanvasChips } = await import('./chips.ts');
+const { carriesChips, hasChips, withCanvasChips } = await import('./chips.ts');
 const { canvasExport, canvasRead } = await import('./mcp-routes.ts');
 after(() => fs.rmSync(tmp, { recursive: true, force: true }));
 
@@ -191,5 +191,10 @@ describe('renderer', () => {
     assert.equal(hasChips(undefined), false);
     assert.equal(hasChips(null), false);
     assert.equal(hasChips([]), false);
+  });
+  it('a route that takes no chips refuses any canvasChips field (400 in /agents/:paneId/prompt)', () => {
+    assert.equal(carriesChips(undefined), false);
+    assert.equal(carriesChips(null), false);
+    for (const v of [[], [{ canvasId: 'cnv-0123456789ab', version: 1, nodeIds: [] }], 'zzz']) assert.equal(carriesChips(v), true);
   });
 });
