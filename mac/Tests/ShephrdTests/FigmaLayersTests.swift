@@ -75,6 +75,19 @@ final class FigmaLayersTests: XCTestCase {
         XCTAssertEqual(anc.first, "d0"); XCTAssertEqual(anc.last, "d\(depth - 2)")
     }
 
+    func testASelectedLayerPastTheRowCapIsStillListed() {
+        var nodes = [n("d0", "L0", .frame)]
+        for i in 1..<2_000 { nodes.append(n("d\(i)", "L\(i)", .frame, parent: "d\(i - 1)")) }
+        let t = FigmaLayerTree(nodes: nodes)
+        let open = Set(nodes.map(\.id))
+        XCTAssertFalse(t.rows(expanded: open).rows.contains { $0.id == "d1999" })
+        let r = t.rows(expanded: open, pinned: ["d1999"])
+        XCTAssertEqual(r.rows.last?.id, "d1999")
+        XCTAssertEqual(r.rows.last?.depth, 1999)
+        XCTAssertEqual(r.rows.count, 601)
+        XCTAssertEqual(r.hidden, 2_000 - 601)
+    }
+
     func testAParentLoopEndsInsteadOfSpinning() {
         let t = FigmaLayerTree(nodes: [n("a", "A", parent: "b"), n("b", "B", parent: "a")])
         XCTAssertEqual(Set(t.ancestors(of: "a")), ["b"])

@@ -121,6 +121,49 @@ final class CanvasViewerModelTests: XCTestCase {
         XCTAssertEqual(s.canvasCalls, 2)
     }
 
+    /// Close a tab, Update a page or leave the design view: edits are stored first, and only edits that cannot be are asked about.
+    func testSettleStoresAPendingEditAndReportsOneThatCannotBeStored() async {
+        let s = FakeCanvasService(version: 3)
+        let m = make(s)
+        await m.load()
+        s.holdSaves = true
+        m.handle(.save(baseVersion: 3, scene: scene("a")))
+        await settle()
+        let waiting = Task { await m.settle() }
+        await settle()
+        s.release()
+        let stored = await waiting.value
+        XCTAssertTrue(stored, "a save in flight is waited for")
+        XCTAssertFalse(m.hasUnsaved)
+        XCTAssertEqual(s.saves.count, 1)
+
+        s.holdSaves = false
+        s.failNext = URLError(.notConnectedToInternet)
+        m.handle(.save(baseVersion: 4, scene: scene("a", "b")))
+        let again = await m.settle()
+        XCTAssertFalse(again, "offline: the edit is still not on the server")
+        XCTAssertTrue(m.hasUnsaved)
+    }
+
+    func testTheCacheNamesPagesWithEditsThatCouldNotBeStored() async {
+        let s = FakeCanvasService(version: 3)
+        let m = make(s)
+        await m.load()
+        let cache = CanvasModelCache()
+        _ = cache.model("A#0") { m }
+        let clean = await cache.settleAll()
+        XCTAssertTrue(clean.isEmpty)
+        s.failNext = URLError(.notConnectedToInternet)
+        m.handle(.save(baseVersion: 3, scene: scene("mine")))
+        await settle()
+        let names = await cache.settleAll()
+        XCTAssertEqual(names, ["Home"], "the user is asked before this one is dropped")
+        s.failNext = nil
+        let ok = await cache.settleAll()
+        XCTAssertTrue(ok.isEmpty, "a retry that works stores it, and nothing is asked")
+        XCTAssertEqual(s.stored.scene.nodes.map(\.id), ["mine"])
+    }
+
     func testTheCacheKeepsOneModelPerOpenPage() {
         let cache = CanvasModelCache()
         var made = 0
