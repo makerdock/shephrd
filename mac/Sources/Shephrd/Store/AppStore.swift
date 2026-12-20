@@ -102,6 +102,9 @@ final class AppStore {
     var viewingCanvas: CanvasRef?
     /// The Figma design workspace (`Store/Figma.swift`, `Views/Figma/`): Files grid, page tabs and the page's canvas, over the page area. The side chat stays.
     var viewingFigma: FigmaRef?
+    /// Set by the open design view: runs its argument once the open pages' edits are stored, or after "Discard unsaved changes?"
+    /// is answered. Every way out of the view (the sidebar, another reader, another file) goes through it.
+    @ObservationIgnored var figmaLeaveGuard: ((@escaping () -> Void) -> Void)?
     /// Per Workspace: its design canvases, newest first (`GET /workspaces/:id/canvases`). Absent until the first read.
     var canvases: [String: [CanvasSummary]] = [:]
     /// Per PR URL: the review, comment and replies written in its viewer and not sent yet (`PRReviewDraft`). Outlives the
