@@ -1409,6 +1409,20 @@ struct TriageDecision: Codable, Hashable, Sendable {
     var at: Double?
 }
 
+/// `RouteDecision` in packages/shared: how the intake router (a decision model) routed a request.
+struct RouteDecision: Codable, Hashable, Sendable {
+    /// `worker_local`, `worker_cloud`, `spawn_researcher`, `check_status` or `forward`.
+    var command: String
+    var confidence: Double?
+    var kind: WorkKind?
+    var complexity: Double?
+    var needsResearch: Double?
+    var source: String?
+    var model: String?
+    var latencyMs: Double?
+    var at: Double?
+}
+
 struct RequestRecord: Codable, Hashable, Sendable, Identifiable {
     var id: String
     var workspaceId: String
@@ -1420,6 +1434,8 @@ struct RequestRecord: Codable, Hashable, Sendable, Identifiable {
     var outcome: SessionOutcome?
     /// The intake triage (direct or planned) and the plan registered for it.
     var triage: TriageDecision?
+    /// The intake router's decision (a decision model), when it handled the message.
+    var routing: RouteDecision?
     var planId: String?
     var status: RequestStatus
     @DefaultEmpty var sessions: [RequestSession] = []

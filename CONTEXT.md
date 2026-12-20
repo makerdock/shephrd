@@ -71,6 +71,12 @@ question, done when answered). A non-PR Session hands its result over with `repo
 supporting PR merging never finishes it.
 _Avoid_: deliverable type, task type (a Session's feature/bug **kind** is a different axis)
 
+**Intake router**:
+The decision model (not an LLM agent) that classifies every message sent to a Workspace agent before the agent sees it,
+and spawns a worker or researcher Session directly when confident; anything it can't route goes to the Workspace agent
+as before. Recorded on the request as `routing`.
+_Avoid_: pre-filter, gate (the intake gate is triage's planner-first enforcement, a different thing)
+
 **Request**:
 What you asked the Workspace agent, logged in the ledger with its refined prompt, the Session(s) it went to and the PRs
 that came out.

@@ -27,6 +27,7 @@ import { composio } from '../composio/service.ts';
 import { Attention, MergeError, prInfo } from './attention.ts';
 import { listPlans, registerPlan } from './plan-registry.ts';
 import { listRequests, memoriesOf, newRequest, recallAsync, remember, requestForSession, saveRequest } from './ledger.ts';
+import { SPAWN_COMMANDS, decideRoute, shouldAct, spawnForRoute } from './route-decision.ts';
 import { learnOutcome, learnPlaybookChange } from '../memory/learn.ts';
 import { startConsolidation } from '../memory/consolidate.ts';
 import { memoryRouter } from '../memory/routes.ts';
@@ -354,6 +355,29 @@ export function workspaceAgentRouter(fleet: Fleet, prompts: PromptParser) {
     }
     releaseClientId(scope, clientId);
     claimClientId(scope, clientId);
+    // The intake router (route-decision.ts): one fast decision-model call may spawn a worker or researcher Session
+    // directly instead of spending a Workspace agent turn on routing. Anything it can't route confidently — and any
+    // spawn failure — falls through to the agent exactly as before the router existed.
+    if (text) {
+      const decision = await decideRoute({
+        text,
+        sessionLines: listRequests(w.id, 12)
+          .filter((r) => r.status === 'open' || r.status === 'in-progress')
+          .map((r) => `- ${r.text.slice(0, 120)} [${r.status}${r.kind ? `, ${r.kind}` : ''}]`),
+      }).catch(() => null);
+      if (decision && shouldAct(decision) && SPAWN_COMMANDS.has(decision.command)) {
+        try {
+          const spawned = await spawnForRoute(w, message, decision);
+          agents.get(w.id).send(
+            `[intake] The router spawned a ${decision.kind} Session "${spawned.orchestratorId}" (${decision.command}, confidence ${decision.confidence.toFixed(2)}) for the user's latest message and recorded it on request ${spawned.requestId}. Supervise it as your own; nothing else needed for intake.`,
+            () => {}
+          );
+          return void res.json({ ok: true, routed: { command: decision.command, confidence: decision.confidence, model: decision.model, latencyMs: decision.latencyMs, orchestratorId: spawned.orchestratorId, requestId: spawned.requestId }, agent: agents.state(w.id) });
+        } catch {
+          // A failed spawn (no origin for cloud, no folder, herdr down): the Workspace agent takes the message as before.
+        }
+      }
+    }
     try {
       agents.get(w.id).send(message, (err) => {
         // The route already answered ok: the agent could not take it after all. Give the id back so Retry really sends.

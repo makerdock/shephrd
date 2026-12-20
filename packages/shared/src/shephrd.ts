@@ -351,6 +351,33 @@ export interface TriageDecision {
   at: number;
 }
 
+
+/**
+ * What the intake router decided to do with a user message, before the Workspace agent saw it (server
+ * `workspace-agent/route-decision.ts`): `worker_local` / `worker_cloud` = spawned directly on that runner,
+ * `spawn_researcher` = a research Session first, `check_status` = a question to answer from evidence (nothing spawned),
+ * `forward` = handed to the Workspace agent unrouted.
+ */
+export type RouteCommand = 'worker_local' | 'worker_cloud' | 'spawn_researcher' | 'check_status' | 'forward';
+
+/** The recorded routing decision of a request (`RequestRecord.routing`), from one decision-model call at intake. */
+export interface RouteDecision {
+  command: RouteCommand;
+  /** The winning command's probability, 0–1. */
+  confidence: number;
+  /** Feature or bug, as classified in the same call. */
+  kind: WorkKind;
+  /** Probability-weighted complexity, 0 (trivial) – 2 (high). */
+  complexity: number;
+  /** Probability the request needs context gathered first, 0–1. */
+  needsResearch: number;
+  source: 'decision-model';
+  /** The decision model that answered (e.g. `typesafe-ai/jev`). */
+  model: string;
+  latencyMs: number;
+  at: number;
+}
+
 /** `draft` (delivered, not approved) → `approved` (the user approved the plan) → `dispatched` (execution started) → `done`. */
 export type PlanStatus = 'draft' | 'approved' | 'dispatched' | 'done';
 
@@ -560,7 +587,7 @@ export type RunnerPin = 'auto' | 'local' | 'cloud';
 
 /** Who decided where a Session or Worker runs: the Workspace agent (with a reason), the Workspace's pin, a server safe fallback, or the global Instabox default. */
 /** `user`: the user moved a queued local launch to a box (the local-agent limit's queue). */
-export type RunnerChosenBy = 'workspace-agent' | 'workspace-default' | 'server-fallback' | 'global-default' | 'user';
+export type RunnerChosenBy = 'workspace-agent' | 'workspace-default' | 'server-fallback' | 'global-default' | 'user' | 'intake-router';
 
 /**
  * Where a Session/Project and its Workers run (`Orchestrator.execution`): the indicator in the Session tab. Built from
@@ -884,6 +911,8 @@ export interface RequestRecord {
   outcome?: SessionOutcome | null;
   /** The intake triage: direct or planned, and why. Absent on requests from before triage. */
   triage?: TriageDecision | null;
+  /** The intake router's decision (route-decision.ts), when the decision-model router handled the message. */
+  routing?: RouteDecision | null;
   /** The plan registered for it (`PlanRecord.id`), when it was planned. */
   planId?: string | null;
   status: 'open' | 'in-progress' | 'review' | 'done' | 'cancelled';
