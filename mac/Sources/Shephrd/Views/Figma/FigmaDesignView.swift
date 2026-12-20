@@ -19,10 +19,7 @@ struct FigmaDesignView: View {
 
     /// Runs `action` once every open page's edits are stored; when some can't be (offline, a conflict), asks first.
     private func guarded(_ action: @escaping () -> Void) {
-        Task {
-            let names = await canvases.settleAll()
-            if names.isEmpty { action() } else { unsavedAsk = UnsavedAsk(names: names, proceed: action) }
-        }
+        canvases.leave(action) { names, proceed in unsavedAsk = UnsavedAsk(names: names, proceed: proceed) }
     }
 
     init(ref: FigmaRef, api: APIClient, onClose: @escaping () -> Void) {
@@ -71,7 +68,8 @@ struct FigmaDesignView: View {
             Text("Not stored on the server yet: \(ask.names.map { Self.clip($0, 40) }.joined(separator: ", ")).")
         }
         .onChange(of: openCanvasKeys) { _, keys in canvases.retain(keys) }
-        .onDisappear { canvases.removeAll() }
+        .onAppear { store.figmaLeaveGuard = { proceed in guarded(proceed) } }
+        .onDisappear { if store.viewingFigma == nil { store.figmaLeaveGuard = nil }; canvases.removeAll() }
         .background {
             Button("") { guarded(onClose) }.keyboardShortcut("[", modifiers: .command).disabled(store.showPalette)
                 .buttonStyle(.plain).frame(width: 0, height: 0).opacity(0).accessibilityHidden(true)
@@ -320,7 +318,7 @@ struct FigmaDesignOverlay: ViewModifier {
         content
             .overlay {
                 if let f = store.viewingFigma {
-                    FigmaDesignView(ref: f, api: store.api, onClose: { store.closeFigma() })
+                    FigmaDesignView(ref: f, api: store.api, onClose: { store.closeFigma(force: true) })
                         .id(f.id)
                         .motionTransition(Motion.overlay)
                 }
@@ -357,6 +355,14 @@ final class CanvasModelCache {
     func settleAll() async -> [String] {
         for m in Array(models.values) where m.hasUnsaved { _ = await m.settle() }
         return unsavedNames
+    }
+
+    /// Runs `proceed` once every edit is stored; when some can't be, `ask` gets the page names and `proceed` (to run on "Discard").
+    func leave(_ proceed: @escaping () -> Void, ask: @escaping ([String], @escaping () -> Void) -> Void) {
+        Task {
+            let names = await settleAll()
+            if names.isEmpty { proceed() } else { ask(names, proceed) }
+        }
     }
 
     func retain(_ keys: Set<String>) {
