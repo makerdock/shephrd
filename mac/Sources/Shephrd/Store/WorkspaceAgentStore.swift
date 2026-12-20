@@ -241,7 +241,7 @@ extension AppStore {
         if let target = pendingTarget[id] {
             Task {
                 do {
-                    let duplicate = try await api.prompt(paneId: target, text: text, clientId: id, chips: wireChips)
+                    let duplicate = try await api.prompt(paneId: target, text: text, clientId: id)
                     if duplicate { await loadContent(paneId: paneId) }
                 } catch {
                     if pending[paneId]?.contains(where: { $0.id == id }) == true { failSend(id, error) }
@@ -259,6 +259,18 @@ extension AppStore {
                 if isPending(id, workspaceId: workspaceId) { failSend(id, error) }
             }
         }
+    }
+
+    /// Takes a chip off a message that was not delivered (the server refused it): Retry sends the rest.
+    func removePendingChip(_ chip: ComposerChip, from id: String) {
+        pendingChips[id]?.removeAll { $0 == chip }
+        if pendingChips[id]?.isEmpty == true { pendingChips[id] = nil }
+    }
+
+    /// "Send without canvases": the same words under the same id, with no chips.
+    func retryWithoutChips(_ id: String, paneId: String) {
+        pendingChips[id] = nil
+        retryPending(id, paneId: paneId)
     }
 
     /// Dismiss on a message not delivered: the bubble goes away (nothing is sent).

@@ -267,8 +267,8 @@ struct APIClient: Sendable {
 
     /// `clientId`: the message's own id, the same on Retry; the server doesn't type a repeat twice. True when it had it already.
     @discardableResult
-    func prompt(paneId: String, text: String, clientId: String? = nil, chips: [CanvasChip] = []) async throws -> Bool {
-        let data = try await raw("POST", "agents/\(paneId)/prompt", body: WorkspaceAgentMessageRequest(text: text, attachments: nil, clientId: clientId, canvasChips: chips.isEmpty ? nil : chips))
+    func prompt(paneId: String, text: String, clientId: String? = nil) async throws -> Bool {
+        let data = try await raw("POST", "agents/\(paneId)/prompt", body: WorkspaceAgentMessageRequest(text: text, attachments: nil, clientId: clientId))
         return (try? JSONDecoder().decode(MessageSendResult.self, from: data))?.duplicate == true
     }
 

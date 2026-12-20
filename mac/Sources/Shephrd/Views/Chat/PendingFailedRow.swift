@@ -22,6 +22,11 @@ struct PendingFailedRow: View {
                     .lineLimit(2)
                 Button("Retry") { store.retryPending(messageId, paneId: paneId) }
                     .buttonStyle(ChatButtonStyle(kind: .outline, size: 12, horizontal: 11, vertical: 4))
+                // A canvas the server refuses (deleted, a version pruned, too many layers) must not make the words unsendable.
+                if !(store.pendingChips[messageId] ?? []).isEmpty {
+                    Button("Send without canvases") { store.retryWithoutChips(messageId, paneId: paneId) }
+                        .buttonStyle(ChatButtonStyle(kind: .outline, size: 12, horizontal: 11, vertical: 4))
+                }
                 Button("Dismiss") { store.dismissPending(messageId, paneId: paneId) }
                     .buttonStyle(ChatButtonStyle(kind: .quiet, size: 12, horizontal: 9, vertical: 4))
             }

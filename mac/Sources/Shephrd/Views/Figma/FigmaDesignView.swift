@@ -71,7 +71,8 @@ struct FigmaDesignView: View {
             Text("Not stored on the server yet: \(ask.names.map { Self.clip($0, 40) }.joined(separator: ", ")).")
         }
         .onChange(of: openCanvasKeys) { _, keys in canvases.retain(keys) }
-        .onDisappear { canvases.removeAll() }
+        .onDisappear { canvases.removeAll(); store.designSelection[model.workspaceId] = nil }
+        .onChange(of: model.tab) { _, tab in if tab == .files { store.designSelection[model.workspaceId] = nil } }
         .background {
             Button("") { guarded(onClose) }.keyboardShortcut("[", modifiers: .command).disabled(store.showPalette)
                 .buttonStyle(.plain).frame(width: 0, height: 0).opacity(0).accessibilityHidden(true)

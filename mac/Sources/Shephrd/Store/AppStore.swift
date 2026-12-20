@@ -1200,7 +1200,7 @@ final class AppStore {
             return
         }
         Task {
-            do { try await api.prompt(paneId: paneId, text: trimmed, clientId: msg.id, chips: chips.map(\.chip)) } catch {
+            do { try await api.prompt(paneId: paneId, text: trimmed, clientId: msg.id) } catch {
                 // Kept, not dropped: it shows "Not sent" with Retry, and goes again by itself once the server is back.
                 failSend(msg.id, error)
             }
