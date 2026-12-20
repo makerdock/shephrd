@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
 import { EventEmitter } from 'node:events';
 import { test } from 'node:test';
 import type { Orchestrator } from '@shephrd/shared';
@@ -17,20 +18,21 @@ import {
   type IdleTriageDeps,
 } from './idle-triage.ts';
 
+const RUN_WS = `wT-${randomUUID().slice(0, 8)}`;
 let seq = 0;
 /** A project-level Orchestrator enough for triage; unique ids per test by the sequence. */
 function orch(over: Partial<Orchestrator> & { id?: string } = {}): Orchestrator {
   const id = over.id ?? `wT:t${++seq}`;
   return {
     id,
-    workspaceId: 'wT',
+    workspaceId: RUN_WS,
     name: `Session ${id}`,
     leadPaneId: `${id.replace('t', 'p')}`,
     status: 'idle',
     level: 'project',
     agents: [],
     spawned: [],
-    session: { herdrWorkspaceId: 'wT', branch: 'feat/thing', path: '/x', requestId: 'req_1', kind: 'feature', outcome: 'pr' },
+    session: { herdrWorkspaceId: RUN_WS, branch: 'feat/thing', path: '/x', requestId: 'req_1', kind: 'feature', outcome: 'pr' },
     ...over,
   } as unknown as Orchestrator;
 }
@@ -125,7 +127,7 @@ test('debounce: one idle event fires triage once after the window, digest outcom
   assert.match(c.digests[0]!.text, /nothing actionable/);
   assert.equal(c.cards.length, 0);
   assert.equal(c.reports.length, 0);
-  const rows = listTriageDecisions('wT').filter((t) => t.sessionId === o.id);
+  const rows = listTriageDecisions(RUN_WS).filter((t) => t.sessionId === o.id);
   assert.equal(rows.length, 1);
   assert.equal(rows[0]!.outcome, 'digest');
   assert.equal(rows[0]!.source, 'decision-model');
@@ -157,7 +159,7 @@ test('needs_you files a card with the session question', async () => {
   assert.equal(c.cards.length, 1);
   assert.match(c.cards[0]!.question, /production/);
   assert.equal(c.reports.length, 0);
-  const rows = listTriageDecisions('wT').filter((t) => t.sessionId === o.id);
+  const rows = listTriageDecisions(RUN_WS).filter((t) => t.sessionId === o.id);
   assert.equal(rows[0]!.outcome, 'needs_you');
   wiring.dispose();
 });
@@ -184,7 +186,7 @@ test('unsure (low confidence) falls back to report_up', async () => {
   await sleep(120);
   assert.equal(c.reports.length, 1);
   assert.equal(c.digests.length, 0);
-  const rows = listTriageDecisions('wT').filter((t) => t.sessionId === o.id);
+  const rows = listTriageDecisions(RUN_WS).filter((t) => t.sessionId === o.id);
   assert.equal(rows[0]!.outcome, 'report_up');
   assert.equal(rows[0]!.source, 'fallback');
   wiring.dispose();
@@ -202,7 +204,7 @@ test('a failing decision call falls back to report_up', async () => {
   await sleep(120);
   assert.equal(c.reports.length, 1);
   assert.match(c.reports[0]!.fact, /unsure or unreachable/);
-  const rows = listTriageDecisions('wT').filter((t) => t.sessionId === o.id);
+  const rows = listTriageDecisions(RUN_WS).filter((t) => t.sessionId === o.id);
   assert.equal(rows[0]!.source, 'fallback');
   wiring.dispose();
 });
@@ -229,7 +231,7 @@ test('done-but-unmerged files the needs-you card deterministically, no model cal
   assert.match(c.cards[0]!.question, /Merge #24/);
   assert.equal(modelCalls, 0);
   assert.equal(c.reports.length, 0);
-  const rows = listTriageDecisions('wT').filter((t) => t.sessionId === o.id);
+  const rows = listTriageDecisions(RUN_WS).filter((t) => t.sessionId === o.id);
   assert.equal(rows[0]!.outcome, 'needs_you');
   assert.equal(rows[0]!.source, 'rule');
   wiring.dispose();
@@ -287,7 +289,7 @@ test('the backstop: a missing projection row, a silent working row and an untria
     { id: 'c', name: 'C', status: 'idle' as const, lastEventAt: now - UNTRIAGED_MS - 1, closedAt: null },
     { id: 'd', name: 'D', status: 'working' as const, lastEventAt: now - 60_000, closedAt: null },
   ];
-  const c = reconcileCoverage('wT', live, rows, now, () => null);
+  const c = reconcileCoverage(RUN_WS, live, rows, now, () => null);
   assert.equal(c.gaps.length, 3);
   assert.match(c.gaps.find((g) => g.id === 'a')!.problem, /no live row/);
   assert.match(c.gaps.find((g) => g.id === 'b')!.problem, /event stream/);
@@ -301,7 +303,7 @@ test('the backstop is silent when coverage is complete', () => {
   const now = 1_000_000_000_000;
   const live = [{ id: 'd', name: 'D', status: 'working' as const }];
   const rows = [{ id: 'd', name: 'D', status: 'working' as const, lastEventAt: now - 60_000, closedAt: null }];
-  const c = reconcileCoverage('wT', live, rows, now, () => null);
+  const c = reconcileCoverage(RUN_WS, live, rows, now, () => null);
   assert.equal(c.gaps.length, 0);
   assert.equal(backstopMessage(c), null);
   assert.equal(c.summary, 'coverage ok');
@@ -313,14 +315,14 @@ test('the backstop accepts a triage decision newer than the quiet event', () => 
   const live = [{ id: 'c', name: 'C', status: 'idle' as const }];
   const rows = [{ id: 'c', name: 'C', status: 'idle' as const, lastEventAt: quietSince, closedAt: null }];
   const triaged = { at: quietSince + 1000 } as never;
-  const c = reconcileCoverage('wT', live, rows, now, () => triaged);
+  const c = reconcileCoverage(RUN_WS, live, rows, now, () => triaged);
   assert.equal(c.gaps.length, 0);
 });
 
 test('recordTriage persists outcome, model, confidence and latency (the calibration dataset)', () => {
   const t = recordTriage({
-    sessionId: 'wT:t-cal',
-    workspaceId: 'wT',
+    sessionId: `${RUN_WS}:t-cal`,
+    workspaceId: RUN_WS,
     outcome: 'report_up',
     confidence: 0.42,
     model: 'subquadratic/subq-snap-1.3',
@@ -329,7 +331,7 @@ test('recordTriage persists outcome, model, confidence and latency (the calibrat
     reason: 'test row',
     at: 123,
   });
-  const rows = listTriageDecisions('wT').filter((r) => r.sessionId === 'wT:t-cal');
+  const rows = listTriageDecisions(RUN_WS).filter((r) => r.sessionId === `${RUN_WS}:t-cal`);
   assert.equal(rows.length, 1);
   assert.equal(rows[0]!.id, t.id);
   assert.equal(rows[0]!.confidence, 0.42);
