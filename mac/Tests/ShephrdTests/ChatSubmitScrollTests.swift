@@ -27,6 +27,14 @@ final class ChatSubmitScrollTests: XCTestCase {
         host.layoutSubtreeIfNeeded()
     }
 
+    /// Spins the run loop until the chat is within `bound` of its end or `limit` seconds pass: a bounded wait for layout
+    /// that is slower on a busy machine, not a longer fixed one. A chat that stopped short never gets there.
+    private func settleAtEnd(_ host: NSView, bound: CGFloat = 40, limit: Double = 4) {
+        let deadline = Date().addingTimeInterval(limit)
+        settle(host, 0.3)
+        while Date() < deadline, let scroll = scrollView(in: host), distanceFromEnd(scroll) >= bound { settle(host, 0.1) }
+    }
+
     private func distanceFromEnd(_ scroll: NSScrollView) -> CGFloat {
         let doc = scroll.documentView?.frame.height ?? 0
         let clip = scroll.contentView.bounds
@@ -83,6 +91,33 @@ final class ChatSubmitScrollTests: XCTestCase {
     func testSubmittingAfterScrollingJustUpGlidesToTheEnd() throws { try submitKeepsEnd(count: 150, scrollUp: 300) }
     func testSubmittingAfterScrollingFarUpFindsTheEnd() throws { try submitKeepsEnd(count: 400, scrollUp: 12000) }
 
+    /// Opening a chat of tall and short rows after another chat was open in the process: the first layout moves the lazy
+    /// stack's offset and extent in separate steps, which must not read as a jump away from the end (the chat stopped
+    /// following a viewport short of it, and stayed there).
+    func testAChatOfVariedRowsOpensAtItsEndAfterAnotherChat() throws {
+        for (pane, count) in [("submit-chat", 150), ("agent:wA", 150), ("agent:wA", 40)] {
+            let store = AppStore(demo: true)
+            if pane.hasPrefix("agent:") { DemoData.load(into: store) }
+            var msgs = transcript(pane, count: count)
+            for i in msgs.indices where i % 5 == 0 { msgs[i].text = String(repeating: "line of a long report\n\n", count: 3 + i % 17) }
+            store.merge(msgs, into: pane)
+            struct Host: View {
+                var pane: String
+                var body: some View { ChatView(paneId: pane, orchestrator: nil, placeholder: "Ask", hint: "") }
+            }
+            let size = NSSize(width: 820, height: 640)
+            let host = NSHostingView(rootView: Host(pane: pane).environment(store).frame(width: size.width, height: size.height))
+            _ = TestWindow.make(host: host, size: size)
+            settleAtEnd(host)
+            let scroll = try XCTUnwrap(scrollView(in: host))
+            capture(host, name: "opened-\(pane.prefix(3))-\(count).png")
+            XCTAssertLessThan(distanceFromEnd(scroll), 40, "\(pane) (\(count)) opens at its end")
+            settle(host, 1)
+            XCTAssertLessThan(distanceFromEnd(scroll), 40, "\(pane) (\(count)) stays at its end")
+            TestWindow.closeAll()
+        }
+    }
+
     private func submitKeepsEnd(count: Int, pane: String = "submit-chat", varied: Bool = false, scrollUp: CGFloat = 0) throws {
         let store = AppStore(demo: true)
         if pane.hasPrefix("agent:") { DemoData.load(into: store) }
@@ -98,7 +133,7 @@ final class ChatSubmitScrollTests: XCTestCase {
         let size = NSSize(width: 820, height: 640)
         let host = NSHostingView(rootView: Host(pane: pane).environment(store).frame(width: size.width, height: size.height))
         _ = TestWindow.make(host: host, size: size)
-        settle(host, 1)
+        settleAtEnd(host)
         let scroll = try XCTUnwrap(scrollView(in: host))
         capture(host, name: "opened-\(count).png")
         XCTAssertLessThan(distanceFromEnd(scroll), 40, "the chat opens at its end")
