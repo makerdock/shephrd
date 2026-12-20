@@ -8,6 +8,8 @@ private final class FakeCanvasService: CanvasService {
     var stored: DesignCanvas
     var saves: [(base: Int, scene: CanvasScene)] = []
     var failNext: (any Error)?
+    /// Every save fails (offline) until cleared.
+    var failAlways: (any Error)?
     /// Held saves: each waits until the test releases it (to put edits in flight).
     var gate: [CheckedContinuation<Void, Never>] = []
     var holdSaves = false
@@ -25,6 +27,7 @@ private final class FakeCanvasService: CanvasService {
     func save(workspaceId: String, id: String, baseVersion: Int, scene: CanvasScene) async throws -> DesignCanvas {
         saves.append((baseVersion, scene))
         if holdSaves { await withCheckedContinuation { gate.append($0) } }
+        if let e = failAlways { throw e }
         if let e = failNext { failNext = nil; throw e }
         guard baseVersion == stored.version else { throw CanvasSaveError.conflict(currentVersion: stored.version) }
         stored.version += 1
@@ -138,7 +141,7 @@ final class CanvasViewerModelTests: XCTestCase {
         XCTAssertEqual(s.saves.count, 1)
 
         s.holdSaves = false
-        s.failNext = URLError(.notConnectedToInternet)
+        s.failAlways = URLError(.notConnectedToInternet)
         m.handle(.save(baseVersion: 4, scene: scene("a", "b")))
         let again = await m.settle()
         XCTAssertFalse(again, "offline: the edit is still not on the server")
@@ -153,12 +156,12 @@ final class CanvasViewerModelTests: XCTestCase {
         _ = cache.model("A#0") { m }
         let clean = await cache.settleAll()
         XCTAssertTrue(clean.isEmpty)
-        s.failNext = URLError(.notConnectedToInternet)
+        s.failAlways = URLError(.notConnectedToInternet)
         m.handle(.save(baseVersion: 3, scene: scene("mine")))
         await settle()
         let names = await cache.settleAll()
         XCTAssertEqual(names, ["Home"], "the user is asked before this one is dropped")
-        s.failNext = nil
+        s.failAlways = nil
         let ok = await cache.settleAll()
         XCTAssertTrue(ok.isEmpty, "a retry that works stores it, and nothing is asked")
         XCTAssertEqual(s.stored.scene.nodes.map(\.id), ["mine"])
