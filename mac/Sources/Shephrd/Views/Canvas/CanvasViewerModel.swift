@@ -256,6 +256,27 @@ final class CanvasViewerModel {
 
     func retrySave() { Task { await flush() } }
 
+    /// Edits the server doesn't have yet (a save pending, in flight, failed or held by a conflict).
+    var hasUnsaved: Bool { unsaved != nil }
+
+    /// Saves what is pending and waits for a save in flight. True when the server has everything; false when a save failed,
+    /// is held by a conflict, or didn't finish within `timeout`.
+    func settle(timeout: Duration = .seconds(8)) async -> Bool {
+        let deadline = ContinuousClock.now + timeout
+        while unsaved != nil {
+            if case .conflict = status { return false }
+            if inFlight {
+                if ContinuousClock.now >= deadline { return false }
+                try? await Task.sleep(for: .milliseconds(40))
+                continue
+            }
+            await flush()
+            if case .saveFailed = status { return unsaved == nil }
+            if ContinuousClock.now >= deadline { return unsaved == nil }
+        }
+        return true
+    }
+
     // MARK: "Changed elsewhere"
 
     /// Drops this page's unsaved changes and shows what the server has.

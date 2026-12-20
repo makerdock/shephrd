@@ -48,7 +48,7 @@ struct FigmaLayerTree {
 
     /// The rows to draw: the open branches (roots first), or, with a query, the nodes whose name contains it (flat, in z-order,
     /// top first). At most `limit` rows; `hidden` says how many more there are.
-    func rows(expanded: Set<String>, query: String = "", limit: Int = 600) -> (rows: [FigmaLayerRow], hidden: Int) {
+    func rows(expanded: Set<String>, query: String = "", limit: Int = 600, pinned: [String] = []) -> (rows: [FigmaLayerRow], hidden: Int) {
         var out: [FigmaLayerRow] = []
         var hidden = 0
         func row(_ n: CanvasNode, _ depth: Int, flat: Bool) -> FigmaLayerRow {
@@ -73,6 +73,15 @@ struct FigmaLayerTree {
             if out.count >= limit { hidden += 1 + (expanded.contains(id) ? subtreeSize(id) - 1 : 0); continue }
             out.append(row(n, depth, flat: false))
             if expanded.contains(id), let c = children[id] { stack.append(contentsOf: c.reversed().map { ($0, depth + 1) }) }
+        }
+        // A selected layer past the row cap is still listed (at the end, at its own depth), so the selection is never invisible.
+        if hidden > 0 {
+            let shown = Set(out.map(\.id))
+            for id in pinned where !shown.contains(id) {
+                guard let n = nodes[id], ancestors(of: id).allSatisfy({ expanded.contains($0) }) else { continue }
+                out.append(row(n, ancestors(of: id).count, flat: false))
+                hidden -= 1
+            }
         }
         return (out, hidden)
     }

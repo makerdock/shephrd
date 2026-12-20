@@ -10,8 +10,20 @@ struct FigmaDesignView: View {
     var ref: FigmaRef
     var onClose: () -> Void
     @State private var model: FigmaDesignModel
-    /// The open page's canvas model, owned here so the file panel can read its layers; one at a time (a page's web view is heavy).
+    /// The canvas models of the open page tabs, owned here so the file panel can read the layers of the one shown.
     @State private var canvases = CanvasModelCache()
+    /// A close, an Update or a Back that would drop edits the server doesn't have: asks first.
+    @State private var unsavedAsk: UnsavedAsk?
+
+    private struct UnsavedAsk: Identifiable { let id = UUID(); var names: [String]; var proceed: () -> Void }
+
+    /// Runs `action` once every open page's edits are stored; when some can't be (offline, a conflict), asks first.
+    private func guarded(_ action: @escaping () -> Void) {
+        Task {
+            let names = await canvases.settleAll()
+            if names.isEmpty { action() } else { unsavedAsk = UnsavedAsk(names: names, proceed: action) }
+        }
+    }
 
     init(ref: FigmaRef, api: APIClient, onClose: @escaping () -> Void) {
         self.ref = ref
@@ -53,7 +65,7 @@ struct FigmaDesignView: View {
             if let key = ref.fileKey { await model.open(key: key, pageId: ref.pageId) }
         }
         .background {
-            Button("") { onClose() }.keyboardShortcut("[", modifiers: .command).disabled(store.showPalette)
+            Button("") { guarded(onClose) }.keyboardShortcut("[", modifiers: .command).disabled(store.showPalette)
                 .buttonStyle(.plain).frame(width: 0, height: 0).opacity(0).accessibilityHidden(true)
         }
     }
@@ -84,7 +96,7 @@ struct FigmaDesignView: View {
 
     private var toolbar: some View {
         HStack(alignment: .firstTextBaseline, spacing: 10) {
-            ViewerBackButton(help: "Back (⌘[)", action: onClose)
+            ViewerBackButton(help: "Back (⌘[)", action: { guarded(onClose) })
             VStack(alignment: .leading, spacing: 2) {
                 Text(model.file?.name ?? "Figma").font(Theme.font(15, .bold)).tracking(-0.3).foregroundStyle(Theme.textStrong)
                     .lineLimit(1).truncationMode(.middle)
@@ -137,7 +149,7 @@ struct FigmaDesignView: View {
                 HStack(spacing: 4) {
                     ForEach(model.openPages, id: \.self) { id in
                         FigmaTab(title: model.page(id)?.name ?? id, icon: nil, selected: model.tab == .page(id), closable: true,
-                                 action: { model.tab = .page(id) }, close: { model.closeTab(id) })
+                                 action: { model.tab = .page(id) }, close: { guarded { model.closeTab(id) } })
                             .motionTransition(Motion.item)
                     }
                 }
@@ -178,7 +190,7 @@ struct FigmaDesignView: View {
     private func updateLabelButton(_ date: Date) -> some View {
         let l = model.updateLabel(at: date)
         let warn: Bool = { if case .failed = model.update { return true }; if case .partial = model.update { return true }; return model.limitedUntil != nil }()
-        return Button { Task { await model.updateFile() } } label: {
+        return Button { guarded { Task { await model.updateFile() } } } label: {
             HStack(spacing: 6) {
                 if model.update == .checking { ProgressView().controlSize(.small).scaleEffect(0.6).frame(width: 12, height: 12) }
                 else { Image(systemName: warn ? "exclamationmark.triangle.fill" : "arrow.triangle.2.circlepath").font(.system(size: 11, weight: .semibold)) }
@@ -309,7 +321,13 @@ struct FigmaDesignOverlay: ViewModifier {
             // Picking another page (tab, Workspace, Overview, idea) or opening another reader leaves it, as the other readers do.
             .onChange(of: ShellRoute.of(store)) { old, new in if !ShellRoute.samePage(old, new) { store.closeFigma() } }
             .onChange(of: store.viewingArtifact?.id) { if store.viewingArtifact != nil { store.closeFigma() } }
-            .onChange(of: openCanvasKeys) { _, keys in canvases.retain(keys) }
+            .confirmationDialog("Discard unsaved changes?", isPresented: Binding(get: { unsavedAsk != nil }, set: { if !$0 { unsavedAsk = nil } }), titleVisibility: .visible, presenting: unsavedAsk) { ask in
+            Button("Discard changes", role: .destructive) { ask.proceed() }
+            Button("Keep editing", role: .cancel) {}
+        } message: { ask in
+            Text("Not stored on the server yet: \(ask.names.map { Self.clip($0, 40) }.joined(separator: ", ")).")
+        }
+        .onChange(of: openCanvasKeys) { _, keys in canvases.retain(keys) }
             .onDisappear { canvases.removeAll() }
             .onChange(of: store.viewingPR?.id) { if store.viewingPR != nil { store.closeFigma() } }
             .onChange(of: store.viewingCanvas?.id) { if store.viewingCanvas != nil { store.closeFigma() } }
@@ -317,7 +335,8 @@ struct FigmaDesignOverlay: ViewModifier {
 }
 
 /// One canvas model per open page tab: coming back to a tab shows the same model (no new download, no lost unsaved edit).
-/// `retain` drops (and tears down) the models of tabs that were closed or refreshed.
+/// `retain` drops the models of tabs that were closed or refreshed. A model with edits the server doesn't have yet is saved
+/// first (and torn down after), never dropped under them; `settleAll` is how the view asks before a user-made close.
 @MainActor
 final class CanvasModelCache {
     private(set) var models: [String: CanvasViewerModel] = [:]
@@ -331,9 +350,24 @@ final class CanvasModelCache {
 
     func existing(_ key: String) -> CanvasViewerModel? { models[key] }
 
+    /// The names of the pages with edits the server doesn't have.
+    var unsavedNames: [String] { models.values.filter(\.hasUnsaved).map(\.ref.name).sorted() }
+
+    /// Saves every pending edit; the names of the pages that still have unsaved ones (a failed save, a conflict).
+    func settleAll() async -> [String] {
+        for m in Array(models.values) where m.hasUnsaved { _ = await m.settle() }
+        return unsavedNames
+    }
+
     func retain(_ keys: Set<String>) {
-        for (k, m) in models where !keys.contains(k) { m.tearDown(); models[k] = nil }
+        for (k, m) in models where !keys.contains(k) { models[k] = nil; release(m) }
     }
 
     func removeAll() { retain([]) }
+
+    /// Torn down once its last edit is stored (or the wait ends).
+    private func release(_ m: CanvasViewerModel) {
+        guard m.hasUnsaved else { m.tearDown(); return }
+        Task { _ = await m.settle(); m.tearDown() }
+    }
 }

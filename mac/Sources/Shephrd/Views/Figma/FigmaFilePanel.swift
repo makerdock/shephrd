@@ -71,7 +71,7 @@ struct FigmaFilePanel: View {
             .background(Theme.ink2, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
             .padding(8)
             if let canvas, canvas.scene != nil {
-                let r = tree.rows(expanded: expanded, query: query)
+                let r = tree.rows(expanded: expanded, query: query, pinned: canvas.selectedIds)
                 if r.rows.isEmpty { empty(query.isEmpty ? "This page has no layers." : "No layer is named “\(String(query.prefix(40)))”.") }
                 else {
                     ScrollView {
