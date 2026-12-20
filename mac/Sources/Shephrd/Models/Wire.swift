@@ -1411,7 +1411,7 @@ struct TriageDecision: Codable, Hashable, Sendable {
 
 /// `RouteDecision` in packages/shared: how the intake router (a decision model) routed a request.
 struct RouteDecision: Codable, Hashable, Sendable {
-    /// `worker_local`, `worker_cloud`, `spawn_researcher`, `check_status` or `forward`.
+    /// `worker_local`, `worker_cloud`, `spawn_researcher`, `check_status`, `forward_to_session` or `forward`.
     var command: String
     var confidence: Double?
     var kind: WorkKind?
@@ -1421,6 +1421,8 @@ struct RouteDecision: Codable, Hashable, Sendable {
     var model: String?
     var latencyMs: Double?
     var at: Double?
+    /// `forward_to_session` only: the target Session's orchestrator id.
+    var targetSessionId: String?
 }
 
 struct RequestRecord: Codable, Hashable, Sendable, Identifiable {

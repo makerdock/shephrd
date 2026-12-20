@@ -405,9 +405,10 @@ export interface TriageDecision {
  * What the intake router decided to do with a user message, before the Workspace agent saw it (server
  * `workspace-agent/route-decision.ts`): `worker_local` / `worker_cloud` = spawned directly on that runner,
  * `spawn_researcher` = a research Session first, `check_status` = a question to answer from evidence (nothing spawned),
+ * `forward_to_session` = the message is for one live Session and was delivered into it directly,
  * `forward` = handed to the Workspace agent unrouted.
  */
-export type RouteCommand = 'worker_local' | 'worker_cloud' | 'spawn_researcher' | 'check_status' | 'forward';
+export type RouteCommand = 'worker_local' | 'worker_cloud' | 'spawn_researcher' | 'check_status' | 'forward_to_session' | 'forward';
 
 /** The recorded routing decision of a request (`RequestRecord.routing`), from one decision-model call at intake. */
 export interface RouteDecision {
@@ -425,6 +426,8 @@ export interface RouteDecision {
   model: string;
   latencyMs: number;
   at: number;
+  /** `forward_to_session` only: the target Session's orchestrator id (names are not unique, so the model picks by id). Null when no session matched. */
+  targetSessionId?: string | null;
 }
 
 /** `draft` (delivered, not approved) → `approved` (the user approved the plan) → `dispatched` (execution started) → `done`. */

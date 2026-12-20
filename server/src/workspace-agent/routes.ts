@@ -27,7 +27,7 @@ import { composio } from '../composio/service.ts';
 import { Attention, MergeError, prInfo } from './attention.ts';
 import { listPlans, registerPlan } from './plan-registry.ts';
 import { listRequests, memoriesOf, newRequest, recallAsync, remember, requestForSession, saveRequest } from './ledger.ts';
-import { SPAWN_COMMANDS, decideRoute, shouldAct, spawnForRoute } from './route-decision.ts';
+import { SPAWN_COMMANDS, decideRoute, forwardForRoute, shouldAct, shouldForward, spawnForRoute } from './route-decision.ts';
 import { learnOutcome, learnPlaybookChange } from '../memory/learn.ts';
 import { startConsolidation } from '../memory/consolidate.ts';
 import { memoryRouter } from '../memory/routes.ts';
@@ -370,6 +370,11 @@ export function workspaceAgentRouter(fleet: Fleet, prompts: PromptParser) {
         sessionLines: listRequests(w.id, 12)
           .filter((r) => r.status === 'open' || r.status === 'in-progress')
           .map((r) => `- ${r.text.slice(0, 120)} [${r.status}${r.kind ? `, ${r.kind}` : ''}]`),
+        // The forward target menu, from the state plane: live Sessions by id (names are not unique), compact.
+        fleet: sessionStates
+          .list(w.id)
+          .filter((s) => s.status !== 'done')
+          .map((s) => ({ id: s.id, name: s.name, kind: s.kind, status: s.status, branch: s.branch })),
       }).catch(() => null);
       if (decision && shouldAct(decision) && SPAWN_COMMANDS.has(decision.command)) {
         try {
@@ -381,6 +386,24 @@ export function workspaceAgentRouter(fleet: Fleet, prompts: PromptParser) {
           return void res.json({ ok: true, routed: { command: decision.command, confidence: decision.confidence, model: decision.model, latencyMs: decision.latencyMs, orchestratorId: spawned.orchestratorId, requestId: spawned.requestId }, agent: agents.state(w.id) });
         } catch {
           // A failed spawn (no origin for cloud, no folder, herdr down): the Workspace agent takes the message as before.
+        }
+      }
+      // A confident forward (the higher bar, `FORWARD_MIN_CONFIDENCE`): the message goes straight into the Session the
+      // model named, exactly as `send_to_session` would deliver it. The id is re-verified against the live fleet — a
+      // hallucinated or closed target falls through to the agent like anything else the router can't place.
+      if (decision && shouldForward(decision)) {
+        const target = fleet.orchestrators().find((o) => o.id === decision.targetSessionId && o.level === 'project' && o.workspaceId === w.id);
+        if (target) {
+          try {
+            const requestId = await forwardForRoute(target, message, decision);
+            agents.get(w.id).send(
+              `[intake] The router forwarded the user's latest message directly to Session "${target.name}" (${target.id}, confidence ${decision.confidence.toFixed(2)})${requestId ? ` and recorded it on request ${requestId}` : ''}. Supervise it as your own; nothing else needed for intake.`,
+              () => {}
+            );
+            return void res.json({ ok: true, routed: { command: decision.command, confidence: decision.confidence, model: decision.model, latencyMs: decision.latencyMs, orchestratorId: target.id, requestId }, agent: agents.state(w.id) });
+          } catch {
+            // A failed delivery (herdr down, the pane gone): the Workspace agent takes the message as before.
+          }
         }
       }
     }
