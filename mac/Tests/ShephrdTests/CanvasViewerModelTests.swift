@@ -177,7 +177,7 @@ final class CanvasViewerModelTests: XCTestCase {
         store.viewingFigma = FigmaRef(workspaceId: "w1", fileKey: "K1", pageId: nil)
         var asked: [String]?
         var proceed: (() -> Void)?
-        store.figmaLeaveGuard = { go in cache.leave(go) { names, p in asked = names; proceed = p } }
+        store.figmaLeaveGuard = { go in cache.leave(nil, go, ask: { names, p in asked = names; proceed = p }) }
         s.failAlways = URLError(.notConnectedToInternet)
         m.handle(.save(baseVersion: 3, scene: scene("mine")))
         await settle()
@@ -251,7 +251,6 @@ final class CanvasViewerModelTests: XCTestCase {
         XCTAssertNil(cache.existing("BAD#0"))
         // Asked about it, then Discard: allowed.
         var proceed: (() -> Void)?
-        cache.leave(["GOOD#0"], {}, ask: { _, _ in })
         let cache2 = CanvasModelCache()
         _ = cache2.model("BAD#0") { mBad }
         cache2.leave(["BAD#0"], { closed = false }, ask: { names, p in asked = names; proceed = p })
