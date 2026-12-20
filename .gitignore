@@ -9,3 +9,4 @@ mac/build
 *.xcuserstate
 .nomac-manifest
 nomac-out
+linuxsim-out
