@@ -321,6 +321,45 @@ export interface SessionStateList {
   sessions: SessionState[];
 }
 
+// ---- Idle triage (event-driven supervision) --------------------------------------------------
+
+/**
+ * What a session's silence means, as the idle triage decides it (server `workspace-agent/idle-triage.ts`):
+ * - `needs_you`: the last response waits on the user — a question, a permission, input needed. A Needs-you card is filed.
+ * - `report_up`: done with a deliverable, stuck or errored — the Workspace agent hears it through the report flow.
+ * - `digest`: a minor note, nothing actionable — recorded only.
+ */
+export type IdleTriageOutcome = 'needs_you' | 'report_up' | 'digest';
+
+/**
+ * One recorded idle-triage decision (the calibration dataset, SQLite `triage_decisions` server-side). When the model
+ * is unsure, errors or times out the outcome is `report_up` with `source` `fallback` — silence is never the safe
+ * default. `source` `rule` is the deterministic done-but-unmerged card, filed without a model call.
+ * `GET /api/workspaces/:id/triage-decisions` lists them, newest first.
+ */
+export interface IdleTriage {
+  id: string;
+  /** The Session (Orchestrator tab id) that went quiet. */
+  sessionId: string;
+  workspaceId: string;
+  outcome: IdleTriageOutcome;
+  /** The winning choice's probability, 0–1; 0 for fallback and rule decisions. */
+  confidence: number;
+  /** The decision model that answered (e.g. `subquadratic/subq-snap-1.3`); null when no model ran. */
+  model: string | null;
+  latencyMs: number;
+  /** `decision-model`: the model's call stood; `fallback`: unsure/error/timeout → report_up; `rule`: deterministic. */
+  source: 'decision-model' | 'fallback' | 'rule';
+  /** One line: what the silence was read as (the card headline or report fact). */
+  reason: string;
+  at: number;
+}
+
+/** `GET /api/workspaces/:id/triage-decisions`: the Workspace's recorded triage decisions, newest first. */
+export interface IdleTriageList {
+  decisions: IdleTriage[];
+}
+
 // ---- Workspace agent (Claude Agent SDK, one per Workspace) ---------------------------
 
 /** A question the Workspace agent is waiting on you for: a tool approval (closing a session with unsaved work, a shell command). */

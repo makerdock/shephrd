@@ -41,6 +41,7 @@ import { promptPane } from '../cloud/prompt.ts';
 import { askHaiku } from './cheap-model.ts';
 import { wireReports } from './reports.ts';
 import { sessionStates, wireSessionState } from './session-state.ts';
+import { backstopMessage, listTriageDecisions, reconcileCoverage, wireIdleTriage } from './idle-triage.ts';
 import { sseFrame } from '../http/redact-out.ts';
 import { FeedbackError, feedbackReportText, readFeedbackBody, submitFeedback } from './feedback.ts';
 import { mediaWarning } from './visual-proof.ts';
@@ -53,7 +54,7 @@ import { UploadError, attachmentPaths, withAttachments } from '../uploads/upload
 import { withReply } from '../transcripts/reply.ts';
 import { listClosed, reopenSession } from './archive.ts';
 import { archiveItem, unarchiveItem } from '../store/list-items.ts';
-import { getTodos, unfinishedMessage } from '../store/session-todos.ts';
+import { getTodos, openTodos, unfinishedMessage } from '../store/session-todos.ts';
 import { closeFromApp, closePreview, readAgentText, sendToSession } from './sessions.ts';
 import { Activity, isTestCommand } from './activity.ts';
 import { Routines, addRoutine, cancelRoutine, getRoutine, listRoutines } from './routines.ts';
@@ -189,6 +190,27 @@ export function workspaceAgentRouter(fleet: Fleet, prompts: PromptParser) {
   agents.activity = activity;
   new Routines(fleet, agents, activity);
   const attention = new Attention(fleet, agents, prompts, emit);
+  // Idle triage (idle-triage.ts): event-driven supervision. A quiet Session is triaged once per episode — the
+  // deterministic done-but-unmerged card, else one decision-model call — and the 2-hourly health check only
+  // reconciles coverage. `openPrs` never throws: a gh failure is no PRs, and the model then decides.
+  const triage = wireIdleTriage(fleet, {
+    lastMessage: (paneId) => fleet.lastMessage(paneId),
+    openPrs: async (o) => {
+      const ship = await attention.shipFacts(o).catch(() => null);
+      return (ship?.prs ?? []).filter((p) => p.state === 'open' || p.state === 'draft').map((p) => ({ url: p.url, number: p.number ?? null, state: p.state }));
+    },
+    fileCard: async (o, question, context) => {
+      await recordDecision(fleet, o.workspaceId, { question, context }, o.leadPaneId).catch((err) => console.error('[idle-triage] card filing failed:', (err as Error).message));
+    },
+    reportUp: (o, fact) => note(o.workspaceId, o.id, fact),
+    digestNote: (o, text) => {
+      remember({ kind: 'note', ref: o.id, workspaceId: o.workspaceId, text });
+    },
+    contextOf: (o) => {
+      const req = requestForSession(o.session?.requestId ?? null, o.leadPaneId);
+      return { outcome: outcomeOf(req, o.session?.outcome), openTodos: openTodos(getTodos(o.id)).length };
+    },
+  });
   // Decisions under their chat messages, and re-sent when one is picked (chat-decisions.ts).
   watchDecisions(fleet);
   fleet.sessionPhase = (o) => attention.phase(o);
@@ -207,8 +229,19 @@ export function workspaceAgentRouter(fleet: Fleet, prompts: PromptParser) {
       hasWorkspace: (id) => fleet.state.workspaces.some((w) => w.id === id),
     }),
   );
-  // The built-in Session health check (health.ts): classify every active Session, wake the agent only with changes.
+  // The built-in Session health check, demoted to a backstop (idle-triage.ts): idle triage decides live off the event
+  // stream; this pass only verifies the stream isn't missing panes. SHEPHRD_HEALTH_LEGACY=1 restores the old
+  // classify-every-session behavior (health.ts) for rollback.
   setBuiltinHandler('health', async (rm) => {
+    if (process.env.SHEPHRD_HEALTH_LEGACY !== '1') {
+      const ws = fleet.state.workspaces.find((w) => w.id === rm.workspaceId);
+      const live = (ws?.orchestrators ?? []).filter((o) => o.level === 'project');
+      const rows = sessionStates
+        .list(rm.workspaceId)
+        .map((r) => ({ id: r.id, name: r.name, status: r.status, lastEventAt: r.lastEventAt, closedAt: r.status === 'done' ? 1 : null }));
+      const coverage = reconcileCoverage(rm.workspaceId, live, rows, Date.now());
+      return { message: backstopMessage(coverage), summary: coverage.summary };
+    }
     const out = await runHealthCheck(rm.workspaceId, {
       collect: async (since) => {
         const ws = fleet.state.workspaces.find((w) => w.id === rm.workspaceId);
@@ -510,6 +543,13 @@ export function workspaceAgentRouter(fleet: Fleet, prompts: PromptParser) {
     const session = stateStore.get(String(req.params.sessionId));
     if (!session || session.workspaceId !== w.id) return void res.status(404).json({ error: 'no state for this session' });
     res.json(session);
+  });
+
+  /** The Workspace's recorded idle-triage decisions (`IdleTriageList`), newest first — the calibration dataset. */
+  r.get('/workspaces/:id/triage-decisions', (req, res) => {
+    const w = ws(req, res);
+    if (!w) return;
+    res.json({ decisions: listTriageDecisions(w.id, Number(req.query.limit ?? 100)) });
   });
 
   // The plan registry (plan-registry.ts): every plan fleet-planner produced, with its request and status.
@@ -937,6 +977,9 @@ export function workspaceAgentRouter(fleet: Fleet, prompts: PromptParser) {
     // That tool ran, so its permission was answered in the terminal.
     if (b.event === 'PostToolUse') pendingPrompts.ranTool(pane, str(b.tool, 80), str(b.input, 400));
     const known = activity.record({ event: b.event, paneId: pane, tool: str(b.tool, 80), input: str(b.input, 400), output: str(b.output, 2000), prompt: str(b.prompt, 400), message: str(b.message, 400) });
+    // Idle triage's second intake (the first is the fleet's agent-status events): a cloud box's Stop/Notification
+    // forwarded by the bridge, or a local plugin's hook, starts the same debounce seconds before herdr catches up.
+    triage.observeHook(pane, b.event);
     res.json({ ok: true, known });
   });
 

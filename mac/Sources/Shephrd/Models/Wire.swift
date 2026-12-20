@@ -2932,6 +2932,42 @@ struct SessionStateList: Codable, Hashable, Sendable {
     @DefaultEmpty var sessions: [SessionState]
 }
 
+// MARK: - Idle triage (event-driven supervision)
+
+/// What a session's silence means (`IdleTriageOutcome` in shephrd.ts), decided by the server's idle triage.
+enum IdleTriageOutcome: String, LenientEnum {
+    case needs_you = "needs_you"
+    case report_up = "report_up"
+    case digest, unknown
+    static let unknownCase = IdleTriageOutcome.unknown
+}
+
+/// One recorded idle-triage decision (`IdleTriage` in shephrd.ts), the calibration dataset:
+/// `GET /api/workspaces/:id/triage-decisions`. Unsure, errored or timed-out model calls are `reportUp`
+/// with `source` `fallback` — silence is never the safe default.
+struct IdleTriage: Codable, Hashable, Sendable, Identifiable {
+    var id: String
+    /// The Session (Orchestrator tab id) that went quiet.
+    var sessionId: String
+    var workspaceId: String
+    var outcome: IdleTriageOutcome
+    /// The winning choice's probability, 0–1; 0 for fallback and rule decisions.
+    var confidence: Double
+    /// The decision model that answered; nil when no model ran.
+    var model: String?
+    var latencyMs: Double
+    /// `decision-model`, `fallback` (unsure/error/timeout → report_up) or `rule` (deterministic); a plain string.
+    var source: String?
+    /// One line: what the silence was read as.
+    var reason: String
+    var at: Double
+}
+
+/// `GET /api/workspaces/:id/triage-decisions`: the Workspace's recorded triage decisions, newest first.
+struct IdleTriageList: Codable, Hashable, Sendable {
+    @DefaultEmpty var decisions: [IdleTriage]
+}
+
 // MARK: - Box-push ingest
 
 /// A loose JSON value, for wire objects the app passes through without looking inside (the box-push entries).
