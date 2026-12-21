@@ -12,9 +12,11 @@ extension AppStore {
     }
 
     func openCanvas(_ c: CanvasSummary) {
-        viewingArtifact = nil
-        viewingPR = nil
-        viewingCanvas = CanvasRef(workspaceId: c.workspaceId, id: c.id, name: c.name)
+        leavingFigma { [weak self] in
+            self?.viewingArtifact = nil
+            self?.viewingPR = nil
+            self?.viewingCanvas = CanvasRef(workspaceId: c.workspaceId, id: c.id, name: c.name)
+        }
     }
 
     /// Creates an empty canvas and opens it.
@@ -22,9 +24,11 @@ extension AppStore {
         do {
             let c = try await api.createCanvas(workspaceId: workspaceId, name: name)
             noteCanvasSaved(c)
-            viewingArtifact = nil
-            viewingPR = nil
-            viewingCanvas = CanvasRef(workspaceId: c.workspaceId, id: c.id, name: c.name)
+            leavingFigma { [weak self] in
+                self?.viewingArtifact = nil
+                self?.viewingPR = nil
+                self?.viewingCanvas = CanvasRef(workspaceId: c.workspaceId, id: c.id, name: c.name)
+            }
         } catch {
             toast = "Couldn't create the canvas: \(error.localizedDescription)"
         }

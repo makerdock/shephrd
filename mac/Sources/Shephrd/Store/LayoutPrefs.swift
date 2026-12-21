@@ -9,6 +9,9 @@ import SwiftUI
 /// One instance per window, made by `ShephrdApp` and put in the environment (`.environment(layout)`); views read it
 /// with `@Environment(LayoutPrefs.self)`, the View menu's commands call it directly. It is not part of `AppStore`: it
 /// is window chrome, not fleet state. An off-screen render passes a scratch `UserDefaults` so it never writes the app's.
+/// Which edge of the page the side chat sits on: trailing everywhere, leading in the Figma design view.
+enum ChatSide { case leading, trailing }
+
 @MainActor
 @Observable
 final class LayoutPrefs {
@@ -19,6 +22,8 @@ final class LayoutPrefs {
     static let collapsedKey = "layout.shell.sidebarCollapsed"
     static let sideChatOpenKey = "layout.shell.sideChatOpen"
     static let sideChatWidthKey = "layout.shell.sideChatWidth"
+    /// The width of the chat while it sits on the left (the Figma design view). Apart from the right one: each side keeps its own.
+    static let sideChatWidthLeftKey = "layout.shell.sideChatWidthLeft"
     static let needsYouCollapsedKey = "layout.shell.needsYouCollapsed"
     static let takeoverDetailKey = "layout.shell.takeoverDetailOpen"
 
@@ -35,6 +40,21 @@ final class LayoutPrefs {
             if clamped != sideChatWidth { sideChatWidth = clamped; return }
             defaults.set(Double(sideChatWidth), forKey: Self.sideChatWidthKey)
         }
+    }
+
+    /// The left-side width (same range and default). Set it once a drag ends, like `sideChatWidth`.
+    var sideChatWidthLeft: CGFloat {
+        didSet {
+            let clamped = Self.clampWidth(sideChatWidthLeft)
+            if clamped != sideChatWidthLeft { sideChatWidthLeft = clamped; return }
+            defaults.set(Double(sideChatWidthLeft), forKey: Self.sideChatWidthLeftKey)
+        }
+    }
+
+    /// The width of the chat on `side`.
+    func sideChatWidth(on side: ChatSide) -> CGFloat { side == .leading ? sideChatWidthLeft : sideChatWidth }
+    func setSideChatWidth(_ w: CGFloat, on side: ChatSide) {
+        if side == .leading { sideChatWidthLeft = w } else { sideChatWidth = w }
     }
 
     /// The Needs-you bar is a pill (expanded by default, as the old right column was shown by default).
@@ -59,6 +79,8 @@ final class LayoutPrefs {
         takeoverDetailOpen = defaults.bool(forKey: Self.takeoverDetailKey)
         let stored = defaults.double(forKey: Self.sideChatWidthKey)
         sideChatWidth = stored > 0 ? Self.clampWidth(CGFloat(stored)) : Self.defaultSideChatWidth
+        let storedLeft = defaults.double(forKey: Self.sideChatWidthLeftKey)
+        sideChatWidthLeft = storedLeft > 0 ? Self.clampWidth(CGFloat(storedLeft)) : Self.defaultSideChatWidth
     }
 
     static func clampWidth(_ w: CGFloat) -> CGFloat {

@@ -54,7 +54,7 @@ extension AppStore {
     /// decision to the version it opened, so its Workspace's list is read first (every list when the id isn't known yet).
     /// The cached record is used only when that read fails.
     func openArtifact(_ id: String) {
-        if demo, let a = artifact(id) { viewingArtifact = a; return }
+        if demo, let a = artifact(id) { leavingFigma { [weak self] in self?.viewingArtifact = a }; return }
         openingArtifact = id
         let generation = serverGeneration
         Task {
@@ -66,7 +66,7 @@ extension AppStore {
             // Another artifact was opened, or the server switched, meanwhile.
             guard openingArtifact == id, generation == serverGeneration else { return }
             openingArtifact = nil
-            if let a = artifact(id) { viewingArtifact = a } else { toast = "No artifact \(id)" }
+            if let a = artifact(id) { leavingFigma { [weak self] in self?.viewingArtifact = a } } else { toast = "No artifact \(id)" }
         }
     }
 

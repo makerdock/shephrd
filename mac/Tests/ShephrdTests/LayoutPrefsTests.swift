@@ -103,4 +103,21 @@ final class LayoutPrefsTests: XCTestCase {
         let page: CGFloat = 1440 - (Theme.sidebarWidth + 2 * Theme.panelInset) - (LayoutPrefs.defaultSideChatWidth + 2 * Theme.panelInset)
         XCTAssertFalse(NeedsYouDockLayout.floats(total: page), "content | Needs you | side chat at 1440")
     }
+
+    func testTheLeftAndRightChatWidthsAreSeparateAndPersist() {
+        let suite = "dev.shephrd.test.layout-sides"
+        let defaults = UserDefaults(suiteName: suite)!
+        defaults.removePersistentDomain(forName: suite)
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let prefs = LayoutPrefs(defaults: defaults)
+        XCTAssertEqual(prefs.sideChatWidth(on: .leading), LayoutPrefs.defaultSideChatWidth)
+        prefs.setSideChatWidth(480, on: .leading)
+        XCTAssertEqual(prefs.sideChatWidth(on: .trailing), LayoutPrefs.defaultSideChatWidth, "the right one did not move")
+        prefs.setSideChatWidth(330, on: .trailing)
+        let relaunched = LayoutPrefs(defaults: defaults)
+        XCTAssertEqual(relaunched.sideChatWidth(on: .leading), 480)
+        XCTAssertEqual(relaunched.sideChatWidth(on: .trailing), 330)
+        prefs.setSideChatWidth(5000, on: .leading)
+        XCTAssertEqual(prefs.sideChatWidth(on: .leading), LayoutPrefs.sideChatRange.upperBound)
+    }
 }

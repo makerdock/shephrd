@@ -15,11 +15,12 @@ struct FigmaDesignView: View {
     /// A close, an Update or a Back that would drop edits the server doesn't have: asks first.
     @State private var unsavedAsk: UnsavedAsk?
 
-    private struct UnsavedAsk: Identifiable { let id = UUID(); var names: [String]; var proceed: () -> Void }
+    private struct UnsavedAsk: Identifiable { let id = UUID(); var names: [String]; var proceed: () -> Void; var cancel: () -> Void }
 
     /// Runs `action` once every open page's edits are stored; when some can't be (offline, a conflict), asks first.
-    private func guarded(keys: Set<String>? = nil, _ action: @escaping () -> Void) {
-        canvases.leave(keys, action) { names, proceed in unsavedAsk = UnsavedAsk(names: names, proceed: proceed) }
+    /// "Keep editing" runs `cancel` (the store undoes the navigation that asked).
+    private func guarded(keys: Set<String>? = nil, cancel: @escaping () -> Void = {}, _ action: @escaping () -> Void) {
+        canvases.leave(keys, action) { names, proceed in unsavedAsk = UnsavedAsk(names: names, proceed: proceed, cancel: cancel) }
     }
 
     /// The cache key of an open page tab.
@@ -55,6 +56,7 @@ struct FigmaDesignView: View {
                     content
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
+                .frame(minWidth: ChatSlotMetrics.canvasFloor)
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -68,12 +70,12 @@ struct FigmaDesignView: View {
         }
         .confirmationDialog("Discard unsaved changes?", isPresented: Binding(get: { unsavedAsk != nil }, set: { if !$0 { unsavedAsk = nil } }), titleVisibility: .visible, presenting: unsavedAsk) { ask in
             Button("Discard changes", role: .destructive) { ask.proceed() }
-            Button("Keep editing", role: .cancel) {}
+            Button("Keep editing", role: .cancel) { ask.cancel() }
         } message: { ask in
             Text("Not stored on the server yet: \(ask.names.map { Self.clip($0, 40) }.joined(separator: ", ")).")
         }
         .onChange(of: openCanvasKeys) { _, keys in canvases.retain(keys) }
-        .onAppear { store.figmaLeaveGuard = { proceed in guarded(proceed) } }
+        .onAppear { store.figmaLeaveGuard = { proceed, cancel in guarded(cancel: cancel, proceed) } }
         .onDisappear { if store.viewingFigma == nil { store.figmaLeaveGuard = nil }; canvases.removeAll(); store.designSelection[model.workspaceId] = nil }
         .onChange(of: model.tab) { _, tab in if tab == .files { store.designSelection[model.workspaceId] = nil } }
         .background {
@@ -315,16 +317,29 @@ struct FigmaTab: View {
     }
 }
 
+private struct FigmaSnapshotModelKey: EnvironmentKey { static let defaultValue: FigmaDesignModel? = nil }
+extension EnvironmentValues {
+    var figmaSnapshotModel: FigmaDesignModel? {
+        get { self[FigmaSnapshotModelKey.self] }
+        set { self[FigmaSnapshotModelKey.self] = newValue }
+    }
+}
+
 /// `RootView`'s Figma layer, a modifier of its own to keep `RootView.body` cheap to type-check: the design workspace over the page area
-/// while `store.viewingFigma` is set. The side chat stays beside it.
+/// while `store.viewingFigma` is set. The side chat stays beside it, on its left (`ChatSlotLayout`).
 struct FigmaDesignOverlay: ViewModifier {
     var store: AppStore
+    /// Off-screen renders of the whole window (`--render-chat-left`): the design view on a model the caller built.
+    @Environment(\.figmaSnapshotModel) private var snapshotModel
 
     func body(content: Content) -> some View {
         content
             .overlay {
                 if let f = store.viewingFigma {
-                    FigmaDesignView(ref: f, api: store.api, onClose: { store.closeFigma(force: true) })
+                    Group {
+                        if let m = snapshotModel { FigmaDesignView(model: m, ref: f, onClose: { store.closeFigma(force: true) }) }
+                        else { FigmaDesignView(ref: f, api: store.api, onClose: { store.closeFigma(force: true) }) }
+                    }
                         .id(f.id)
                         .motionTransition(Motion.overlay)
                 }
@@ -370,25 +385,34 @@ final class CanvasModelCache {
     func leave(_ keys: Set<String>? = nil, _ proceed: @escaping () -> Void, ask: @escaping ([String], @escaping () -> Void) -> Void) {
         Task {
             let names = await settleAll(keys)
-            if names.isEmpty { proceed() } else { ask(names) { [weak self] in self?.discardApprovedUntil = Date().addingTimeInterval(5); proceed() } }
+            if names.isEmpty { proceed(); return }
+            // The pages the answer is about: those that still have edits among the ones asked about.
+            let asked = models.filter { ($0.value.hasUnsaved) && (keys?.contains($0.key) ?? true) }.map(\.key)
+            ask(names) { [weak self] in
+                let until = Date().addingTimeInterval(5)
+                for k in asked { self?.discardApprovedUntil[k] = until }
+                proceed()
+            }
         }
     }
 
     func retain(_ keys: Set<String>) {
-        for (k, m) in models where !keys.contains(k) { models[k] = nil; release(m) }
+        for (k, m) in models where !keys.contains(k) { models[k] = nil; release(k, m) }
     }
 
     func removeAll() { retain([]) }
 
-    /// Set when the user answered "Discard changes": only then is a model with an unstored edit torn down.
-    private var discardApprovedUntil = Date.distantPast
-    private var discardApproved: Bool { Date() < discardApprovedUntil }
+    /// Set per page (its cache key) when the user answered "Discard changes" for it: only then is that page's model with an unstored
+    /// edit torn down. One page's answer never covers another page torn down a moment later, which gets its own prompt.
+    private(set) var discardApprovedUntil: [String: Date] = [:]
+    private func discardApproved(_ key: String) -> Bool { discardApprovedUntil[key].map { Date() < $0 } ?? false }
     /// Models whose edit could not be stored and was not discarded: kept alive (and asked about again) instead of dropped.
-    private var parked: [CanvasViewerModel] = []
+    private(set) var parked: [CanvasViewerModel] = []
 
     /// Torn down once its last edit is stored. An edit that can't be stored is never dropped silently: the model is parked.
-    private func release(_ m: CanvasViewerModel) {
-        guard m.hasUnsaved, !discardApproved else { m.tearDown(); return }
+    private func release(_ key: String, _ m: CanvasViewerModel) {
+        defer { discardApprovedUntil[key] = nil }
+        guard m.hasUnsaved, !discardApproved(key) else { m.tearDown(); return }
         Task { [weak self] in
             _ = await m.settle()
             if m.hasUnsaved { self?.parked.append(m) } else { m.tearDown() }

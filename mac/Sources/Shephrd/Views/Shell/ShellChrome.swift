@@ -154,41 +154,89 @@ struct SidebarPeek: View {
     }
 }
 
-/// The right panel: an inset floating panel hosting `content`, resizable from its leading edge within
-/// `LayoutPrefs.sideChatRange`. The width follows the drag locally and is written to `LayoutPrefs` once, when it ends.
+/// The side chat's panel: an inset floating panel hosting `content`, resizable from its inner edge (the one facing the page)
+/// within `LayoutPrefs.sideChatRange`. `side` is the edge of the page it sits on; each side keeps its own width. The width
+/// follows the drag locally and is written to `LayoutPrefs` once, when it ends.
 ///
-/// While a drag is in progress the panel's slot keeps the committed width and the panel grows past its leading edge,
+/// While a drag is in progress the panel's slot keeps the committed width and the panel grows past its inner edge,
 /// over the page (or pulls back from it), so the page between the panels keeps its size and is not re-laid out on
 /// every tick: its pages size themselves with `GeometryReader`s, and a new width there re-evaluates every row. The page
 /// reflows once, when the drag ends (`SideChatMountTests` counts it).
+///
+/// The slot is flexible between the range's lower bound and the committed width: `ChatSlotLayout` offers it less than
+/// the committed width in a narrow window, and the panel narrows with it.
 struct SideChatContainer<Content: View>: View {
     @Environment(LayoutPrefs.self) private var layout
     @Environment(\.shellSideChatDragWidth) private var forcedDragWidth
     @State private var dragWidth: CGFloat?
+    var side: ChatSide = .trailing
     @ViewBuilder var content: Content
 
     var body: some View {
-        let committed = layout.sideChatWidth
+        let committed = layout.sideChatWidth(on: side)
         let width = dragWidth ?? forcedDragWidth ?? committed
+        let dragging = dragWidth != nil || forcedDragWidth != nil
+        let lower = LayoutPrefs.sideChatRange.lowerBound
+        let trailing = side == .trailing
         content
-            .frame(width: width)
+            // Resting: flexible down to the lower bound. Mid-drag: fixed at the dragged width.
+            .frame(minWidth: dragging ? width : lower, idealWidth: width, maxWidth: width)
             .frame(maxHeight: .infinity)
             .floatingPanel()
-            .overlay(alignment: .leading) {
-                PanelResizeHandle(current: width, dragWidth: $dragWidth) { layout.sideChatWidth = $0 }
-                    .offset(x: -Theme.panelInset / 2 - 1)
+            .overlay(alignment: trailing ? .leading : .trailing) {
+                PanelResizeHandle(current: width, dragWidth: $dragWidth, widensLeftward: trailing) { layout.setSideChatWidth($0, on: side) }
+                    .offset(x: (Theme.panelInset / 2 + 1) * (trailing ? -1 : 1))
             }
             // The slot the page sees: the committed width; mid-drag the panel overhangs it toward the page.
-            .frame(width: committed, alignment: .trailing)
+            .frame(minWidth: lower, idealWidth: committed, maxWidth: committed, alignment: trailing ? .trailing : .leading)
             .padding(Theme.panelInset)
     }
 }
 
-/// The right panel's grab area on its leading edge (in the gap beside it): drag to resize, double-click to reset.
+/// Places the page and, when there is one, the side chat beside it: the chat on `side`, the page taking the rest. One layout
+/// for both sides, so moving the chat is a different position for the same view (peek, drafts and chips stay), not a second view.
+///
+/// Narrowing, in order, when the width is short: the chat gives up width down to its lower bound; only then does the page get
+/// less than `pageIdeal` (the Figma file panel narrows inside it). The collapse of the chat itself is decided by the caller
+/// (`RootView`), which knows when even that is not enough.
+struct ChatSlotLayout: Layout {
+    var side: ChatSide
+    /// The page's preferred width; the chat narrows before the page gets less than this. 0: the page takes what the chat leaves.
+    var pageIdeal: CGFloat = 0
+
+    private func split(_ total: CGFloat, _ chat: LayoutSubview) -> (chat: CGFloat, page: CGFloat) {
+        let ideal = chat.sizeThatFits(.unspecified).width
+        let lower = chat.sizeThatFits(ProposedViewSize(width: 0, height: nil)).width
+        let w = min(ideal, max(lower, total - pageIdeal))
+        return (w, max(0, total - w))
+    }
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        CGSize(width: proposal.width ?? 0, height: proposal.height ?? 0)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        guard let page = subviews.first else { return }
+        guard subviews.count > 1 else {
+            page.place(at: bounds.origin, proposal: ProposedViewSize(width: bounds.width, height: bounds.height))
+            return
+        }
+        let chat = subviews[1]
+        let (chatW, pageW) = split(bounds.width, chat)
+        let chatX = side == .leading ? bounds.minX : bounds.maxX - chatW
+        let pageX = side == .leading ? bounds.minX + chatW : bounds.minX
+        chat.place(at: CGPoint(x: chatX, y: bounds.minY), proposal: ProposedViewSize(width: chatW, height: bounds.height))
+        page.place(at: CGPoint(x: pageX, y: bounds.minY), proposal: ProposedViewSize(width: pageW, height: bounds.height))
+    }
+}
+
+/// The side chat's grab area on its inner edge (in the gap beside it): drag to resize, double-click to reset.
 /// A 2 pt accent line shows while hovered or dragged.
 struct PanelResizeHandle: View {
     var current: CGFloat
     @Binding var dragWidth: CGFloat?
+    /// The panel is on the right: dragging left widens it. On the left it is the other way round.
+    var widensLeftward = true
     var commit: (CGFloat) -> Void
     @State private var dragStart: CGFloat?
     @State private var hovering = false
@@ -213,8 +261,7 @@ struct PanelResizeHandle: View {
                     .onChanged { value in
                         let start = dragStart ?? current
                         if dragStart == nil { dragStart = start }
-                        // Dragging left widens the panel.
-                        dragWidth = LayoutPrefs.clampWidth(start - value.translation.width)
+                        dragWidth = LayoutPrefs.clampWidth(start + (widensLeftward ? -value.translation.width : value.translation.width))
                     }
                     .onEnded { _ in
                         if let w = dragWidth { commit(w) }

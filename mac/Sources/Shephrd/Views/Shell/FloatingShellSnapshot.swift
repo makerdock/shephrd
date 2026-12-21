@@ -128,9 +128,10 @@ enum FloatingShellSnapshot {
 
     /// `appStorage`: the suite `@AppStorage` reads (a scratch one, so a render never touches the app's own prefs); nil
     /// keeps the default.
-    static func write(store: AppStore, layout: LayoutPrefs, peek: Bool, appStorage: UserDefaults? = nil, size requestedSize: NSSize? = nil, to file: URL) -> Bool {
+    static func write(store: AppStore, layout: LayoutPrefs, peek: Bool, appStorage: UserDefaults? = nil, size requestedSize: NSSize? = nil, to file: URL,
+                      environment: ((AnyView) -> AnyView)? = nil) -> Bool {
         let windowSize = requestedSize ?? size
-        let view = RootView()
+        let base = RootView()
             .defaultAppStorage(appStorage ?? .standard)
             .overlay(alignment: .topLeading) { TrafficLights().allowsHitTesting(false) }
             .environment(store)
@@ -140,6 +141,7 @@ enum FloatingShellSnapshot {
             // `--light` after the directory renders the light appearance (Aqua redesign: both are checked).
             .environment(\.colorScheme, light ? .light : .dark)
             .frame(width: windowSize.width, height: windowSize.height)
+        let view = environment?(AnyView(base)) ?? AnyView(base)
         let host = NSHostingView(rootView: view)
         host.appearance = NSAppearance(named: light ? .aqua : .darkAqua)
         host.frame = NSRect(origin: .zero, size: windowSize)

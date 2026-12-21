@@ -144,4 +144,45 @@ enum FigmaSnapshot {
         try? rep.representation(using: .png, properties: [:])?.write(to: out.appendingPathComponent("\(name).png"))
         print(name)
     }
+
+    /// `--render-chat-left <dir> [--light]`: the whole window (`RootView`, demo fixtures) with the side chat open. In the design view the chat
+    /// sits on the left of the file panel (`design-wide`, `design-narrow` 1000 pt with the sidebar, `design-narrow-collapsed` 1000 pt without it,
+    /// `design-very-narrow` 800 pt where the chat collapses); `normal-wide` is an ordinary page: the chat is still on the right.
+    static func renderChatLeftAndExit(to dir: String) -> Never {
+        let out = URL(fileURLWithPath: dir, isDirectory: true)
+        try? FileManager.default.createDirectory(at: out, withIntermediateDirectories: true)
+        let suite = "dev.shephrd.render.chat-left"
+        let defaults = UserDefaults(suiteName: suite) ?? .standard
+        defaults.removePersistentDomain(forName: suite)
+        let store = AppStore(demo: true, prefs: defaults)
+        DemoData.load(into: store)
+        store.connection = .demo
+        SideChatSnapshot.loadWorkerChats(into: store)
+        store.showOverview = false
+        store.select(tab: .workspaceAgent)
+        let layout = LayoutPrefs(defaults: defaults)
+        layout.sideChatOpen = true
+        let long = "Mobile app — onboarding, paywall and settings flows for the Q4 relaunch (v7 FINAL final, use this one)"
+        let f = file("K1", long, pages: [page("0:1", "Cover"), page("0:2", "Onboarding / welcome back — a screen with a really long page name"), page("0:3", "日本語のホーム 🎨"), page("0:4", "Icons", imported: false)])
+        var withComponents = f
+        withComponents.components = [FigmaComponentRef(id: "1:b1", name: "Button / Primary", description: "The main call to action")]
+        let model = FigmaDesignModel(workspaceId: "wA", service: NoService())
+        model.showForSnapshot(status: status(.ok), files: [f], file: withComponents, openPages: ["0:1", "0:2"], tab: .page("0:1"))
+        var ok = true
+        func shot(_ name: String, _ size: NSSize, collapsedSidebar: Bool = false, design: Bool) {
+            layout.sidebarCollapsed = collapsedSidebar
+            store.viewingFigma = design ? FigmaRef(workspaceId: "wA", fileKey: "K1", pageId: "0:1") : nil
+            let view = FloatingShellSnapshot.write(store: store, layout: layout, peek: false, size: size, to: out.appendingPathComponent("\(name).png"), environment: { AnyView($0.environment(\.figmaSnapshotModel, model)) })
+            ok = view && ok
+        }
+        let wide = NSSize(width: 1440, height: 900)
+        let narrow = NSSize(width: 1000, height: 700)
+        shot("design-wide", wide, design: true)
+        shot("design-narrow", narrow, design: true)
+        shot("design-narrow-collapsed-sidebar", narrow, collapsedSidebar: true, design: true)
+        shot("design-very-narrow", NSSize(width: 800, height: 700), design: true)
+        shot("normal-wide", wide, design: false)
+        defaults.removePersistentDomain(forName: suite)
+        exit(ok ? 0 : 1)
+    }
 }
