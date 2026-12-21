@@ -281,8 +281,13 @@ struct MergeControl: View {
 
     private var confirmRow: some View {
         HStack(spacing: 8) {
-            Text("Squash-merge \(label)?").font(Theme.font(12.5, .medium)).foregroundStyle(Theme.textStrong)
-                .lineLimit(1).fixedSize()
+            // The words give way before the number does: "Squash-merge #99999?", then "Merge #99999?" on a narrow card.
+            ViewThatFits(in: .horizontal) {
+                ForEach(["Squash-merge \(label)?", "Merge \(label)?"], id: \.self) { words in
+                    Text(words).font(Theme.font(12.5, .medium)).foregroundStyle(Theme.textStrong).lineLimit(1).fixedSize()
+                }
+                Text("\(label)?").font(Theme.font(12.5, .medium)).foregroundStyle(Theme.textStrong).lineLimit(1)
+            }
             ForEach(MergeConfirmButton.order, id: \.self) { button in
                 switch button {
                 case .cancel: cancelButton
@@ -316,7 +321,7 @@ struct MergeControl: View {
         Button(action: confirm) {
             HStack(spacing: 5) {
                 Image(systemName: "lock.open.fill").font(.system(size: 10))
-                Text("Confirm").font(Theme.font(13, .semibold))
+                Text("Confirm").font(Theme.font(13, .semibold)).lineLimit(1).fixedSize()
             }
         }
         .buttonStyle(MergePillStyle(horizontal: 12))

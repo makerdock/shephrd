@@ -14,10 +14,12 @@ enum WhiteboardLink {
         guard let repo, let number, number > 0 else { return nil }
         let parts = repo.split(separator: "/", omittingEmptySubsequences: false)
         guard parts.count == 2, parts.allSatisfy(isSlug) else { return nil }
+        let name = bare(parts[1])
+        guard isSlug(name) else { return nil }
         var c = URLComponents()
         c.scheme = "https"
         c.host = host
-        c.path = "/\(parts[0])/\(parts[1])/pull/\(number)"
+        c.path = "/\(parts[0])/\(name)/pull/\(number)"
         return c.url
     }
 
@@ -29,6 +31,17 @@ enum WhiteboardLink {
     /// The repo and number a card knows, else its URL.
     static func board(repo: String?, number: Int?, prURL: String) -> URL? {
         board(repo: repo, number: number) ?? board(prURL: prURL)
+    }
+
+    /// A repo name as GitHub addresses it: a trailing `.git` (any case) and trailing dots are not part of the name
+    /// (`a/b.git` and `a/b.` are `a/b`), so a clone URL's slug still finds its board.
+    private static func bare(_ name: Substring) -> Substring {
+        var n = name
+        while true {
+            if n.last == "." { n = n.dropLast(); continue }
+            if n.lowercased().hasSuffix(".git") { n = n.dropLast(4); continue }
+            return n
+        }
     }
 
     /// GitHub's own charset for an owner or repo name: letters, digits, `.`, `-`, `_`; never empty, `.` or `..`.

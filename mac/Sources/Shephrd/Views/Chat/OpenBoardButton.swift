@@ -5,6 +5,10 @@ import SwiftUI
 /// at all when the PR has no repo and number to build the link from. Whiteboard signs in with GitHub, which an
 /// embedded web view handles badly (popups, no shared session), so the browser is the one place it opens.
 struct OpenBoardButton: View {
+    /// The Needs-you footers show it only while the merge confirm is closed: the confirm row needs the width, and it
+    /// comes back the moment the confirm is cancelled, times out or finishes.
+    static func shows(mergeArmed: Bool) -> Bool { !mergeArmed }
+
     var repo: String?
     var number: Int?
     var url: String

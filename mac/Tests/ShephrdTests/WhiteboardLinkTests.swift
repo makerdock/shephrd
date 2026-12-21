@@ -37,6 +37,19 @@ final class WhiteboardLinkTests: XCTestCase {
         XCTAssertNil(link("é/b", 1))
     }
 
+    func testCloneSuffixAndTrailingDotAreNotPartOfTheName() {
+        XCTAssertEqual(link("a/b.git", 3), "https://app.whiteboard.build/a/b/pull/3")
+        XCTAssertEqual(link("a/b.GIT", 3), "https://app.whiteboard.build/a/b/pull/3")
+        XCTAssertEqual(link("a/b.", 3), "https://app.whiteboard.build/a/b/pull/3")
+        XCTAssertEqual(link("a/b.git.", 3), "https://app.whiteboard.build/a/b/pull/3")
+        XCTAssertEqual(link("a/b.js.git", 3), "https://app.whiteboard.build/a/b.js/pull/3")
+        XCTAssertEqual(link("a/gitter", 3), "https://app.whiteboard.build/a/gitter/pull/3")
+        XCTAssertEqual(link("a/my.github", 3), "https://app.whiteboard.build/a/my.github/pull/3")
+        XCTAssertNil(link("a/.git", 3))
+        XCTAssertNil(link("a/..", 3))
+        XCTAssertEqual(WhiteboardLink.board(prURL: "https://github.com/a/b.git/pull/3")?.absoluteString, "https://app.whiteboard.build/a/b/pull/3")
+    }
+
     func testFromPRURL() {
         XCTAssertEqual(WhiteboardLink.board(prURL: "https://github.com/acme/app.io/pull/412/files")?.absoluteString,
                        "https://app.whiteboard.build/acme/app.io/pull/412")
