@@ -36,6 +36,21 @@ export interface CanvasScene {
   nodes: CanvasNode[];
 }
 
+/**
+ * Where a canvas came from, set only by the server's importers (never by a client request). A canvas with a `figma` source is one
+ * page of a Figma file (docs/plans/figma-integration); it has the larger caps in `CANVAS_FIGMA_LIMITS`.
+ */
+export interface CanvasSource {
+  kind: 'figma';
+  fileKey: string;
+  pageId: string;
+  /** The Figma file `version` the scene was imported from. */
+  fileVersion: string;
+}
+
+/** Caps for a canvas with a Figma source: real design pages are much bigger than hand-made ones (those keep `SHEPHRD_CANVAS_MAX_*`). */
+export const CANVAS_FIGMA_LIMITS = { nodes: 20000, sceneBytes: 20 * 1024 * 1024 } as const;
+
 /** A canvas without its scene (the list). */
 export interface CanvasSummary {
   id: string;
@@ -48,6 +63,8 @@ export interface CanvasSummary {
   bytes: number;
   createdAt: number;
   updatedAt: number;
+  /** Set on a canvas the server imported (a Figma page); absent on a hand-made one. */
+  source?: CanvasSource;
 }
 
 export interface Canvas extends CanvasSummary {

@@ -3,6 +3,7 @@ import { fenceData } from '../prodwatch/research-brief.ts';
 import { assetFile, getCanvas, isCanvasId } from './store.ts';
 import fs from 'node:fs';
 import { renderPng, sceneToSvg, subtree, type PngResult } from './render.ts';
+import { figmaRenderPng } from '../figma/render.ts';
 
 /**
  * Canvas chips and the canvas MCP tools: turn a reference into what an agent can read. A chip (`CanvasChip`) names a
@@ -92,7 +93,8 @@ export function subtreeText(canvas: Canvas, nodeIds: readonly string[]): Subtree
     lines.push(line);
     bytes += line.length + 1;
   }
-  const head = `canvas ${canvas.id} "${cleanText(canvas.name, CANVAS_LIMITS.name)}" version ${canvas.version}: ${lines.length} of ${all.length} node(s) (one JSON object per line)${truncated ? ', TRUNCATED' : ''}`;
+  const where = canvas.source?.kind === 'figma' ? ` (Figma file ${canvas.source.fileKey}, page ${cleanText(canvas.source.pageId, 20)}, imported at file version ${cleanText(canvas.source.fileVersion, 40)}; read-only Figma nodes have props.figma, nodes you or the user added have props.local)` : '';
+  const head = `canvas ${canvas.id} "${cleanText(canvas.name, CANVAS_LIMITS.name)}" version ${canvas.version}${where}: ${lines.length} of ${all.length} node(s) (one JSON object per line)${truncated ? ', TRUNCATED' : ''}`;
   return { text: [DATA_NOTE, fenceData([head, ...lines].join('\n'), 'json')].join('\n'), nodes: lines.length, truncated };
 }
 
@@ -112,6 +114,17 @@ export function loadCanvas(workspaceId: string, canvasId: unknown, version?: num
   const c = typeof canvasId === 'string' && isCanvasId(canvasId) ? getCanvas(workspaceId, canvasId, version) : null;
   if (!c) throw new ChipError(404, 'no such canvas (or version) in this Workspace');
   return c;
+}
+
+/** The picture: Figma's own render when the selection is one Figma node of a Figma canvas, else our approximate drawing. `note` says why when a Figma render was wanted and failed. */
+export async function renderCanvasWithNote(workspaceId: string, canvas: Canvas, nodeIds: readonly string[]): Promise<{ result: PngResult; note?: string }> {
+  if (canvas.source?.kind === 'figma') {
+    const f = await figmaRenderPng(canvas, nodeIds);
+    if (f.ok) return { result: { ...f.result, renderer: 'figma' } };
+    const approx = await renderCanvas(workspaceId, canvas, nodeIds);
+    return { result: { ...approx, renderer: 'approximate' }, note: f.reason ? `(the picture of canvas ${canvas.id} is an approximate drawing, not Figma's render: ${f.reason})` : undefined };
+  }
+  return { result: await renderCanvas(workspaceId, canvas, nodeIds) };
 }
 
 export async function renderCanvas(workspaceId: string, canvas: Canvas, nodeIds: readonly string[]): Promise<PngResult> {
@@ -142,6 +155,8 @@ export interface ResolvedChip {
   png: PngResult | null;
   /** Why there is no PNG (the render failed); the text is still there. */
   renderError?: string;
+  /** Set when a Figma canvas's picture is our approximate drawing and why. */
+  pictureNote?: string;
 }
 
 /** One chip of this Workspace: its subtree text and a PNG. A render failure leaves the text and says why. */
@@ -149,7 +164,8 @@ export async function resolveChip(workspaceId: string, chip: CanvasChip): Promis
   const canvas = loadCanvas(workspaceId, chip.canvasId, chip.version);
   const sub = subtreeText(canvas, chip.nodeIds);
   try {
-    return { chip, text: sub.text, truncated: sub.truncated, png: await renderCanvas(workspaceId, canvas, chip.nodeIds) };
+    const r = await renderCanvasWithNote(workspaceId, canvas, chip.nodeIds);
+    return { chip, text: sub.text, truncated: sub.truncated, png: r.result, pictureNote: r.note };
   } catch (err) {
     return { chip, text: sub.text, truncated: sub.truncated, png: null, renderError: (err as Error).message };
   }

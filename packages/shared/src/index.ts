@@ -963,5 +963,6 @@ export interface PaChat {
   status: PaStatus;
   messages: PaMessage[];
 }
+export * from './figma.ts';
 export { LOCAL_REASONS, LOCAL_REASON_TEXT, RUNNER_CODE_LABEL, RUNNER_CODES, isLocalReason, isRunnerCode, runnerOrderText } from './runner-policy.ts';
 export type { LocalReason, RunnerCode } from './runner-policy.ts';

@@ -159,6 +159,7 @@ test('no box script ever rm -rf an empty variable, $HOME, ~ or /', async () => {
     boxTerminalScript: [{ mode: 'read', lines: 60 }],
     readScript: [[{ file: '/data/work/shephrd/out.png', offset: 0, length: 10 }]],
     hashScript: ['/data/work/shephrd/out.zip'],
+    hashManyScript: [['/data/work/shephrd/out.zip', '/data/work/shephrd/out.png']],
   };
   const seen: string[] = [];
   for (const f of readdirSync(dir).filter((x) => x.endsWith('.ts') && !x.endsWith('.test.ts'))) {

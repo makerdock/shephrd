@@ -311,7 +311,7 @@ open local sessions for migration), but only these fields.
   (Claude's Anthropic-compatible endpoint: `provider` is `"Anthropic"` or the endpoint URL's **host only**, never its
   path or the token); `eve` `{defaultModel, provider, keySet}` (host only; the key as a boolean).
 - `sandbox` (Instabox; null when it couldn't be read): `installed`, `signedIn`, `githubSet`, `claudeSet`, `ready`,
-  `enabled`, `maxBoxes`, `dailyUsd`, `maxBoxesLimit` (50), `dailyUsdLimit` (500), `boxes`, `error` (redacted). No account
+  `enabled`, `maxBoxes`, `dailyUsd`, `maxBoxesLimit` (50), `dailyUsdLimit` (500), `boxes`, `error` (redacted; also says when the CLI can't run Shephrd's flags, naming the binary and the fix: `CliUnsupportedError`, docs/plans/cloud-agents.md "The Dec 18 CLI wrapper"). No account
   login, sign-in code or Secret name.
 
 `PUT` with `PhoneSettingsUpdate` (every part optional) → the new `PhoneSettings`:
@@ -717,6 +717,44 @@ Worker in its Workspace; a Project agent can reach its own Workers.
 | POST | `/mcp/reminders` `{title, task, when, timezone?, session?}` | Workspace agent only: `add_reminder` (`createdBy: 'workspace agent'`). The compact reminder plus `deduped`. 400 on an unreadable `when`, the cap, the floor, or an unknown `session` (tab id, Lead pane id, branch, request id or name). |
 | POST | `/mcp/reminders/:id/cancel` | Workspace agent only: cancels it (the built-in is paused). The compact reminder; 404 when it isn't one of its Workspace's. |
 | POST | `/mcp/reminders/:id/snooze` `{for}` | Workspace agent only: pushes the next run (a duration or a moment). The compact reminder; 400 like `/reminders/:id/snooze`; 404 when it isn't one of its Workspace's. |
+
+## Figma (connection status, link parsing)
+
+F1 of docs/plans/figma-integration. The server holds `FIGMA_TOKEN` (Settings → Keys & secrets, key id `figma`; a personal access token with the read scopes `file_content:read`, `file_metadata:read`, and `current_user:read` for the status check) and is the only code that talks to `https://api.figma.com`. Types: `packages/shared/src/figma.ts`. Code: `server/src/figma/`. Localhost only (not on the LAN allowlist). Files, pages and import arrive with F2.
+
+| Method | Path | |
+|---|---|---|
+| GET | `/figma/status[?check=1]` | `FigmaStatus` `{configured, hint (last 4), state: unconfigured/unknown/ok/invalid/limited, user, rate: {planTier, limitType, limitedUntil, observedAt}, lastError, checkedAt}`. Never calls Figma unless `check=1` (one `/v1/me`). A token without `current_user:read` still reads `ok` with `user: null`. `rate` is what Figma's 429 headers (`X-Figma-Plan-Tier`, `X-Figma-Rate-Limit-Type`) said, kept as observed. |
+| POST | `/figma/parse-link` `{url}` | `FigmaLink` `{fileKey, nodeId ("1:2" form), kind, name}`. 400 for anything that is not an https figma.com design/file/proto/board link. Pure: nothing is fetched. A branch link yields the branch's key. |
+
+### Linked files and page import (F2)
+
+A Figma file is linked to a Workspace by link; its pages become canvases with a Figma `source` (`CanvasSummary.source` `{kind: 'figma', fileKey, pageId, fileVersion}`, set only by the server's importer, never by a request). Types: `FigmaFile`, `FigmaPageRef`, `FigmaComponentRef`, `LinkFigmaFileRequest`, `ImportFigmaPageResult`. Localhost only; all Workspace-scoped (another Workspace's file is a 404; an agent caller with `X-Shephrd-Pane` must be of that Workspace). Figma is called only by link and import; list and open read the cache.
+
+| Method | Path | |
+|---|---|---|
+| POST | `/workspaces/:id/figma/files` `{url}` | Links (or re-links) a file: two Figma calls (meta, page list). 201 `FigmaFile` `{key, name, owner, editorType, version, lastModified, pages[], components[] (≤ 500), linkedAt, fetchedAt, lastOpenedAt}`. 400 for a bad link; a Figma 429 comes back as 429 with `Retry-After`. |
+| GET | `/workspaces/:id/figma/files` | `FigmaFile[]`, most recently opened first (the Recent list). |
+| GET | `/workspaces/:id/figma/files/:key` | One file; opening it moves it to the top of Recent. 404 when not linked in this Workspace. |
+| POST | `/workspaces/:id/figma/files/:key/update` | The Mac's Update button. `UpdateFigmaFileResult` `{status, file, pages[{id,name,result,canvasId,nodeCount?,error?}], retryAfterSec?, checkedAt}`. One Figma call (the file's meta) when Figma's `version` is the one we have and every imported page is at it (`up-to-date`). Otherwise it refreshes the page list and walks the imported pages one at a time, re-importing a page only when Figma's JSON for it hashed differently (`updated`; else `unchanged`, no downloads, no canvas version). Never-imported pages are `new` (listed, not fetched); pages Figma dropped are `removed` and keep their canvas (`FigmaPageRef.removed`). Nodes with `props.local` survive. The canvas read and save inside an import run in one tick, so there is nothing to retry (an unexpected 409 is reported as `conflict`). A Figma rate limit stops the walk: `status: "limited"`, the rest `skipped`, `retryAfterSec` and a `Retry-After` header; the next update continues. 409 when an update of this file is already running; 404 when not linked. |
+| POST | `/workspaces/:id/figma/files/:key/pages/:pageId/import` | Imports one page (`0:1` form): fetches its nodes with path geometry, downloads the image fills it uses, asks Figma to render leaves the page can't draw, then creates the canvas (201 semantics, 200 here) or saves a new version when the page was imported before. Re-import replaces the Figma nodes and keeps nodes with `props.local = true`. Returns `{file, canvas: CanvasSummary, stats {nodes, images, rasterized, unknownTypes, approximated}, warnings[], truncated}`. |
+
+Mapping (`figma/map.ts`): FRAME/COMPONENT/INSTANCE/SECTION → FRAME, GROUP → GROUP, TEXT → TEXT, RECTANGLE/ELLIPSE → RECT (an image fill makes it IMAGE; on a container it adds an IMAGE child behind), VECTOR with path geometry → VECTOR, anything else a leaf (boolean op, no geometry, sticky…) → IMAGE with a Figma render (`props.rendered`). Positions are Figma's resolved boxes, parent-relative; auto-layout is kept as `props.figmaLayout` but not applied. Every imported node has `props.figma = true`, `figmaId`, `figmaType` (Figma ids like `I12:3;45:6` are rewritten for the scene, the original is `figmaId`); images are `props.assetHash` + `assetExt` into the canvas's assets. Gradients use their first colour (`props.approx`). Budgets per page: 150 image fills, 60 renders, 80 MB of images; past a budget the node is a placeholder and `warnings` says so.
+
+**Caps.** A canvas with a Figma source holds up to **20,000 nodes and 20 MB** (`CANVAS_FIGMA_LIMITS`); hand-made canvases keep `SHEPHRD_CANVAS_MAX_*` (5,000 / 5 MB). The JSON body limit of the canvas routes follows the larger one. The Mac's `CanvasMessage.parse` still enforces 5,000 / 5 MB on what the page saves: F5/F6 raise it for Figma canvases.
+
+### Figma tools and Figma pictures (F4)
+
+Agents read linked Figma files from the cache only (the tool never calls Figma and never sees the token). Scoped to the caller's own Workspace; another Workspace's file is a 404. Names are untrusted: capped, control/bidi characters dropped, shown in a fenced data block like `canvas_read`.
+
+| Tool | Route | |
+|---|---|---|
+| `figma_files` | `GET /mcp/figma/files` | `{files[{key, name, owner, version, lastModified, pages[{id, name, canvasId, imported, nodeCount, truncated, removed?}], components}], text}`: every file linked to the Workspace, most recently opened first. |
+| `figma_files {key}` | `GET /mcp/figma/files/:key` | `{file, text}`: pages with `canvasVersion` and `topFrames[{nodeId, name, type, w, h, parentId?}]` (the root nodes of an imported page, and the frames inside a root SECTION; at most 40), and up to 100 components. Then `canvas_read(canvasId, nodeIds)` reads a subtree. |
+
+**Pictures.** For a canvas with a Figma source, a canvas chip and `canvas_export` (png) use **Figma's own render** when the selection is exactly one Figma node (descendants of a chosen node don't count as more): the server asks Figma for it at the file version the page was imported at (`GET /v1/images/:key?ids=&version=&scale=2`, then 1 if over 3 MB), downloads it from Figma's image hosts and keeps it under `<canvas>/renders/` (keyed by version and node: the next chip on it makes no Figma call). An empty selection (whole page), several roots, a node the user drew, a rate limit, no token or no URL fall back to the approximate resvg drawing, and say why (a note appended to the message; `renderer: "approximate"` and `note` on `canvas_export`). `canvas_export` png always returns `renderer` (`figma` or `approximate`). The chip's text block names the Figma file, page and imported version.
+
+Client rules (`figma/client.ts`): only allowlisted read paths on `api.figma.com`; the token is sent only there, as `X-Figma-Token`; a `Retry-After` of 5 s or less is slept and retried (twice at most), a longer one fails with 429 and every later call fails without a request until it passes; one retry on 5xx; 20 s timeout; bodies capped at 64 MB (images 25 MB); image downloads go only to Figma's image hosts over https, carry no credentials, re-check every redirect and accept only png/jpeg/gif/webp; errors are one redacted line (`figd_…` tokens are a typed redaction rule).
 
 ## Canvases (design canvas scenes)
 
@@ -1773,8 +1811,8 @@ softer signal and still pauses builds):
   stays local and queued. A start the limit admits still passes the load guard.
 - `GET /system/slots` → `LocalSlots {limit, defaultLimit, custom, used, agents[], queue[]}` (also `SystemLoad.slots`, SSE
   `load`). `PUT /system/slots/limit {limit: 1…64 | null}` (Mac only). `POST /system/slots/cancel {id}` and
-  `/system/slots/move-to-cloud {id}` → `SlotActionResult {ok, error, accepted?, id?, slots}` (409 when refused; both also on
-  the phone's allowlist). **`move-to-cloud` returns at once** with `{ok: true, accepted: true, id}`: the launch is claimed
+  `/system/slots/move-to-cloud {id, override?}` → `SlotActionResult {ok, error, accepted?, id?, slots}` (409 when refused; both also on
+  the phone's allowlist). **A launch pinned to this machine on purpose (`explicitLocal`: `runner: 'local'` with a reason, a Workspace pin, a fallback) is never moved**: the queue row carries `localOnly {code, reason}` and `canMoveToCloud: false`, and `move-to-cloud` answers 409 unless the apps send `override: true` after the user confirms (`canOverrideToCloud`); agents have no override. **Slots count working agents** (`server/src/system/slot-count.ts`): `working`/`unknown` always count, `blocked` for 30 min, `idle`/`done` for a 5 min grace, Ideas panes only while working (+5 min); each `SlotAgent` has `status`, `counted`, `released` ("released (blocked > 30 min)"), `ideas`. Counting only: no pane is closed. **`move-to-cloud` returns at once** with `{ok: true, accepted: true, id}`: the launch is claimed
   synchronously (`SlotQueueItem.moving: true`; a second call for it, `cancel` and the queue's own start all refuse or skip
   it, so one launch makes one Session), and the box is made in the background. The outcome reaches the Workspace agent as
   a `[report]` ("… moved to the cloud: {Session}" or "… could not move to the cloud: {why}. It is still queued locally."); a
@@ -1868,6 +1906,7 @@ Every machine this server knows about, in one list (`server/src/machines/`, type
     `<dataDir>/cloud/nomac-starters.json` (newest 50). The Mac's `owner` is that pane's Session (or its Worker's parent). A Mac
     started by hand, from another machine, or before the shim, or whose Session is gone, is `unknown` and has no `owner`.
     Key refresh: `mac/scripts/nomac-grant.sh` (run by `nomac-check.sh` when a box has no key) appends the cloud call `nomac_key {}`; the reply is `{granted: true, path: '~/.config/shephrd/env'}` (the key was written into the box's env file, `nomac-status` is `ok`) or `{granted: false, reason, resetsAt?}` (`resetsAt` is the next 00:00 UTC when the daily cap refused; the reason says when it resets; also refused: low credit, no key on the server, a Session whose title and request aren't Swift/Xcode work by `appleWork`, a box with no recorded task). The reply never holds the key; a box's asks within 60 s get the last answer. Code: `cloud/nomac-grant.ts`; the task text is recorded at spawn in `<dataDir>/cloud/box-tasks.json`.
+    Over the daily cap the refusal also carries `capDecision: true`; the box then runs `mac/scripts/nomac-grant.sh --cap`, the cloud call `nomac_cap_decision {}` → `{ok: true, raised, card, suggestedUsd}` (one "raise NoMac to $X for today?" decision card, deduped; a Raise writes the UTC-day override and re-grants every waiting box) or `{ok: false, reason}`. `request_secret` for `NOMAC_API_KEY` is refused with 400 while the server holds a key. A saved `*_API_KEY` / `*_TOKEN` from a box also returns `serverSaved: true, note` (kept on the server for later boxes). `PUT /api/machines/nomac/cap` raising the cap re-grants the waiting boxes. See `docs/nomac.md`.
     Leases: `mac/scripts/nomac-run.sh` appends `nomac_lease {mac, action: 'acquire'|'release', key}` when a Session takes or
     releases its lease on the shared Mac (the lease book itself lives on the Mac, `docs/nomac.md`); the server keeps
     `<dataDir>/cloud/nomac-leases.json` and the row's `detail` ends " · leased by <Session title>, …" (leases taken in the last hour).

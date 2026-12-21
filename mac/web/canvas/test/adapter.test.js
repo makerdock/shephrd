@@ -101,3 +101,15 @@ test('reuse keeps unchanged node objects between snapshots', () => {
   assert.notEqual(c.nodes[1], b.nodes[1]);
   assert.equal(c.nodes[0], b.nodes[0]);
 });
+
+test('an IMAGE that names an asset keeps only the hash in props; bytes come from opts.assets', () => {
+  const hash = 'd'.repeat(64);
+  const scene = { schemaVersion: 1, nodes: [{ id: 'i', type: 'IMAGE', name: 'Photo', x: 0, y: 0, w: 10, h: 10, parentId: null, props: { figma: true, assetHash: hash, assetExt: 'png' } }] };
+  const assets = new Map();
+  let g = graphFromScene(scene, { assets });
+  assert.equal(g.getNode('i').fills[0].type, 'SOLID');
+  assets.set(hash, Uint8Array.from(Buffer.from(PNG.split(',')[1], 'base64')));
+  g = graphFromScene(scene, { assets });
+  assert.equal(g.getNode('i').fills[0].type, 'IMAGE');
+  assert.deepEqual(sceneFromGraph(g), scene);
+});

@@ -25,6 +25,7 @@ import { type CallEntry, OUTBOX_ROUTES } from './outbox.ts';
 import type { BoxProvider } from './provider.ts';
 import { recordMacLease, recordMacStarter } from '../machines/nomac-macs.ts';
 import { grantNomacKey } from './nomac-grant.ts';
+import { raiseNomacCapDecision } from './nomac-cap-card.ts';
 import { requestSecretCall } from '../secrets/cloud.ts';
 import { uploadFromBox } from '../handoff/from-box.ts';
 import { PULL_ARTIFACT_MAX_BYTES, PULL_MEDIA_MAX_BYTES, PullError, checkCwd, cloudPullDir, pullPath, safeRel } from './pull.ts';
@@ -85,6 +86,7 @@ const PANE_RE = /^[A-Za-z0-9_-]{1,32}:[A-Za-z0-9_-]{1,32}$/;
 const MAC_RE = /^[A-Za-z0-9_-]{1,64}$/;
 const LEASE_KEY_RE = /^[A-Za-z0-9._-]{1,80}$/;
 const CANVAS_ID_RE = /^cnv-[0-9a-f]{12}$/;
+const FIGMA_KEY_RE = /^[A-Za-z0-9]{10,64}$/;
 const ARTIFACT_ID_RE = /^art-[0-9a-f]{12}$/;
 const REMINDER_RE = /^rm-[A-Za-z0-9-]{1,40}$/;
 const IDEA_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$/;
@@ -348,6 +350,13 @@ export const CLOUD_CALLS: Record<string, CallSpec> = {
     },
   },
 
+  // Over the NoMac cap: one cap-decision card for the user (never a key request). Raising it re-grants every waiting box.
+  nomac_cap_decision: {
+    method: 'POST',
+    route: () => '',
+    handler: async () => ({ ok: true, status: 200, result: await raiseNomacCapDecision() }),
+  },
+
   // Request / response.
   hierarchy: get(`${MCP}/hierarchy`),
   read_agent: {
@@ -419,6 +428,11 @@ export const CLOUD_CALLS: Record<string, CallSpec> = {
   canvas_read: {
     method: 'GET',
     route: (a) => withQuery(`${MCP}/canvases/${str(a, 'canvasId', CANVAS_ID_RE, 'canvas id (cnv-…)')}`, canvasQuery(a)),
+    body: () => undefined,
+  },
+  figma_files: {
+    method: 'GET',
+    route: (a) => (a.key === undefined || a.key === null || a.key === '' ? `${MCP}/figma/files` : `${MCP}/figma/files/${str(a, 'key', FIGMA_KEY_RE, 'Figma file key')}`),
     body: () => undefined,
   },
   canvas_export: {

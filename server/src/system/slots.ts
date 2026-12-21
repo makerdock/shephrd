@@ -14,6 +14,7 @@ import type { LocalSlots, SlotAgent, SlotQueueItem, SlotQueuedResult } from '@sh
  *   a slot frees. An `auto` cloud route runs first when asked (Instabox on, no explicit `runner: 'local'`).
  * - **Restart**: records are written to the store on every change; `restore()` re-queues them through the registered
  *   `launchers` (a record whose launcher is gone, or whose Workspace vanished, is dropped with a note).
+ * - **Slots count working agents** (`slot-count.ts` marks `counted` on each agent; done/idle past a grace period, long-blocked and idle Ideas panes are released). Counting only.
  * - Never kills an agent. The load guard stays a second, softer signal underneath (`start` goes through it).
  */
 
@@ -39,6 +40,8 @@ export interface QueueRecord {
   payload: unknown;
   callerPaneId: string | null;
   explicitLocal: boolean;
+  /** Why it is pinned here (`RunnerCode` + text), for the row. Absent on records from before this field: `explicitLocal` alone still pins them. */
+  localOnly?: { code: string; reason: string };
 }
 
 /** Rebuilds a record's start after a restart. `start` returns the result; `notify` tells the caller the outcome. */
@@ -65,12 +68,12 @@ export interface SlotsDeps {
 }
 
 export interface AdmitOpts<T> {
-  what: { kind: LaunchKind; label: string; workspaceId: string | null; payload: unknown; callerPaneId: string | null; explicitLocal?: boolean };
+  what: { kind: LaunchKind; label: string; workspaceId: string | null; payload: unknown; callerPaneId: string | null; explicitLocal?: boolean; localOnly?: { code: string; reason: string } };
   /** The real start (through the load guard). */
   start: () => Promise<T>;
   /** Called when a queued launch finally starts, or fails. */
   onStart?: (result: T | null, err: Error | null) => void;
-  /** Tried first when the box is full (Instabox on and not `runner: 'local'`); if it throws, the launch queues. */
+  /** Tried first when the box is full (Instabox on and not `runner: 'local'`); if it throws, the launch queues. Ignored for an `explicitLocal` launch. */
   cloud?: () => Promise<T>;
 }
 
@@ -110,7 +113,7 @@ export class LocalSlotQueue {
     const now = this.deps.now();
     this.reserved = this.reserved.filter((r) => r.until > now);
     // A reservation's floor is the count once its agent shows, so the agent and its reservation are never added twice.
-    const live = this.deps.agents().length + this.starting + (this.deps.held?.() ?? 0);
+    const live = this.deps.agents().filter((a) => a.counted !== false).length + this.starting + (this.deps.held?.() ?? 0);
     return Math.max(live, ...this.reserved.map((r) => r.floor));
   }
 
@@ -121,7 +124,8 @@ export class LocalSlotQueue {
   /** Run `opts.start` now when a slot is free (and nobody is queued ahead), else queue it (or send it to the cloud). */
   async admit<T>(opts: AdmitOpts<T>): Promise<{ queued: false; result: T; routed?: 'cloud' } | SlotQueuedResult> {
     if (this.queue.length === 0 && this.free()) return { queued: false, result: await this.run(opts.start) };
-    if (opts.cloud) {
+    // A launch pinned to this machine on purpose is never routed to the cloud here: only the apps' override moves it.
+    if (opts.cloud && opts.what.explicitLocal !== true) {
       try {
         return { queued: false, result: await opts.cloud(), routed: 'cloud' };
       } catch (err) {
@@ -134,6 +138,7 @@ export class LocalSlotQueue {
       id: `sq_${randomUUID().slice(0, 8)}`,
       ...opts.what,
       explicitLocal: opts.what.explicitLocal === true,
+      ...(opts.what.explicitLocal === true && opts.what.localOnly ? { localOnly: opts.what.localOnly } : {}),
       queuedAt: this.deps.now(),
       reason: `${used} of ${limit} local agents are running (Settings → Local agents at once)`,
     };
@@ -202,11 +207,14 @@ export class LocalSlotQueue {
    * before any await, so a second call (or `kick()`, or `cancel()`) cannot also take it, and the box is made in the
    * background (about a minute or three). The outcome goes to `onMove`; a failure puts the launch back in the queue
    * (nothing is lost). Throws when it cannot be claimed: not queued any more, already moving, or not movable.
+   * A launch pinned to this machine on purpose (`explicitLocal`: a `runner: 'local'` with a reason, a Workspace pin, a
+   * fallback) is refused unless `override` is true, which only the apps' route passes after the user confirms.
    */
-  moveToCloud(id: string): { accepted: true; id: string } {
+  moveToCloud(id: string, opts: { override?: boolean } = {}): { accepted: true; id: string } {
     const e = this.queue.find((x) => x.rec.id === id);
     if (!e) throw new Error('that launch is no longer queued');
     if (e.moving) throw new Error('that launch is already being moved to the cloud');
+    if (e.rec.explicitLocal && opts.override !== true) throw new Error(`pinned to this machine (${e.rec.localOnly?.reason ?? 'local on purpose'}); it is not moved to the cloud without an explicit override`);
     const l = this.launchers.get(e.rec.kind);
     if (!l?.toCloud) throw new Error(`a ${e.rec.kind} can't move to the cloud`);
     e.moving = true;
@@ -275,7 +283,8 @@ export class LocalSlotQueue {
         queuedAt: e.rec.queuedAt,
         position: i + 1,
         reason: e.rec.reason,
-        canMoveToCloud: cloud && !e.moving && !!this.launchers.get(e.rec.kind)?.toCloud,
+        canMoveToCloud: cloud && !e.moving && !e.rec.explicitLocal && !!this.launchers.get(e.rec.kind)?.toCloud,
+        ...(e.rec.explicitLocal ? { localOnly: e.rec.localOnly ?? { code: 'pinned', reason: 'local on purpose' }, canOverrideToCloud: cloud && !e.moving && !!this.launchers.get(e.rec.kind)?.toCloud } : {}),
         ...(e.moving ? { moving: true } : {}),
         explicitLocal: e.rec.explicitLocal,
       })),
@@ -286,7 +295,7 @@ export class LocalSlotQueue {
   contextLine(): string {
     const s = this.snapshot();
     const head = `## Local agents: ${s.used} of ${s.limit} slots used${s.queue.length ? `, ${s.queue.length} queued` : ''}`;
-    const lines = s.queue.map((q) => `- #${q.position} ${q.kind} "${q.label}" queued since ${new Date(q.queuedAt).toISOString().slice(11, 16)}Z${q.canMoveToCloud ? ' (can move to cloud)' : ''}`);
+    const lines = s.queue.map((q) => `- #${q.position} ${q.kind} "${q.label}" queued since ${new Date(q.queuedAt).toISOString().slice(11, 16)}Z${q.canMoveToCloud ? ' (can move to cloud)' : ''}${q.localOnly ? ` (local only: ${q.localOnly.reason}; do not move it to the cloud)` : ''}`);
     if (s.used >= s.limit) lines.unshift('- the limit is full: spawn_session / start_project / spawn_worker queue (FIFO) and start by themselves when an agent closes; tell the user, and prefer a cloud Session when Instabox is on');
     return [head, ...lines].join('\n');
   }

@@ -226,6 +226,17 @@ export const CATALOG: readonly Spec[] = [
   },
   {
     kind: 'env',
+    id: 'figma',
+    title: 'Figma personal access token',
+    names: ['FIGMA_TOKEN'],
+    writeName: 'FIGMA_TOKEN',
+    home: 'env-file',
+    usedBy: ['Design canvas (Figma files, read on the server only)'],
+    breaks: 'Figma files can\'t be opened or updated in the design canvas; files already imported stay readable. Agents never see the token.',
+    note: 'Create it at figma.com/settings → Security → Personal access tokens, with the read scopes file_content:read and file_metadata:read (and current_user:read so the status check can name the account).',
+  },
+  {
+    kind: 'env',
     id: 'prodwatch-vercel',
     title: 'Vercel token',
     names: ['VERCEL_TOKEN'],

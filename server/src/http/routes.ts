@@ -1,3 +1,4 @@
+import { sweepOpen } from '../supervisor/limits.ts';
 import express, { type Request, type Response } from 'express';
 import os from 'node:os';
 import { TAB_AGENT_KINDS, type CloseResult, type KnownWorkspaces, type NewTabResult, type ServerEvent, type TabAgentKind, type VerdictName } from '@shephrd/shared';
@@ -45,8 +46,15 @@ import { shephrdRouter } from './shephrd-routes.ts';
 import { mcpRouter } from './mcp-routes.ts';
 import { artifactRouter } from '../artifacts/routes.ts';
 import { CANVAS_JSON_LIMIT, canvasRouter } from '../canvases/routes.ts';
+import { figmaRouter } from '../figma/routes.ts';
+import { figmaMcpRouter } from '../figma/tools.ts';
 import { canvasMcpRouter } from '../canvases/mcp-routes.ts';
 import { workspaceAgentRouter } from '../workspace-agent/routes.ts';
+import { recordDecision } from '../workspace-agent/chat-ask.ts';
+import { agentPane } from '../workspace-agent/routes.ts';
+import { getRequest } from '../workspace-agent/ledger.ts';
+import { pendingChat } from '../workspace-agent/chat-cards.ts';
+import { onNomacCapEvent, wireNomacCapCard } from '../cloud/nomac-cap-card.ts';
 import { mountProdwatchConnect } from '../prodwatch/connect-route.ts';
 import { prodwatchSettingsRouter } from '../prodwatch/settings-route.ts';
 import { supervisorRouter } from '../supervisor/routes.ts';
@@ -54,7 +62,7 @@ import { prodwatchRouter } from '../prodwatch/routes.ts';
 import { anomalyRouter } from '../prodwatch/anomaly-routes.ts';
 import { livePipeline } from '../prodwatch/pipeline-wire.ts';
 import { supervisorLink } from '../workspace-agent/card-reply.ts';
-import { supervisorReplyReport } from '../supervisor/reply.ts';
+import { safeReplyReport } from '../supervisor/reply.ts';
 import { playbookRouter } from '../playbook/routes.ts';
 import { logoRouter } from '../workspaces/logo-routes.ts';
 import { runnerPinRouter } from '../workspaces/runner-pin-routes.ts';
@@ -552,13 +560,24 @@ export function apiRouter(fleet: Fleet, skills: Pick<SkillsRouterOptions, 'servi
   // The Supervisor (supervisor/): one headless agent above every Workspace agent; its own tables, never `workspace_agents`.
   const supervisor = supervisorRouter(fleet, { agents: workspaceAgents.agents });
   // A Workspace agent's reply to a Supervisor instruction goes back as `[report] <Workspace> replied: …` (workspace-agent/agent.ts `instruct`).
-  workspaceAgents.agents.onSupervisorReply = (reply) => supervisor.agent.replied(reply, supervisorReplyReport(fleet, reply));
+  workspaceAgents.agents.onSupervisorReply = (reply) => supervisor.agent.replied(reply, safeReplyReport(fleet, reply));
+  // After a restart no reply can come for an instruction the new agents know nothing about: none counts as unanswered (supervisor/limits.ts).
+  sweepOpen((ws, requestId) => workspaceAgents.agents.get(ws).instructionPending(requestId));
   // Typed replies on a Needs-you card land in its chat; button picks are reported to it (workspace-agent/card-reply.ts).
   supervisorLink.deliver = (message) => supervisor.agent.send(message);
   supervisorLink.report = (message) => supervisor.agent.report(message);
   r.use(supervisor);
   // Prod watch's settings write (prodwatch/settings-route.ts): Mac only, like the Supervisor's.
   r.use(prodwatchSettingsRouter({ emit: (ev) => fleet.emit('event', ev) }));
+  // NoMac's cap decision card (cloud/nomac-cap-card.ts): a pick of "Raise" lifts today's cap and re-grants the waiting boxes.
+  wireNomacCapCard({
+    workspaceId: () => fleet.state.workspaces[0]?.id ?? null,
+    raise: (workspaceId, body) => recordDecision(fleet, workspaceId, body, agentPane(workspaceId), { fresh: true }),
+    pending: (id) => { const q = getRequest(id); return !!q && pendingChat(q); },
+  });
+  fleet.on('event', (ev) => {
+    if (ev.type === 'request') void onNomacCapEvent(ev.request.id, ev.request.chat);
+  });
   const prodwatchConnect = mountProdwatchConnect(fleet);
   r.use(prodwatchConnect);
   // Prod watch (prodwatch/): the scanner's 60 s tick and `GET /prodwatch`; read-only, its own tables.
@@ -572,6 +591,9 @@ export function apiRouter(fleet: Fleet, skills: Pick<SkillsRouterOptions, 'servi
   // Design canvases (canvases/): per-Workspace versioned scenes, their own larger body limits on the routes.
   r.use(canvasRouter(fleet));
   r.use(canvasMcpRouter(fleet));
+  // Figma connection (figma/): status and link parsing; the client is the only code that holds the token.
+  r.use(figmaRouter(fleet));
+  r.use(figmaMcpRouter(fleet));
   // Shells on this machine: a Workspace's Terminal tab in the Mac app (terminal/routes.ts). Full-scope devices only over the LAN.
   r.use(terminalRouter(fleet));
   // Take over a Session's real terminal (takeover/routes.ts): the app only (agents refused), full scope over the LAN.

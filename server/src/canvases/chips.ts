@@ -29,6 +29,7 @@ export async function withCanvasChips(workspaceId: string, text: string, raw: un
   for (const chip of chips) {
     const r = await resolveChip(workspaceId, chip);
     blocks.push(r.text);
+    if (r.pictureNote) notes.push(r.pictureNote);
     if (r.png) images.push((await storeUpload(workspaceId, r.png.png, 'image/png')).path);
     else notes.push(`(the picture of canvas ${chip.canvasId} could not be rendered: ${r.renderError})`);
   }

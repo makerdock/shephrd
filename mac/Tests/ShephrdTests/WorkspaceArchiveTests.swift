@@ -6,6 +6,22 @@ final class WorkspaceArchiveTests: XCTestCase {
     private let hour: Double = 3_600_000
     private let now: Double = 2_000_000_000_000
 
+    /// Each test gets its own preferences suite, removed in `tearDown`: `AppStore` persists `keptAt` and the archive keys
+    /// there, and a shared named suite leaked them into later tests and later runs.
+    private var suiteNames: [String] = []
+
+    override func tearDown() {
+        for name in suiteNames { UserDefaults(suiteName: name)?.removePersistentDomain(forName: name) }
+        suiteNames = []
+        super.tearDown()
+    }
+
+    private func freshPrefs() -> UserDefaults {
+        let name = "dev.shephrd.test.archive-\(UUID().uuidString)"
+        suiteNames.append(name)
+        return UserDefaults(suiteName: name)!
+    }
+
     // MARK: The pure rule
 
     func testTwoDaysTwentyThreeHoursIsNotIdleLongEnough() {
@@ -20,7 +36,8 @@ final class WorkspaceArchiveTests: XCTestCase {
     // MARK: The store
 
     /// An open Workspace is never auto-archived, so select another one; every fixture agent is idle and 4 days quiet.
-    @MainActor private func quietStore(prefs: UserDefaults = UserDefaults(suiteName: "dev.shephrd.test.archive")!) -> (AppStore, Workspace) {
+    @MainActor private func quietStore() -> (AppStore, Workspace) {
+        let prefs = freshPrefs()
         let store = AppStore(demo: true, prefs: prefs)
         DemoData.load(into: store)
         store.archivedWorkspaceKeys = []
@@ -125,7 +142,7 @@ final class WorkspaceArchiveTests: XCTestCase {
     // MARK: The one-time restore
 
     @MainActor func testRestoreUnarchivesBusyAndRecentOnceAndLeavesIdleOnes() {
-        let (store, _) = quietStore(prefs: UserDefaults(suiteName: "dev.shephrd.test.restore-\(UUID().uuidString)")!)
+        let (store, _) = quietStore()
         let ids = store.state!.workspaces.map(\.id)
         let (recent, busy, idle) = (ids[1], ids[2], ids[0])
         setActivity(store, recent, ago: 71 * hour)

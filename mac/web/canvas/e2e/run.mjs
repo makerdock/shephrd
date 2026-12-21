@@ -204,6 +204,46 @@ await open('?empty=1');
 await page.evaluate(() => window.shephrdCanvas.load({ schemaVersion: 1, nodes: [] })); await settle();; assert.equal(await page.locator('#empty').isVisible(), true);
 await page.evaluate(() => window.shephrdCanvas._editor.undo()); await page.keyboard.press('Delete'); await page.keyboard.press('Meta+a');
 
+// 10a. A Figma canvas (F5): imported nodes are read-only, annotations are not; images arrive by hash; reveal; the hand tool.
+{
+  const HASH = 'e'.repeat(64), PNG1 = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==';
+  const f = (id, type, x, y, w, h, parentId, props) => ({ id, type, name: id, x, y, w, h, parentId, props: { figma: true, figmaId: id, figmaType: type, ...props } });
+  const longName = 'Onboarding / Welcome back — a screen with a really, really long frame name that must be clipped';
+  const nodesF = [f('F1', 'FRAME', 0, 0, 390, 844, null, { fill: '#FFFFFF', radius: 24 }), { ...f('T1', 'TEXT', 24, 40, 340, 60, 'F1', { text: longName, fontSize: 24, fontWeight: 700, color: '#0A1112' }), name: longName },
+    f('I1', 'IMAGE', 24, 120, 342, 200, 'F1', { assetHash: HASH, assetExt: 'png', fit: 'cover' }), f('B1', 'RECT', 24, 700, 342, 56, 'F1', { fill: '#1B7B80', radius: 14 }),
+    f('F2', 'FRAME', 470, 0, 390, 844, null, { fill: '#F2F5F5' })];
+  await open('?empty=1');
+  await page.evaluate((n) => window.shephrdCanvas.load({ schemaVersion: 1, version: 3, nodes: n }), nodesF); await settle();
+  assert.ok(await page.waitForFunction(() => window.__canvasLog.some((m) => m.type === 'assets'), null, { timeout: 5000 }).then(() => true), 'the page asks the host for the image');
+  assert.deepEqual((await log()).find((m) => m.type === 'assets').hashes, [HASH]);
+  assert.equal(await page.evaluate(([h, b]) => window.shephrdCanvas.provideAsset(h, b), [HASH, PNG1]), true);
+  assert.equal(await page.evaluate(() => window.shephrdCanvas.provideAsset('zz', 'AAAA')), false, 'a bad hash is refused');
+  assert.equal(await page.evaluate((h) => window.shephrdCanvas.provideAsset(h, btoa('not an image at all')), 'f'.repeat(64)), false, 'bytes that are no raster are refused');
+  await page.evaluate(() => window.shephrdCanvas._editor.fit()); await wait(150);
+  const before = JSON.stringify(await nodes());
+  const saves = (await log()).filter((m) => m.type === 'save').length;
+  const at = await page.evaluate(() => { const e = window.shephrdCanvas._editor; const p = e.toScreen(100, 700); return p; });
+  await drag(at.x, at.y, at.x + 120, at.y + 90); await page.keyboard.press('ArrowRight'); await page.keyboard.press('Delete'); await wait(800);
+  assert.equal(JSON.stringify(await nodes()), before, 'dragging, nudging and deleting Figma nodes changes nothing');
+  assert.equal((await log()).filter((m) => m.type === 'save').length, saves, '... and nothing is saved');
+  assert.ok((await sel()).length > 0, 'they can still be selected');
+  await shot('11-figma-readonly');
+  // An annotation is the user's: marked local, editable, saved.
+  await page.keyboard.press('Escape'); await page.keyboard.press('t'); await page.mouse.click(at.x + 20, at.y - 300); await page.keyboard.type('check spacing'); await page.keyboard.press('Meta+Enter'); await wait(900);
+  const mine = (await nodes()).find((n) => n.props.text === 'check spacing');
+  assert.ok(mine && mine.props.local === true && !mine.props.figma, 'a note on a Figma canvas is local');
+  // reveal: selects and brings a node into view.
+  await page.evaluate(() => window.shephrdCanvas._editor.zoomAt(100, 100, 0.05));
+  assert.equal(await page.evaluate(() => window.shephrdCanvas.reveal('F2')), true);
+  assert.deepEqual(await sel(), ['F2']); assert.ok((await view()).z > 0.1);
+  assert.equal(await page.evaluate(() => window.shephrdCanvas.reveal('nope')), false);
+  // hand tool: a plain drag pans and selects nothing.
+  await page.keyboard.press('h'); assert.equal(await page.getAttribute('[data-tool=hand]', 'aria-pressed'), 'true');
+  const v0 = await view(); await drag(600, 400, 680, 440); const v1 = await view();
+  assert.deepEqual([v1.x - v0.x, v1.y - v0.y], [80, 40], 'the hand tool pans');
+  await page.keyboard.press('v'); assert.equal(await page.getAttribute('[data-tool=select]', 'aria-pressed'), 'true', 'V returns to select'); await wait(100); await shot('12-figma-toolbar'); ok('figma nodes are read-only, annotations are local, images arrive by hash, reveal and hand work');
+}
+
 // 10b. Failures are reported, never a silent hang: a missing wasm rejects ready()/load() and posts an `error` to the host; a wasm
 // that never answers is cut off by the start-up watchdog, and the error names the stage the page stopped at.
 for (const mode of ['missing', 'hung']) {

@@ -279,12 +279,12 @@ const FIXTURES: Record<string, Fixture> = {
       assert.equal(r.status, 200, JSON.stringify(r.body));
     },
     check: (r, c) => {
-      assert.deepEqual(r, { saved: true, name: 'PARITY_API_KEY', path: BOX_ENV_PATH });
+      assert.deepEqual(r, { saved: true, name: 'PARITY_API_KEY', path: BOX_ENV_PATH, serverSaved: true, note: 'Saved for all cloud boxes; remove it in Settings → Keys.' });
       const env = fs.readFileSync(path.join(boxes.homes.get(projectBox)!, '.config/shephrd/env'), 'utf8');
       assert.ok(env.includes(`PARITY_API_KEY=${c.secret}`), 'the value is in the box env file');
     },
     kind: 'handler (open → poll → close)',
-    note: 'No local twin: for a cloud caller the value only goes into the box. Answered through the SecretRequests API; documented shape `{saved, name, path}`.',
+    note: 'No local twin: for a cloud caller the value only goes into the box. Answered through the SecretRequests API; documented shape `{saved, name, path}` plus `serverSaved` / `note` for a `*_API_KEY` / `*_TOKEN` (also kept on the server).',
   },
   host_cli: {
     caller: 'project',
@@ -303,6 +303,7 @@ const FIXTURES: Record<string, Fixture> = {
   list_artifacts: { caller: 'project', args: () => ({}), expect: 'ok', note: '' },
   read_artifact: { caller: 'project', args: () => ({ id: 'art-000000000000' }), expect: { error: /no such artifact/ }, note: 'No such artifact: a 404 both ways (content and Workspace scope are in artifacts/artifacts.test.ts).' },
   canvas_read: { caller: 'project', args: () => ({ canvasId: 'cnv-000000000000' }), expect: { error: /no such canvas/ }, note: 'No such canvas: a 404 both ways (Workspace scope, caps and fencing are in canvases/resolve.test.ts).' },
+  figma_files: { caller: 'project', args: () => ({}), expect: 'ok', note: 'The files linked to the caller\'s Workspace (none here); a key of another Workspace is a 404 both ways (figma/tools.test.ts).' },
   canvas_export: { caller: 'project', args: () => ({ canvasId: 'cnv-000000000000', format: 'svg' }), expect: { error: /no such canvas/ }, note: 'As canvas_read; a PNG export is written to a temp file by the plugin in the box (base64 over the call).' },
   upload_artifact: {
     caller: 'project',

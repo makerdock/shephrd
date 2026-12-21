@@ -4,6 +4,9 @@
 `~/.local/bin`). It comes with Xcode and iOS Simulators, is billed per minute while it runs (about $0.90/hour), and
 everything on it is deleted when it stops except `~/drive`.
 
+To run the iPhone app and look at or drive it (screenshots, taps, typing), use the Linux iOS simulator first
+(`docs/linuxsim.md`): it is cheaper. NoMac is for everything that compiles, and for the Mac app.
+
 ## Auth
 
 The CLI is logged in with an API key (Shephrd Settings, or `nomac login nmk_…`). The key is kept in
@@ -166,6 +169,35 @@ goes in a reply or argv) and `nomac-status` becomes `ok`; the scripts read the k
 is a refusal saying when the cap resets (the next 00:00 UTC, with the time left), and `nomac-status` gets that text instead
 of the stale one. A box's repeated asks inside 60 s get the last answer. A refused ask prints `NOMAC_NO_KEY: <why>` (78);
 ask again after the reset, no new Session needed. Bare `nomac` in a shell has no key until `set -a; . ~/.config/shephrd/env; set +a`.
+
+## The user is never asked for the key (and the cap decision)
+
+This server holds the NoMac key, so a Session never asks for it. `request_secret` for `NOMAC_API_KEY` is refused (400) while a
+key is held (`secrets/nomac-guard.ts`, checked in `SecretRequests.open` and in the box call), with a message pointing at
+`mac/scripts/nomac-grant.sh`. Asking used to save the paste in one box's env file only, so every new box asked again (Dec 18:
+ten boxes, one over-the-cap afternoon, "i have already given this multiple times").
+
+A box with no key because of the daily cap has one path:
+
+1. `mac/scripts/nomac-grant.sh` (`nomac_key`). Over the cap the refusal says `capDecision` and not to ask for the key.
+2. `mac/scripts/nomac-grant.sh --cap` (`nomac_cap_decision`, `cloud/nomac-cap-card.ts`): Shephrd re-checks the cap and raises
+   **one** decision card (ten boxes make one): "NoMac is at $2.06 of $2 today; raise to $4 for today?" with "Raise to $4 for
+   today" (current effective cap + $2) and "Not today". It never holds a key field.
+3. "Raise" writes today's override (`<dataDir>/nomac-today.json`, `{day, dailyUsd}`) and then runs `regrantWaitingBoxes`:
+   every box that was made, or refused, without a key (`<dataDir>/cloud/nomac-waiting.json`, ids) goes through `grantNomacKey`
+   again (same checks: key, credit, cap, Swift/Xcode). The override counts only for that UTC day: the cap is back to the
+   Machines page / `SHEPHRD_NOMAC_DAILY_USD` / $2 value at 00:00 UTC, and `nomac.json` is never touched. Raising the cap on the
+   Machines page (`PUT /api/machines/nomac/cap`) re-grants the waiting boxes too. "Not today" changes nothing and holds for the rest of the UTC day: the next keyless box gets `{ok: false, reason: "user said not today"}` and no new card, until 00:00 UTC.
+
+Order of the cap: today's override, `nomac.json`, `SHEPHRD_NOMAC_DAILY_USD`, $2 (`readNomacCap`).
+
+### A key a user does paste
+
+A cloud box's `request_secret` for a name ending `_API_KEY` or `_TOKEN` (not `GH_TOKEN`, `GITHUB_TOKEN`,
+`CLAUDE_CODE_OAUTH_TOKEN`) is also saved on this server (`secrets/server-store.ts`: the env file, 0600, and its name in
+`<dataDir>/box-secrets.json`). New boxes get exactly the listed names written into their `~/.config/shephrd/env`, never the
+rest of the server's env file. The tool result says `serverSaved: true` and "Saved for all cloud boxes; remove it in
+Settings → Keys." The value is registered with `redact` and never logged.
 
 ## Does this box have NoMac?
 

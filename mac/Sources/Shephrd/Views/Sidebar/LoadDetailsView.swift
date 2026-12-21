@@ -5,6 +5,8 @@ import SwiftUI
 struct LoadDetailsView: View {
     @Environment(AppStore.self) private var store
     var load: SystemLoad
+    /// The pinned item the user is deciding to send to a box anyway.
+    @State private var overrideItem: SlotQueueItem?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -55,6 +57,11 @@ struct LoadDetailsView: View {
                 }
                 Text("Over the limit, new Sessions, Projects and Workers wait in line and start when one finishes. Agents Shephrd didn't start count too.")
                     .font(Theme.font(11)).foregroundStyle(Theme.textFaint).fixedSize(horizontal: false, vertical: true)
+                let released = load.slots.agents.filter { $0.counted == false }
+                if !released.isEmpty {
+                    Text("\(released.count) open \(released.count == 1 ? "agent doesn't" : "agents don't") hold a slot: " + released.compactMap(\.released).joined(separator: ", ") + ". Nothing is closed.")
+                        .font(Theme.font(11)).foregroundStyle(Theme.textFaint).fixedSize(horizontal: false, vertical: true)
+                }
                 ForEach(load.slots.queue) { q in
                     HStack(spacing: 8) {
                         Label("#\(q.position) \(q.label)", systemImage: q.kind == "project" ? "folder" : "rectangle.stack")
@@ -64,10 +71,11 @@ struct LoadDetailsView: View {
                             Label("Moving to the cloud…", systemImage: "icloud.and.arrow.up").font(Theme.font(11)).foregroundStyle(Theme.textFaint)
                         } else {
                             if q.canMoveToCloud { Button("Move to cloud") { Task { await store.slotQueueAction("move-to-cloud", q) } }.controlSize(.small) }
+                            if q.canOverrideToCloud == true { Button("Run in cloud anyway…") { overrideItem = q }.controlSize(.small) }
                             Button("Cancel") { Task { await store.slotQueueAction("cancel", q) } }.controlSize(.small)
                         }
                     }
-                    Text(q.reason).font(Theme.font(11)).foregroundStyle(Theme.textFaint).lineLimit(2)
+                    Text(q.localOnly.map { "Local only (\($0.reason)). \(q.reason)" } ?? q.reason).font(Theme.font(11)).foregroundStyle(Theme.textFaint).lineLimit(3)
                 }
             }
 
@@ -102,6 +110,12 @@ struct LoadDetailsView: View {
         .padding(16)
         .frame(width: 340, alignment: .leading)
         .background(Theme.surface)
+        .alert("Run in the cloud anyway?", isPresented: Binding(get: { overrideItem != nil }, set: { if !$0 { overrideItem = nil } })) {
+            Button("Run in cloud") { if let q = overrideItem { Task { await store.slotQueueAction("move-to-cloud", q, override: true) } } }
+            Button("Keep local", role: .cancel) {}
+        } message: {
+            Text("\(overrideItem?.label ?? "This Session") was pinned to this Mac: \(overrideItem?.localOnly?.reason ?? "local on purpose"). A box may not have what it needs.")
+        }
     }
 
     private func stat(_ name: String, _ value: String) -> some View {

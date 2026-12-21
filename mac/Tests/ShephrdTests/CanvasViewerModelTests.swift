@@ -11,6 +11,8 @@ private final class FakeCanvasService: CanvasService {
     /// Held saves: each waits until the test releases it (to put edits in flight).
     var gate: [CheckedContinuation<Void, Never>] = []
     var holdSaves = false
+    var assets: [String: Data] = [:]
+    var assetCalls: [String] = []
 
     init(version: Int = 3, nodes: [CanvasNode] = []) {
         stored = DesignCanvas(id: "cnv-0123456789ab", workspaceId: "w1", name: "Home", version: version, nodeCount: nodes.count, bytes: 10,
@@ -28,6 +30,12 @@ private final class FakeCanvasService: CanvasService {
         stored.scene = scene
         stored.nodeCount = scene.nodes.count
         return stored
+    }
+
+    func asset(workspaceId: String, id: String, hash: String) async throws -> Data {
+        assetCalls.append(hash)
+        guard let d = assets[hash] else { throw URLError(.fileDoesNotExist) }
+        return d
     }
 
     /// Somebody else saves.
@@ -55,6 +63,34 @@ final class CanvasViewerModelTests: XCTestCase {
         await m.load()
         XCTAssertEqual(m.status, .ready)
         XCTAssertEqual(m.version, 3)
+    }
+
+    func testAFigmaCanvasGetsTheLargerCapsAndItsImagesOnRequest() async {
+        let h1 = String(repeating: "a", count: 64), h2 = String(repeating: "b", count: 64)
+        let s = FakeCanvasService(version: 2)
+        s.stored.source = CanvasSource(kind: "figma", fileKey: "K", pageId: "0:1", fileVersion: "v1")
+        s.assets[h1] = Data([0x89, 0x50])
+        let m = make(s)
+        m.backoff = .milliseconds(5)
+        XCTAssertEqual(m.browser.caps, .standard)
+        await m.load()
+        XCTAssertEqual(m.browser.caps, .figma)
+        m.handle(.assets(hashes: [h1, h2]))
+        await settle()
+        XCTAssertEqual(Set(s.assetCalls), [h1, h2])
+        XCTAssertEqual(s.assetCalls.filter { $0 == h2 }.count, 2, "a failed image is tried once more after a backoff")
+        XCTAssertEqual(m.assetsFailed, 1, "the missing one stays a placeholder and is counted")
+        m.handle(.assets(hashes: [h1]))
+        await settle()
+        XCTAssertEqual(s.assetCalls.count, 3, "each hash is asked of the page once per load (the retry is the only repeat)")
+    }
+
+    func testAHandMadeCanvasKeepsTheStandardCaps() async {
+        let s = FakeCanvasService(version: 1)
+        let m = make(s)
+        m.browser.caps = .figma
+        await m.load()
+        XCTAssertEqual(m.browser.caps, .standard)
     }
 
     func testAnEditIsSavedAgainstTheHeldVersionAndTheVersionAdvances() async {

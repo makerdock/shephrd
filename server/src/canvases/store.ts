@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import {
   CANVAS_ID_PATTERN,
+  CANVAS_FIGMA_LIMITS,
   CANVAS_LIMITS,
   CANVAS_NODE_TYPES,
   CANVAS_SCHEMA_VERSION,
@@ -10,6 +11,7 @@ import {
   type CanvasAsset,
   type CanvasNode,
   type CanvasScene,
+  type CanvasSource,
   type CanvasSummary,
   type CanvasVersion,
 } from '@shephrd/shared';
@@ -106,14 +108,14 @@ function checkJson(v: unknown, depth: number, where: string): void {
  * the top level and on nodes, a wrong `schemaVersion`, more than `LIMITS.nodes` nodes, duplicate ids, a `parentId`
  * that doesn't exist or makes a cycle, and a scene whose JSON is over `LIMITS.sceneBytes`. Throws `CanvasError(400|413)`.
  */
-export function validateScene(raw: unknown): { scene: CanvasScene; json: string; bytes: number } {
+export function validateScene(raw: unknown, caps: { nodes: number; sceneBytes: number } = LIMITS): { scene: CanvasScene; json: string; bytes: number } {
   if (!isPlain(raw)) bad('scene must be an object');
   const s = raw as Record<string, unknown>;
   for (const k of Object.keys(s)) if (k !== 'schemaVersion' && k !== 'nodes') bad(`scene: unknown field "${k}"`);
   if (s.schemaVersion !== CANVAS_SCHEMA_VERSION) bad(`scene.schemaVersion must be ${CANVAS_SCHEMA_VERSION}`);
   if (!Array.isArray(s.nodes)) bad('scene.nodes must be a list');
   const list = s.nodes as unknown[];
-  if (list.length > LIMITS.nodes) throw new CanvasError(413, `a scene holds at most ${LIMITS.nodes} nodes`);
+  if (list.length > caps.nodes) throw new CanvasError(413, `a scene holds at most ${caps.nodes} nodes`);
 
   const nodes: CanvasNode[] = [];
   const byId = new Map<string, CanvasNode>();
@@ -162,7 +164,7 @@ export function validateScene(raw: unknown): { scene: CanvasScene; json: string;
   const scene: CanvasScene = { schemaVersion: CANVAS_SCHEMA_VERSION, nodes };
   const json = JSON.stringify(scene);
   const bytes = Buffer.byteLength(json);
-  if (bytes > LIMITS.sceneBytes) throw new CanvasError(413, `the scene is over ${Math.round(LIMITS.sceneBytes / 1024)} KB`);
+  if (bytes > caps.sceneBytes) throw new CanvasError(413, `the scene is over ${Math.round(caps.sceneBytes / 1024)} KB`);
   return { scene, json, bytes };
 }
 
@@ -281,7 +283,7 @@ function prune(c: Pick<CanvasSummary, 'id' | 'workspaceId'>, current: number) {
   for (const { version } of old) fs.rmSync(path.join(canvasDir(c), `v${version}`), { recursive: true, force: true });
 }
 
-function commit(prev: CanvasSummary | null, workspaceId: string, name: string, v: ReturnType<typeof validateScene>, author: string | undefined, now: number): Canvas {
+function commit(prev: CanvasSummary | null, workspaceId: string, name: string, v: ReturnType<typeof validateScene>, author: string | undefined, now: number, source?: CanvasSource): Canvas {
   const id = prev?.id ?? newId();
   const version = (prev?.version ?? 0) + 1;
   const ref = { id, workspaceId };
@@ -295,6 +297,7 @@ function commit(prev: CanvasSummary | null, workspaceId: string, name: string, v
     bytes: v.bytes,
     createdAt: prev?.createdAt ?? now,
     updatedAt: now,
+    ...((source ?? prev?.source) ? { source: (source ?? prev?.source)! } : {}),
   };
   try {
     db.exec('BEGIN IMMEDIATE');
@@ -321,10 +324,16 @@ function commit(prev: CanvasSummary | null, workspaceId: string, name: string, v
   return { ...summary, scene: v.scene };
 }
 
-export function createCanvas(workspaceId: string, body: { name?: unknown; scene?: unknown }, author?: string, now = Date.now()): Canvas {
+/** `source` is only for the server's own importers (the HTTP route never passes one); it selects the larger Figma caps. */
+export function createCanvas(workspaceId: string, body: { name?: unknown; scene?: unknown }, author?: string, now = Date.now(), source?: CanvasSource): Canvas {
   canvasesDir(workspaceId);
   const name = readName(body.name);
-  return commit(null, workspaceId, name, validateScene(body.scene === undefined ? emptyScene() : body.scene), author, now);
+  return commit(null, workspaceId, name, validateScene(body.scene === undefined ? emptyScene() : body.scene, source ? CANVAS_FIGMA_LIMITS : LIMITS), author, now, source);
+}
+
+/** The canvas of this Workspace imported from this Figma page, or null. */
+export function findFigmaCanvas(workspaceId: string, fileKey: string, pageId: string): CanvasSummary | null {
+  return listCanvases(workspaceId, 5000).find((c) => c.source?.kind === 'figma' && c.source.fileKey === fileKey && c.source.pageId === pageId) ?? null;
 }
 
 /** The compare-and-swap save: `baseVersion` must be the canvas's current version, else `CanvasError(409)` with `currentVersion`. */
@@ -333,7 +342,7 @@ export function saveCanvas(workspaceId: string, id: string, body: { baseVersion?
   if (!prev) throw new CanvasError(404, 'no such canvas in this Workspace');
   if (!Number.isInteger(body.baseVersion)) bad('baseVersion is required (the version you read)');
   if (body.baseVersion !== prev.version) throw new CanvasError(409, `stale baseVersion ${body.baseVersion}: the canvas is at version ${prev.version}`, prev.version);
-  const v = validateScene(body.scene);
+  const v = validateScene(body.scene, prev.source ? CANVAS_FIGMA_LIMITS : LIMITS);
   return commit(prev, workspaceId, body.name === undefined ? prev.name : readName(body.name), v, author, now);
 }
 
@@ -345,7 +354,7 @@ export function restoreCanvas(workspaceId: string, id: string, body: { version?:
   if (body.baseVersion !== prev.version) throw new CanvasError(409, `stale baseVersion ${body.baseVersion}: the canvas is at version ${prev.version}`, prev.version);
   const old = readScene(workspaceId, id, body.version as number);
   if (!old) throw new CanvasError(404, `version ${body.version} is not kept`);
-  return commit(prev, workspaceId, prev.name, validateScene(old), author, now);
+  return commit(prev, workspaceId, prev.name, validateScene(old, prev.source ? CANVAS_FIGMA_LIMITS : LIMITS), author, now);
 }
 
 export function deleteCanvas(workspaceId: string, id: string): boolean {
@@ -400,4 +409,12 @@ export function assetFile(workspaceId: string, id: string, hash: string): { file
     if (file) return { file, type };
   }
   return null;
+}
+
+/** The importer's save: like `saveCanvas` but also moves the canvas's `source.fileVersion`. Server code only. */
+export function saveImportedCanvas(workspaceId: string, id: string, baseVersion: number, scene: unknown, source: CanvasSource, author?: string, now = Date.now()): Canvas {
+  const prev = getSummary(workspaceId, id);
+  if (!prev?.source) throw new CanvasError(404, 'no such imported canvas in this Workspace');
+  if (baseVersion !== prev.version) throw new CanvasError(409, `stale baseVersion ${baseVersion}: the canvas is at version ${prev.version}`, prev.version);
+  return commit(prev, workspaceId, prev.name, validateScene(scene, CANVAS_FIGMA_LIMITS), author, now, source);
 }

@@ -1,0 +1,94 @@
+[
+  {
+    "id": "mach_REDACTED1",
+    "name": "shephrd-sess-REDACTED1",
+    "desiredState": "running",
+    "state": "running",
+    "revision": 3,
+    "operationId": null,
+    "template": {
+      "id": "agent-browser",
+      "version": "REDACTED",
+      "digest": "sha256:REDACTED"
+    },
+    "spec": {
+      "vcpus": 4,
+      "memMiB": 8192,
+      "persistentDiskGiB": 20,
+      "rootDiskGiB": 10
+    },
+    "storage": {
+      "sizeGiB": 20,
+      "mountPath": "/data",
+      "persistent": true,
+      "synced": true,
+      "snapshotSeq": 2
+    },
+    "runtime": {
+      "ready": true,
+      "processesPreserved": true
+    },
+    "maxRunMinutes": 0,
+    "runStartedAt": "2026-12-19T10:00:00Z",
+    "cooldownUntil": null,
+    "metadata": {
+      "shephrd": "1",
+      "session": "REDACTED"
+    },
+    "vault": false,
+    "guestUser": "<guestUser>",
+    "orgId": "org_REDACTED",
+    "free": false,
+    "oomKills": 0,
+    "createdAt": "2026-12-19T09:59:00Z",
+    "updatedAt": "2026-12-19T10:05:00Z",
+    "vcpus": 4,
+    "memMiB": 8192,
+    "autoSuspendAfterSeconds": 1800,
+    "deleteAt": "2026-12-20T09:59:00Z"
+  },
+  {
+    "id": "mach_REDACTED2",
+    "name": "shephrd-sess-REDACTED2",
+    "desiredState": "suspended",
+    "state": "suspended",
+    "revision": 3,
+    "operationId": null,
+    "template": {
+      "id": "agent-browser",
+      "version": "REDACTED",
+      "digest": "sha256:REDACTED"
+    },
+    "spec": {
+      "vcpus": 4,
+      "memMiB": 8192,
+      "persistentDiskGiB": 20,
+      "rootDiskGiB": 10
+    },
+    "storage": {
+      "sizeGiB": 20,
+      "mountPath": "/data",
+      "persistent": true,
+      "synced": true
+    },
+    "runtime": {
+      "ready": false
+    },
+    "maxRunMinutes": 0,
+    "runStartedAt": "2026-12-19T10:00:00Z",
+    "cooldownUntil": null,
+    "metadata": {
+      "shephrd": "1"
+    },
+    "vault": false,
+    "guestUser": "<guestUser>",
+    "orgId": "org_REDACTED",
+    "free": false,
+    "oomKills": 0,
+    "createdAt": "2026-12-19T09:59:00Z",
+    "updatedAt": "2026-12-19T10:05:00Z",
+    "vcpus": 4,
+    "memMiB": 8192,
+    "autoSuspendAfterSeconds": 1800
+  }
+]

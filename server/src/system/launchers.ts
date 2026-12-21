@@ -75,7 +75,7 @@ export function registerLaunchers(fleet: Fleet) {
   type SessionPayload = Parameters<typeof spawnSession>[1];
   // Moved to a box from the queue: the reason it was local no longer applies, so it says what happened instead.
   const sessionCloud = (rec: QueueRecord) =>
-    spawnSession(ws(rec.workspaceId), { ...(rec.payload as SessionPayload), ...MOVED_TO_BOX });
+    spawnSession(ws(rec.workspaceId), { ...(rec.payload as SessionPayload), ...MOVED_TO_BOX, ...(rec.localOnly ? { runnerReason: `${MOVED_TO_BOX.runnerReason} (the user's override; it was local: ${rec.localOnly.reason})` } : {}) });
   localSlots.register('session', { start: (rec) => run(rec, () => spawnSession(ws(rec.workspaceId), rec.payload as SessionPayload)), notify: after, toCloud: sessionCloud });
 
   type ProjectPayload = { kind: TabAgentKind; prompt: string; label?: string; placement?: Parameters<typeof startProject>[5] };

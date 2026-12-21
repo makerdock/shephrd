@@ -7,7 +7,8 @@ import { biggestRegenerable } from './disk.ts';
 import { LoadGuard } from './load-guard.ts';
 import { LocalSlotQueue, defaultLimit } from './slots.ts';
 import { limitStore, queueStore } from './slots-store.ts';
-import { RUNNER_TOKEN, BOX_TOKEN, HARNESS_TOKEN, PARENT_TOKEN, REQUEST_TOKEN } from '../herdr/model.ts';
+import { RUNNER_TOKEN, BOX_TOKEN, HARNESS_TOKEN, PARENT_TOKEN, REQUEST_TOKEN, ROLE_TOKEN, IDEAS_ROLE, IDEA_TOKEN, ideasWorkspaceIds } from '../herdr/model.ts';
+import { classifyAgents, type SlotTracker } from './slot-count.ts';
 import { readInstaboxPrefs } from '../cloud/prefs.ts';
 import { toldStore } from './told-store.ts';
 import { liveProcs } from './orphans.ts';
@@ -41,20 +42,26 @@ export const loadGuard = new LoadGuard({
 });
 
 /** Local agents now: every herdr agent that is not a cloud mirror pane (Workspace agents run in-process, so herdr has none). */
-export function localAgents() {
+const slotTracker: SlotTracker = new Map();
+
+/** Local agents now: every herdr agent that is not a cloud mirror pane (Workspace agents run in-process, so herdr has none), each marked counted or released (slot-count.ts). */
+export function localAgents(now = Date.now()) {
   const snap = fleetRef?.snapshot;
   if (!snap) return [];
   const tokens = new Map(snap.panes.map((p) => [p.pane_id, p.tokens ?? {}]));
-  return snap.agents
+  const ideasWs = ideasWorkspaceIds(snap);
+  const inputs = snap.agents
     .filter((a) => {
       const t = tokens.get(a.pane_id) ?? {};
       return !(t[RUNNER_TOKEN] === 'cloud' && t[BOX_TOKEN]);
     })
     .map((a) => {
-      const t = tokens.get(a.pane_id) ?? {};
+      const t = { ...(tokens.get(a.pane_id) ?? {}), ...(a.tokens ?? {}) };
       const mine = !!(t[HARNESS_TOKEN] || t[PARENT_TOKEN] || t[REQUEST_TOKEN]);
-      return { paneId: a.pane_id, name: a.name || a.agent, workspaceId: a.workspace_id, source: mine ? ('shephrd' as const) : ('seen' as const) };
+      const ideas = ideasWs.has(a.workspace_id) || t[ROLE_TOKEN] === IDEAS_ROLE || !!t[IDEA_TOKEN];
+      return { paneId: a.pane_id, name: a.name || a.agent, workspaceId: a.workspace_id, source: mine ? ('shephrd' as const) : ('seen' as const), status: a.agent_status ?? 'unknown', ideas };
     });
+  return classifyAgents(inputs, slotTracker, now);
 }
 
 export const userLimit = limitStore();

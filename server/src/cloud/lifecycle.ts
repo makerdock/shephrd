@@ -19,10 +19,12 @@ import { randomUUID } from 'node:crypto';
 import { type CapDecision, CapGate, type CloudCaps, checkCaps, readCaps } from './caps.ts';
 import { type BoxPlan, readInstaboxPrefs } from './prefs.ts';
 import { enabledCloudSkills } from '../skills/cloud-spec.ts';
-import { type BoxSkillSpec, type PreworkInput, PLUGIN_SKILLS, builtinSkillSpecs, describeUnpushed, launchScript, parseStages, parseUnpushed, prepareScript, preworkScript, unpushedScript } from './prework.ts';
+import { type BoxSkillSpec, type PreworkInput, NET_DIAG_PREFIX, PLUGIN_SKILLS, builtinSkillSpecs, describeUnpushed, launchScript, parseStages, parseUnpushed, prepareScript, preworkScript, unpushedScript } from './prework.ts';
 import { type Box, type BoxProvider, type ExecResult, BoxNameConflictError } from './provider.ts';
 import { nomacForBox, type NomacVerdict } from './nomac.ts';
-import { recordBoxTask } from './nomac-grant.ts';
+import { writeBoxEnv } from './envwrite.ts';
+import { serverSecretsForBox } from '../secrets/server-store.ts';
+import { markNomacWaiting, recordBoxTask } from './nomac-grant.ts';
 import { spendWatch } from './spend.ts';
 import { type CloudSecretNames, plainEnv, redact, secretNames } from './secrets.ts';
 import { quoteEvidence } from './worker-runner.ts';
@@ -124,9 +126,13 @@ export function mergeBoxSkills(registry: readonly BoxSkillSpec[]): BoxSkillSpec[
 }
 
 /** Throws unless the script got to its last line. */
-function setupOk(out: ExecResult): void {
+export function setupOk(out: ExecResult): void {
   if (out.code === 0 && out.stdout.includes('SHEPHRD_PREWORK_OK')) return;
-  throw new CloudError(502, `Setting up the box failed (exit ${out.code}): ${(out.stderr || out.stdout).trim().split('\n').slice(-6).join(' | ')}`);
+  const lines = (out.stderr || out.stdout).trim().split('\n');
+  // The network-state line (`net_diag`, prework.ts) is pinned: the box prints it before its last words, and the slice would cut it.
+  const net = lines.findLast((l) => l.startsWith(NET_DIAG_PREFIX));
+  const shown = net === undefined ? lines.slice(-6) : [...lines.filter((l) => l !== net).slice(-5), net];
+  throw new CloudError(502, `Setting up the box failed (exit ${out.code}): ${shown.join(' | ')}`);
 }
 
 export class CloudBoxes {
@@ -366,6 +372,7 @@ export class CloudBoxes {
         slot.release();
       }
     });
+    if (nomacReason) markNomacWaiting(box.id);
     const skills = this.safeSkills();
     // One line per box: whether the registry's skills (#328) went along with the setup script. Names only, no content.
     console.log(skills.length ? `[cloud] skills sync box=${box.id}: ${skills.length} skills (${skills.map((k) => k.name).join(', ')})` : `[cloud] skills sync box=${box.id}: skipped, no skills to sync`);
@@ -391,6 +398,12 @@ export class CloudBoxes {
       console.error(`[cloud] box setup box=${box.id} failed (box deleted):`, redact((err as Error).message));
       await this.removeBox(box.id).catch((e) => console.error(`[cloud] couldn't delete ${box.id} after a failed setup:`, redact((e as Error).message)));
       throw err instanceof CloudError ? err : new CloudError(502, (err as Error).message);
+    }
+    // Keys the user pasted before (any box), saved on this server: the new box has them, so nobody is asked again.
+    try {
+      for (const [name, value] of Object.entries(serverSecretsForBox())) await writeBoxEnv(this.provider, box.id, name, value);
+    } catch (err) {
+      console.error(`[cloud] could not copy the server's saved keys into box=${box.id}:`, redact((err as Error).message));
     }
     return { box, warning };
   }

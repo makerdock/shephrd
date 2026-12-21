@@ -80,12 +80,14 @@ Swift → page (`window.shephrdCanvas`):
 
 | call | |
 |---|---|
-| `load(sceneJson, version?)` | JSON string or object. Returns `true`/`false` (on `false` an `error` is posted and the canvas is untouched). Replaces the scene and history, drops an unsent save, keeps the view after the first load (the first load fits the content). `version` (else the scene's `version`) becomes the `baseVersion` of later saves. |
+| `load(sceneJson, version?, {figma?})` | JSON string or object. Returns `true`/`false` (on `false` an `error` is posted and the canvas is untouched). Replaces the scene and history, drops an unsent save, keeps the view after the first load (the first load fits the content). `version` (else the scene's `version`) becomes the `baseVersion` of later saves. |
 | `saved(version)` | The host stored the last `save`; later saves carry `baseVersion = version`. (Not in the original brief: without it a second save would reuse a stale base.) |
 | `paste({html?, svg?, png?})` | `png` (base64 or data URL) wins over `svg` (markup) over `html` (its text). Adds the node at the viewport centre, selects it. Resolves to whether something was added. |
 | `setTheme('light'|'dark')` | |
 | `getSelectionSvg()` | SVG string of the selection (relative to its bounds), or `null`. Hostile colours and non-data image URLs are dropped. |
 | `getSelectionPng()` | `Promise<string|null>`: base64 PNG (no prefix) of the selection at 2x, longest side ≤ 4096. |
+| `reveal(id)` | `Promise<boolean>`: selects the node and brings it into view (zoom ≤ 100%). `false` for an unknown id; the selection is left alone. |
+| `provideAsset(hash, base64)` | `Promise<boolean>`: the image for a Figma node that named it (`props.assetHash`), after the page's `assets` request. Refused (`false`) for a hash that is not 64 lowercase hex, bytes that are not PNG/JPEG/GIF/WebP, or over 20 MB. |
 | `getScene()` | The current wire object (dev/tests). |
 
 Page → Swift (`webkit.messageHandlers.canvas.postMessage`), always one of:
@@ -96,10 +98,26 @@ Page → Swift (`webkit.messageHandlers.canvas.postMessage`), always one of:
 {type:'selection', count:Int, ids:[String]}                  ids capped at 200
 {type:'copy', svg:String, png?:String(base64)}               ⌘C / ⌘X in the page; the host puts them on the pasteboard
 {type:'error', message:String}                               ≤ 300 chars, at most 5 per page life
+{type:'assets', hashes:[String]}                           1–50 sha256 hex: Figma images near the viewport not yet delivered (each hash asked once per load)
 ```
 
 Pasting from the system pasteboard on ⌘V reaches the page's own `paste` event (images, SVG, plain text); a host that
 intercepts ⌘V can call `paste(...)` instead.
+
+## Figma canvases
+
+A canvas the server imported from Figma (`CanvasSummary.source.kind == 'figma'`; docs/plans/figma-integration) uses the same page:
+
+- **Read-only.** Nodes with `props.figma: true` can be selected, hovered, copied and revealed, but never moved, nudged, edited, reparented or
+  deleted (the next Update replaces them, so an edit would silently vanish). The selection label says `· Figma`. A drag of Figma nodes
+  saves nothing.
+- **Annotations.** `load(…, {figma: true})` (the canvas has a Figma `source`) makes new nodes local even when the imported page has no node at all. What the user adds on such a canvas (frames, text, images) gets `props.local: true`; an Update keeps those nodes and
+  draws them above Figma's. A local node can sit inside a Figma frame.
+- **Images by hash.** Figma images are IMAGE nodes with `props.assetHash` (sha256) and no `src`. The page draws a pale placeholder, asks the
+  host for the hashes near the viewport (`assets` message, ≤ 50 at a time, 120 ms after the view settles) and draws each image when
+  `provideAsset` answers. Bytes never enter the scene, so a save stays small. Only what is near the viewport is requested.
+- **Caps.** The page accepts 20,000 nodes; the Mac bridge switches `CanvasMessage.Caps` from 5,000 nodes / 5 MB to 20,000 / 20 MB for a canvas with a Figma source.
+- **Hand tool** (H): a plain drag pans. The comment tool arrives with comments (F9).
 
 ## Interaction
 
@@ -107,7 +125,7 @@ Pan: space+drag, middle/right drag, two-finger scroll. Zoom (2%–6400%, anchore
 `gesture*` events, or two touches), ⌘-scroll, ⌘+ / ⌘−, ⌘0 = 100%, ⇧1 = fit all, ⇧2 = fit selection. Select: click, shift-click,
 marquee, ⌘A, Esc. Move: drag (shift locks an axis; a non-frame node dropped over another frame moves into it, outside
 every frame to the top level), arrows nudge 1 px (⇧ 10 px), merged into one undo step. Tools: V select, F frame (drag, or click for
-240×160), T text (click, or drag a fixed-width box; Esc/⌘↩ ends, double-click or ↩ edits), I image (file picker; files
+240×160), T text (click, or drag a fixed-width box; Esc/⌘↩ ends, double-click or ↩ edits), H hand (a drag pans), I image (file picker; files
 can also be dropped or pasted; rasters over 2048 px are scaled down). ⌫ delete, ⌘Z / ⇧⌘Z undo/redo (200 steps).
 
 ## Size and timing (Linux Chromium, software GL; `npm run perf`)

@@ -16,6 +16,39 @@ final class CanvasBridgeTests: XCTestCase {
 
     // MARK: Accepted
 
+    func testAssetsRequestIsStrict() {
+        let h = String(repeating: "ab", count: 32)
+        XCTAssertEqual(CanvasMessage.parse(["type": "assets", "hashes": [h]]), .assets(hashes: [h]))
+        XCTAssertNil(CanvasMessage.parse(["type": "assets", "hashes": []]), "empty")
+        XCTAssertNil(CanvasMessage.parse(["type": "assets", "hashes": (0..<51).map { _ in h }]), "over 50")
+        XCTAssertNil(CanvasMessage.parse(["type": "assets", "hashes": [h.uppercased()]]), "lowercase hex only")
+        XCTAssertNil(CanvasMessage.parse(["type": "assets", "hashes": [String(h.dropLast())]]), "64 characters")
+        XCTAssertNil(CanvasMessage.parse(["type": "assets", "hashes": ["../" + String(h.dropFirst(3))]]), "a path never gets through")
+        XCTAssertNil(CanvasMessage.parse(["type": "assets", "hashes": [h], "extra": 1]))
+        XCTAssertNil(CanvasMessage.parse(["type": "assets", "hashes": [5]]))
+    }
+
+    /// Measured in the NoMac run (printed): a 20,000-node Figma page is validated without a second whole-scene encode.
+    func testAFigmaSizedSaveIsCheckedQuickly() {
+        let nodes = (0..<20000).map { node("n\($0)", extra: ["props": ["fill": "#123456", "figma": true, "figmaId": "1:\($0)", "text": String(repeating: "x", count: 200)]]) }
+        let t = Date()
+        let m = CanvasMessage.parse(save(nodes: nodes), caps: .figma)
+        let ms = Date().timeIntervalSince(t) * 1000
+        print("figma 20,000-node parse: \(Int(ms)) ms")
+        XCTAssertNotNil(m)
+        XCTAssertLessThan(ms, 5000)
+    }
+
+    func testFigmaCapsAreLargerButOnlyWhenAsked() {
+        let many = (0..<6000).map { node("n\($0)") }
+        XCTAssertNil(CanvasMessage.parse(save(nodes: many)), "a hand-made canvas stops at 5,000")
+        XCTAssertNotNil(CanvasMessage.parse(save(nodes: many), caps: .figma))
+        let tooMany = (0...CanvasMessage.Caps.figma.nodes).map { node("n\($0)") }
+        XCTAssertNil(CanvasMessage.parse(save(nodes: tooMany), caps: .figma), "20,000 is the Figma cap")
+        XCTAssertNotNil(CanvasMessage.parse(["type": "selection", "count": 12000, "ids": ["a"]], caps: .figma))
+        XCTAssertNil(CanvasMessage.parse(["type": "selection", "count": 12000, "ids": ["a"]]))
+    }
+
     func testReadySelectionCopyAndError() {
         XCTAssertEqual(CanvasMessage.parse(["type": "ready", "schemaVersion": 1]), .ready)
         XCTAssertEqual(CanvasMessage.parse(["type": "selection", "count": 2, "ids": ["a", "b"]]), .selection(count: 2, ids: ["a", "b"]))
@@ -124,12 +157,12 @@ final class CanvasBridgeTests: XCTestCase {
     }
 
     func testSceneCaps() {
-        let tooMany = (0...CanvasMessage.Limit.nodes).map { node("n\($0)") }
+        let tooMany = (0...CanvasMessage.Caps.standard.nodes).map { node("n\($0)") }
         XCTAssertNil(CanvasMessage.parse(save(nodes: tooMany)), "over 5000 nodes")
-        let atCap = (0..<CanvasMessage.Limit.nodes).map { node("n\($0)") }
+        let atCap = (0..<CanvasMessage.Caps.standard.nodes).map { node("n\($0)") }
         XCTAssertNotNil(CanvasMessage.parse(save(nodes: atCap)))
         // Few nodes, one huge image: over the server's 5 MB scene cap.
-        let big = node(extra: ["props": ["src": "data:image/png;base64," + String(repeating: "A", count: CanvasMessage.Limit.sceneBytes)]])
+        let big = node(extra: ["props": ["src": "data:image/png;base64," + String(repeating: "A", count: CanvasMessage.Caps.standard.sceneBytes)]])
         XCTAssertNil(CanvasMessage.parse(save(nodes: [big])))
         XCTAssertNil(CanvasMessage.parse(save(nodes: [node(extra: ["name": String(repeating: "n", count: 501)])])))
     }

@@ -2,7 +2,7 @@ import express, { type Request, type Response } from 'express';
 import type { Fleet } from '../fleet.ts';
 import { ScopeError, resolveCaller } from '../hierarchy/scope.ts';
 import { fenceData } from '../prodwatch/research-brief.ts';
-import { DATA_NOTE, ChipError, exportSvg, loadCanvas, renderCanvas, subtreeText } from './resolve.ts';
+import { DATA_NOTE, ChipError, exportSvg, loadCanvas, renderCanvasWithNote, subtreeText } from './resolve.ts';
 
 /**
  * `canvas_read` and `canvas_export` for agents (docs/API.md "Canvas tools"): read-only, and only canvases of the caller's
@@ -33,7 +33,7 @@ export function canvasRead(workspaceId: string, a: CanvasToolArgs) {
 
 export type CanvasExport =
   | { canvasId: string; version: number; format: 'svg'; width: number; height: number; text: string }
-  | { canvasId: string; version: number; format: 'png'; width: number; height: number; bytes: number; base64: string };
+  | { canvasId: string; version: number; format: 'png'; width: number; height: number; bytes: number; renderer: 'figma' | 'approximate'; note?: string; base64: string };
 
 /** `canvas_export`: an SVG (fenced text) or a PNG (base64; the caller writes it to a file). */
 export async function canvasExport(workspaceId: string, a: CanvasToolArgs): Promise<CanvasExport> {
@@ -47,9 +47,9 @@ export async function canvasExport(workspaceId: string, a: CanvasToolArgs): Prom
   }
   if (format !== 'png') throw new ChipError(400, 'format must be png or svg');
   subtreeText(canvas, nodeIds); // the node ids must exist
-  const out = await renderCanvas(workspaceId, canvas, nodeIds);
+  const { result: out, note } = await renderCanvasWithNote(workspaceId, canvas, nodeIds);
   if (out.png.length > EXPORT_LIMITS.pngBytes) throw new ChipError(413, 'that selection is too large as PNG: export fewer nodes');
-  return { canvasId: canvas.id, version: canvas.version, format: 'png', width: out.width, height: out.height, bytes: out.png.length, base64: out.png.toString('base64') };
+  return { canvasId: canvas.id, version: canvas.version, format: 'png', width: out.width, height: out.height, bytes: out.png.length, renderer: out.renderer ?? 'approximate', ...(note ? { note } : {}), base64: out.png.toString('base64') };
 }
 
 export function canvasMcpRouter(fleet: Fleet) {
