@@ -92,6 +92,7 @@ struct PRDetail: View {
                 Text(pr.title ?? "Pull request").font(Theme.font(15, .semibold)).tracking(-0.15).foregroundStyle(Theme.textStrong)
                     .multilineTextAlignment(.leading).fixedSize(horizontal: false, vertical: true)
                 Spacer(minLength: 8)
+                OpenBoardButton(repo: pr.repo, number: pr.number, url: pr.url)
                 PRStateBadge(state: pr.state)
             }
             HStack(spacing: 8) {
@@ -280,8 +281,13 @@ struct MergeControl: View {
 
     private var confirmRow: some View {
         HStack(spacing: 8) {
-            Text("Squash-merge \(label)?").font(Theme.font(12.5, .medium)).foregroundStyle(Theme.textStrong)
-                .lineLimit(1).fixedSize()
+            // The words give way before the number does: "Squash-merge #99999?", then "Merge #99999?" on a narrow card.
+            ViewThatFits(in: .horizontal) {
+                ForEach(["Squash-merge \(label)?", "Merge \(label)?"], id: \.self) { words in
+                    Text(words).font(Theme.font(12.5, .medium)).foregroundStyle(Theme.textStrong).lineLimit(1).fixedSize()
+                }
+                Text("\(label)?").font(Theme.font(12.5, .medium)).foregroundStyle(Theme.textStrong).lineLimit(1)
+            }
             ForEach(MergeConfirmButton.order, id: \.self) { button in
                 switch button {
                 case .cancel: cancelButton
@@ -315,7 +321,7 @@ struct MergeControl: View {
         Button(action: confirm) {
             HStack(spacing: 5) {
                 Image(systemName: "lock.open.fill").font(.system(size: 10))
-                Text("Confirm").font(Theme.font(13, .semibold))
+                Text("Confirm").font(Theme.font(13, .semibold)).lineLimit(1).fixedSize()
             }
         }
         .buttonStyle(MergePillStyle(horizontal: 12))

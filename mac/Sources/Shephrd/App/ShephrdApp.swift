@@ -22,6 +22,7 @@ import SwiftUI
 /// `--test-notification` posts one sample Needs-you notification locally, with Shephrd's sound (bundled app only).
 /// `--render-notification-open <dir>` renders where clicking a Needs-you notification lands (demo fixtures).
 /// `--render-merge-confirm <dir>` renders the inline merge confirm on the Needs-you and PR cards, in each state (demo fixtures).
+/// `--render-open-board <dir>` renders the "Open board" button on the PR detail and the Needs-you cards, worst cases included (fixtures).
 /// `--render-outcome-cards <dir>` renders the Needs-you card for each Session outcome (pr, plan, ops, answer), then exits.
 /// `--render-recovery <dir> [--wire <json>]` renders agent recovery on the Needs-you column (fixtures, or a server's cards), then exits.
 /// `--render-load <dir>` renders the load guard's sidebar indicator, its popover and the system cards (fixtures), then exits.
@@ -136,6 +137,7 @@ struct ShephrdApp: App {
         if let i = args.firstIndex(of: "--render-workspace-header"), i + 1 < args.count { WorkspaceHeaderSnapshot.renderAndExit(to: args[i + 1]) }
         if let i = args.firstIndex(of: "--render-notification-open"), i + 1 < args.count { NotificationOpenSnapshot.renderAndExit(to: args[i + 1]) }
         if let i = args.firstIndex(of: "--render-merge-confirm"), i + 1 < args.count { MergeConfirmSnapshot.renderAndExit(to: args[i + 1]) }
+        if let i = args.firstIndex(of: "--render-open-board"), i + 1 < args.count { OpenBoardSnapshot.renderAndExit(to: args[i + 1]) }
         if let i = args.firstIndex(of: "--render-overview"), i + 1 < args.count { OverviewSnapshot.renderAndExit(to: args[i + 1]) }
         if let i = args.firstIndex(of: "--render-overview-tabs"), i + 1 < args.count { OverviewSnapshot.renderTabsAndExit(to: args[i + 1]) }
         if let i = args.firstIndex(of: "--render-command-palette"), i + 1 < args.count { CommandPaletteSnapshot.renderAndExit(to: args[i + 1]) }
