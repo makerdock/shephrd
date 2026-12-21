@@ -1,2 +1,0 @@
-ok 1 - a pane that left the fleet still returns its last transcript
-ok 2 - a gone pane whose transcript file is gone says it is offline, not 404

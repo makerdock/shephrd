@@ -5,5 +5,5 @@
     "erasableSyntaxOnly": true,
     "types": ["node"]
   },
-  "include": ["pair.ts"]
+  "include": ["pair.ts", "check-mobile-sources.ts"]
 }
