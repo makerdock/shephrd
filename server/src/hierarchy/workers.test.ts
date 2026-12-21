@@ -113,11 +113,15 @@ test('Swift work stays local when NoMac is not signed in here (brief points at d
   assert.equal(local.runner, 'local');
   assert.match(local.note ?? '', /needs NoMac/);
   assert.match((a.seen.local[0] as { brief: string }).brief, /docs\/nomac\.md/);
+  // The Linux iOS simulator is named before NoMac in a local brief (it runs the iPhone app for less); a box has no Instabox sign-in, so its brief has none.
+  const localBrief = (a.seen.local[0] as { brief: string }).brief;
+  assert.ok(localBrief.indexOf('docs/linuxsim.md') > 0 && localBrief.indexOf('docs/linuxsim.md') < localBrief.indexOf('docs/nomac.md'));
   const b = deps({ nomacInBoxes: () => true });
   const cloud = await spawnWorker(caller(localProject), readWorkerArgs({ title: 'Tab strip', brief }), b.d);
   assert.equal(cloud.runner, 'cloud');
   const input = b.seen.cloud[0] as { brief: string };
   assert.match(input.brief, /NOMAC_API_KEY.*never print/);
+  assert.ok(!input.brief.includes('linuxsim'));
 });
 
 test("scope decides, unchanged: a Worker can't spawn Workers, the Workspace agent starts Projects instead", async () => {

@@ -68,6 +68,10 @@ extension ScrollBottomState {
     mutating func move(for event: ChatScrollEvent) -> ChatScrollMove? {
         switch event {
         case .opened:
+            // Landing on the end as it opens: rows measured on the way (a thread of tall and short rows, cards under the
+            // last message) move the lazy stack's offset and extent in separate steps, which `jumped` would take for a
+            // jump away and stop following, leaving the chat short of its end (the ↓ button showing, a viewport above it).
+            landing = following
             return following ? .end(animated: false) : nil
         case .toNewest:
             // Already at the end: the bottom anchor takes the new row in, and a scroll on top of it only moves it off.

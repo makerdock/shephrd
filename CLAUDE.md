@@ -9,5 +9,5 @@ Native macOS app (SwiftUI, `mac/`) + TypeScript backend (`server/`) over herdr a
 - herdr access goes through the typed helpers in `server/src/herdr/client.ts`. The protocol reference is `herdr api schema --json`.
 - Never loosen `server/src/http/guard.ts`: this server can drive agents that run with bypassed permissions.
 - Ports: the API is on 4848. Do not use 3000.
-- Run `npm run lint` (typechecks everything) and `swift build` in `mac/` before you commit. On Linux, build on a cloud Mac: `docs/nomac.md`.
+- Run `npm run lint` (typechecks everything) and `swift build` in `mac/` before you commit. On Linux, build on a cloud Mac: `docs/nomac.md`. To run the iPhone app (screenshots, taps), use the Linux iOS simulator first: `docs/linuxsim.md`.
 - To see what past Sessions actually ran (commands, args, errors, timings), query the telemetry (`telemetry_*` MCP tools or `npm run telemetry -- actions --search …`, `docs/telemetry.md`) instead of scripting over transcripts.
