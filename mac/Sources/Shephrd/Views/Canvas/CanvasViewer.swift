@@ -25,8 +25,9 @@ struct CanvasViewer: View {
     }
 
     /// Off-screen renders and tests: a model built by the caller.
-    init(model: CanvasViewerModel, onClose: @escaping () -> Void = {}) {
+    init(model: CanvasViewerModel, embedded: Bool = false, onClose: @escaping () -> Void = {}) {
         self.onClose = onClose
+        self.embedded = embedded
         _model = State(initialValue: model)
     }
 
@@ -55,9 +56,10 @@ struct CanvasViewer: View {
         .motion(Motion.standard, value: model.status)
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Design canvas: \(model.ref.name)")
-        .task { model.setDark(scheme == .dark); await model.load() }
+        .task { model.setDark(scheme == .dark); await model.loadIfNeeded() }
         .onChange(of: scheme) { model.setDark(scheme == .dark) }
-        .onDisappear { model.tearDown() }
+        // An embedded page (a design workspace tab) stays alive in its cache while its tab is away; the cache tears it down.
+        .onDisappear { if !embedded { model.tearDown() } }
         .background {
             if !embedded {
                 Button("") { close() }.keyboardShortcut("[", modifiers: .command).disabled(store.showPalette || confirmClose)

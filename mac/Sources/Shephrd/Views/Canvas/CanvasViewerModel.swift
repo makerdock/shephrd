@@ -75,6 +75,11 @@ final class CanvasViewerModel {
     let browser: CanvasBrowser
     private(set) var status: Status = .loading
     private(set) var selectionCount = 0
+    /// The selected node ids (at most 200, as the page sends them): the Layers list highlights them.
+    private(set) var selectedIds: [String] = []
+    /// The newest scene the page holds (loaded, or its last save): the file panel's Layers list reads it. `sceneRevision` counts changes.
+    private(set) var scene: CanvasScene?
+    private(set) var sceneRevision = 0
     /// The server version the page's scene is based on.
     private(set) var version = 0
     /// A page-side error worth showing (the page posts at most 5).
@@ -102,6 +107,7 @@ final class CanvasViewerModel {
     }
 
     @ObservationIgnored private var pageNeedsScene = false
+    @ObservationIgnored private var isFigmaCanvas = false
 
     /// Reloads the page itself (it failed to load or its process died); the scene is read and handed over again once it is ready.
     func reloadPage() {
@@ -110,7 +116,9 @@ final class CanvasViewerModel {
     }
 
     /// Off-screen renders: the viewer in a given state.
-    func showForSnapshot(status: Status, version: Int, selection: Int) {
+    func showForSnapshot(status: Status, version: Int, selection: Int, scene: CanvasScene? = nil, selectedIds: [String] = []) {
+        self.scene = scene
+        self.selectedIds = selectedIds
         self.status = status
         self.version = version
         selectionCount = selection
@@ -125,19 +133,36 @@ final class CanvasViewerModel {
 
     // MARK: Load
 
+    /// Loads on first appearance only. A canvas already shown (or being edited) is not fetched again when its tab comes back.
+    func loadIfNeeded() async {
+        if scene == nil || { if case .loadFailed = status { return true }; return false }() { await load() }
+    }
+
     func load() async {
+        // Never replace edits the server doesn't have yet (a page that came up again after its process died): hand them back.
+        if let mine = unsaved {
+            scene = mine
+            sceneRevision += 1
+            browser.load(mine, version: version, figma: isFigmaCanvas)
+            return
+        }
         status = .loading
         do {
             let c = try await service.canvas(workspaceId: ref.workspaceId, id: ref.id)
             show(c)
             status = .ready
         } catch {
+            // The tab was left while it loaded: not a failure; the next appearance loads it.
+            if error is CancellationError || (error as? URLError)?.code == .cancelled { return }
             status = .loadFailed(error.localizedDescription)
         }
     }
 
     private func show(_ c: DesignCanvas) {
-        browser.caps = c.source?.isFigma == true ? .figma : .standard
+        scene = c.scene
+        sceneRevision += 1
+        isFigmaCanvas = c.source?.isFigma == true
+        browser.caps = isFigmaCanvas ? .figma : .standard
         assetsAsked = []
         assetsFailed = 0
         version = c.version
@@ -155,10 +180,13 @@ final class CanvasViewerModel {
             browser.setTheme(dark: dark)
         case .save(_, let scene):
             unsaved = scene
+            self.scene = scene
+            sceneRevision += 1
             if case .conflict = status { return }   // held until Reload / Keep mine
             Task { await flush() }
-        case .selection(let count, _):
+        case .selection(let count, let ids):
             selectionCount = count
+            selectedIds = ids
         case .copy(let svg, let png):
             Self.copyToPasteboard(svg: svg, png: png)
         case .error(let message):
@@ -227,6 +255,27 @@ final class CanvasViewerModel {
     }
 
     func retrySave() { Task { await flush() } }
+
+    /// Edits the server doesn't have yet (a save pending, in flight, failed or held by a conflict).
+    var hasUnsaved: Bool { unsaved != nil }
+
+    /// Saves what is pending and waits for a save in flight. True when the server has everything; false when a save failed,
+    /// is held by a conflict, or didn't finish within `timeout`.
+    func settle(timeout: Duration = .seconds(8)) async -> Bool {
+        let deadline = ContinuousClock.now + timeout
+        while unsaved != nil {
+            if case .conflict = status { return false }
+            if inFlight {
+                if ContinuousClock.now >= deadline { return false }
+                try? await Task.sleep(for: .milliseconds(40))
+                continue
+            }
+            await flush()
+            if case .saveFailed = status { return unsaved == nil }
+            if ContinuousClock.now >= deadline { return unsaved == nil }
+        }
+        return true
+    }
 
     // MARK: "Changed elsewhere"
 

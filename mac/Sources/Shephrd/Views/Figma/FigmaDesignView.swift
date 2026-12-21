@@ -10,6 +10,22 @@ struct FigmaDesignView: View {
     var ref: FigmaRef
     var onClose: () -> Void
     @State private var model: FigmaDesignModel
+    /// The canvas models of the open page tabs, owned here so the file panel can read the layers of the one shown.
+    @State private var canvases = CanvasModelCache()
+    /// A close, an Update or a Back that would drop edits the server doesn't have: asks first.
+    @State private var unsavedAsk: UnsavedAsk?
+
+    private struct UnsavedAsk: Identifiable { let id = UUID(); var names: [String]; var proceed: () -> Void }
+
+    /// Runs `action` once every open page's edits are stored; when some can't be (offline, a conflict), asks first.
+    private func guarded(keys: Set<String>? = nil, _ action: @escaping () -> Void) {
+        canvases.leave(keys, action) { names, proceed in unsavedAsk = UnsavedAsk(names: names, proceed: proceed) }
+    }
+
+    /// The cache key of an open page tab.
+    private func canvasKey(_ id: String) -> String? {
+        model.page(id)?.canvasId.map { "\($0)#\(model.pageRevision[id] ?? 0)" }
+    }
 
     init(ref: FigmaRef, api: APIClient, onClose: @escaping () -> Void) {
         self.ref = ref
@@ -28,10 +44,18 @@ struct FigmaDesignView: View {
         VStack(spacing: 0) {
             toolbar
             Rectangle().fill(Theme.line).frame(height: 1)
-            tabStrip
-            Rectangle().fill(Theme.line).frame(height: 1)
-            content
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            HStack(spacing: 0) {
+                if model.file != nil {
+                    FigmaFilePanel(model: model, canvas: currentCanvas)
+                    Rectangle().fill(Theme.line).frame(width: 1)
+                }
+                VStack(spacing: 0) {
+                    tabStrip
+                    Rectangle().fill(Theme.line).frame(height: 1)
+                    content
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                }
+            }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(Theme.surface)
@@ -42,10 +66,36 @@ struct FigmaDesignView: View {
             await model.load()
             if let key = ref.fileKey { await model.open(key: key, pageId: ref.pageId) }
         }
+        .confirmationDialog("Discard unsaved changes?", isPresented: Binding(get: { unsavedAsk != nil }, set: { if !$0 { unsavedAsk = nil } }), titleVisibility: .visible, presenting: unsavedAsk) { ask in
+            Button("Discard changes", role: .destructive) { ask.proceed() }
+            Button("Keep editing", role: .cancel) {}
+        } message: { ask in
+            Text("Not stored on the server yet: \(ask.names.map { Self.clip($0, 40) }.joined(separator: ", ")).")
+        }
+        .onChange(of: openCanvasKeys) { _, keys in canvases.retain(keys) }
+        .onAppear { store.figmaLeaveGuard = { proceed in guarded(proceed) } }
+        .onDisappear { if store.viewingFigma == nil { store.figmaLeaveGuard = nil }; canvases.removeAll() }
         .background {
-            Button("") { onClose() }.keyboardShortcut("[", modifiers: .command).disabled(store.showPalette)
+            Button("") { guarded(onClose) }.keyboardShortcut("[", modifiers: .command).disabled(store.showPalette)
                 .buttonStyle(.plain).frame(width: 0, height: 0).opacity(0).accessibilityHidden(true)
         }
+    }
+
+    /// The cache keys of the open page tabs (a closed tab, or a page that was updated, loses its model).
+    private var openCanvasKeys: Set<String> {
+        Set(model.openPages.compactMap { id in model.page(id)?.canvasId.map { "\($0)#\(model.pageRevision[id] ?? 0)" } })
+    }
+
+    /// The canvas model of the selected page, if it has one.
+    private var currentCanvas: CanvasViewerModel? {
+        guard case .page(let id) = model.tab, let p = model.page(id), let cid = p.canvasId, !model.importing.contains(id), model.importErrors[id] == nil else { return nil }
+        return canvases.model("\(cid)#\(model.pageRevision[id] ?? 0)") { canvasModel(cid, p.name) }
+    }
+
+    private func canvasModel(_ cid: String, _ name: String) -> CanvasViewerModel {
+        let m = CanvasViewerModel(ref: CanvasRef(workspaceId: model.workspaceId, id: cid, name: name), service: store.api)
+        m.onSaved = { store.noteCanvasSaved($0) }
+        return m
     }
 
     private func showKeys() {
@@ -57,7 +107,7 @@ struct FigmaDesignView: View {
 
     private var toolbar: some View {
         HStack(alignment: .firstTextBaseline, spacing: 10) {
-            ViewerBackButton(help: "Back (⌘[)", action: onClose)
+            ViewerBackButton(help: "Back (⌘[)", action: { guarded(onClose) })
             VStack(alignment: .leading, spacing: 2) {
                 Text(model.file?.name ?? "Figma").font(Theme.font(15, .bold)).tracking(-0.3).foregroundStyle(Theme.textStrong)
                     .lineLimit(1).truncationMode(.middle)
@@ -110,7 +160,7 @@ struct FigmaDesignView: View {
                 HStack(spacing: 4) {
                     ForEach(model.openPages, id: \.self) { id in
                         FigmaTab(title: model.page(id)?.name ?? id, icon: nil, selected: model.tab == .page(id), closable: true,
-                                 action: { model.tab = .page(id) }, close: { model.closeTab(id) })
+                                 action: { model.tab = .page(id) }, close: { guarded(keys: canvasKey(id).map { [$0] } ?? []) { model.closeTab(id) } })
                             .motionTransition(Motion.item)
                     }
                 }
@@ -151,7 +201,7 @@ struct FigmaDesignView: View {
     private func updateLabelButton(_ date: Date) -> some View {
         let l = model.updateLabel(at: date)
         let warn: Bool = { if case .failed = model.update { return true }; if case .partial = model.update { return true }; return model.limitedUntil != nil }()
-        return Button { Task { await model.updateFile() } } label: {
+        return Button { guarded { Task { await model.updateFile() } } } label: {
             HStack(spacing: 6) {
                 if model.update == .checking { ProgressView().controlSize(.small).scaleEffect(0.6).frame(width: 12, height: 12) }
                 else { Image(systemName: warn ? "exclamationmark.triangle.fill" : "arrow.triangle.2.circlepath").font(.system(size: 11, weight: .semibold)) }
@@ -191,9 +241,9 @@ struct FigmaDesignView: View {
                 VStack(spacing: 0) {
                     if p.removed == true { banner("Figma no longer lists this page. This is the last copy that was imported.") }
                     else if p.truncated { banner("This page is larger than the 20,000-node limit, so part of it is left out.") }
-                    CanvasViewer(ref: CanvasRef(workspaceId: model.workspaceId, id: cid, name: p.name), api: store.api, embedded: true,
-                                 onSaved: { store.noteCanvasSaved($0) }, onClose: {})
-                        .id("\(cid)#\(model.pageRevision[id] ?? 0)")
+                    let key = "\(cid)#\(model.pageRevision[id] ?? 0)"
+                    CanvasViewer(model: canvases.model(key) { canvasModel(cid, p.name) }, embedded: true)
+                        .id(key)
                 }
             } else {
                 state(spinner: false, "“\(Self.clip(p.name))” is not imported yet", "Import it to open it here as a canvas.", action: ("Import page", { Task { await model.importPage(id) } }))
@@ -273,7 +323,7 @@ struct FigmaDesignOverlay: ViewModifier {
         content
             .overlay {
                 if let f = store.viewingFigma {
-                    FigmaDesignView(ref: f, api: store.api, onClose: { store.closeFigma() })
+                    FigmaDesignView(ref: f, api: store.api, onClose: { store.closeFigma(force: true) })
                         .id(f.id)
                         .motionTransition(Motion.overlay)
                 }
@@ -284,5 +334,63 @@ struct FigmaDesignOverlay: ViewModifier {
             .onChange(of: store.viewingArtifact?.id) { if store.viewingArtifact != nil { store.closeFigma() } }
             .onChange(of: store.viewingPR?.id) { if store.viewingPR != nil { store.closeFigma() } }
             .onChange(of: store.viewingCanvas?.id) { if store.viewingCanvas != nil { store.closeFigma() } }
+    }
+}
+
+/// One canvas model per open page tab: coming back to a tab shows the same model (no new download, no lost unsaved edit).
+/// `retain` drops the models of tabs that were closed or refreshed. A model with edits the server doesn't have yet is saved
+/// first (and torn down after), never dropped under them; `settleAll` is how the view asks before a user-made close.
+@MainActor
+final class CanvasModelCache {
+    private(set) var models: [String: CanvasViewerModel] = [:]
+
+    func model(_ key: String, make: () -> CanvasViewerModel) -> CanvasViewerModel {
+        if let m = models[key] { return m }
+        let m = make()
+        models[key] = m
+        return m
+    }
+
+    func existing(_ key: String) -> CanvasViewerModel? { models[key] }
+
+    /// The names of the pages with edits the server doesn't have (of `keys` only, when given).
+    func unsavedNames(in keys: Set<String>? = nil) -> [String] {
+        models.filter { keys?.contains($0.key) ?? true }.values.filter(\.hasUnsaved).map(\.ref.name).sorted()
+    }
+
+    /// Saves the pending edits of `keys` (all pages when nil); the names of the pages that still have unsaved ones (a failed save, a conflict).
+    func settleAll(_ keys: Set<String>? = nil) async -> [String] {
+        for (k, m) in Array(models) where m.hasUnsaved && (keys?.contains(k) ?? true) { _ = await m.settle() }
+        return unsavedNames(in: keys)
+    }
+
+    /// Runs `proceed` once the edits of `keys` (all pages when nil) are stored; when some can't be, `ask` gets the page names and a
+    /// `proceed` that also approves dropping them. Only the pages that are closing are asked about.
+    func leave(_ keys: Set<String>? = nil, _ proceed: @escaping () -> Void, ask: @escaping ([String], @escaping () -> Void) -> Void) {
+        Task {
+            let names = await settleAll(keys)
+            if names.isEmpty { proceed() } else { ask(names) { [weak self] in self?.discardApprovedUntil = Date().addingTimeInterval(5); proceed() } }
+        }
+    }
+
+    func retain(_ keys: Set<String>) {
+        for (k, m) in models where !keys.contains(k) { models[k] = nil; release(m) }
+    }
+
+    func removeAll() { retain([]) }
+
+    /// Set when the user answered "Discard changes": only then is a model with an unstored edit torn down.
+    private var discardApprovedUntil = Date.distantPast
+    private var discardApproved: Bool { Date() < discardApprovedUntil }
+    /// Models whose edit could not be stored and was not discarded: kept alive (and asked about again) instead of dropped.
+    private var parked: [CanvasViewerModel] = []
+
+    /// Torn down once its last edit is stored. An edit that can't be stored is never dropped silently: the model is parked.
+    private func release(_ m: CanvasViewerModel) {
+        guard m.hasUnsaved, !discardApproved else { m.tearDown(); return }
+        Task { [weak self] in
+            _ = await m.settle()
+            if m.hasUnsaved { self?.parked.append(m) } else { m.tearDown() }
+        }
     }
 }

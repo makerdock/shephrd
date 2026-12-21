@@ -60,12 +60,22 @@ struct FigmaRef: Hashable, Identifiable {
 }
 
 extension AppStore {
-    /// Opens the design workspace (the Files grid; with `fileKey`/`pageId` straight into a page).
+    /// Opens the design workspace (the Files grid; with `fileKey`/`pageId` straight into a page). Replacing another open file or page
+    /// leaves it first, so edits not stored yet are saved or asked about.
     func openFigma(workspaceId: String, fileKey: String? = nil, pageId: String? = nil) {
+        let ref = FigmaRef(workspaceId: workspaceId, fileKey: fileKey, pageId: pageId)
+        if let open = viewingFigma, open != ref, let guardLeave = figmaLeaveGuard {
+            guardLeave { [weak self] in self?.showFigma(ref) }
+            return
+        }
+        showFigma(ref)
+    }
+
+    private func showFigma(_ ref: FigmaRef) {
         viewingArtifact = nil
         viewingPR = nil
         viewingCanvas = nil
-        viewingFigma = FigmaRef(workspaceId: workspaceId, fileKey: fileKey, pageId: pageId)
+        viewingFigma = ref
     }
 
     /// A canvas row: a Figma page opens in the design workspace, anything else in the plain viewer.
@@ -73,8 +83,14 @@ extension AppStore {
         if let s = c.source, s.isFigma { openFigma(workspaceId: c.workspaceId, fileKey: s.fileKey, pageId: s.pageId) } else { openCanvas(c) }
     }
 
-    func closeFigma() {
+    /// Leaves the design workspace. Through the view's guard (edits the server doesn't have are saved first, or asked about)
+    /// unless `force`, which is what the guard itself calls once it is satisfied.
+    func closeFigma(force: Bool = false) {
         guard let f = viewingFigma else { return }
+        if !force, let guardLeave = figmaLeaveGuard {
+            guardLeave { [weak self] in self?.closeFigma(force: true) }
+            return
+        }
         viewingFigma = nil
         Task { await loadCanvases(f.workspaceId) }
     }
