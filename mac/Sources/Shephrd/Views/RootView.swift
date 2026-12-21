@@ -57,6 +57,9 @@ struct RootView: View {
     /// The chat sits left of the page while the Figma design view is open (the mockup: chat, file panel, tabs and canvas), right everywhere else.
     private var chatSide: ChatSide { store.viewingFigma != nil ? .leading : .trailing }
 
+    /// The collapsed sidebar's controls (traffic lights, toggle) follow the window's left edge: over the chat when it sits there.
+    private var controlsAboveChat: Bool { layout.sidebarCollapsed && sideChatShown && chatSide == .leading }
+
     /// The design view's page needs room (its file panel and a canvas). Narrower than that (and only while it is open), the chat collapses (the preference is
     /// untouched, it comes back when the window grows). Other pages keep their old behavior.
     @State private var chatSqueezed = false
@@ -79,7 +82,7 @@ struct RootView: View {
             VStack(spacing: 0) {
                 HStack(spacing: 0) {
                     // Collapsed, the traffic lights sit over the header row: it makes room for them, then the toggle.
-                    if layout.sidebarCollapsed { CollapsedSidebarControls().transition(.opacity) }
+                    if layout.sidebarCollapsed && !controlsAboveChat { CollapsedSidebarControls().transition(.opacity) }
                     // The header of the page shown; a different header fades up with its page.
                     ZStack {
                         if let idea = store.selectedIdea { IdeaHeader(idea: idea) } else if store.showMachines { OverviewHeader(title: "Machines") } else if store.showOverview { OverviewHeader() } else { TabStripView() }
@@ -132,8 +135,14 @@ struct RootView: View {
                 // The side chat's slot, now holding the real panel: the selected Workspace's chats (`SideChatPanel`).
                 // On the Overview or an idea page it keeps showing the last selected Workspace's.
                 // One instance: `ChatSlotLayout` gives it the leading or the trailing edge, so moving sides keeps its state.
-                SideChatContainer(side: chatSide) { SideChatPanel() }
-                    .motionTransition(Motion.panel(chatSide == .leading ? .leading : .trailing))
+                VStack(spacing: 0) {
+                    // Collapsed sidebar, chat on the window's left edge: the traffic lights and the sidebar toggle sit over the chat's column.
+                    if controlsAboveChat {
+                        HStack(spacing: 0) { CollapsedSidebarControls(); Spacer(minLength: 0) }.frame(height: Theme.tabStripHeight)
+                    }
+                    SideChatContainer(side: chatSide) { SideChatPanel() }
+                }
+                .motionTransition(Motion.panel(chatSide == .leading ? .leading : .trailing))
             }
             }
             .onGeometryChange(for: Bool.self) { $0.size.width < Self.squeezeFloor } action: { chatSqueezed = $0 }

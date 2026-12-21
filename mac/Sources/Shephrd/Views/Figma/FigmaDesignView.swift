@@ -119,7 +119,7 @@ struct FigmaDesignView: View {
             .frame(minWidth: 170, alignment: .leading)
             .layoutPriority(1)
             Spacer(minLength: 12)
-            connectionChip
+            connectionChip.fixedSize().layoutPriority(2)
         }
         .padding(.horizontal, 16).padding(.vertical, 12)
     }
