@@ -128,6 +128,7 @@ struct ShephrdApp: App {
         if let i = args.firstIndex(of: "--render-plan-todos"), i + 1 < args.count { PlanTodosSnapshot.renderAndExit(to: args[i + 1]) }
         if let i = args.firstIndex(of: "--render-session-needs-you"), i + 1 < args.count { SessionNeedsYouSnapshot.renderAndExit(to: args[i + 1]) }
         if let i = args.firstIndex(of: "--render-attachments"), i + 1 < args.count { AttachmentsSnapshot.renderAndExit(to: args[i + 1]) }
+        if let i = args.firstIndex(of: "--render-composer-focus"), i + 1 < args.count { ComposerFocusSnapshot.renderAndExit(to: args[i + 1]) }
         if let i = args.firstIndex(of: "--render-slash"), i + 1 < args.count { SlashSnapshot.renderAndExit(to: args[i + 1]) }
         if let i = args.firstIndex(of: "--render-sent-attachments"), i + 1 < args.count { SentAttachmentsSnapshot.renderAndExit(to: args[i + 1]) }
         if let i = args.firstIndex(of: "--render-project-header"), i + 1 < args.count { ProjectHeaderSnapshot.renderAndExit(to: args[i + 1]) }
