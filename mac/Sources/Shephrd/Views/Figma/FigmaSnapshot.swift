@@ -183,8 +183,10 @@ enum FigmaSnapshot {
             ComposerChip(chip: CanvasChip(canvasId: "cnv-a1b2c3d4e6", version: 3, nodeIds: []), canvasName: "Cover"),
             ComposerChip(chip: CanvasChip(canvasId: "cnv-a1b2c3d4e6", version: 3, nodeIds: ["f1", "g1", "b1"]), canvasName: "Onboarding / welcome back"),
         ]
+        store.setSideChatMount(paneId: AppStore.agentPane("wA"), workspaceId: "wA")
         shot("design-wide-chips", wide, design: true)
         store.composerChips["wA"] = nil
+        store.sideChat.mounts = [:]
         shot("design-narrow", narrow, design: true)
         shot("design-narrow-collapsed-sidebar", narrow, collapsedSidebar: true, design: true)
         shot("design-very-narrow", NSSize(width: 800, height: 700), design: true)
