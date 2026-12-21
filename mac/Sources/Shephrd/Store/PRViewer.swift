@@ -41,8 +41,11 @@ extension AppStore {
             NSWorkspace.shared.open(u)
             return
         }
-        viewingArtifact = nil
-        viewingPR = PRRef(url: url, repo: parsed.repo, number: parsed.number, workspaceId: ws, orchestratorId: orchestratorId)
+        let ref = PRRef(url: url, repo: parsed.repo, number: parsed.number, workspaceId: ws, orchestratorId: orchestratorId)
+        leavingFigma { [weak self] in
+            self?.viewingArtifact = nil
+            self?.viewingPR = ref
+        }
     }
 
     /// Which Workspace's routes read a PR: the caller's, else the one whose PR lists hold it, else the Session's, else the

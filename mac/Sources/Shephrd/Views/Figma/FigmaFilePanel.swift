@@ -6,6 +6,10 @@ import SwiftUI
 struct FigmaFilePanel: View {
     enum Section: String, CaseIterable, Identifiable { case pages = "Pages", layers = "Layers", components = "Components"; var id: String { rawValue } }
 
+    /// The panel's width, and the least it narrows to in a narrow window (`ChatSlotMetrics`).
+    static let width: CGFloat = 252
+    static let minWidth: CGFloat = 200
+
     @Environment(AppStore.self) private var store
     var model: FigmaDesignModel
     /// The open page's canvas model (nil: no page open or not loaded yet).
@@ -37,7 +41,7 @@ struct FigmaFilePanel: View {
             case .components: components
             }
         }
-        .frame(width: 252)
+        .frame(minWidth: Self.minWidth, idealWidth: Self.width, maxWidth: Self.width)
         .frame(maxHeight: .infinity, alignment: .top)
         .background(Theme.sheet)
         .accessibilityElement(children: .contain)

@@ -231,6 +231,88 @@ final class SideChatMountTests: XCTestCase {
         XCTAssertLessThanOrEqual(afterCommit["needsYouBar", default: 0], 2, "the drop reflowed the bar more than once: \(afterCommit)")
     }
 
+    // MARK: - The chat on the left (the Figma design view)
+
+    private final class Frames { var page: CGRect = .zero; var chat: CGRect = .zero }
+
+    private struct SlotHarness: View {
+        var side: ChatSide
+        var pageIdeal: CGFloat
+        var frames: Frames
+        var body: some View {
+            ChatSlotLayout(side: side, pageIdeal: pageIdeal) {
+                Color.blue.background(GeometryReader { g in Color.clear.onAppear { frames.page = g.frame(in: .named("slot")) }.onChange(of: g.size) { frames.page = g.frame(in: .named("slot")) } })
+                Color.red.frame(minWidth: 316, idealWidth: 396, maxWidth: 396)
+                    .background(GeometryReader { g in Color.clear.onAppear { frames.chat = g.frame(in: .named("slot")) }.onChange(of: g.size) { frames.chat = g.frame(in: .named("slot")) } })
+            }
+            .coordinateSpace(name: "slot")
+        }
+    }
+
+    private func slot(_ side: ChatSide, width: CGFloat, pageIdeal: CGFloat = 0) -> Frames {
+        let f = Frames()
+        let window = TestWindow.make(SlotHarness(side: side, pageIdeal: pageIdeal, frames: f), size: NSSize(width: width, height: 400))
+        settle(window, 0.2)
+        return f
+    }
+
+    /// One layout for both sides: the chat on the leading edge puts the page after it, on the trailing edge before it.
+    func testTheChatSlotPlacesTheChatOnEitherEdge() {
+        let left = slot(.leading, width: 1200)
+        XCTAssertEqual(left.chat.minX, 0, accuracy: 0.5)
+        XCTAssertEqual(left.page.minX, left.chat.width, accuracy: 0.5)
+        XCTAssertEqual(left.chat.width, 396, accuracy: 0.5)
+        let right = slot(.trailing, width: 1200)
+        XCTAssertEqual(right.page.minX, 0, accuracy: 0.5)
+        XCTAssertEqual(right.chat.maxX, 1200, accuracy: 0.5)
+        XCTAssertEqual(right.page.width, 1200 - 396, accuracy: 0.5)
+    }
+
+    /// Narrow: the chat gives up width (down to its lower bound) before the page gets less than its ideal.
+    func testTheChatNarrowsBeforeThePageDoes() {
+        // 1000 wide, the page wants 700: the chat gets 300 (above its 316 floor, so it takes the floor).
+        let tight = slot(.leading, width: 1000, pageIdeal: 700)
+        XCTAssertEqual(tight.chat.width, 316, accuracy: 0.5, "narrowed to its lower bound")
+        XCTAssertEqual(tight.page.width, 684, accuracy: 0.5, "the page gives up the rest, after the chat is at its floor")
+        let roomy = slot(.leading, width: 1100, pageIdeal: 700)
+        XCTAssertEqual(roomy.chat.width, 396, accuracy: 0.5)
+        XCTAssertGreaterThanOrEqual(roomy.page.width, 700)
+        let between = slot(.leading, width: 1050, pageIdeal: 700)
+        XCTAssertEqual(between.chat.width, 350, accuracy: 0.5, "narrows smoothly")
+    }
+
+    /// The same page-count budget as the right side: with the design view open and the chat on the left, a peek and a resize drag
+    /// don't re-evaluate the page, and the drop reflows it once.
+    func testPeekAndResizeOnTheLeftDoNotReevaluateThePage() throws {
+        let p = prefs()
+        let store = try largeStore(p)
+        let layout = LayoutPrefs(defaults: p)
+        layout.sidebarCollapsed = true
+        layout.sideChatOpen = true
+        let driver = ShellDriver()
+        RenderProbe.reset()
+        RenderProbe.enabled = true
+        store.viewingFigma = FigmaRef(workspaceId: "wA", fileKey: nil, pageId: nil)
+        let window = TestWindow.make(Harness(driver: driver).environment(store).environment(layout).environment(\.renderingSnapshot, true),
+                                     size: NSSize(width: 1600, height: 1000))
+        settle(window, 1.0)
+        settle(window, 0.3)
+        RenderProbe.reset()
+        for _ in 0..<20 { driver.peek.toggle(); settle(window, 0.02) }
+        XCTAssertEqual(RenderProbe.counts["root", default: 0], 0, "peek re-evaluated the window: \(RenderProbe.counts)")
+        XCTAssertEqual(RenderProbe.counts["workspacePage", default: 0], 0, "peek re-evaluated the page: \(RenderProbe.counts)")
+        RenderProbe.reset()
+        for i in 0..<24 { driver.dragWidth = LayoutPrefs.sideChatRange.lowerBound + CGFloat(i) * 10; settle(window, 0.02) }
+        XCTAssertEqual(RenderProbe.counts["root", default: 0], 0, "a drag re-evaluated the window: \(RenderProbe.counts)")
+        XCTAssertEqual(RenderProbe.counts["workspacePage", default: 0], 0, "a drag re-evaluated the page: \(RenderProbe.counts)")
+        RenderProbe.reset()
+        layout.sideChatWidthLeft = 520
+        driver.dragWidth = nil
+        settle(window, 0.3)
+        XCTAssertLessThanOrEqual(RenderProbe.counts["workspacePage", default: 0], 2, "the drop reflowed the page more than once: \(RenderProbe.counts)")
+        XCTAssertEqual(layout.sideChatWidth, LayoutPrefs.defaultSideChatWidth, "the right side's width is its own")
+    }
+
     /// #177: collapsing and expanding the floating Needs-you bar next to the open side chat reflows the page once per
     /// toggle (bounded), and once the animation is over nothing re-evaluates on its own: no GeometryReader → state →
     /// layout loop. The pill shows while collapsed, the bar while expanded.

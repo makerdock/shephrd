@@ -52,6 +52,9 @@ extension APIClient: FigmaService {
 }
 
 /// The design workspace the Mac shows for a Workspace (`AppStore.viewingFigma`): its Files grid, and optionally the file and page to open.
+/// The design view's leave guard: runs `proceed` when it is fine to leave, `cancel` when the user chose "Keep editing".
+typealias FigmaLeaveGuard = (_ proceed: @escaping () -> Void, _ cancel: @escaping () -> Void) -> Void
+
 struct FigmaRef: Hashable, Identifiable {
     var workspaceId: String
     var fileKey: String?
@@ -65,13 +68,14 @@ extension AppStore {
     func openFigma(workspaceId: String, fileKey: String? = nil, pageId: String? = nil) {
         let ref = FigmaRef(workspaceId: workspaceId, fileKey: fileKey, pageId: pageId)
         if let open = viewingFigma, open != ref, let guardLeave = figmaLeaveGuard {
-            guardLeave { [weak self] in self?.showFigma(ref) }
+            guardLeave({ [weak self] in self?.showFigma(ref) }, {})
             return
         }
         showFigma(ref)
     }
 
     private func showFigma(_ ref: FigmaRef) {
+        figmaBaseline = NavSnapshot(self)
         viewingArtifact = nil
         viewingPR = nil
         viewingCanvas = nil
@@ -88,10 +92,55 @@ extension AppStore {
     func closeFigma(force: Bool = false) {
         guard let f = viewingFigma else { return }
         if !force, let guardLeave = figmaLeaveGuard {
-            guardLeave { [weak self] in self?.closeFigma(force: true) }
+            // It is called after a navigation changed the selection (the sidebar, a tab): "Keep editing" puts that back.
+            guardLeave({ [weak self] in self?.closeFigma(force: true) }, { [weak self] in self?.restoreFigmaNavigation() })
             return
         }
         viewingFigma = nil
         Task { await loadCanvases(f.workspaceId) }
+    }
+
+    /// Opens a reader (artifact, PR, canvas) over the design view: asks the view's guard first and only then changes anything, so
+    /// "Keep editing" leaves the page, the sidebar highlight and the side chat exactly as they were. `go` sets the reader's state.
+    func leavingFigma(then go: @escaping () -> Void) {
+        guard viewingFigma != nil, let guardLeave = figmaLeaveGuard else { go(); return }
+        guardLeave({ [weak self] in self?.closeFigma(force: true); go() }, {})
+    }
+
+    /// "Keep editing" after a navigation that had already happened (a sidebar row, a tab, ⌘-arrows set the selection before the view
+    /// could ask): puts the selection and the readers back as they were when the design view opened.
+    func restoreFigmaNavigation() {
+        guard let b = figmaBaseline else { return }
+        b.restore(self)
+    }
+}
+
+/// What the sidebar highlight and the page area showed when the design view opened.
+@MainActor
+struct NavSnapshot {
+    var workspaceId: String?
+    var tab: TabSelection?
+    var overview: Bool
+    var machines: Bool
+    var ideaId: String?
+
+    init(_ s: AppStore) {
+        workspaceId = s.selectedWorkspaceId
+        tab = s.selectedWorkspace.flatMap { s.tabByWorkspace[$0.id] }
+        overview = s.showOverview
+        machines = s.showMachines
+        ideaId = s.selectedIdeaId
+    }
+
+    /// Order matters: the Workspace first (it may leave the Overview), then the Overview (it clears the idea and Machines).
+    func restore(_ s: AppStore) {
+        if s.selectedWorkspaceId != workspaceId { s.selectedWorkspaceId = workspaceId }
+        if let ws = workspaceId, let tab, s.tabByWorkspace[ws] != tab { s.tabByWorkspace[ws] = tab }
+        if s.showOverview != overview { s.showOverview = overview }
+        if s.selectedIdeaId != ideaId { s.selectedIdeaId = ideaId }
+        if s.showMachines != machines { s.showMachines = machines }
+        s.viewingArtifact = nil
+        s.viewingPR = nil
+        s.viewingCanvas = nil
     }
 }

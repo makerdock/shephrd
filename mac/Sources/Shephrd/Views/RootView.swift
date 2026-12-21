@@ -52,7 +52,18 @@ struct RootView: View {
     }
 
     /// The side chat's panel is shown unless a reader covers it, or the Overview's Supervisor page (the same chat) is open.
-    private var sideChatShown: Bool { layout.sideChatOpen && !store.readerOpen && !store.supervisorPageShowing }
+    private var sideChatShown: Bool { layout.sideChatOpen && !store.readerOpen && !store.supervisorPageShowing && !(chatSqueezed && store.viewingFigma != nil) }
+
+    /// The chat sits left of the page while the Figma design view is open (the mockup: chat, file panel, tabs and canvas), right everywhere else.
+    private var chatSide: ChatSide { store.viewingFigma != nil ? .leading : .trailing }
+
+    /// The collapsed sidebar's controls (traffic lights, toggle) follow the window's left edge: over the chat when it sits there.
+    private var controlsAboveChat: Bool { layout.sidebarCollapsed && sideChatShown && chatSide == .leading }
+
+    /// The design view's page needs room (its file panel and a canvas). Narrower than that (and only while it is open), the chat collapses (the preference is
+    /// untouched, it comes back when the window grows). Other pages keep their old behavior.
+    @State private var chatSqueezed = false
+    private static let squeezeFloor = ChatSlotMetrics.chatLowerBound + ChatSlotMetrics.designPageFloor
 
     @ViewBuilder private var shell: some View {
         let _ = RenderProbe.hit("root")
@@ -67,10 +78,11 @@ struct RootView: View {
                     .padding(Theme.panelInset)
                     .motionTransition(Motion.panel(.leading))
             }
+            ChatSlotLayout(side: chatSide, pageIdeal: store.viewingFigma != nil ? ChatSlotMetrics.designPageIdeal : 0) {
             VStack(spacing: 0) {
                 HStack(spacing: 0) {
                     // Collapsed, the traffic lights sit over the header row: it makes room for them, then the toggle.
-                    if layout.sidebarCollapsed { CollapsedSidebarControls().transition(.opacity) }
+                    if layout.sidebarCollapsed && !controlsAboveChat { CollapsedSidebarControls().transition(.opacity) }
                     // The header of the page shown; a different header fades up with its page.
                     ZStack {
                         if let idea = store.selectedIdea { IdeaHeader(idea: idea) } else if store.showMachines { OverviewHeader(title: "Machines") } else if store.showOverview { OverviewHeader() } else { TabStripView() }
@@ -122,14 +134,24 @@ struct RootView: View {
             if sideChatShown {
                 // The side chat's slot, now holding the real panel: the selected Workspace's chats (`SideChatPanel`).
                 // On the Overview or an idea page it keeps showing the last selected Workspace's.
-                SideChatContainer { SideChatPanel() }
-                    .motionTransition(Motion.panel(.trailing))
+                // One instance: `ChatSlotLayout` gives it the leading or the trailing edge, so moving sides keeps its state.
+                VStack(spacing: 0) {
+                    // Collapsed sidebar, chat on the window's left edge: the traffic lights and the sidebar toggle sit over the chat's column.
+                    if controlsAboveChat {
+                        HStack(spacing: 0) { CollapsedSidebarControls(); Spacer(minLength: 0) }.frame(height: Theme.tabStripHeight)
+                    }
+                    SideChatContainer(side: chatSide) { SideChatPanel() }
+                }
+                .motionTransition(Motion.panel(chatSide == .leading ? .leading : .trailing))
             }
+            }
+            .onGeometryChange(for: Bool.self) { $0.size.width < Self.squeezeFloor } action: { chatSqueezed = $0 }
         }
         .background(Theme.canvas)
         // The panels open and close at the pace of a page (`Motion.page`), whatever animation asked for it.
         .motion(Motion.page, value: layout.sidebarCollapsed)
         .motion(Motion.page, value: sideChatShown)
+        .motion(Motion.page, value: chatSide)
         // Collapsed: the left edge peeks the sidebar in over the page (its own hover state; the page never relayouts).
         .overlay(alignment: .topLeading) {
             if layout.sidebarCollapsed { SidebarPeek() }
@@ -214,6 +236,18 @@ struct RootView: View {
 }
 
 struct IdentifiedString: Identifiable { var id: String }
+
+/// The design view's width budget for `ChatSlotLayout` (points). Order when the window narrows: the chat narrows to its lower bound,
+/// then the file panel narrows (its own minimum, `FigmaFilePanel`), then the chat collapses.
+enum ChatSlotMetrics {
+    /// The chat's slot at its narrowest: the width range's lower bound plus the inset on both sides.
+    static let chatLowerBound = LayoutPrefs.sideChatRange.lowerBound + 2 * Theme.panelInset
+    /// The page with its file panel at full width (`FigmaFilePanel.width`) and a usable canvas.
+    static let designPageIdeal = FigmaFilePanel.width + 1 + canvasFloor
+    /// The page with the file panel at its minimum: below this the chat collapses.
+    static let designPageFloor = FigmaFilePanel.minWidth + 1 + canvasFloor
+    static let canvasFloor: CGFloat = 360
+}
 
 /// "Open in side chat" anywhere (`AppStore.openInSideChat(paneId:)`): the store mounted the pane, the window opens the
 /// panel. Also the Subagents sheet's focus hand-back, which skips the main composer when the sheet closed for that.

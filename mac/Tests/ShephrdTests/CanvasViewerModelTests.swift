@@ -177,7 +177,7 @@ final class CanvasViewerModelTests: XCTestCase {
         store.viewingFigma = FigmaRef(workspaceId: "w1", fileKey: "K1", pageId: nil)
         var asked: [String]?
         var proceed: (() -> Void)?
-        store.figmaLeaveGuard = { go in cache.leave(nil, go, ask: { names, p in asked = names; proceed = p }) }
+        store.figmaLeaveGuard = { go, _ in cache.leave(nil, go, ask: { names, p in asked = names; proceed = p }) }
         s.failAlways = URLError(.notConnectedToInternet)
         m.handle(.save(baseVersion: 3, scene: scene("mine")))
         await settle()
@@ -258,6 +258,99 @@ final class CanvasViewerModelTests: XCTestCase {
         XCTAssertEqual(asked, ["Home"])
         proceed?()
         XCTAssertFalse(closed)
+    }
+
+    /// The guard decides before a reader opens: "Keep editing" leaves the sidebar highlight, `viewingArtifact` and the page as they were.
+    func testKeepEditingAfterOpeningAnArtifactChangesNothing() async {
+        let s = FakeCanvasService(version: 3)
+        let m = make(s)
+        await m.load()
+        let cache = CanvasModelCache()
+        _ = cache.model("A#0") { m }
+        let store = AppStore(demo: true)
+        DemoData.load(into: store)
+        store.showOverview = false
+        store.select(workspace: "wA")
+        store.openFigma(workspaceId: "wA", fileKey: "K1", pageId: nil)
+        let sidebar = ShellRoute.sidebarSelection(store)
+        var asked: [String]?
+        var proceed: (() -> Void)?
+        var cancel: (() -> Void)?
+        store.figmaLeaveGuard = { go, no in cache.leave(nil, go, ask: { names, p in asked = names; proceed = p; cancel = no }) }
+        s.failAlways = URLError(.notConnectedToInternet)
+        m.handle(.save(baseVersion: 3, scene: scene("mine")))
+        await settle()
+        let a = Artifact(id: "art-a1b2c3d4e5f6", workspaceId: "wA", orchestratorId: nil, ownerName: nil, title: "Plan", kind: .plan, format: .html,
+                         summary: nil, files: 1, bytes: 1, version: 1, createdAt: 0, updatedAt: 0, path: "/api/artifacts/art-a1b2c3d4e5f6/")
+        store.artifacts["wA"] = [a]
+        store.openArtifact(a.id)
+        await settle(); await settle()
+        XCTAssertEqual(asked, ["Home"])
+        XCTAssertNil(store.viewingArtifact, "nothing opened under the question")
+        XCTAssertNotNil(store.viewingFigma)
+        XCTAssertEqual(ShellRoute.sidebarSelection(store), sidebar)
+        cancel?()   // Keep editing
+        XCTAssertNil(store.viewingArtifact)
+        XCTAssertNotNil(store.viewingFigma, "still in the design view")
+        XCTAssertFalse(store.readerOpen, "so the side chat is not hidden")
+        // Discard goes through.
+        store.openArtifact(a.id)
+        await settle(); await settle()
+        proceed?()
+        XCTAssertEqual(store.viewingArtifact?.id, a.id)
+        XCTAssertNil(store.viewingFigma)
+    }
+
+    /// A sidebar row sets the selection before the view can ask; "Keep editing" puts it back.
+    func testKeepEditingAfterAnotherWorkspaceWasPickedRestoresTheSelection() async {
+        let s = FakeCanvasService(version: 3)
+        let m = make(s)
+        await m.load()
+        let cache = CanvasModelCache()
+        _ = cache.model("A#0") { m }
+        let store = AppStore(demo: true)
+        DemoData.load(into: store)
+        store.showOverview = false
+        store.select(workspace: "wA")
+        store.openFigma(workspaceId: "wA", fileKey: "K1", pageId: nil)
+        var cancel: (() -> Void)?
+        store.figmaLeaveGuard = { go, no in cache.leave(nil, go, ask: { _, _ in cancel = no }) }
+        s.failAlways = URLError(.notConnectedToInternet)
+        m.handle(.save(baseVersion: 3, scene: scene("mine")))
+        await settle()
+        store.select(workspace: "wB")      // the sidebar row
+        store.closeFigma()                  // what the shell does on the route change
+        await settle(); await settle()
+        cancel?()
+        XCTAssertEqual(store.selectedWorkspaceId, "wA")
+        XCTAssertEqual(ShellRoute.sidebarSelection(store), "workspace:wA")
+        XCTAssertNotNil(store.viewingFigma)
+    }
+
+    /// One page's Discard covers that page only: another failing page torn down within the 5 s still keeps its edit (parked, asked again).
+    func testADiscardIsScopedToItsPage() async {
+        let sa = FakeCanvasService(version: 3), sb = FakeCanvasService(version: 3)
+        let ma = make(sa), mb = make(sb)
+        await ma.load(); await mb.load()
+        let cache = CanvasModelCache()
+        _ = cache.model("A#0") { ma }
+        _ = cache.model("B#0") { mb }
+        sa.failAlways = URLError(.notConnectedToInternet)
+        sb.failAlways = URLError(.notConnectedToInternet)
+        ma.handle(.save(baseVersion: 3, scene: scene("a")))
+        mb.handle(.save(baseVersion: 3, scene: scene("b")))
+        await settle()
+        var proceed: (() -> Void)?
+        cache.leave(["A#0"], {}, ask: { _, p in proceed = p })
+        await settle(); await settle()
+        proceed?()
+        XCTAssertEqual(Set(cache.discardApprovedUntil.keys), ["A#0"], "only the page that was asked about")
+        // B goes away a moment later without its own answer.
+        cache.retain([])
+        await settle(); await settle()
+        XCTAssertTrue(mb.hasUnsaved)
+        XCTAssertEqual(cache.parked.count, 1, "B is parked, not torn down; A's Discard did not cover it")
+        XCTAssertNil(cache.discardApprovedUntil["A#0"], "A's entry is cleared once A is gone")
     }
 
     func testTheCacheKeepsOneModelPerOpenPage() {
