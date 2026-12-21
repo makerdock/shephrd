@@ -232,12 +232,14 @@ export const PLUGIN_REPO = 'makerdock/shephrd';
 export function pluginRefreshScript(base: string): string {
   if (!REF_RE.test(base) || base.startsWith('-')) throw new PreworkInputError(`bad base ${JSON.stringify(base)}`);
   const tmp = `${PLUGIN_DIR}.tmp`;
-  return `refresh_plugin() {
+  return `${GIT_RETRY_SCRIPT}refresh_plugin() {
   rm -rf '${tmp}' && mkdir -p '${tmp}' || return 1
   if git cat-file -e 'origin/${base}:plugins/claude-code/.claude-plugin/plugin.json' 2>/dev/null && git cat-file -e 'origin/${base}:.claude-plugin/marketplace.json' 2>/dev/null; then
     git archive 'origin/${base}' .claude-plugin plugins/claude-code | tar -x -C '${tmp}' || return 1
   else
-    git clone --quiet --depth 1 'https://github.com/${PLUGIN_REPO}.git' '${tmp}/.src' || return 1
+    local ce; ce=$(mktemp)
+    gh_retry "$ce" git clone --quiet --depth 1 'https://github.com/${PLUGIN_REPO}.git' '${tmp}/.src' || { cat "$ce" >&2; rm -f "$ce"; return 1; }
+    rm -f "$ce"
     git -C '${tmp}/.src' archive HEAD .claude-plugin plugins/claude-code | tar -x -C '${tmp}' || return 1
     rm -rf '${tmp}/.src'
   fi
@@ -338,12 +340,12 @@ export function skillsInstallScript(skills: readonly BoxSkillSpec[] = builtinSki
     '  mkdir -p "$HOME/.claude/skills" && rm -rf "$HOME/.claude/skills/${name:?}" && mv "$src" "$HOME/.claude/skills/$name" && echo "$pin" > "$HOME/.claude/skills/$name/.shephrd-pin" && sync_agents "$name"',
     '}',
     'install_skill() {',
-    '  local name="$1" repo="$2" ref="$3" path="$4" tree="$5" pin t ok',
+    '  local name="$1" repo="$2" ref="$3" path="$4" tree="$5" pin t ok ef',
     '  pin="$repo@$ref"; [ -n "$tree" ] && pin="$pin#$tree"',
     '  [ "$(cat "$HOME/.claude/skills/$name/.shephrd-pin" 2>/dev/null)" = "$pin" ] && { sync_agents "$name"; return $?; }',
-    '  t=$(mktemp -d) || return 1',
-    '  git -C "$t" init --quiet && git -C "$t" fetch --quiet --depth 1 "https://github.com/$repo.git" "$ref" </dev/null && { [ -z "$tree" ] || [ "$(git -C "$t" rev-parse "FETCH_HEAD:$path")" = "$tree" ]; } && mkdir "$t/x" && git -C "$t" archive FETCH_HEAD "$path" | tar -x -C "$t/x" && [ -f "$t/x/$path/SKILL.md" ] || { rm -rf "${t:?}"; return 1; }',
-    '  place_skill "$name" "$t/x/$path" "$pin"; ok=$?; rm -rf "${t:?}"; return $ok',
+    '  t=$(mktemp -d) || return 1; ef=$(mktemp)',
+    '  git -C "$t" init --quiet && gh_retry "$ef" git -C "$t" fetch --quiet --depth 1 "https://github.com/$repo.git" "$ref" </dev/null && { [ -z "$tree" ] || [ "$(git -C "$t" rev-parse "FETCH_HEAD:$path")" = "$tree" ]; } && mkdir "$t/x" && git -C "$t" archive FETCH_HEAD "$path" | tar -x -C "$t/x" && [ -f "$t/x/$path/SKILL.md" ] || { cat "$ef" >&2; rm -f "$ef"; rm -rf "${t:?}"; return 1; }',
+    '  rm -f "$ef"; place_skill "$name" "$t/x/$path" "$pin"; ok=$?; rm -rf "${t:?}"; return $ok',
     '}',
     'install_tar_skill() {',
     '  local name="$1" hash="$2" t ok',
@@ -374,7 +376,7 @@ export function skillsInstallScript(skills: readonly BoxSkillSpec[] = builtinSki
     if (!SKILL_PATH_RE.test(s.path) || s.path.split('/').some((x) => /^\.+$/.test(x))) { warn(name, 'bad path'); continue; }
     lines.push(`install_skill '${name}' '${s.repo}' '${s.ref}' '${s.path}' '${s.treeSha ?? ''}' && echo 'skill: ${name}' >&2 || echo 'warning: skill ${name} did not install' >&2`);
   }
-  return `${lines.join('\n')}\n`;
+  return `${GIT_RETRY_SCRIPT}${lines.join('\n')}\n`;
 }
 
 /**
@@ -458,22 +460,46 @@ ensure_python || echo 'warning: python3 is missing and could not be installed; p
 export const GIT_AUTH_ERE = "could not read (Username|Password)|Authentication failed|Permission denied|Invalid username or password|(^|[^0-9])40[13]([^0-9]|$)";
 /** A GitHub 5xx in git's words ("The requested URL returned error: 502"). Never matches a 4xx, so auth and not-found are not retried. */
 export const GIT_5XX_ERE = '(returned error|error|status|HTTP/[0-9.]+|HTTP code)[: ]+5[0-9][0-9]([^0-9]|$)';
+/** A network failure in git's or curl's words (DNS, connect, reset). Retried like a 5xx; TLS-certificate and auth errors are not in it. */
+export const GIT_NET_ERE = 'Could not resolve host|Temporary failure in name resolution|Failed to connect|Connection (timed out|refused|reset)|Operation timed out|Network is unreachable|early EOF|RPC failed|gnutls_handshake';
+/** The line `net_diag` prints on stderr. `lifecycle.ts` pins it into the failure reason, so the 6-line slice cannot cut it. */
+export const NET_DIAG_PREFIX = 'prework-net:';
 /**
- * Bash: `git_retry_5xx ERRFILE cmd args…` runs `cmd` with its stderr in ERRFILE and, only when that stderr is a GitHub 5xx
- * (not auth, not a 4xx), runs it once more after `SHEPHRD_GIT_RETRY_SLEEP` seconds (default 3). Exactly one retry; the status
- * is the last run's, ERRFILE holds the last run's stderr.
+ * Bash: `gh_retry ERRFILE cmd args…` runs `cmd` with its stderr in ERRFILE and, only when that stderr is a GitHub 5xx or a
+ * DNS/connect error (never auth, never a 4xx), runs it again: up to 4 attempts, sleeping 2, 4, 8 s plus 0-1 s of jitter,
+ * and no new attempt once 30 s (`SHEPHRD_GIT_RETRY_CAP`) have passed. `SHEPHRD_GIT_RETRY_SLEEP` fixes the sleep (tests: 0).
+ * The status is the last run's, ERRFILE holds the last run's stderr. `git_retry_5xx` is the old name.
+ *
+ * `net_diag` prints ONE stderr line about the box's network for a final failure: the DNS answer for github.com,
+ * resolv.conf nameservers and search domain, the NAMES of the proxy variables (never values), and curl's status line and
+ * timings. Only the status/error line of `curl -v` is kept (its header lines would carry credentials). Never fails.
  */
-export const GIT_RETRY_SCRIPT = `git_retry_5xx() {
-  local errf="$1" rc=0; shift
-  "$@" 2>"$errf" || rc=$?
-  [ "$rc" = 0 ] && return 0
-  if grep -qiE '${GIT_5XX_ERE}' "$errf" && ! grep -qiE '${GIT_AUTH_ERE}' "$errf"; then
-    echo "prework: GitHub answered 5xx (\$(tail -n 1 "$errf" | cut -c1-200)); trying once more" >&2
-    sleep "\${SHEPHRD_GIT_RETRY_SLEEP:-3}"
-    "$@" 2>"$errf"
-    return $?
-  fi
-  return "$rc"
+export const GIT_RETRY_SCRIPT = `gh_retry() {
+  local errf="$1" rc=0 n=1 delay=2 wait why step start=$SECONDS; shift
+  while :; do
+    rc=0; "$@" 2>"$errf" || rc=$?
+    [ "$rc" = 0 ] && return 0
+    if [ "$n" -ge 4 ] || grep -qiE '${GIT_AUTH_ERE}' "$errf" || ! grep -qiE '${GIT_5XX_ERE}|${GIT_NET_ERE}' "$errf"; then return "$rc"; fi
+    wait=$(( delay + RANDOM % 2 ))
+    if [ $(( SECONDS - start + wait )) -gt "\${SHEPHRD_GIT_RETRY_CAP:-30}" ]; then return "$rc"; fi
+    why=$(grep -oiE '${GIT_5XX_ERE}' "$errf" | grep -oE '5[0-9][0-9]' | head -n 1 || true); [ -n "$why" ] && why="HTTP $why" || why=$(grep -oiE '${GIT_NET_ERE}' "$errf" | head -n 1 || true)
+    step=git; for a in "$@"; do case "$a" in clone|fetch|ls-remote) step="git $a"; break;; esac; done
+    echo "prework: $step: GitHub unreachable (\${why:-network error}); retry $n of 3 in \${SHEPHRD_GIT_RETRY_SLEEP:-$wait}s" >&2
+    sleep "\${SHEPHRD_GIT_RETRY_SLEEP:-$wait}"
+    n=$((n + 1)); delay=$((delay * 2))
+  done
+}
+git_retry_5xx() { gh_retry "$@"; }
+net_diag() {
+  local dns ns search proxy cf st tm
+  dns=$(getent hosts github.com 2>/dev/null | awk 'NR==1{print $1}' || true); dns="github.com->\${dns:-FAIL}"
+  ns=$(awk '$1=="nameserver"{printf "%s%s", (n++?",":""), $2}' /etc/resolv.conf 2>/dev/null || true)
+  search=$(awk '$1=="search"||$1=="domain"{print $2; exit}' /etc/resolv.conf 2>/dev/null || true)
+  proxy=$(compgen -e 2>/dev/null | grep -iE '^(http|https|all|no)_proxy$' | paste -sd, - || true)
+  cf=$(mktemp); tm=$(curl -sv --max-time 10 -o /dev/null -w 'dns=%{time_namelookup}s connect=%{time_connect}s tls=%{time_appconnect}s total=%{time_total}s' https://github.com 2>"$cf" || true)
+  st=$(tr -d '\\r' <"$cf" | grep -m1 -E '^< HTTP/|Could not resolve host|Failed to connect|SSL|Connection (timed out|refused|reset)|Operation timed out' | cut -c1-100 || true)
+  rm -f "$cf"
+  echo "${NET_DIAG_PREFIX} $(printf '%s' "dns=$dns ns=\${ns:-none} search=\${search:-none} proxy=\${proxy:-none} curl=\${st:-no answer} $tm" | sed -E 's#//[^/@ ]*@#//[redacted]@#g')" >&2 || true
 }
 `;
 export const GIT_TLS_ERE = 'SSL certificate problem|unable to get (local )?issuer|certificate verify failed|certificate signer not trusted|server verification failed|self[- ]signed certificate';
@@ -523,6 +549,7 @@ ensure_git_tls() {
     rm -f "$err"; return 1
   fi
   if [ "$kind" = other ]; then
+    net_diag
     echo "prework: git cannot reach GitHub over HTTPS (git said: $(tail -n 1 "$err" | cut -c1-300)). Not a certificate or credentials error: check the box's network." >&2
     rm -f "$err"; return 1
   fi
@@ -571,7 +598,7 @@ function prepareBody(input: PrepareInput): string {
   if (!REF_RE.test(input.base) || input.base.startsWith('-')) throw new PreworkInputError(`bad base ${JSON.stringify(input.base)}`);
   return `set -euo pipefail
 export GIT_TERMINAL_PROMPT=0
-${MARK}${ensureToolsScript()}${ensureNomacScript()}mkdir -p "$HOME/.shephrd" ${WORK_ROOT}
+${GIT_RETRY_SCRIPT}${MARK}${ensureToolsScript()}${ensureNomacScript()}mkdir -p "$HOME/.shephrd" ${WORK_ROOT}
 ${nomacStatusScript(input.nomacReason)}${boxEnvScript()}${ensureGitAuthScript()}mark tools
 # The snapshot's clone: a fetch that works is the proof that git reaches GitHub, so the probe runs only when it doesn't.
 if ! { [ -d '${dir}/.git' ] && git -C '${dir}' fetch --quiet origin 2>/dev/null; }; then
@@ -579,11 +606,11 @@ ${ensureGitTlsScript(input.repo, input.githubSecret)}if [ ! -d '${dir}/.git' ]; 
   gh auth setup-git >/dev/null 2>&1 || true
   ce=$(mktemp); rc=0
   git_retry_5xx "$ce" git clone --quiet 'https://github.com/${input.repo}.git' '${dir}' || rc=$?
-  cat "$ce" >&2; rm -f "$ce"; [ "$rc" = 0 ] || exit "$rc"
+  cat "$ce" >&2; rm -f "$ce"; [ "$rc" = 0 ] || { net_diag; exit "$rc"; }
 else
   ce=$(mktemp); rc=0
   ( cd '${dir}' && git_retry_5xx "$ce" git fetch --quiet origin ) || rc=$?
-  cat "$ce" >&2; rm -f "$ce"; [ "$rc" = 0 ] || exit "$rc"
+  cat "$ce" >&2; rm -f "$ce"; [ "$rc" = 0 ] || { net_diag; exit "$rc"; }
 fi
 fi
 cd '${dir}'

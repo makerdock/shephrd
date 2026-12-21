@@ -8,22 +8,26 @@ private final class FakeCanvasService: CanvasService {
     var stored: DesignCanvas
     var saves: [(base: Int, scene: CanvasScene)] = []
     var failNext: (any Error)?
+    /// Every save fails (offline) until cleared.
+    var failAlways: (any Error)?
     /// Held saves: each waits until the test releases it (to put edits in flight).
     var gate: [CheckedContinuation<Void, Never>] = []
     var holdSaves = false
     var assets: [String: Data] = [:]
     var assetCalls: [String] = []
+    var canvasCalls = 0
 
     init(version: Int = 3, nodes: [CanvasNode] = []) {
         stored = DesignCanvas(id: "cnv-0123456789ab", workspaceId: "w1", name: "Home", version: version, nodeCount: nodes.count, bytes: 10,
                               createdAt: 1, updatedAt: 2, scene: CanvasScene(nodes: nodes))
     }
 
-    func canvas(workspaceId: String, id: String) async throws -> DesignCanvas { stored }
+    func canvas(workspaceId: String, id: String) async throws -> DesignCanvas { canvasCalls += 1; return stored }
 
     func save(workspaceId: String, id: String, baseVersion: Int, scene: CanvasScene) async throws -> DesignCanvas {
         saves.append((baseVersion, scene))
         if holdSaves { await withCheckedContinuation { gate.append($0) } }
+        if let e = failAlways { throw e }
         if let e = failNext { failNext = nil; throw e }
         guard baseVersion == stored.version else { throw CanvasSaveError.conflict(currentVersion: stored.version) }
         stored.version += 1
@@ -91,6 +95,190 @@ final class CanvasViewerModelTests: XCTestCase {
         m.browser.caps = .figma
         await m.load()
         XCTAssertEqual(m.browser.caps, .standard)
+    }
+
+    /// A tab that comes back is not downloaded again, and an edit the server doesn't have yet survives it.
+    func testReappearingDoesNotFetchAgainAndKeepsAnUnsavedEdit() async {
+        let s = FakeCanvasService(version: 3)
+        let m = make(s)
+        await m.loadIfNeeded()
+        await m.loadIfNeeded()
+        XCTAssertEqual(s.canvasCalls, 1, "the second appearance reuses the loaded model")
+        s.failNext = URLError(.notConnectedToInternet)
+        m.handle(.save(baseVersion: 3, scene: scene("mine")))
+        await settle()
+        XCTAssertNotNil(m.unsaved)
+        await m.loadIfNeeded()
+        await m.load()   // even an explicit load (the page came up again) hands the edit back instead of fetching
+        XCTAssertEqual(s.canvasCalls, 1)
+        XCTAssertEqual(m.scene?.nodes.map(\.id), ["mine"])
+        XCTAssertNotNil(m.unsaved)
+    }
+
+    func testReloadTheirsFetchesAgain() async {
+        let s = FakeCanvasService(version: 3)
+        let m = make(s)
+        await m.load()
+        XCTAssertEqual(s.canvasCalls, 1)
+        await m.reloadTheirs()
+        XCTAssertEqual(s.canvasCalls, 2)
+    }
+
+    /// Close a tab, Update a page or leave the design view: edits are stored first, and only edits that cannot be are asked about.
+    func testSettleStoresAPendingEditAndReportsOneThatCannotBeStored() async {
+        let s = FakeCanvasService(version: 3)
+        let m = make(s)
+        await m.load()
+        s.holdSaves = true
+        m.handle(.save(baseVersion: 3, scene: scene("a")))
+        await settle()
+        let waiting = Task { await m.settle() }
+        await settle()
+        s.release()
+        let stored = await waiting.value
+        XCTAssertTrue(stored, "a save in flight is waited for")
+        XCTAssertFalse(m.hasUnsaved)
+        XCTAssertEqual(s.saves.count, 1)
+
+        s.holdSaves = false
+        s.failAlways = URLError(.notConnectedToInternet)
+        m.handle(.save(baseVersion: 4, scene: scene("a", "b")))
+        let again = await m.settle()
+        XCTAssertFalse(again, "offline: the edit is still not on the server")
+        XCTAssertTrue(m.hasUnsaved)
+    }
+
+    func testTheCacheNamesPagesWithEditsThatCouldNotBeStored() async {
+        let s = FakeCanvasService(version: 3)
+        let m = make(s)
+        await m.load()
+        let cache = CanvasModelCache()
+        _ = cache.model("A#0") { m }
+        let clean = await cache.settleAll()
+        XCTAssertTrue(clean.isEmpty)
+        s.failAlways = URLError(.notConnectedToInternet)
+        m.handle(.save(baseVersion: 3, scene: scene("mine")))
+        await settle()
+        let names = await cache.settleAll()
+        XCTAssertEqual(names, ["Home"], "the user is asked before this one is dropped")
+        s.failAlways = nil
+        let ok = await cache.settleAll()
+        XCTAssertTrue(ok.isEmpty, "a retry that works stores it, and nothing is asked")
+        XCTAssertEqual(s.stored.scene.nodes.map(\.id), ["mine"])
+    }
+
+    /// Every way out of the design view (the sidebar, another reader, another file): a failing save keeps the edit and asks.
+    private func guardedStore(_ s: FakeCanvasService) async -> (store: AppStore, asked: () -> [String]?, discard: () -> Void) {
+        let m = make(s)
+        await m.load()
+        let cache = CanvasModelCache()
+        _ = cache.model("A#0") { m }
+        let store = AppStore(demo: true)
+        store.viewingFigma = FigmaRef(workspaceId: "w1", fileKey: "K1", pageId: nil)
+        var asked: [String]?
+        var proceed: (() -> Void)?
+        store.figmaLeaveGuard = { go in cache.leave(nil, go, ask: { names, p in asked = names; proceed = p }) }
+        s.failAlways = URLError(.notConnectedToInternet)
+        m.handle(.save(baseVersion: 3, scene: scene("mine")))
+        await settle()
+        return (store, { asked }, { proceed?() })
+    }
+
+    func testLeavingTheDesignViewWithAnEditThatCannotBeSavedAsksFirst() async {
+        // closeFigma() is what the sidebar (a route change), opening an artifact, a PR or another canvas all call.
+        let s = FakeCanvasService(version: 3)
+        let g = await guardedStore(s)
+        g.store.closeFigma()
+        await settle(); await settle()
+        XCTAssertNotNil(g.store.viewingFigma, "still in the design view: the edit is not on the server")
+        XCTAssertEqual(g.asked(), ["Home"])
+        g.discard()
+        XCTAssertNil(g.store.viewingFigma, "Discard leaves")
+    }
+
+    func testOpeningAnotherFileAsksFirstToo() async {
+        let s = FakeCanvasService(version: 3)
+        let g = await guardedStore(s)
+        g.store.openFigma(workspaceId: "w1", fileKey: "K2", pageId: "0:1")
+        await settle(); await settle()
+        XCTAssertEqual(g.store.viewingFigma?.fileKey, "K1", "the open file stays until the question is answered")
+        XCTAssertEqual(g.asked(), ["Home"])
+        g.discard()
+        XCTAssertEqual(g.store.viewingFigma?.fileKey, "K2")
+    }
+
+    func testLeavingWhenTheEditIsStoredDoesNotAsk() async {
+        let s = FakeCanvasService(version: 3)
+        let g = await guardedStore(s)
+        s.failAlways = nil   // back online: the guard saves it first
+        g.store.closeFigma()
+        await settle(); await settle()
+        XCTAssertNil(g.asked(), "nothing to ask")
+        XCTAssertNil(g.store.viewingFigma)
+        XCTAssertEqual(s.stored.scene.nodes.map(\.id), ["mine"], "and the edit reached the server")
+    }
+
+    func testForcedCloseIsWhatTheGuardCallsSoItDoesNotAskTwice() async {
+        let s = FakeCanvasService(version: 3)
+        let g = await guardedStore(s)
+        g.store.closeFigma(force: true)
+        XCTAssertNil(g.store.viewingFigma)
+        XCTAssertNil(g.asked())
+    }
+
+    /// Closing a clean tab must not ask about another page's edit, and a failed edit is never torn down unless discarded.
+    func testTheGuardIsScopedToTheClosingTabsAndAFailedEditIsNeverTornDown() async {
+        let bad = FakeCanvasService(version: 3)
+        let good = FakeCanvasService(version: 3)
+        let mBad = make(bad), mGood = make(good)
+        await mBad.load(); await mGood.load()
+        let cache = CanvasModelCache()
+        _ = cache.model("BAD#0") { mBad }
+        _ = cache.model("GOOD#0") { mGood }
+        bad.failAlways = URLError(.notConnectedToInternet)
+        mBad.handle(.save(baseVersion: 3, scene: scene("mine")))
+        await settle()
+        var asked: [String]?
+        var closed = false
+        cache.leave(["GOOD#0"], { closed = true }, ask: { names, _ in asked = names })
+        await settle(); await settle()
+        XCTAssertTrue(closed, "closing the clean tab is not blocked by the other page's edit")
+        XCTAssertNil(asked)
+        // Dropping the failing page's model without the user's say-so parks it instead of tearing it down.
+        cache.retain(["GOOD#0"])
+        await settle(); await settle()
+        XCTAssertTrue(mBad.hasUnsaved, "the edit is still held")
+        XCTAssertNil(cache.existing("BAD#0"))
+        // Asked about it, then Discard: allowed.
+        var proceed: (() -> Void)?
+        let cache2 = CanvasModelCache()
+        _ = cache2.model("BAD#0") { mBad }
+        cache2.leave(["BAD#0"], { closed = false }, ask: { names, p in asked = names; proceed = p })
+        await settle(); await settle()
+        XCTAssertEqual(asked, ["Home"])
+        proceed?()
+        XCTAssertFalse(closed)
+    }
+
+    func testTheCacheKeepsOneModelPerOpenPage() {
+        let cache = CanvasModelCache()
+        var made = 0
+        func mk(_ id: String) -> CanvasViewerModel {
+            made += 1
+            return CanvasViewerModel(ref: CanvasRef(workspaceId: "w1", id: id, name: id), service: FakeCanvasService(),
+                                     browser: CanvasBrowser(directory: nil, persistent: false))
+        }
+        let a1 = cache.model("A#0") { mk("A") }
+        let b = cache.model("B#0") { mk("B") }
+        let a2 = cache.model("A#0") { mk("A") }
+        XCTAssertTrue(a1 === a2, "A, then B, then A: the same model")
+        XCTAssertFalse(a1 === b)
+        XCTAssertEqual(made, 2)
+        cache.retain(["A#0"])
+        XCTAssertNil(cache.existing("B#0"), "a closed tab's model is dropped")
+        XCTAssertNotNil(cache.existing("A#0"))
+        cache.retain(["A#1"])
+        XCTAssertNil(cache.existing("A#0"), "an updated page (new revision) is loaded fresh")
     }
 
     func testAnEditIsSavedAgainstTheHeldVersionAndTheVersionAdvances() async {

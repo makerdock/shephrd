@@ -184,6 +184,7 @@ struct TranscriptRow: View {
             VStack(alignment: .trailing, spacing: 6) {
                 MessageView(message: m, orchestratorId: orchestratorId, workspaceId: workspaceId, paneId: paneId)
                     .equatable()
+                PendingChipsRow(messageId: m.id)
                 if let paneId { PendingFailedRow(messageId: m.id, paneId: paneId) }
             }
             .frame(maxWidth: .infinity, alignment: .trailing)
@@ -257,6 +258,11 @@ struct MessageView: View, Equatable {
             }
     }
 
+    /// Canvas chips we can't name (the message is from an earlier run, or another device): "Canvas data".
+    private static func generic(_ n: Int) -> [ComposerChip] {
+        (0..<n).map { ComposerChip(chip: CanvasChip(canvasId: "?\($0)", version: 0, nodeIds: []), canvasName: n == 1 ? "Canvas attached" : "Canvas \($0 + 1) attached") }
+    }
+
     @ViewBuilder private var content: some View {
         switch message.role {
         case .user:
@@ -264,7 +270,8 @@ struct MessageView: View, Equatable {
             // under the bubble (ChatMediaViews.swift), and the bubble keeps the words.
             // Uploaded attachments (the server paths the composer appended) leave the words and show as thumbnails and file chips
             // under the bubble (SentAttachmentViews.swift); the stored message keeps the paths for the agent.
-            let sent = SentAttachments.split(message.text)
+            let chipSplit = SentChips.split(message.text)
+            let sent = SentAttachments.split(chipSplit.text)
             let segments = MediaText.segments(sent.text, remote: store.isRemote)
             let media = segments.flatMap { s -> [ChatMedia] in if case .media(let m) = s { return m } else { return [] } }
             let rawText = segments.compactMap { s -> String? in
@@ -306,6 +313,7 @@ struct MessageView: View, Equatable {
                     MediaGroupView(items: media, siblings: media.filter { $0.kind == .image })
                         .frame(maxWidth: MediaLayout.maxWidth, alignment: .trailing)
                 }
+                if chipSplit.count > 0 { SentChipsRow(chips: store.sentChips[message.id] ?? Self.generic(chipSplit.count)).frame(maxWidth: 460, alignment: .trailing) }
                 if !sent.items.isEmpty {
                     SentAttachmentRow(items: sent.items).frame(maxWidth: 460, alignment: .trailing)
                 }

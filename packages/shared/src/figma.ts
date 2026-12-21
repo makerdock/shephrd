@@ -1,7 +1,7 @@
 /**
  * Figma integration, F1 (docs/plans/figma-integration): what the server says about the connection and what a pasted link
  * names. The token itself never appears in a type: it lives in the secrets registry (`figma` key) and is read only by
- * `server/src/figma/client.ts`. Routes: docs/API.md "Figma".
+ * `server/src/figma/client.ts`. Routes: docs/API.md "Figma". Swift mirror: `mac/Sources/Shephrd/Models/FigmaWire.swift`.
  */
 
 /** `unconfigured`: no token. `ok`: the last call worked. `invalid`: Figma refused the token. `limited`: Figma answered 429 and the server is waiting. `unknown`: a token is set and nothing has been called yet. */

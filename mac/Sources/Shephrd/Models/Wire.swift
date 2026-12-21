@@ -1317,6 +1317,8 @@ struct WorkspaceAgentMessageRequest: Codable, Hashable, Sendable {
     var text: String
     var attachments: [String]?
     var clientId: String?
+    /// Canvases or nodes attached from the composer (`CanvasChip`); the server resolves them. Nil/empty = none.
+    var canvasChips: [CanvasChip]? = nil
 }
 
 /// What a message route answers (`MessageSendResult`): `duplicate` when `clientId` was already sent.

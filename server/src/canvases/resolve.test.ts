@@ -15,7 +15,7 @@ process.env.SHEPHRD_DATA_DIR = path.join(tmp, 'data');
 const store = await import('./store.ts');
 const { CHIP_LIMITS, ChipError, parseChips, resolveChip, subtreeText, loadCanvas } = await import('./resolve.ts');
 const { renderPng, sceneToSvg } = await import('./render.ts');
-const { withCanvasChips } = await import('./chips.ts');
+const { carriesChips, hasChips, withCanvasChips } = await import('./chips.ts');
 const { canvasExport, canvasRead } = await import('./mcp-routes.ts');
 after(() => fs.rmSync(tmp, { recursive: true, force: true }));
 
@@ -182,5 +182,19 @@ describe('renderer', () => {
     const buf = Buffer.from((p as { base64: string }).base64, 'base64');
     assert.deepEqual(dims(buf), { w: 50, h: 20 });
     await denied(() => canvasExport('w1', { canvasId: c.id, format: 'gif' }), 400);
+  });
+  it('a canvasChips that is not a list is refused (400), not dropped', async () => {
+    for (const bad of ['zzz', { canvasId: 'cnv-0123456789ab' }, 7, true]) {
+      assert.equal(hasChips(bad), true, JSON.stringify(bad));
+      await denied(() => withCanvasChips('w1', 'hi', bad), 400);
+    }
+    assert.equal(hasChips(undefined), false);
+    assert.equal(hasChips(null), false);
+    assert.equal(hasChips([]), false);
+  });
+  it('a route that takes no chips refuses any canvasChips field (400 in /agents/:paneId/prompt)', () => {
+    assert.equal(carriesChips(undefined), false);
+    assert.equal(carriesChips(null), false);
+    for (const v of [[], [{ canvasId: 'cnv-0123456789ab', version: 1, nodeIds: [] }], 'zzz']) assert.equal(carriesChips(v), true);
   });
 });

@@ -222,3 +222,56 @@ test('moving an id that is not queued is refused', () => {
   const { q } = gated();
   assert.throws(() => q.moveToCloud('nope'), /no longer queued/);
 });
+
+test('a pinned-local item is never moved to the cloud without an explicit override', async () => {
+  const { q, agents } = rig(1, undefined, true);
+  q.register('session', { start: async () => 'x', notify: () => {}, toCloud: async (r) => `cloud:${r.label}` });
+  await q.admit(launch(q, agents, 'a'));
+  const pinned = launch(q, agents, 'secret job');
+  await q.admit({ ...pinned, what: { ...pinned.what, explicitLocal: true, localOnly: { code: 'local-only-secret', reason: 'needs the Vercel token on the Mac' } } });
+  const item = q.snapshot().queue[0]!;
+  assert.equal(item.canMoveToCloud, false);
+  assert.equal(item.canOverrideToCloud, true);
+  assert.deepEqual(item.localOnly, { code: 'local-only-secret', reason: 'needs the Vercel token on the Mac' });
+  assert.match(q.contextLine(), /local only: needs the Vercel token on the Mac; do not move/);
+  assert.doesNotMatch(q.contextLine(), /can move to cloud/);
+  assert.throws(() => q.moveToCloud(item.id), /pinned to this machine/);
+  assert.throws(() => q.moveToCloud(item.id, { override: false }), /pinned/);
+  assert.equal(q.snapshot().queue.length, 1);
+  assert.deepEqual(q.moveToCloud(item.id, { override: true }), { accepted: true, id: item.id });
+});
+
+test('a restored pinned record without localOnly stays pinned', async () => {
+  const store = { recs: [] as QueueRecord[] };
+  const a = rig(1, store, true);
+  await a.q.admit(launch(a.q, a.agents, 'a'));
+  const l = launch(a.q, a.agents, 'old');
+  await a.q.admit({ ...l, what: { ...l.what, explicitLocal: true } });
+  const b = rig(1, store, true);
+  b.q.register('session', { start: async () => 'x', notify: () => {}, toCloud: async () => 'c' });
+  b.q.restore();
+  assert.throws(() => b.q.moveToCloud(b.q.snapshot().queue[0]!.id), /pinned/);
+});
+
+test('released agents do not hold a slot, so a queued item starts while their panes stay open', async () => {
+  const { q, agents } = rig(3);
+  const mk = (n: number, counted?: boolean): SlotAgent => ({ ...agent(n), ...(counted === undefined ? {} : { counted }) });
+  agents.push(mk(1, true), mk(2, true), mk(3, true), mk(4, false), mk(5, false));
+  assert.equal(q.used(), 3);
+  const queued = await q.admit(launch(q, agents, 'waiting'));
+  assert.equal(queued.queued, true);
+  agents.splice(0, 1); // one working agent finishes and closes
+  await q.kick();
+  assert.equal(q.snapshot().queue.length, 0);
+  assert.equal(agents.length, 5, 'released panes were not closed');
+});
+
+test('admit never routes an explicitLocal launch to the cloud, even when a cloud route is passed', async () => {
+  const { q, agents } = rig(1, undefined, true);
+  await q.admit(launch(q, agents, 'a'));
+  let cloudCalls = 0;
+  const l = launch(q, agents, 'pinned');
+  const out = await q.admit({ ...l, what: { ...l.what, explicitLocal: true }, cloud: async () => (cloudCalls++, 'box') });
+  assert.equal(out.queued, true);
+  assert.equal(cloudCalls, 0);
+});

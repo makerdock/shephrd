@@ -92,8 +92,8 @@ struct RootView: View {
                 ZStack {
                     // Under the reader the page stays mounted (chat scroll, tab, draft) but can't be reached.
                     content
-                        .allowsHitTesting(!store.readerOpen)
-                        .accessibilityHidden(store.readerOpen)
+                        .allowsHitTesting(!store.readerOpen && store.viewingFigma == nil)
+                        .accessibilityHidden(store.readerOpen || store.viewingFigma != nil)
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .modifier(PageSwap(route: ShellRoute.of(store)))
@@ -113,6 +113,7 @@ struct RootView: View {
                 .motion(Motion.standard, value: store.viewingArtifact?.id)
                 .motion(Motion.standard, value: store.viewingPR?.id)
                 .modifier(CanvasReaderOverlay(store: store))
+                .modifier(FigmaDesignOverlay(store: store))
             }
             .frame(minWidth: 0, maxWidth: .infinity)
             .background(Theme.surface)
