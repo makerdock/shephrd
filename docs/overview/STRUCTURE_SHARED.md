@@ -351,6 +351,8 @@ Design canvases (docs/API.md "Canvases"), re-exported from `index.ts` (values to
 `CanvasSummary`, `Canvas` (summary + scene), `CreateCanvasRequest`, `SaveCanvasRequest` (`baseVersion` CAS), `RestoreCanvasRequest`, `CanvasConflict`
 (the 409 body), `CanvasVersion`, `CanvasAsset`. Swift mirrors in `Models/Wire.swift` (`Canvas` is `DesignCanvas` there: SwiftUI has a `Canvas` view).
 
+`SheetExport` / `SheetExportStats` / `SHEET_IMPORT_MAX_NODES`: the HTML file for Sheet (docs/API.md "Export for Sheet"; Swift mirror `SheetExport` in `Wire.swift`).
+
 `CanvasChip` `{canvasId, version, nodeIds}`: a reference to part of a saved canvas version, sent as `canvasChips` on a message and resolved by the server (`server/src/canvases/resolve.ts`). Swift mirror: `mac/Sources/Shephrd/Models/CanvasChips.swift` (`CanvasChip`, and `ComposerChip` for the composer).
 
 ## artifacts.ts

@@ -2,6 +2,7 @@ import { CANVAS_LIMITS, type Canvas, type CanvasChip, type CanvasNode } from '@s
 import { fenceData } from '../prodwatch/research-brief.ts';
 import { assetFile, getCanvas, isCanvasId } from './store.ts';
 import fs from 'node:fs';
+import { exportSheetHtml } from './sheet-export.ts';
 import { renderPng, sceneToSvg, subtree, type PngResult } from './render.ts';
 import { figmaRenderPng } from '../figma/render.ts';
 
@@ -175,4 +176,9 @@ export async function resolveChip(workspaceId: string, chip: CanvasChip): Promis
 export function exportSvg(workspaceId: string, canvas: Canvas, nodeIds: readonly string[]) {
   subtreeText(canvas, nodeIds); // the node ids must exist
   return sceneToSvg(canvas.scene, nodeIds, { asset: assets(workspaceId, canvas.id), maxImageBytes: CHIP_LIMITS.imageBytes * 3 });
+}
+
+/** The canvas as an HTML file Sheet imports (docs/API.md "Export for Sheet"). */
+export function exportSheet(workspaceId: string, canvas: Canvas) {
+  return exportSheetHtml(canvas, { asset: assets(workspaceId, canvas.id) });
 }

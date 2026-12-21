@@ -8,7 +8,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { after, before, describe, it } from 'node:test';
 import express from 'express';
-import type { Canvas, CanvasNode, CanvasScene, CanvasSummary, CanvasVersion } from '@shephrd/shared';
+import type { Canvas, CanvasNode, CanvasScene, CanvasSummary, CanvasVersion, SheetExport } from '@shephrd/shared';
 
 /**
  * Design canvases: ids, scene validation, compare-and-swap versioning (409), the 50-version prune, size and node caps,
@@ -351,5 +351,25 @@ describe('routes', () => {
     const wrote = await api('PUT', `w1/canvases/${c.id}`, { json: { baseVersion: 1, scene: scene() }, headers: { 'x-shephrd-pane': 'w1:p2' } });
     assert.equal(wrote.status, 200);
     assert.equal(store.listVersions('w1', c.id)![0]!.author, 'Speed plan');
+  });
+
+  it('exports for Sheet: html with the stored image, a version, scoping and bad requests', async () => {
+    const c = j<Canvas>(await api('POST', 'w1/canvases', { json: { name: 'Sheet me', scene: scene(node('f', { type: 'FRAME', name: 'Home' }), node('i', { type: 'IMAGE', parentId: 'f', props: { assetHash: sha(PNG) } })) } }));
+    await api('PUT', `w1/canvases/${c.id}/assets/${sha(PNG)}`, { raw: PNG });
+    const ok = await api('GET', `w1/canvases/${c.id}/export?format=html`);
+    assert.equal(ok.status, 200, ok.text);
+    const e = j<SheetExport>(ok);
+    assert.equal(e.fileName, 'Sheet me.html');
+    assert.equal(e.version, 1);
+    assert.equal(e.stats.images, 1);
+    assert.equal(e.stats.missingImages, 0);
+    assert.match(e.html, /src="data:image\/png;base64,/);
+    assert.equal(j<SheetExport>(await api('GET', `w1/canvases/${c.id}/export?format=html&version=1`)).version, 1);
+    assert.equal((await api('GET', `w1/canvases/${c.id}/export?format=html&version=9`)).status, 404);
+    assert.equal((await api('GET', `w1/canvases/${c.id}/export?format=html&version=x`)).status, 400);
+    assert.equal((await api('GET', `w1/canvases/${c.id}/export`)).status, 400);
+    assert.equal((await api('GET', `w1/canvases/${c.id}/export?format=pdf`)).status, 400);
+    assert.equal((await api('GET', `w2/canvases/${c.id}/export?format=html`)).status, 404, 'another Workspace');
+    assert.equal((await api('GET', `w1/canvases/${c.id}/export?format=html`, { headers: { 'x-shephrd-pane': 'w2:p5' } })).status, 403);
   });
 });

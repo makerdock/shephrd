@@ -128,3 +128,39 @@ export interface CanvasChip {
   /** The chip's nodes (their descendants come with them). Empty = the whole canvas. */
   nodeIds: string[];
 }
+
+/**
+ * `GET /workspaces/:id/canvases/:cid/export?format=html[&version=N]`: the canvas as one HTML file Sheet imports
+ * (File → Import HTML…, or pasted on its canvas). One-way and lossy: see docs/API.md "Export for Sheet". Swift mirror: `SheetExport` in `Wire.swift`.
+ */
+export interface SheetExportStats {
+  frames: number;
+  groups: number;
+  rects: number;
+  text: number;
+  images: number;
+  vectors: number;
+  /** Nodes imported from Figma (`props.figma`): marked `data-shephrd-readonly` in the file. */
+  readOnly: number;
+  /** The user's own notes over Figma nodes (`props.local`): kept as marked layers, not dropped. */
+  annotations: number;
+  /** Image nodes whose picture is not in the asset store (or too big): exported as a placeholder box. */
+  missingImages: number;
+}
+
+export interface SheetExport {
+  canvasId: string;
+  /** The saved version exported. */
+  version: number;
+  format: 'html';
+  /** A safe file name, `<canvas name>.html`. */
+  fileName: string;
+  bytes: number;
+  stats: SheetExportStats;
+  /** What was approximated or left out (gradients, auto-layout, a capped node count…). */
+  warnings: string[];
+  html: string;
+}
+
+/** Sheet's import takes at most this many nodes per call (`MAX_IMPORT_NODES` in its `sheet-model/src/html.rs`); the export stops there. */
+export const SHEET_IMPORT_MAX_NODES = 5000;

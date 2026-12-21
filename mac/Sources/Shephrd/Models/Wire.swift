@@ -3538,6 +3538,31 @@ struct CanvasAsset: Codable, Hashable, Sendable {
     var bytes: Int
 }
 
+/// `GET …/:cid/export?format=html` (packages/shared/src/canvases.ts `SheetExport`; docs/API.md "Export for Sheet").
+struct SheetExportStats: Codable, Hashable, Sendable {
+    var frames: Int
+    var groups: Int
+    var rects: Int
+    var text: Int
+    var images: Int
+    var vectors: Int
+    /// Figma nodes: copies, marked `data-shephrd-readonly` in the file.
+    var readOnly: Int
+    var annotations: Int
+    var missingImages: Int
+}
+
+struct SheetExport: Codable, Hashable, Sendable {
+    var canvasId: String
+    var version: Int
+    var format: String
+    var fileName: String
+    var bytes: Int
+    var stats: SheetExportStats
+    var warnings: [String]
+    var html: String
+}
+
 // MARK: HTML artifacts (packages/shared/src/artifacts.ts; docs/API.md "Artifacts")
 
 enum ArtifactKind: String, LenientEnum {

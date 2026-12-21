@@ -784,6 +784,22 @@ Limits (env, read at start): `SHEPHRD_CANVAS_MAX_SCENE_BYTES` (5 MB), `SHEPHRD_C
 Assets belong to the canvas and are not pruned with versions. Only the reads are on the LAN allowlist (the phone will need to show canvases;
 artifacts allow only their quick-action and decision writes, and canvases have none yet); every write is localhost only.
 
+### Export for Sheet
+
+One-way export of a canvas to [Sheet](https://github.com/DeepanshuMishraa/sheet) (MIT), through its HTML import (`apps/native/crates/sheet-model/src/html.rs`, `Document::import_html`; docs/workflows.md "Import from Figma or HTML"; in Sheet: File → Import HTML…, or paste on its canvas). Types: `SheetExport`, `SheetExportStats`, `SHEET_IMPORT_MAX_NODES` (`packages/shared/src/canvases.ts`; Swift mirror `SheetExport` in `Wire.swift`). Code: `server/src/canvases/sheet-export.ts`.
+
+| Method | Path | Notes |
+|---|---|---|
+| GET | `/workspaces/:id/canvases/:cid/export?format=html[&version=N]` | `SheetExport` `{canvasId, version, format: "html", fileName, bytes, stats, warnings[], html}`. `format` is required and must be `html` (400 otherwise); `version` as in the canvas read (400 not a whole number, 404 unknown/pruned). Workspace scope and agent-pane check like the other canvas routes (another Workspace's canvas is a 404, an agent of another Workspace 403). Localhost only (not on the LAN allowlist). |
+
+Mapping: every node is an absolutely positioned `<div>` (`left`/`top` are the node's parent-relative x/y); FRAME/RECT keep fill, stroke, corner radius; TEXT keeps text, size, weight, colour, alignment; IMAGE is `<img>` with the stored bytes as a `data:` URI (a missing or over-budget image, 20 MB in all, becomes a dashed placeholder and `stats.missingImages`); VECTOR is an inline `<svg><path>`. `data-name` carries the layer name. Top-level nodes are `position:relative`: Sheet places them itself, so the distance between top-level frames is lost, and auto-layout, version history and gradients are not kept (`warnings` says so). At most 5,000 nodes (Sheet's import cap); the rest are dropped with a warning. Nothing from a node reaches the markup unchecked (escaped text and names, strict colour and path patterns, clamped numbers).
+
+- **Read-only Figma nodes** (`props.figma`) get `data-shephrd-readonly="true"`, `data-figma-id`, `data-figma-type`: Sheet has no read-only layers, so the mark is what survives, and the Sheet file is a copy that never flows back (`stats.readOnly`).
+- **Annotations** (`props.local`) are kept as layers named `Annotation: <text>` with `data-shephrd-annotation="true"` (`stats.annotations`), not Sheet comments (comments have no HTML form) and not dropped (they are what the user wrote).
+- No MCP tool: the plan asked for the route and the Mac control only; `canvas_export` still offers png and svg.
+
+The Mac: the canvas viewer's toolbar has **Export for Sheet** (Save as HTML file…, Copy HTML), with a line after it saying what happened and how many Figma nodes are copies.
+
 ### Canvas chips and canvas tools
 
 `CanvasChip` `{canvasId, version, nodeIds[]}` (`packages/shared/src/canvases.ts`; native mirror `mac/Sources/Shephrd/Models/CanvasChips.swift`; the Mac composer sends them on the Workspace agent route) names part of a saved version of a canvas. It rides on a message as the additive, optional

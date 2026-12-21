@@ -3,6 +3,7 @@ import express, { type Request, type Response } from 'express';
 import { CANVAS_FIGMA_LIMITS } from '@shephrd/shared';
 import { ScopeError, resolveCaller } from '../hierarchy/scope.ts';
 import type { Fleet } from '../fleet.ts';
+import { exportSheet } from './resolve.ts';
 import { CanvasError, LIMITS, assetFile, createCanvas, deleteCanvas, getCanvas, listCanvases, listVersions, putAsset, restoreCanvas, saveCanvas } from './store.ts';
 
 /**
@@ -66,6 +67,15 @@ export function canvasRouter(fleet: Fleet) {
     const c = getCanvas(workspaceId, String(req.params.cid), v);
     if (!c) return notFound(res);
     res.json(c);
+  }));
+
+  r.get(`${base}/:cid/export`, guarded((req, res, { workspaceId }) => {
+    if (req.query.format !== 'html') throw new CanvasError(400, 'format must be html');
+    const v = req.query.version === undefined ? undefined : Number(req.query.version);
+    if (v !== undefined && !Number.isInteger(v)) throw new CanvasError(400, 'version is a whole number');
+    const c = getCanvas(workspaceId, String(req.params.cid), v);
+    if (!c) return notFound(res);
+    res.json(exportSheet(workspaceId, c));
   }));
 
   r.put(`${base}/:cid`, big, guarded((req, res, { workspaceId, author }) => void res.json(saveCanvas(workspaceId, String(req.params.cid), req.body ?? {}, author))));

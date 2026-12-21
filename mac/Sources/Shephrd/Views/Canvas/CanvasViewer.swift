@@ -13,6 +13,7 @@ struct CanvasViewer: View {
     /// Inside the Figma design workspace: no toolbar or Back of its own (that view has them); the save status floats at the corner.
     var embedded = false
     @State private var model: CanvasViewerModel
+    @State private var sheetExport: SheetExportModel
     /// Back with a change the server never stored: asks before dropping it.
     @State private var confirmClose = false
 
@@ -22,6 +23,7 @@ struct CanvasViewer: View {
         let model = CanvasViewerModel(ref: ref, service: api)
         model.onSaved = onSaved
         _model = State(initialValue: model)
+        _sheetExport = State(initialValue: SheetExportModel(ref: ref, service: api))
     }
 
     /// Off-screen renders and tests: a model built by the caller.
@@ -29,6 +31,7 @@ struct CanvasViewer: View {
         self.onClose = onClose
         self.embedded = embedded
         _model = State(initialValue: model)
+        _sheetExport = State(initialValue: SheetExportModel(ref: model.ref, service: OfflineSheetExport()))
     }
 
     var body: some View {
@@ -98,6 +101,7 @@ struct CanvasViewer: View {
             .frame(minWidth: 170, alignment: .leading)
             .layoutPriority(1)
             Spacer(minLength: 12)
+            SheetExportButton(model: sheetExport)
             statusChip
         }
         .padding(.horizontal, 16).padding(.vertical, 12)

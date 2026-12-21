@@ -49,6 +49,17 @@ enum CanvasSnapshot {
                 .environment(store).environment(\.renderingSnapshot, true).background(Theme.surface)), out)
         }
         try? FileManager.default.removeItem(at: fixture)
+        let ref = CanvasRef(workspaceId: ws.id, id: "cnv-a1b2c3d4e6", name: "Onboarding flow")
+        let phases: [(String, SheetExportModel.Phase)] = [
+            ("7-export-idle", .idle), ("8-export-working", .working),
+            ("9-export-saved", .done(what: "Saved Onboarding flow.html", note: "12 Figma nodes are copies · 2 images missing")),
+            ("10-export-failed", .failed("Couldn't export: the server is unreachable."))]
+        for (name, phase) in phases {
+            let m = SheetExportModel(ref: ref, service: OfflineSheetExport())
+            m.showForSnapshot(phase)
+            draw(name, NSHostingView(rootView: SheetExportButton(model: m).padding(14).frame(width: 640, alignment: .trailing)
+                .environment(store).environment(\.renderingSnapshot, true).background(Theme.surface)), out)
+        }
         exit(0)
     }
 
