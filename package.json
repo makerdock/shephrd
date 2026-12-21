@@ -19,7 +19,7 @@
     "start": "npm run start -w @shephrd/server",
     "telemetry": "npm run telemetry -w @shephrd/server --",
     "pair": "node --disable-warning=ExperimentalWarning scripts/pair.ts",
-    "lint": "npm run typecheck --workspaces --if-present && tsc -p scripts && node assets/harness/render.mjs --check && node scripts/runner-docs.ts --check",
+    "lint": "npm run typecheck --workspaces --if-present && tsc -p scripts && node assets/harness/render.mjs --check && node scripts/runner-docs.ts --check && node scripts/check-mobile-sources.ts",
     "test": "npm run test --workspaces --if-present",
     "mac": "make -C mac run",
     "install:app": "./scripts/install-launchd.sh",
