@@ -6,6 +6,7 @@ import type { RunnerCode } from './runner-policy.ts';
 import type { SupervisorEvent } from './supervisor.ts';
 import type { ProdWatchEvent } from './prodwatch.ts';
 import type { AgentStatus, ChatMessage } from './index.ts';
+import type { CanvasChip } from './canvases.ts';
 import type { Artifact } from './artifacts.ts';
 import type { OrchestratorHarness } from './orchestrator-harness.ts';
 import type { ActionItemsSummary } from './actionItems.ts';
@@ -809,6 +810,8 @@ export interface UploadedImage {
 export interface WorkspaceAgentMessageRequest {
   text: string;
   attachments?: string[];
+  /** Canvases or nodes attached from the composer (`CanvasChip`, packages/shared/src/canvases.ts): at most 5; a value that is not a list is a 400. Swift: `WorkspaceAgentMessageRequest.canvasChips`. */
+  canvasChips?: CanvasChip[];
   /**
    * The app's own id for this message (a UUID made when you press send), sent again on Retry: a repeat of an id the
    * server already took (for an hour) is not sent twice and answers `duplicate: true`. Also on `POST /api/ideas/:id/messages`.

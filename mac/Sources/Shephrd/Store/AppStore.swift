@@ -381,6 +381,16 @@ final class AppStore {
     @ObservationIgnored var echoes: Set<String> = []
     /// What a pending message to the Workspace agent sent (with any reply header), for Retry, by pending message id.
     @ObservationIgnored var pendingWire: [String: String] = [:]
+    /// The canvas chips a pending message carries, for Retry (resent with the same id), by pending message id.
+    var pendingChips: [String: [ComposerChip]] = [:]
+    /// The chips of a message sent from here, by the id of its echo in the transcript (the echo's text holds the canvas dump, not the chips).
+    var sentChips: [String: [ComposerChip]] = [:]
+    /// Chips in the composer, by Workspace id: they go with the next send and are then cleared.
+    var composerChips: [String: [ComposerChip]] = [:]
+    /// The nodes selected in the open design canvas, by Workspace id: the composer offers them as a chip.
+    var designSelection: [String: ComposerChip] = [:]
+    /// Set by the composer just before `send`, which takes it (one-shot): the chips of that message.
+    @ObservationIgnored var stagedChips: [ComposerChip] = []
     /// Why a failed pending message failed when the send itself failed ("Couldn't reach the server"); no entry means it was
     /// sent but never came back in the chat. By pending message id.
     var pendingReason: [String: String] = [:]
@@ -786,6 +796,7 @@ final class AppStore {
             if !echoed.isEmpty {
                 let gone = Set(echoed.values)
                 echoes.formUnion(echoed.keys)
+                for (echoId, pendingId) in echoed { if let c = pendingChips[pendingId] { sentChips[echoId] = c } }
                 p.removeAll { gone.contains($0.id) }
                 pending[paneId] = p
                 for id in gone {
@@ -794,6 +805,7 @@ final class AppStore {
                     pendingTarget[id] = nil
                     autoRetried.remove(id)
                     pendingWire[id] = nil
+                    pendingChips[id] = nil
                     pendingSends[id] = nil
                 }
             }
@@ -1173,6 +1185,9 @@ final class AppStore {
         // Sending goes to the end: a "Show in chat" still waiting for its message doesn't take you away again.
         if chatFocus[chatPane] != nil { chatFocus[chatPane] = nil }
         pendingWire[msg.id] = trimmed
+        let chips = stagedChips
+        stagedChips = []
+        if !chips.isEmpty { pendingChips[msg.id] = chips }
         if AppStore.workspaceId(ofAgentPane: paneId) == nil { pendingTarget[msg.id] = paneId }
         // Talking to an archived Workspace's agent brings the Workspace back.
         if let ws = workspaces.first(where: { isArchived($0) && AppStore.agentPane($0.id) == paneId }) {
@@ -1180,7 +1195,7 @@ final class AppStore {
         }
         // The headless Workspace agent has its own route.
         if let wsId = AppStore.workspaceId(ofAgentPane: paneId) {
-            sendToAgent(workspaceId: wsId, text: trimmed, pendingId: msg.id)
+            sendToAgent(workspaceId: wsId, text: trimmed, pendingId: msg.id, chips: chips.map(\.chip))
             return
         }
         if demo {

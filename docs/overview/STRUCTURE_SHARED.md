@@ -303,7 +303,7 @@ button order) and `sessionOutcome(v)` (anything unknown or absent is `pr`). Swif
 
 Chat attachments (docs/API.md "Chat attachments"): `UploadedImage` (`POST /api/workspaces/:id/uploads`: `id`, `path`,
 `url`, `contentType`, `bytes`, `width`, `height`; also a `text/plain` paste, with an empty `url` and no size) and
-`WorkspaceAgentMessageRequest` (`{text, attachments?, clientId?}`: `clientId` is the app's id for the message, the
+`WorkspaceAgentMessageRequest` (`{text, attachments?, clientId?, canvasChips?}`: `clientId` is the app's id for the message, the
 same on Retry) and `MessageSendResult` (`{ok, duplicate?}`: the server already had that `clientId`). Swift
 mirrors in `Wire.swift`.
 
@@ -342,7 +342,7 @@ Add a Workspace from GitHub (`/api/github/*`, docs/API.md "GitHub"): `GithubOwne
 
 ## figma.ts
 
-Figma connection (docs/API.md "Figma"), re-exported from `index.ts`: `FigmaState`, `FigmaRateObserved`, `FigmaStatus`, `FigmaLink`, `ParseFigmaLinkRequest`, and (F2) `FigmaFile`, `FigmaPageRef`, `FigmaComponentRef`, `LinkFigmaFileRequest`, `ImportFigmaPageResult`, and (F3) `FigmaPageUpdate`, `UpdateFigmaFileResult` (+ `FigmaPageRef.contentHash`, `removed`). `canvases.ts` gains `CanvasSource` (`CanvasSummary.source?`) and `CANVAS_FIGMA_LIMITS` (20,000 nodes, 20 MB). The token is never in a type. **No Swift mirror yet**: the first Swift consumer is the design workspace ticket (F6), which adds the Figma types and `CanvasSummary.source` to `Wire.swift` (the Mac's decoder ignores the unknown `source` key until then) in its own commit.
+Figma connection (docs/API.md "Figma"), re-exported from `index.ts`: `FigmaState`, `FigmaRateObserved`, `FigmaStatus`, `FigmaLink`, `ParseFigmaLinkRequest`, and (F2) `FigmaFile`, `FigmaPageRef`, `FigmaComponentRef`, `LinkFigmaFileRequest`, `ImportFigmaPageResult`, and (F3) `FigmaPageUpdate`, `UpdateFigmaFileResult` (+ `FigmaPageRef.contentHash`, `removed`). `canvases.ts` gains `CanvasSource` (`CanvasSummary.source?`) and `CANVAS_FIGMA_LIMITS` (20,000 nodes, 20 MB). The token is never in a type. Swift mirror: `mac/Sources/Shephrd/Models/FigmaWire.swift` (the Figma types) and `Wire.swift` (`CanvasSource`, `CanvasSummary.source`).
 
 ## canvases.ts
 
@@ -351,7 +351,7 @@ Design canvases (docs/API.md "Canvases"), re-exported from `index.ts` (values to
 `CanvasSummary`, `Canvas` (summary + scene), `CreateCanvasRequest`, `SaveCanvasRequest` (`baseVersion` CAS), `RestoreCanvasRequest`, `CanvasConflict`
 (the 409 body), `CanvasVersion`, `CanvasAsset`. Swift mirrors in `Models/Wire.swift` (`Canvas` is `DesignCanvas` there: SwiftUI has a `Canvas` view).
 
-`CanvasChip` `{canvasId, version, nodeIds}`: a reference to part of a saved canvas version, sent as `canvasChips` on a message and resolved by the server (`server/src/canvases/resolve.ts`). **No Swift mirror yet** (owed with the composer chip ticket).
+`CanvasChip` `{canvasId, version, nodeIds}`: a reference to part of a saved canvas version, sent as `canvasChips` on a message and resolved by the server (`server/src/canvases/resolve.ts`). Swift mirror: `mac/Sources/Shephrd/Models/CanvasChips.swift` (`CanvasChip`, and `ComposerChip` for the composer).
 
 ## artifacts.ts
 

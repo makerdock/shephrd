@@ -64,6 +64,9 @@ struct Composer: View {
     /// Where this box's unsent text and attachments are kept (`AppStore.drafts`): the chat it shows, and apart from it
     /// the side panel's box on the same chat. Nil for a box with no chat.
     private var draftKey: String? { draftKey(pasteChat) }
+
+    /// The Workspace whose canvases this box can attach: only the Workspace agent's own chat (the server resolves chips for it).
+    private var chipWorkspace: String? { pasteChat.flatMap(AppStore.workspaceId(ofAgentPane:)) }
     private func draftKey(_ chat: String?) -> String? { chat.map { compact ? SideChatState.draftKey($0) : $0 } }
 
     /// The `@word` being typed at the end of the text, if any.
@@ -97,6 +100,10 @@ struct Composer: View {
         VStack(alignment: .leading, spacing: 10) {
             if let accessory { accessory.motionTransition(Motion.item) }
             if !pasteErrors.isEmpty { failedPasteBar.motionTransition(Motion.item) }
+            if let ws = chipWorkspace, !store.composerChips[ws, default: []].isEmpty || !(store.canvases[ws] ?? []).isEmpty {
+                CanvasChipStrip(workspaceId: ws, chips: store.composerChips[ws] ?? [])
+                    .padding(.horizontal, compact ? 6 : 10)
+            }
             if !attachments.isEmpty {
                 AttachmentStrip(items: attachments.items, onRemove: { attachments.remove($0) }, onRetry: retryAttachment, onPreview: preview)
                     .padding(.horizontal, compact ? 6 : 10)
@@ -679,7 +686,12 @@ struct Composer: View {
         }
         let message = attachments.message(t)
         guard !message.isEmpty else { return }
+        if let ws = chipWorkspace, target == nil {
+            store.stagedChips = store.composerChips[ws] ?? []
+            store.composerChips[ws] = nil
+        }
         onSend(message, target)
+        store.stagedChips = []
         attachments.clear()
         if let pasteChat { pastes.sent(owner: composerId, chat: pasteChat) }
         text = ""

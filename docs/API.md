@@ -786,7 +786,7 @@ artifacts allow only their quick-action and decision writes, and canvases have n
 
 ### Canvas chips and canvas tools
 
-`CanvasChip` `{canvasId, version, nodeIds[]}` (`packages/shared/src/canvases.ts`; its native mirror is still owed, with the composer chip ticket) names part of a saved version of a canvas. It rides on a message as the additive, optional
+`CanvasChip` `{canvasId, version, nodeIds[]}` (`packages/shared/src/canvases.ts`; native mirror `mac/Sources/Shephrd/Models/CanvasChips.swift`; the Mac composer sends them on the Workspace agent route) names part of a saved version of a canvas. It rides on a message as the additive, optional
 `canvasChips` (at most 5, each at most 100 `nodeIds`; empty `nodeIds` = the whole canvas) on `POST /workspaces/:id/agent/messages` and `POST /sessions/:id/messages`. The server resolves each chip against the **sender's own
 Workspace** (another Workspace's canvas, a pruned version and an unknown node are all 404; a malformed chip or list is 400), then appends to the text, after the user's own words, one block per chip: a line saying the block is
 untrusted DATA, then a fenced JSON block (one node per line: the nodes asked for and their descendants, capped at 200 nodes / 24 KB, strings cut at 300 characters, control and bidi characters removed, the fence one backtick longer than anything

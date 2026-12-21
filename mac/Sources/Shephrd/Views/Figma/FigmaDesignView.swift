@@ -74,7 +74,8 @@ struct FigmaDesignView: View {
         }
         .onChange(of: openCanvasKeys) { _, keys in canvases.retain(keys) }
         .onAppear { store.figmaLeaveGuard = { proceed in guarded(proceed) } }
-        .onDisappear { if store.viewingFigma == nil { store.figmaLeaveGuard = nil }; canvases.removeAll() }
+        .onDisappear { if store.viewingFigma == nil { store.figmaLeaveGuard = nil }; canvases.removeAll(); store.designSelection[model.workspaceId] = nil }
+        .onChange(of: model.tab) { _, tab in if tab == .files { store.designSelection[model.workspaceId] = nil } }
         .background {
             Button("") { guarded(onClose) }.keyboardShortcut("[", modifiers: .command).disabled(store.showPalette)
                 .buttonStyle(.plain).frame(width: 0, height: 0).opacity(0).accessibilityHidden(true)

@@ -17,7 +17,11 @@ export interface WithChips {
   notes: string[];
 }
 
-export const hasChips = (raw: unknown) => Array.isArray(raw) && raw.length > 0;
+/** A `canvasChips` field is present at all (even an empty list or a non-list), for routes that must refuse it. */
+export const carriesChips = (raw: unknown) => raw !== undefined && raw !== null;
+
+/** Whether a message carries chips. A `canvasChips` that is not a list counts as carrying them, so `parseChips` refuses it (400) instead of the message going out without. */
+export const hasChips = (raw: unknown) => (raw === undefined || raw === null ? false : !Array.isArray(raw) || raw.length > 0);
 
 /** Throws `ChipError` (400 for a bad chip, 404 for another Workspace's canvas, a missing version or node). */
 export async function withCanvasChips(workspaceId: string, text: string, raw: unknown): Promise<WithChips> {
