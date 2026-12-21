@@ -404,15 +404,15 @@ struct Composer: View {
     /// capsule at that height; grown to more lines it keeps the same corner radius.
     static func boxHeight(_ compact: Bool) -> CGFloat { compact ? 46 : 54 }
 
-    /// The pill's 1.5 pt border, on the pill's own edge (what `strokeBorder` draws). Drawn straight into the box's layer, whose edge its
+    /// The pill's border, on the pill's own edge, inside its frame (what `strokeBorder` draws): 1.5 pt, 2 pt while the box has focus. Drawn straight into the box's layer, whose edge its
     /// outer edge touches, the stroke came out with hard-edged straight ticks at the left and right ends (the box looked clipped,
     /// focused or not). Rasterized on its own (`drawingGroup`) in a layer that reaches `bleed` pt past the pill, it is the plain
     /// ring. The overlay takes no room, so the box keeps its size.
-    private static func border(radius: CGFloat, color: Color) -> some View {
+    private static func border(radius: CGFloat, color: Color, width: CGFloat) -> some View {
         let bleed: CGFloat = 4
         return RoundedRectangle(cornerRadius: radius + bleed)
-            .inset(by: bleed + 0.75)
-            .stroke(color, lineWidth: 1.5)
+            .inset(by: bleed + width / 2)
+            .stroke(color, lineWidth: width)
             .padding(-bleed)
             .drawingGroup()
             .allowsHitTesting(false)
@@ -498,10 +498,10 @@ struct Composer: View {
         .padding(.trailing, compact ? 7 : 8)
         .padding(.vertical, compact ? 7 : 8)
         .frame(minHeight: Self.boxHeight(compact))
-        // Aqua redesign: paper with a 1.5 pt border and no shadow: ink, the accent while the box has focus (the same
-        // width, inside the frame, so nothing moves); a hairline while it is disabled.
+        // Aqua redesign: paper with a 1.5 pt border and no shadow: ink; while the box has focus it is the accent and 2 pt, so
+        // the cue is not hue alone (in dark both are light). Inside the frame, so nothing moves. A hairline while disabled.
         .background(RoundedRectangle(cornerRadius: radius).fill(Theme.page))
-        .overlay(Self.border(radius: radius, color: disabled ? Theme.line : (focused ? Theme.accent : Theme.ink)))
+        .overlay(Self.border(radius: radius, color: disabled ? Theme.line : (focused ? Theme.accent : Theme.ink), width: focused && !disabled ? 2 : 1.5))
         .contentShape(RoundedRectangle(cornerRadius: radius))
         .onTapGesture { focused = true }
         .overlay {
