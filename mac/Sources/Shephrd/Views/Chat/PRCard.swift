@@ -92,6 +92,7 @@ struct PRDetail: View {
                 Text(pr.title ?? "Pull request").font(Theme.font(15, .semibold)).tracking(-0.15).foregroundStyle(Theme.textStrong)
                     .multilineTextAlignment(.leading).fixedSize(horizontal: false, vertical: true)
                 Spacer(minLength: 8)
+                OpenBoardButton(repo: pr.repo, number: pr.number, url: pr.url)
                 PRStateBadge(state: pr.state)
             }
             HStack(spacing: 8) {

@@ -440,6 +440,7 @@ struct NeedsYouCard: View {
                     HStack {
                         Spacer()
                         CardMergeSlot(item: item, armed: $mergeArmed)
+                        if let pr = item.pr, !mergeArmed { OpenBoardButton(repo: pr.repo, number: pr.number, url: pr.url) }
                     }
                 }
                 OutcomeActions(item: item, noting: outcomeNoting, note: outcomeNoting == nil ? "" : "Make alerts re-arm after they fire, and leave push out of v1: email only.")
@@ -514,6 +515,7 @@ struct NeedsYouCard: View {
     @ViewBuilder private var trailingActions: some View {
         // Any card with a PR: Merge (two taps), or why not as a muted chip.
         if item.pr != nil { CardMergeSlot(item: item, armed: $mergeArmed) }
+        if let pr = item.pr, !mergeArmed { OpenBoardButton(repo: pr.repo, number: pr.number, url: pr.url) }
         // An orphan system card: Stop (two taps), the only way Shephrd ever signals the process.
         if item.canStopOrphan { OrphanStopButton(item: item) }
         // A merged or closed PR's card: its ✓ and Dismiss are the actions, no primary Open.
