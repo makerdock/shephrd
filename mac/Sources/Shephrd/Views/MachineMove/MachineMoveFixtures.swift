@@ -15,20 +15,20 @@ enum MachineMoveFixtures {
     static let storage = MigrationStorage(path: "/home/shephrd", freeBytes: 96 * gb, totalBytes: 160 * gb)
     static let tightStorage = MigrationStorage(path: "/home/shephrd", freeBytes: 9 * gb, totalBytes: 160 * gb)
 
-    /// This Mac, a server box, one that needs pairing again and one whose token expired.
+    /// This Mac, a server box, and two that need pairing again (one refused, one lapsed after 90 idle days).
     static func connections() -> ConnectionStore {
         let name = "dev.shephrd.machine-move-fixture"
         let defaults = UserDefaults(suiteName: name) ?? .standard
         if defaults != .standard { defaults.removePersistentDomain(forName: name) }
         let store = ConnectionStore(defaults: defaults, vault: MemoryVault())
-        func add(_ id: String, _ label: String, _ host: String, expired: Bool = false) {
-            let soon = Date().timeIntervalSince1970 * 1000 + (expired ? -1 : 1) * 10 * 86_400_000
-            store.add(ServerConnection(id: id, name: label, baseURL: URL(string: "https://\(host):4849/api")!, expiresAt: soon), token: "fixture")
+        func add(_ id: String, _ label: String, _ host: String) {
+            store.add(ServerConnection(id: id, name: label, baseURL: URL(string: "https://\(host):4849/api")!), token: "fixture")
         }
         add("core", "Core box", "100.64.0.12")
         add("studio", "Studio Mac", "100.64.0.31")
-        add("old", "Old laptop", "100.64.0.8", expired: true)
+        add("old", "Old laptop", "100.64.0.8")
         store.setNeedsRepair("studio")
+        store.setNeedsRepair("old")
         return store
     }
 

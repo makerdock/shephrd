@@ -409,7 +409,7 @@ final class MobileStore {
         if outcome.tokenIsDead {
             unpair(c.id)
         } else if case .failed(let reason) = outcome {
-            unpairProblem = UnpairProblem(id: c.id, name: c.displayName, expiresAt: c.expiresAt, reason: reason)
+            unpairProblem = UnpairProblem(id: c.id, name: c.displayName, reason: reason)
         }
     }
 
@@ -563,14 +563,14 @@ final class MobileStore {
                     guard self?.isCurrent(client) == true else { return }
                     self?.live = false
                     // Expired (past `expiresAt`) or revoked: both need a new code, and nothing retries meanwhile.
-                    self?.report(.classify(LanClient.Failure.unauthorized, unauthorized: true, expiresAt: connection.expiresAt), on: connection)
+                    self?.report(.classify(LanClient.Failure.unauthorized, unauthorized: true), on: connection)
                     return
                 } catch is CancellationError {
                     return
                 } catch {
                     guard self?.isCurrent(client) == true else { return }
                     // Still the current client, so a cancelled request here is the certificate pin, not a switch.
-                    self?.report(.classify(error, unauthorized: false, expiresAt: connection.expiresAt), on: connection)
+                    self?.report(.classify(error, unauthorized: false), on: connection)
                 }
                 self?.live = false
                 // Announced (`server-lifecycle`), it is restarting for now; silent, it is unreachable.

@@ -317,7 +317,7 @@ private struct BannerStrip: ViewModifier {
 }
 
 /// "Server offline" with the command that starts it; for a remote server, that the box is unreachable (it can't be
-/// started from here) or refused this Mac's token (expired or revoked), with "Re-pair…": the pair sheet bound to this
+/// started from here) or refused this Mac's token (revoked, or unused for 90 days), with "Re-pair…": the pair sheet bound to this
 /// server (`PairServerSheet(replacing:)`), which keeps the connection and swaps its address, certificate and token.
 struct OfflineBanner: View {
     @Environment(AppStore.self) private var store
@@ -328,7 +328,7 @@ struct OfflineBanner: View {
         HStack(spacing: 10) {
             Circle().fill(Theme.warning).frame(width: 7, height: 7)
             if store.isRemote && store.server.needsRepair {
-                Text(store.server.isExpired() ? "\(store.serverName)'s pairing expired" : "\(store.serverName) refused this Mac")
+                Text("\(store.serverName) no longer accepts this Mac")
                     .font(Theme.font(13, .semibold)).foregroundStyle(Theme.textStrong)
                 Text("Re-pair it with a new code from the server.").font(Theme.font(13)).foregroundStyle(Theme.text)
             } else if store.isRemote {

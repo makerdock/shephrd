@@ -21,6 +21,8 @@ struct MachinesView: View {
     @State private var repairPhonesOn: String?
     /// A box stop / delete, or NoMac's Stop, waiting for the first confirm (the server may still refuse and ask again).
     @State private var confirming: Confirm?
+    /// The folded "Lapsed (n)" group under Paired devices.
+    @State private var showLapsed = false
     /// Off-screen renders draw plain stacks (no ScrollView, Menu or `.task`).
     private let snapshot: Bool
     private let now: Date
@@ -138,7 +140,7 @@ struct MachinesView: View {
 
     /// "Machines", "2 servers, 3 paired devices, 3 cloud boxes. 1 needs you.", and "Pair a server".
     private func head(list: MachineList?) -> some View {
-        let needs = Self.needsYou(rows: machines.rows, list: list)
+        let needs = Self.needsYou(rows: machines.rows, list: list, now: now)
         return FolioHead(title: "Machines") {
             (FolioSentence.strong(Self.summary(rows: machines.rows, list: list))
                 + (needs > 0 ? FolioSentence.need("  \(needs) need\(needs == 1 ? "s" : "") you.") : Text("")))
@@ -165,9 +167,16 @@ struct MachinesView: View {
     }
 
     /// What waits on you here: a server that can't be reached or must be paired again, a device that must be.
-    static func needsYou(rows: [MachineServerRow], list: MachineList?) -> Int {
+    /// A device that lapsed after 90 idle days is tucked away and never counts: nobody is waiting on it.
+    static func needsYou(rows: [MachineServerRow], list: MachineList?, now: Date = Date()) -> Int {
         rows.filter { !$0.isReachable || $0.needsRepair }.count
-            + (list?.machines.filter { $0.kind == .device && $0.status == .needsRepair }.count ?? 0)
+            + (list?.machines.filter { $0.kind == .device && $0.status == .needsRepair && !isLapsed($0, now: now) }.count ?? 0)
+    }
+
+    /// A device the server let lapse (unused for 90 days): its `expiresAt` is the server's, read fresh with the list.
+    static func isLapsed(_ d: Machine, now: Date) -> Bool {
+        guard let info = d.device else { return false }
+        return info.expiresAt <= now.timeIntervalSince1970 * 1000
     }
 
     // MARK: Servers
@@ -191,7 +200,7 @@ struct MachinesView: View {
 
     private func serverRow(_ row: MachineServerRow) -> some View {
         let isActive = row.id == machines.activeId
-        // Needs you: it can't be reached, or its pairing ran out. About to expire is a warning word, not aqua.
+        // Needs you: it can't be reached, or its pairing lapsed or was revoked.
         let needs = !row.isReachable || row.needsRepair
         return MachinesRow(dot: needs ? .need : .ok) {
             VStack(alignment: .leading, spacing: 2) {
@@ -199,10 +208,6 @@ struct MachinesView: View {
                 Text(Self.serverDetail(row, now: now)).font(Theme.font(12)).foregroundStyle(Theme.text)
                     .lineLimit(2).fixedSize(horizontal: false, vertical: true)
                 if isActive, let m = machines.activeList?.machines.first(where: { $0.kind == .server }) { MachineCapChips(machine: m) }
-                if let warning = Self.serverWarning(row) {
-                    Text(warning).font(Theme.font(12)).foregroundStyle(Theme.warning)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
             }
         } actions: {
             if isActive { MachinesTag("This window").help("Active in this window") }
@@ -215,53 +220,86 @@ struct MachinesView: View {
         }
     }
 
-    /// "host:port · load ok · 3 agents · paired until Dec 20", or the reason when it can't be read.
+    /// "host:port · load ok · 3 agents", or the reason when it can't be read.
     static func serverDetail(_ row: MachineServerRow, now: Date = Date()) -> String {
         if let reason = row.reason { return "\(row.address) · \(reason)" }
         var bits = [row.address]
         if let load = row.load, load != .unknown { bits.append("load \(load.rawValue)") }
         if let agents = row.agents { bits.append(Fmt.plural(agents, "agent")) }
-        if let until = row.pairedUntil {
-            bits.append("paired until " + Date(timeIntervalSince1970: until / 1000).formatted(.dateTime.month(.abbreviated).day()))
-        }
         return bits.joined(separator: " · ")
-    }
-
-    /// The M1 expiry warning, when the pairing is about to run out and the server still answers.
-    static func serverWarning(_ row: MachineServerRow) -> String? {
-        guard row.reason == nil else { return nil }
-        return row.expiry?.text
     }
 
     // MARK: Devices
 
     private func devicesSection(serverName: String, list: MachineList?) -> some View {
         let devices = list?.machines.filter { $0.kind == .device } ?? []
+        let live = devices.filter { !Self.isLapsed($0, now: now) }
+        let lapsed = devices.filter { Self.isLapsed($0, now: now) }
         // (The heading was "Paired devices (server)"; the server is now the quiet note beside it.)
         return MachinesSection(title: "Paired devices", subtitle: serverName) {
             if devices.isEmpty {
                 MachinesNote(list == nil ? "Not read from this server." : "No paired devices.")
             }
-            ForEach(devices) { d in
-                MachinesRow(dot: d.status == .needsRepair ? .need : .ok) {
-                    FolioRowText(title: d.name, detail: Self.deviceDetail(d, now: now))
-                } actions: {
-                    if d.status == .needsRepair, d.device?.scope != "full", d.actions.contains(.revoke) {
-                        Button("Re-pair phones") { repairPhonesOn = machines.activeId }
-                            .buttonStyle(FolioButtonStyle(kind: .need))
-                    }
-                    if d.actions.contains(.revoke) {
-                        // Quiet text: it is destructive. No "…": it revokes at once, as before.
-                        Button("Revoke", role: .destructive) { revoke(d) }.buttonStyle(FolioButtonStyle(kind: .ghost))
-                    }
-                }
-                .motionTransition(Motion.item)
+            ForEach(live) { d in deviceRow(d, lapsed: false) }
+            if !lapsed.isEmpty {
+                lapsedGroup(lapsed)
             }
             if let error = machines.revokeError { MachinesNote(error, tone: Theme.destructive) }
         }
     }
 
-    /// "phone · seen 2h ago · expires in 12 d".
+    /// Devices the server let lapse (unused for 90 days), folded away: the server deletes them 30 days later.
+    @ViewBuilder
+    private func lapsedGroup(_ lapsed: [Machine]) -> some View {
+        Button {
+            showLapsed.toggle()
+        } label: {
+            HStack(spacing: 6) {
+                Image(systemName: "chevron.right").font(.system(size: 9, weight: .semibold))
+                    .rotationEffect(.degrees(showLapsed || snapshot ? 90 : 0))
+                Text("Lapsed (\(lapsed.count))").font(Theme.font(12.5, .medium))
+                Text("unused for 90 days").font(Theme.font(12))
+            }
+            .foregroundStyle(Theme.text)
+            .padding(.vertical, 10)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("Lapsed devices, \(lapsed.count)")
+        .accessibilityValue(showLapsed ? "shown" : "hidden")
+        if showLapsed || snapshot {
+            ForEach(lapsed) { d in deviceRow(d, lapsed: true) }
+        }
+    }
+
+    private func deviceRow(_ d: Machine, lapsed: Bool) -> some View {
+        MachinesRow(dot: lapsed ? .off : d.status == .needsRepair ? .need : .ok) {
+            FolioRowText(title: d.name, detail: Self.deviceDetail(d, now: now))
+        } actions: {
+            if lapsed {
+                // One tap to a new code, for a phone; a Mac re-pairs from its own side ("Pair a server").
+                if d.device?.scope != "full" {
+                    Button("Re-pair phone") { repairPhonesOn = machines.activeId }
+                        .buttonStyle(FolioButtonStyle())
+                }
+                if d.actions.contains(.revoke) {
+                    Button("Remove", role: .destructive) { revoke(d) }.buttonStyle(FolioButtonStyle(kind: .ghost))
+                }
+            } else {
+                if d.status == .needsRepair, d.device?.scope != "full", d.actions.contains(.revoke) {
+                    Button("Re-pair phones") { repairPhonesOn = machines.activeId }
+                        .buttonStyle(FolioButtonStyle(kind: .need))
+                }
+                if d.actions.contains(.revoke) {
+                    // Quiet text: it is destructive. No "…": it revokes at once, as before.
+                    Button("Revoke", role: .destructive) { revoke(d) }.buttonStyle(FolioButtonStyle(kind: .ghost))
+                }
+            }
+        }
+        .motionTransition(Motion.item)
+    }
+
+    /// "phone · last seen 2h ago"; a lapsed device says so, in the server's words.
     static func deviceDetail(_ d: Machine, now: Date = Date()) -> String {
         guard let info = d.device else { return d.detail }
         if d.status == .needsRepair, d.detail.contains("address changed") { return d.detail }
@@ -271,8 +309,7 @@ struct MachinesView: View {
         } else {
             bits.append("never connected")
         }
-        let days = Int(((info.expiresAt / 1000 - now.timeIntervalSince1970) / 86_400).rounded(.down))
-        bits.append(days < 0 ? "expired" : "expires in \(days) d")
+        if info.expiresAt <= now.timeIntervalSince1970 * 1000 { bits.append("lapsed") }
         return bits.joined(separator: " · ")
     }
 

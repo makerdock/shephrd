@@ -11,7 +11,7 @@ import express, { type Request, type Response } from 'express';
 import { localOnly } from '../http/guard.ts';
 import type { LanScope, ServerInfo } from '@shephrd/shared';
 import { createLanApp, isAllowed, isDeniedForFull, LAN_ALLOWLIST } from './app.ts';
-import { FULL_TTL_MS, LanDevices } from './devices.ts';
+import { IDLE_TTL_MS, LanDevices, SLIDE_MIN_MS, SWEEP_AFTER_MS } from './devices.ts';
 import { detectBindHost, detectLanHost, linkHost, remoteHostnames, type LanListener } from './listener.ts';
 import { normalizeCode, Pairing, PAIRING_MAX_FAILURES, PAIRING_TTL_MS } from './pairing.ts';
 import { lanRouter } from './routes.ts';
@@ -771,15 +771,15 @@ describe('LAN device scopes', () => {
     assert.deepEqual(added.map((l) => [l.deviceId, l.method, l.path]), [[mine.deviceId, 'DELETE', '/api/lan/me']]);
   });
 
-  it('a code redeems into a device of its scope; full tokens live 14 days, phones keep their TTL', async () => {
+  it('a code redeems into a device of its scope; full tokens get the same idle window as phones', async () => {
     const p = await pairAs('phone', 'iPhone');
     assert.equal(p.scope, 'phone');
     assert.equal(p.expiresAt, clock + 60 * 60_000);
     phone = p.token;
     const f = await pairAs('full', 'MacBook');
     assert.equal(f.scope, 'full');
-    assert.equal(f.expiresAt, clock + FULL_TTL_MS);
-    assert.equal(FULL_TTL_MS, 14 * 24 * 60 * 60_000);
+    assert.equal(f.expiresAt, clock + 60 * 60_000, 'the same window as a phone (this harness sets it to an hour)');
+    assert.equal(IDLE_TTL_MS, 90 * 24 * 60 * 60_000);
     full = f.token;
     fullId = f.deviceId;
     assert.equal(devices.get(fullId)!.scope, 'full');
@@ -788,7 +788,7 @@ describe('LAN device scopes', () => {
     assert.deepEqual(me.body, {
       deviceId: fullId,
       name: 'MacBook',
-      expiresAt: clock + FULL_TTL_MS,
+      expiresAt: clock + 60 * 60_000,
       scope: 'full',
       push: { registered: false, muted: false, configured: false },
     });
@@ -960,7 +960,7 @@ describe('device scope migration', () => {
       id TEXT PRIMARY KEY, name TEXT NOT NULL, token_hash TEXT NOT NULL, created_at INTEGER NOT NULL,
       last_seen_at INTEGER, expires_at INTEGER NOT NULL, revoked_at INTEGER
     )`);
-    db.prepare(`INSERT INTO lan_devices (id, name, token_hash, created_at, expires_at) VALUES ('0123456789abcdef', 'Old iPhone', 'x', 1, 2)`).run();
+    db.prepare(`INSERT INTO lan_devices (id, name, token_hash, created_at, expires_at) VALUES ('0123456789abcdef', 'Old iPhone', 'x', 1, 9000000000000)`).run();
     const d = new LanDevices(db);
     assert.equal(d.get('0123456789abcdef')!.scope, 'phone');
     new LanDevices(db); // a second start doesn't try to add it again
@@ -1013,9 +1013,9 @@ describe('pairing codes', () => {
 });
 
 describe('device tokens', () => {
-  it('issue, verify, revoke, expire', () => {
+  it('issue, verify, revoke, lapse', () => {
     let t = 0;
-    const d = new LanDevices(new DatabaseSync(':memory:'), { now: () => t, ttlMs: 1000 });
+    const d = new LanDevices(new DatabaseSync(':memory:'), { now: () => t, ttlMs: 1000, slideMinMs: 1_000_000 });
     const { device, token } = d.issue('Phone');
     assert.equal(d.verify(token)?.id, device.id);
     assert.equal(d.verify(token + 'x'), null);
@@ -1023,12 +1023,75 @@ describe('device tokens', () => {
     t = 999;
     assert.ok(d.verify(token));
     t = 1000;
-    assert.equal(d.verify(token), null, 'expired');
+    assert.equal(d.verify(token), null, 'idle past the window: lapsed (no slide with this throttle)');
     t = 0;
     d.revoke(device.id);
     assert.equal(d.verify(token), null, 'revoked');
     assert.equal(d.list().length, 1);
   });
+
+  it('slides expiry on use, at most once per SLIDE_MIN_MS', () => {
+    let t = 0;
+    const d = new LanDevices(new DatabaseSync(':memory:'), { now: () => t });
+    const { device, token } = d.issue('Mac', 'full');
+    assert.equal(device.expiresAt, IDLE_TTL_MS);
+    t = SLIDE_MIN_MS - 1;
+    assert.ok(d.verify(token));
+    assert.equal(d.get(device.id)!.expiresAt, IDLE_TTL_MS, 'less than an hour stale: no write');
+    t = SLIDE_MIN_MS;
+    assert.ok(d.verify(token));
+    assert.equal(d.get(device.id)!.expiresAt, SLIDE_MIN_MS + IDLE_TTL_MS, 'an hour stale: moves');
+    t = SLIDE_MIN_MS + 5 * 60_000;
+    assert.ok(d.verify(token));
+    assert.equal(d.get(device.id)!.expiresAt, SLIDE_MIN_MS + IDLE_TTL_MS, 'throttled again');
+  });
+
+  it('a device used every 80 days never lapses; one idle 90 days does', () => {
+    let t = 0;
+    const d = new LanDevices(new DatabaseSync(':memory:'), { now: () => t });
+    const used = d.issue('Used');
+    const idle = d.issue('Idle');
+    const day = 24 * 60 * 60_000;
+    for (let i = 0; i < 5; i++) {
+      t += 80 * day;
+      assert.ok(d.verify(used.token), `used still valid at day ${t / day}`);
+    }
+    assert.equal(d.verify(idle.token), null, 'idle for 90 days');
+  });
+
+  it('a revoked or lapsed token is never extended or revived', () => {
+    let t = 0;
+    const d = new LanDevices(new DatabaseSync(':memory:'), { now: () => t });
+    const a = d.issue('Revoked');
+    t = 2 * SLIDE_MIN_MS;
+    d.revoke(a.device.id);
+    assert.equal(d.verify(a.token), null);
+    assert.equal(d.get(a.device.id)!.expiresAt, IDLE_TTL_MS, 'revoked row not extended');
+    const b = d.issue('Lapsed');
+    const bExpires = b.device.expiresAt;
+    t = bExpires;
+    assert.equal(d.verify(b.token), null);
+    t += 1000;
+    assert.equal(d.verify(b.token), null, 'stays dead');
+    assert.equal(d.get(b.device.id)!.expiresAt, bExpires);
+  });
+
+  it('sweeps rows revoked or lapsed 30 days ago, keeps the rest', () => {
+    let t = 0;
+    const d = new LanDevices(new DatabaseSync(':memory:'), { now: () => t });
+    const revoked = d.issue('Revoked');
+    const lapsed = d.issue('Lapsed');
+    d.revoke(revoked.device.id);
+    t = SWEEP_AFTER_MS - 1;
+    assert.equal(d.sweep(), 0, 'not yet');
+    t = SWEEP_AFTER_MS;
+    assert.equal(d.sweep(), 1, 'the revoked row');
+    assert.equal(d.get(revoked.device.id), null);
+    assert.ok(d.get(lapsed.device.id), 'unused but not yet lapsed');
+    t = IDLE_TTL_MS + SWEEP_AFTER_MS;
+    assert.equal(d.sweep(), 1, 'lapsed 30 days ago');
+    assert.equal(d.list().length, 0);
+  });;
 });
 
 describe('LAN bind address', () => {

@@ -66,10 +66,8 @@ final class MachinesProbeStore {
             for await (id, outcome) in group { outcomes[id] = outcome }
         }
         if Task.isCancelled { return }
-        let now = Date()
         rows = connections.map {
-            ServerProbe.row(id: $0.id, name: $0.displayName, address: ServerProbe.address(of: $0.url), expiresAt: $0.expiresAt,
-                            outcome: outcomes[$0.id], now: now)
+            ServerProbe.row(id: $0.id, name: $0.displayName, address: ServerProbe.address(of: $0.url), outcome: outcomes[$0.id])
         }
         loaded = true
     }
@@ -139,7 +137,7 @@ struct MachinesView: View {
 
     private func serverRow(_ row: ServerProbeRow) -> some View {
         let isActive = row.id == activeId
-        let warn = !row.isReachable || row.expiry != nil
+        let warn = !row.isReachable
         return VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 8) {
                 MachinesDot(color: row.problem == nil ? Theme.done : HomeTone.warning)
@@ -151,12 +149,9 @@ struct MachinesView: View {
                 Text(problem.title(row.name)).font(.footnote.weight(.medium)).foregroundStyle(HomeTone.warning)
                 Text(problem.detail.replacingOccurrences(of: " Retrying…", with: ""))
                     .font(.caption).foregroundStyle(Theme.text2).fixedSize(horizontal: false, vertical: true)
-            } else if let expiry = row.expiry {
-                Label(expiry.text + ": re-pair before it runs out", systemImage: "exclamationmark.triangle")
-                    .font(.footnote).foregroundStyle(HomeTone.warning)
             }
             HStack(spacing: 8) {
-                if row.needsRepair || row.expiry != nil {
+                if row.needsRepair {
                     // Aqua: the fix is an ink capsule, the other an outlined one (they were the stock bordered styles).
                     Button("Re-pair") { act { store.startRepair(row.id) } }.buttonStyle(CapsuleButtonStyle(height: 32))
                     Button("Edit address") { act { store.startEditAddress(row.id) } }.buttonStyle(OutlineCapsuleButtonStyle(height: 32))
@@ -177,15 +172,12 @@ struct MachinesView: View {
         .accessibilityElement(children: .contain)
     }
 
-    /// "10.0.0.2:4849 · load ok · 3 agents · paired until Dec 20".
+    /// "10.0.0.2:4849 · load ok · 3 agents".
     static func serverDetail(_ row: ServerProbeRow) -> String {
         var bits = [row.address]
         if row.isReachable {
             if let load = row.load, load != .unknown { bits.append("load \(load.rawValue)") }
             if let agents = row.agents { bits.append(Self.plural(agents, "agent")) }
-        }
-        if let until = row.pairedUntil {
-            bits.append("paired until " + Date(timeIntervalSince1970: until / 1000).formatted(.dateTime.month(.abbreviated).day()))
         }
         return bits.joined(separator: " · ")
     }
@@ -218,7 +210,7 @@ struct MachinesView: View {
         }
     }
 
-    /// "phone · last seen 2h ago · expires in 12 d".
+    /// "phone · last seen 2h ago"; a lapsed device says so.
     static func deviceDetail(_ d: Machine, now: Date) -> String {
         guard let info = d.device else { return d.detail }
         var bits = [info.scope == "full" ? "Mac (full)" : "phone"]
@@ -227,8 +219,7 @@ struct MachinesView: View {
         } else {
             bits.append("never connected")
         }
-        let days = Int(((info.expiresAt / 1000 - now.timeIntervalSince1970) / 86_400).rounded(.down))
-        bits.append(days < 0 ? "expired" : "expires in \(days) d")
+        if info.expiresAt <= now.timeIntervalSince1970 * 1000 { bits.append("lapsed") }
         return bits.joined(separator: " · ")
     }
 
@@ -411,17 +402,11 @@ struct MachinesFixtureScreen: View {
     }
 
     static func rows(now: Date) -> [ServerProbeRow] {
-        let t = now.timeIntervalSince1970
-        func ms(_ days: Double) -> Double { (t + days * 86_400) * 1000 }
         let list = try? JSONDecoder().decode(MachineList.self, from: Data(json(now: now).utf8))
-        let studio = ServerProbe.row(id: "fx-studio", name: "studio", address: "100.64.0.8:4849", expiresAt: ms(21),
-                                     outcome: .answered(nil, list), now: now)
-        let prod = ServerProbe.row(id: "fx-prod", name: "box-prod", address: "100.101.102.103:4849", expiresAt: ms(-1),
-                                   outcome: .failed(URLError(.userAuthenticationRequired), unauthorized: true), now: now)
-        let spare = ServerProbe.row(id: "fx-spare", name: "spare", address: "10.0.0.9:4849", expiresAt: ms(2),
-                                    outcome: .answered(nil, nil), now: now)
-        let gone = ServerProbe.row(id: "fx-gone", name: "lab", address: "10.0.0.14:4849", expiresAt: ms(30),
-                                   outcome: .failed(URLError(.timedOut), unauthorized: false), now: now)
+        let studio = ServerProbe.row(id: "fx-studio", name: "studio", address: "100.64.0.8:4849", outcome: .answered(nil, list))
+        let prod = ServerProbe.row(id: "fx-prod", name: "box-prod", address: "100.101.102.103:4849", outcome: .failed(URLError(.userAuthenticationRequired), unauthorized: true))
+        let spare = ServerProbe.row(id: "fx-spare", name: "spare", address: "10.0.0.9:4849", outcome: .answered(nil, nil))
+        let gone = ServerProbe.row(id: "fx-gone", name: "lab", address: "10.0.0.14:4849", outcome: .failed(URLError(.timedOut), unauthorized: false))
         return [studio, prod, spare, gone]
     }
 

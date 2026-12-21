@@ -215,7 +215,7 @@ struct KeysSettingsView: View {
     private func deviceRow(_ d: LanDevice) -> some View {
         let seen = d.lastSeenAt.map { "last seen \(Self.relative(Date(timeIntervalSince1970: $0 / 1000)))" } ?? "not seen yet"
         return SettingsRow(dot: .ok, title: isThisMac(d) ? "\(d.name) (this Mac)" : d.name,
-                           subtitle: "\(d.isFullScope ? "Mac, full access" : "Phone") · \(seen) · expires \(Self.relative(Date(timeIntervalSince1970: d.expiresAt / 1000)))") {
+                           subtitle: "\(d.isFullScope ? "Mac, full access" : "Phone") · \(seen)") {
             if !isThisMac(d) {
                 Button("Revoke…", role: .destructive) {
                     confirm = Confirm(kind: .device, id: d.id, title: "Revoke \(d.name)?",

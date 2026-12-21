@@ -1460,7 +1460,7 @@ extension AppStore {
         stream?.stop()
         stream = nil
         auditPoll?.cancel()
-        connection = .offline(reason: "\(server.name) refused this Mac's token (expired or revoked). Pair it again.")
+        connection = .offline(reason: "\(server.name) refused this Mac's token (revoked, or unused for 90 days). Pair it again.")
         if !already { toast = "\(server.name) needs pairing again" }
     }
 

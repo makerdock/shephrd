@@ -31,7 +31,11 @@ enum MachinesSnapshot {
         {"id":"studio","kind":"server","name":"studio","status":"ok","detail":"load 0.4×/core","sessions":["wA:t1","wA:t3","wB:t1"],
          "server":{"herdrConnected":true,"load":{"level":"ok","perCore":0.4,"cores":8,"manualPause":false},"disk":{"freeBytes":1e11,"totalBytes":5e11}}},
         {"id":"device:d1","kind":"device","name":"Maya's iPhone","status":"ok","detail":"","actions":["revoke"],
-         "device":{"scope":"phone","lastSeenAt":\(ms(days: -0.1)),"expiresAt":\(ms(days: 12))}}
+         "device":{"scope":"phone","lastSeenAt":\(ms(days: -0.1)),"expiresAt":\(ms(days: 90))}},
+        {"id":"device:d2","kind":"device","name":"Utkarsh's MacBook","status":"ok","detail":"","actions":["revoke"],
+         "device":{"scope":"full","lastSeenAt":\(ms(days: -0.01)),"expiresAt":\(ms(days: 90))}},
+        {"id":"device:d3","kind":"device","name":"Old iPad","status":"needs-repair","detail":"","actions":["revoke"],
+         "device":{"scope":"phone","lastSeenAt":\(ms(days: -104)),"expiresAt":\(ms(days: -14))}}
         """
 
     private static let account = """
@@ -78,8 +82,7 @@ enum MachinesSnapshot {
             MachineServerRow(id: ServerConnection.localId, name: "studio", address: "127.0.0.1:4848", isRemote: false, version: "0.9.0",
                              load: .ok, agents: 3, needsRepair: false, list: worst ? worstList() : fixtureList()),
             MachineServerRow(id: "box-eu", name: "build-box", address: "10.0.0.7:4871", isRemote: true, version: "0.9.0",
-                             pairedUntil: ms(days: -1), expiry: .expired, problem: .expired,
-                             reason: ConnectionProblem.expired.title("build-box"), needsRepair: true),
+                             problem: .revoked, reason: ConnectionProblem.revoked.title("build-box"), needsRepair: true),
         ]
     }
 

@@ -83,7 +83,7 @@ final class MachineMoveStoreTests: XCTestCase {
         XCTAssertFalse(s.canContinue)
     }
 
-    func testAnExpiredOrUnpairedServerCannotBePicked() {
+    func testAnUnpairedServerCannotBePicked() {
         let f = FakeMove()
         let s = store(f)
         XCTAssertTrue(s.canContinue)
@@ -92,6 +92,8 @@ final class MachineMoveStoreTests: XCTestCase {
         var c = connections.connection("a")!
         XCTAssertNil(MachineMoveStore.unavailable(c))
         c.expiresAt = 1
+        XCTAssertNil(MachineMoveStore.unavailable(c), "a stale stored expiry is not a reason: the server slides it")
+        c.needsRepair = true
         XCTAssertNotNil(MachineMoveStore.unavailable(c))
     }
 

@@ -60,9 +60,6 @@ struct MachineServerRow: Identifiable, Equatable {
     /// The server's own load and Session count, from its `MachineList` (nil until it answered).
     var load: LoadLevel?
     var agents: Int?
-    /// ms since 1970 (`ServerConnection.expiresAt`); nil for This Mac.
-    var pairedUntil: Double?
-    var expiry: PairExpiry?
     /// Why it can't be used right now; nil when it answered.
     var problem: ConnectionProblem?
     /// What the row says instead of the numbers when `problem` is set or the server never answered.
@@ -177,7 +174,7 @@ final class MachinesStore {
 
     nonisolated static func row(for c: ServerConnection, result: Result<(ServerInfo?, MachineList?), Error>?, now: Date) -> MachineServerRow {
         var row = MachineServerRow(id: c.id, name: c.name, address: c.hostLabel, isRemote: c.isRemote, version: c.server?.version,
-                                   pairedUntil: c.isRemote ? c.expiresAt : nil, expiry: c.expiry(now: now), needsRepair: c.wantsRepair)
+                                   needsRepair: c.wantsRepair)
         switch result {
         case .success(let (info, list))?:
             row.name = info?.name ?? c.name
@@ -190,7 +187,7 @@ final class MachinesStore {
         case .failure(let error)?:
             let unauthorized: Bool
             if case APIClient.APIError.http(401, _) = error { unauthorized = true } else { unauthorized = false }
-            let problem = ConnectionProblem.classify(error, unauthorized: unauthorized, expiresAt: c.expiresAt, now: now)
+            let problem = ConnectionProblem.classify(error, unauthorized: unauthorized)
             row.problem = problem
             row.reason = problem.title(c.name)
             if problem.needsRepair { row.needsRepair = true }

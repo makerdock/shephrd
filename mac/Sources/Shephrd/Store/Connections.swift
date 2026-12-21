@@ -23,7 +23,8 @@ struct ServerConnection: Codable, Hashable, Identifiable, Sendable {
     var fingerprint: String?
     /// The device id the server issued (its device list shows this Mac under it).
     var deviceId: String?
-    /// When the token stops working (ms since 1970).
+    /// When the token would lapse at pairing time (ms since 1970). Informational only: the server slides it on use, so
+    /// this goes stale and nothing may judge expiry from it.
     var expiresAt: Double?
     /// The server's identity from the pairing (`LanPairResponse.server`).
     var server: ServerInfo?
@@ -43,17 +44,9 @@ struct ServerConnection: Codable, Hashable, Identifiable, Sendable {
         ServerConnection(id: localId, name: "This Mac", baseURL: APIClient.defaultBaseURL)
     }
 
-    /// The token has passed `expiresAt`.
-    func isExpired(now: Date = Date()) -> Bool {
-        guard let expiresAt else { return false }
-        return expiresAt <= now.timeIntervalSince1970 * 1000
-    }
-
-    /// The switcher's expiry warning: within `PairExpiry.warnDays`, or past it. Nil for This Mac.
-    func expiry(now: Date = Date()) -> PairExpiry? { isRemote ? PairExpiry.of(expiresAt, now: now) : nil }
-
-    /// Ask to pair again: the server refused the token, or it has run out.
-    var wantsRepair: Bool { needsRepair || (isRemote && isExpired()) }
+    /// Ask to pair again: the server refused the token (revoked, or lapsed after 90 idle days). The Mac never predicts
+    /// that from `expiresAt`: the server slides the expiry on every use, so the stored date goes stale.
+    var wantsRepair: Bool { needsRepair }
 
     /// This connection re-paired from `fresh` (the same server's new pairing): the id and name stay, so the windows and
     /// Workspaces keyed on it are untouched; where it is (URL), the pinned certificate, the device, the expiry and the
