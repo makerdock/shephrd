@@ -13,7 +13,8 @@
 //            counter START|CENTER|END|STRETCH, hugW, hugH}
 //   child    grow (share of free space)  absolute (opts out of the parent's auto-layout)
 //   TEXT     text fontSize fontWeight color align left|center|right  lineHeight (multiplier)  autoW (width follows the text)
-//   IMAGE    src ('data:image/png|jpeg|gif|webp;base64,…')  fit cover|contain|fill
+//   IMAGE    src ('data:image/png|jpeg|gif|webp;base64,…')  fit cover|contain|fill  assetHash (sha256: bytes come from the host's provideAsset)
+//   any      figma (true: imported from Figma, read-only)  local (true: the user's own annotation on a Figma canvas)
 //   VECTOR   d (SVG path)  viewBox [w,h]  (fill/stroke as above)
 import { SceneGraph } from '@open-pencil/scene-graph';
 import { parseSVGPath } from '@open-pencil/scene-graph/parse-path';
@@ -22,6 +23,7 @@ export const SCHEMA_VERSION = 1;
 export const TYPES = ['FRAME', 'TEXT', 'IMAGE', 'RECT', 'VECTOR', 'GROUP'];
 export const INK = '#0A1112';
 export const INK_DARK = '#F0F4F4';
+const PLACEHOLDER = { r: 0.5, g: 0.55, b: 0.55, a: 0.16 };
 
 const NATIVE_TYPE = { FRAME: 'FRAME', TEXT: 'TEXT', IMAGE: 'RECTANGLE', RECT: 'RECTANGLE', VECTOR: 'VECTOR', GROUP: 'GROUP' };
 const propsStore = new WeakMap(); // graph -> Map<id, props>
@@ -99,7 +101,8 @@ export function nativeFields(type, props, geom, parentProps, parentType, opts = 
     f.textAutoResize = props.autoW || !(geom.w > 0) ? 'WIDTH_AND_HEIGHT' : 'HEIGHT';
   } else if (type === 'IMAGE') {
     f.fills = [];
-    const bytes = decodeDataUrl(props.src);
+    const bytes = decodeDataUrl(props.src) || assetBytes(props, opts);
+    if (!bytes && typeof props.assetHash === 'string' && !opts.assets?.has(props.assetHash)) f.fills = [solid(PLACEHOLDER)]; // a Figma image the host has not delivered yet
     if (bytes && opts.images) {
       const hash = bytes.hash;
       opts.images.set(hash, bytes.data);
@@ -109,6 +112,12 @@ export function nativeFields(type, props, geom, parentProps, parentType, opts = 
     f.vectorNetwork = vectorNetwork(props, geom);
   }
   return f;
+}
+
+/** A Figma image: the host delivers the bytes by hash (`provideAsset`), the scene only names them (`props.assetHash`). */
+function assetBytes(props, opts) {
+  const data = typeof props.assetHash === 'string' ? opts.assets?.get(props.assetHash) : null;
+  return data ? { data, hash: 'asset-' + props.assetHash } : null;
 }
 
 function decodeDataUrl(src) {

@@ -7,6 +7,8 @@ protocol CanvasService {
     func canvas(workspaceId: String, id: String) async throws -> DesignCanvas
     /// `PUT`: compare-and-swap on `baseVersion`. A stale one throws `CanvasSaveError.conflict`.
     func save(workspaceId: String, id: String, baseVersion: Int, scene: CanvasScene) async throws -> DesignCanvas
+    /// `GET …/:cid/assets/:hash`: the stored bytes of a Figma image. `hash` is 64 lowercase hex characters.
+    func asset(workspaceId: String, id: String, hash: String) async throws -> Data
 }
 
 enum CanvasSaveError: Error, Equatable {
@@ -28,6 +30,11 @@ extension APIClient: CanvasService {
             guard let current else { throw APIClient.APIError.http(status: status, body: body) }
             throw CanvasSaveError.conflict(currentVersion: current)
         }
+    }
+
+    func asset(workspaceId: String, id: String, hash: String) async throws -> Data {
+        guard CanvasMessage.isAssetHash(hash) else { throw URLError(.badURL) }
+        return try await raw("GET", "workspaces/\(workspaceId)/canvases/\(id)/assets/\(hash)")
     }
 
     func canvases(workspaceId: String) async throws -> [CanvasSummary] {
@@ -72,6 +79,11 @@ final class CanvasViewerModel {
     private(set) var version = 0
     /// A page-side error worth showing (the page posts at most 5).
     private(set) var pageError: String?
+    /// Figma images the server could not give (404, offline): the page keeps a grey placeholder for them.
+    private(set) var assetsFailed = 0
+    @ObservationIgnored private var assetsAsked = Set<String>()
+    /// The wait before the one retry of a failed image (tests shorten it).
+    @ObservationIgnored var backoff: Duration = .seconds(2)
     @ObservationIgnored private let service: CanvasService
     @ObservationIgnored private var inFlight = false
     /// The newest scene not stored yet (also the one "Keep mine" saves).
@@ -125,9 +137,12 @@ final class CanvasViewerModel {
     }
 
     private func show(_ c: DesignCanvas) {
+        browser.caps = c.source?.isFigma == true ? .figma : .standard
+        assetsAsked = []
+        assetsFailed = 0
         version = c.version
         unsaved = nil
-        browser.load(c.scene, version: c.version)
+        browser.load(c.scene, version: c.version, figma: c.source?.isFigma == true)
     }
 
     // MARK: Page → app
@@ -148,8 +163,40 @@ final class CanvasViewerModel {
             Self.copyToPasteboard(svg: svg, png: png)
         case .error(let message):
             pageError = message
+        case .assets(let hashes):
+            fetchAssets(hashes)
         }
     }
+
+    /// Hands the page the images it asked for, four at a time, each once per load. A failed one stays a placeholder.
+    private func fetchAssets(_ hashes: [String]) {
+        let fresh = hashes.filter { assetsAsked.insert($0).inserted }
+        guard !fresh.isEmpty else { return }
+        let ref = ref, service = service, backoff = backoff
+        Task { [weak self] in
+            for batch in stride(from: 0, to: fresh.count, by: 4).map({ Array(fresh[$0..<min($0 + 4, fresh.count)]) }) {
+                await withTaskGroup(of: (String, Data?).self) { group in
+                    for hash in batch {
+                        group.addTask { @MainActor in (hash, await Self.fetchAsset(service, ref, hash, backoff: backoff)) }
+                    }
+                    for await (hash, data) in group {
+                        guard let self else { return }
+                        if let data { self.browser.provideAsset(hash: hash, data: data) } else { self.assetsFailed += 1 }
+                    }
+                }
+            }
+        }
+    }
+
+    /// One try, then one more after `backoff` (a network blip, Figma's host busy); a second failure leaves the placeholder.
+    private static func fetchAsset(_ service: CanvasService, _ ref: CanvasRef, _ hash: String, backoff: Duration) async -> Data? {
+        if let d = try? await service.asset(workspaceId: ref.workspaceId, id: ref.id, hash: hash) { return d }
+        try? await Task.sleep(for: backoff)
+        return try? await service.asset(workspaceId: ref.workspaceId, id: ref.id, hash: hash)
+    }
+
+    /// Selects a node on the canvas and brings it into view.
+    func reveal(_ nodeId: String) { browser.reveal(nodeId) }
 
     // MARK: Save
 

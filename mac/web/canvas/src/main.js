@@ -4,6 +4,8 @@ import { stage, lastStage } from './stage.js';
 import { parseScene, serializeScene, SceneError, SCHEMA_VERSION } from './codec.js';
 
 const SAVE_DEBOUNCE_MS = 600;
+const MAX_ASSET_BASE64 = 28 * 1024 * 1024; // a 20 MB image
+const isRaster = (b) => (b[0] === 0x89 && b[1] === 0x50) || (b[0] === 0xff && b[1] === 0xd8) || (b[0] === 0x47 && b[1] === 0x49) || (b[0] === 0x52 && b[1] === 0x49 && b[8] === 0x57); // PNG, JPEG, GIF, RIFF/WEBP
 const post = (msg) => { try { window.webkit?.messageHandlers?.canvas?.postMessage(msg); } catch { /* no host: the dev page reads window.__canvasLog */ } };
 let errorBudget = 5; // a runaway error loop must not flood the host
 const postError = (message) => { if (errorBudget-- > 0) post({ type: 'error', message: String(message).slice(0, 300) }); };
@@ -12,6 +14,7 @@ const $ = (id) => document.getElementById(id);
 let saveTimer = null, baseVersion = 0, editor = null, booting = null;
 let pending = null;  // the scene the host loaded, until the editor exists (getScene answers with it)
 let theme = 'light';
+let figma = false;
 
 const ui = {
   editor: $('edit'), overlay: $('overlay'),
@@ -24,6 +27,7 @@ const host = {
   onSelection(ids) { post({ type: 'selection', count: ids.length, ids: ids.slice(0, 200) }); },
   onCopy(svg, png) { post(png ? { type: 'copy', svg, png } : { type: 'copy', svg }); },
   onError: postError,
+  onAssets(hashes) { post({ type: 'assets', hashes }); },
 };
 
 /** How long the renderer may take to start before ready()/load() fail with the stage it stopped at (a test can lower it with `window.__bootTimeoutMs`). */
@@ -42,7 +46,7 @@ function ensure() {
       editor = e;
       if (theme !== 'light') editor.setTheme(theme);
       bindToolbar();
-      if (pending) { editor.load(pending); pending = null; } else editor.fit();
+      if (pending) { editor.load(pending, { figma }); pending = null; } else editor.fit();
       $('empty').firstChild.textContent = 'Empty canvas';
       window.shephrdCanvas._editor = editor;
       stage('main: editor ready');
@@ -70,18 +74,30 @@ document.addEventListener('visibilitychange', () => { if (document.hidden && sav
 window.shephrdCanvas = {
   schemaVersion: SCHEMA_VERSION,
   /** Loads a scene (JSON string or object). `version` (or the scene's own `version`) becomes the baseVersion of later saves. Returns whether it parsed; the draw follows once the renderer is up. */
-  load(sceneJson, version) {
+  load(sceneJson, version, meta) {
     try {
       const parsed = parseScene(sceneJson);
       clearTimeout(saveTimer); saveTimer = null; // the host's scene wins over an unsent edit
       baseVersion = typeof version === 'number' ? version : parsed.version;
-      if (editor) { editor.load(parsed); $('undo').disabled = $('redo').disabled = true; }
+      figma = !!meta && meta.figma === true; // from the canvas's source: an imported page with no node yet is still a Figma canvas
+      if (editor) { editor.load(parsed, { figma }); $('undo').disabled = $('redo').disabled = true; }
       else { pending = parsed; ensure().catch(() => {}); }
       return true;
     } catch (e) {
       postError(e instanceof SceneError ? `load: ${e.message}` : `load failed: ${e}`);
       return false;
     }
+  },
+  /** Selects a node and brings it into view. Resolves to whether the node exists (the renderer starts first if it must). */
+  async reveal(id) { const e = await ensure(); return e.reveal(id); },
+  /** The image bytes (base64) for a Figma image the page asked for with an `assets` message. Resolves to whether a node now shows it. */
+  async provideAsset(hash, base64) {
+    if (typeof hash !== 'string' || !/^[0-9a-f]{64}$/.test(hash) || typeof base64 !== 'string' || base64.length > MAX_ASSET_BASE64) return false;
+    let bytes;
+    try { const bin = atob(base64); bytes = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i); } catch { return false; }
+    if (!isRaster(bytes)) return false; // the page draws PNG, JPEG, GIF and WebP only
+    const e = await ensure();
+    return e.setAsset(hash, bytes);
   },
   /** The host saved the last `save`: later saves build on `version`. */
   saved(version) { if (typeof version === 'number') baseVersion = version; },

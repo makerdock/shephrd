@@ -1,7 +1,7 @@
 import Foundation
 
 /// What the canvas page may say to the app (`webkit.messageHandlers.canvas.postMessage`). Everything from the page is
-/// untrusted: this is a strict allowlist. A message is one of five shapes with exactly the keys below, within the caps
+/// untrusted: this is a strict allowlist. A message is one of six shapes with exactly the keys below, within the caps
 /// below; anything else (an unknown type, a missing or extra key, a wrong type, an oversize value, a scene the server
 /// would refuse) parses to nil and is dropped. Contract: `mac/web/canvas/README.md` ("Host contract").
 ///
@@ -10,17 +10,26 @@ import Foundation
 ///     {type:'selection', count:Int, ids:[String]}            ids ≤ 200
 ///     {type:'copy', svg:String, png?:String(base64)}
 ///     {type:'error', message:String}                          ≤ 300 chars
+///     {type:'assets', hashes:[String]}                        1…50 sha256 hex: Figma images the page wants (the host answers with `provideAsset`)
 enum CanvasMessage: Equatable {
     case ready
     case save(baseVersion: Int, scene: CanvasScene)
     case selection(count: Int, ids: [String])
     case copy(svg: String, png: Data?)
     case error(String)
+    case assets(hashes: [String])
+
+    /// What a scene may hold. A hand-made canvas has the server's `SHEPHRD_CANVAS_MAX_*` defaults; a Figma page is far bigger
+    /// (`CANVAS_FIGMA_LIMITS`). The model switches to `.figma` for a canvas with a Figma source.
+    struct Caps: Equatable {
+        var nodes: Int
+        var sceneBytes: Int
+        static let standard = Caps(nodes: 5000, sceneBytes: 5 * 1024 * 1024)
+        static let figma = Caps(nodes: 20000, sceneBytes: 20 * 1024 * 1024)
+    }
 
     enum Limit {
-        /// The server's own cap on a scene (`SHEPHRD_CANVAS_MAX_SCENE_BYTES`, 5 MB) and node count.
-        static let sceneBytes = 5 * 1024 * 1024
-        static let nodes = 5000
+        static let assetHashes = 50
         static let selectionIds = 200
         static let idLength = 128
         static let nameLength = 500
@@ -32,7 +41,7 @@ enum CanvasMessage: Equatable {
         static let propsDepth = 16
     }
 
-    static func parse(_ body: Any) -> CanvasMessage? {
+    static func parse(_ body: Any, caps: Caps = .standard) -> CanvasMessage? {
         guard let m = body as? [String: Any], let type = m["type"] as? String else { return nil }
         func keys(_ required: Set<String>, optional: Set<String> = []) -> Bool {
             let k = Set(m.keys)
@@ -44,10 +53,10 @@ enum CanvasMessage: Equatable {
             return .ready
         case "save":
             guard keys(["baseVersion", "scene"]), let base = int(m["baseVersion"]), (0...Limit.version).contains(base),
-                  let scene = parseScene(m["scene"]) else { return nil }
+                  let scene = parseScene(m["scene"], caps: caps) else { return nil }
             return .save(baseVersion: base, scene: scene)
         case "selection":
-            guard keys(["count", "ids"]), let count = int(m["count"]), (0...Limit.nodes).contains(count),
+            guard keys(["count", "ids"]), let count = int(m["count"]), (0...caps.nodes).contains(count),
                   let ids = m["ids"] as? [Any], ids.count <= Limit.selectionIds, count >= ids.count else { return nil }
             var out: [String] = []
             for i in ids {
@@ -67,12 +76,25 @@ enum CanvasMessage: Equatable {
         case "error":
             guard keys(["message"]), let s = m["message"] as? String, s.count <= Limit.errorLength else { return nil }
             return .error(s)
+        case "assets":
+            guard keys(["hashes"]), let raw = m["hashes"] as? [Any], (1...Limit.assetHashes).contains(raw.count) else { return nil }
+            var out: [String] = []
+            for h in raw {
+                guard let s = h as? String, isAssetHash(s) else { return nil }
+                out.append(s)
+            }
+            return .assets(hashes: out)
         default:
             return nil
         }
     }
 
     // MARK: Pieces
+
+    /// 64 lowercase hex characters (a sha256), as the server names a canvas asset: nothing else goes into a request path.
+    static func isAssetHash(_ s: String) -> Bool {
+        s.utf8.count == 64 && s.utf8.allSatisfy { ($0 >= 48 && $0 <= 57) || ($0 >= 97 && $0 <= 102) }
+    }
 
     /// An integral JSON number (never a Bool, which bridges to NSNumber too).
     private static func int(_ v: Any?) -> Int? {
@@ -91,12 +113,16 @@ enum CanvasMessage: Equatable {
 
     /// The scene: schemaVersion 1, nodes within the caps, each node exactly the wire keys with a known type and unique id,
     /// `props` plain JSON. Checked by hand (not just decoded) so a bad shape is named by what is wrong with it.
-    static func parseScene(_ raw: Any?) -> CanvasScene? {
+    static func parseScene(_ raw: Any?, caps: Caps = .standard) -> CanvasScene? {
         guard let s = raw as? [String: Any], Set(s.keys) == ["schemaVersion", "nodes"], int(s["schemaVersion"]) == 1,
-              let nodes = s["nodes"] as? [Any], nodes.count <= Limit.nodes else { return nil }
+              let nodes = s["nodes"] as? [Any], nodes.count <= caps.nodes else { return nil }
         var ids = Set<String>()
         var out: [CanvasNode] = []
         out.reserveCapacity(nodes.count)
+        // The scene's size is summed per node as each is checked (its props JSON, which is read anyway, plus its strings and keys),
+        // never by encoding the whole scene again: for a 20 MB Figma page that second pass stalled the main thread. The server
+        // measures exactly and answers 413 for the rare scene this undercounts.
+        var bytes = 32
         for n in nodes {
             guard let d = n as? [String: Any], Set(d.keys).isSubset(of: nodeKeys), nodeKeys.subtracting(["parentId"]).isSubset(of: Set(d.keys)),
                   let id = d["id"] as? String, !id.isEmpty, id.utf8.count <= Limit.idLength, ids.insert(id).inserted,
@@ -111,10 +137,10 @@ enum CanvasMessage: Equatable {
             }
             guard let data = try? JSONSerialization.data(withJSONObject: props),
                   let json = try? JSONDecoder().decode([String: CanvasJSON].self, from: data) else { return nil }
+            bytes += data.count + id.utf8.count + name.utf8.count + (parent?.utf8.count ?? 4) + 110
+            guard bytes <= caps.sceneBytes else { return nil }
             out.append(CanvasNode(id: id, type: type, name: name, x: x, y: y, w: w, h: h, parentId: parent, props: json))
         }
-        // The whole scene's size, as the server counts it (its JSON).
-        guard let size = try? JSONEncoder().encode(CanvasScene(nodes: out)).count, size <= Limit.sceneBytes else { return nil }
         return CanvasScene(nodes: out)
     }
 

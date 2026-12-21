@@ -3449,6 +3449,17 @@ struct CanvasScene: Codable, Hashable, Sendable {
     var nodes: [CanvasNode]
 }
 
+/// Where a canvas came from (shared: `CanvasSource`), set only by the server's importers. A `figma` canvas is one page of a Figma file
+/// and has the larger caps (`CanvasMessage.Caps.figma`); its imported nodes are read-only in the page.
+struct CanvasSource: Codable, Hashable, Sendable {
+    var kind: String
+    var fileKey: String
+    var pageId: String
+    var fileVersion: String
+
+    var isFigma: Bool { kind == "figma" }
+}
+
 /// A canvas without its scene (the list).
 struct CanvasSummary: Codable, Hashable, Identifiable, Sendable {
     var id: String
@@ -3459,6 +3470,7 @@ struct CanvasSummary: Codable, Hashable, Identifiable, Sendable {
     var bytes: Int
     var createdAt: Double
     var updatedAt: Double
+    var source: CanvasSource?
 
     var updatedDate: Date { Date(timeIntervalSince1970: updatedAt / 1000) }
 
@@ -3479,6 +3491,7 @@ struct DesignCanvas: Codable, Hashable, Identifiable, Sendable {
     var createdAt: Double
     var updatedAt: Double
     var scene: CanvasScene
+    var source: CanvasSource?
 }
 
 /// `POST /workspaces/:id/canvases`.
