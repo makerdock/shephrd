@@ -7,6 +7,7 @@
  * the branch) are base64-encoded or checked against a strict pattern before they are put into a script.
  */
 
+import { RELAY_DENY, RELAY_HOOK_JS, RELAY_HOOK_MATCHER } from './relay-hook.ts';
 import fs from 'node:fs';
 import { ensureNomacScript } from './nomac.ts';
 
@@ -626,6 +627,7 @@ else
 fi
 mark git
 ${depsScript(input.backgroundDeps !== false)}mark deps
+echo '${b64(RELAY_HOOK_JS)}' | base64 -d > "$HOME/.shephrd/relay-guard" && chmod 0755 "$HOME/.shephrd/relay-guard"
 echo '${b64(contextJson(input.context))}' | base64 -d > "$HOME/.shephrd/context.json"
 : > "$HOME/.shephrd/outbox.jsonl"
 rm -rf "$HOME/.shephrd/inbox" "$HOME/.shephrd/pending" && mkdir -p "$HOME/.shephrd/inbox"
@@ -654,8 +656,13 @@ t.env = Object.assign({}, t.env, { CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1"
 const gate = require("os").homedir() + "/.shephrd/deps-gate";
 t.hooks = t.hooks || {};
 t.hooks.PreToolUse = (t.hooks.PreToolUse || []).filter((x) => !JSON.stringify(x).includes("/.shephrd/deps-gate")).concat({ matcher: "Bash|Monitor", hooks: [{ type: "command", command: JSON.stringify(gate), timeout: ${DEPS_HOOK_TIMEOUT_S} }] });
+// Relay Phase 1 (relay-hook.ts): no spawning agents from a box. The deny floor holds in bypass mode; the hook gives the reason.
+const guard = require("os").homedir() + "/.shephrd/relay-guard";
+t.permissions = Object.assign({}, t.permissions);
+t.permissions.deny = [...new Set([...(t.permissions.deny || []), ...JSON.parse(process.argv[3])])];
+t.hooks.PreToolUse = t.hooks.PreToolUse.filter((x) => !JSON.stringify(x).includes("/.shephrd/relay-guard")).concat({ matcher: process.argv[4], hooks: [{ type: "command", command: JSON.stringify(guard), timeout: 10 }] });
 fs.writeFileSync(s, JSON.stringify(t, null, 2));
-' '${dir}' '${JSON.stringify(BOX_ENV)}'
+' '${dir}' '${JSON.stringify(BOX_ENV)}' '${JSON.stringify(RELAY_DENY)}' '${RELAY_HOOK_MATCHER}'
 mark settings
 `;
 }

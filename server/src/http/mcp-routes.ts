@@ -9,6 +9,7 @@ import { needsMacRefusal } from '../cloud/worker-runner.ts';
 import { ScopeError, canRead, describeScope, findInScope, resolveCaller, type Caller } from '../hierarchy/scope.ts';
 import { startProject, startProjectAs } from '../hierarchy/projects.ts';
 import { assertCanSpawnWorker, placeWorker, readWorkerArgs, spawnWorker } from '../hierarchy/workers.ts';
+import { assertNotCloudSession } from '../hierarchy/relay-guard.ts';
 import { CloudError } from '../cloud/lifecycle.ts';
 import { closeWorker, messageWorker, realControlDeps } from '../hierarchy/worker-control.ts';
 import { resolveRunner, spawnSession } from '../workspace-agent/sessions.ts';
@@ -53,7 +54,16 @@ function fail(res: Response, err: unknown) {
 
 const truncate = (s: string, n: number) => (s.length > n ? `${s.slice(0, n - 1)}…` : s);
 
-export function mcpRouter(fleet: Fleet, interviews: Interviews, scheduler: Scheduler) {
+/** The spawners `/projects` and `/workers` call: the real ones, or fakes in a test (what ran is asserted without a herdr or a box). */
+export interface McpSpawners {
+  startProjectAs: typeof startProjectAs;
+  resolveRunner: typeof resolveRunner;
+  placeWorker: typeof placeWorker;
+  spawnWorker: typeof spawnWorker;
+}
+const REAL_SPAWNERS: McpSpawners = { startProjectAs, resolveRunner, placeWorker, spawnWorker };
+
+export function mcpRouter(fleet: Fleet, interviews: Interviews, scheduler: Scheduler, spawners: McpSpawners = REAL_SPAWNERS) {
   const r = express.Router();
   // File hand-off (handoff/): upload_artifact's chunk route and attach_release_asset.
   r.use(handoffRouter(fleet));
@@ -117,6 +127,7 @@ export function mcpRouter(fleet: Fleet, interviews: Interviews, scheduler: Sched
   r.post('/projects', async (req, res) => {
     try {
       const c = caller(fleet, req);
+      assertNotCloudSession(c);
       if (c.level !== 'workspace') throw new ScopeError(403, `only the Workspace agent can start Projects${c.level === 'project' ? '; to hand off part of your work, use spawn_worker' : ''}`);
       const { prompt, kind, label, needsMac } = req.body ?? {};
       if (typeof prompt !== 'string' || !prompt.trim()) throw new PlanError('prompt is required');
@@ -129,11 +140,11 @@ export function mcpRouter(fleet: Fleet, interviews: Interviews, scheduler: Sched
       const name = typeof label === 'string' ? label : undefined;
       // A caller in a cloud box starts a cloud Session (startProjectAs): no Mac load to admit, the cloud caps refuse instead.
       // Settings → Instabox on: a Project is a cloud Session wherever its Workspace agent runs.
-      const choice = await resolveRunner(c.workspace, { harness: kind as TabAgentKind | undefined });
+      const choice = await spawners.resolveRunner(c.workspace, { harness: kind as TabAgentKind | undefined });
       const preferCloud = choice.runner === 'cloud';
       // A local Project is not a Session, so its reason rides on its pane (stamped at start) for the row's runner line.
       const placement = { reason: choice.reason, by: choice.chosenBy, code: choice.code };
-      const out = await startProjectAs(c, kind as TabAgentKind | undefined, prompt.trim(), name, {
+      const out = await spawners.startProjectAs(c, kind as TabAgentKind | undefined, prompt.trim(), name, {
         cloud: (ws, p) => spawnSession(ws, { ...p, ...mac, kind: 'feature', runner: 'cloud', runnerReason: choice.reason, runnerBy: choice.chosenBy, runnerCode: choice.code }),
         // Queued while the Mac is overloaded (system/load-guard.ts): `{queued: true, …}`, and a note in your pane once it starts.
         local: (ws, k, p, l, pl) =>
@@ -161,14 +172,15 @@ export function mcpRouter(fleet: Fleet, interviews: Interviews, scheduler: Sched
   r.post('/workers', async (req, res) => {
     try {
       const c = caller(fleet, req);
+      assertNotCloudSession(c);
       assertCanSpawnWorker(c);
       const args = readWorkerArgs(req.body);
       // A box takes no local slot and needs no Mac load admitted (the cloud caps refuse instead); a Worker that lands
       // here is admitted by the local-agent limit like a Session.
-      if ((await placeWorker(c, args)).runner === 'cloud') return void res.json(await spawnWorker(c, args));
+      if ((await spawners.placeWorker(c, args)).runner === 'cloud') return void res.json(await spawners.spawnWorker(c, args));
       const out = await admitLocal(
         { kind: 'worker', label: `Worker: ${args.title}`.slice(0, 48), workspaceId: c.workspace.id, payload: args, callerPaneId: c.paneId },
-        () => spawnWorker(c, args),
+        () => spawners.spawnWorker(c, args),
         (r, err) => void promptPane(c.paneId, systemTurn('shephrd', err ? `The queued Worker could not start: ${err.message}` : `The queued Worker started now that a local slot is free: ${JSON.stringify(r)}`)).catch(() => {}),
       );
       res.json(out.queued ? out : out.result);
