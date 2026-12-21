@@ -1888,7 +1888,7 @@ Every machine this server knows about, in one list (`server/src/machines/`, type
   one block matching its kind:
   - `server` (always first): `{herdrConnected, load {level, perCore, cores, manualPause}, disk {freeBytes, totalBytes}, memory}`
     from the load guard. `unreachable` while herdr isn't connected; `paused` while Pause all is on; else the load level.
-  - `device`: a paired phone or full-scope Mac, `{scope, lastSeenAt, expiresAt}`. Revoked devices are left out; one
+  - `device`: a paired phone or full-scope Mac, `{scope, lastSeenAt, expiresAt, lapsed}` (`lapsed`: the server's verdict by its own clock, so a client with a skewed clock still files the device correctly; absent from an older server, which clients read as `expiresAt` passed). Revoked devices are left out; one
     that lapsed (unused for 90 days, `expiresAt` passed) is `needs-repair` with the detail "lapsed … unused: pair it again" and still has the `revoke` action (the Mac files it under "Lapsed" and calls it Remove); an active device's detail has no expiry ("phone · seen 2 min ago"), and so is a phone marked `needsRepairAt` (detail "address changed: re-pair"; it clears when that phone gets through again).
   - `box`: one of Shephrd's Instabox boxes (`instabox ls --meta shephrd=1`), `{state, ownerSessionId, orphan, worker, workspaceName?}`.
     `orphan` is true when no live Session tab or cloud Worker pane uses it (the reaper deletes it once it pauses);

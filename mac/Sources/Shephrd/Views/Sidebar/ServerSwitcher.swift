@@ -150,7 +150,7 @@ struct ServerSwitcher: View {
     }
 }
 
-/// The switcher's button: the active server's glyph, name and host (or "Pairing lapsed").
+/// The switcher's button: the active server's glyph, name and host (or "Needs re-pairing": revoked, lapsed or a changed certificate all lead to a new code).
 /// Its own view so the off-screen render (`--render-server-switcher`) can draw it: `ImageRenderer` can't draw a `Menu`.
 struct ServerSwitcherLabel: View {
     var active: ServerConnection
@@ -167,7 +167,7 @@ struct ServerSwitcherLabel: View {
                 .frame(width: 14)
             VStack(alignment: .leading, spacing: 1) {
                 Text(active.name).font(Theme.font(12.5, .medium)).foregroundStyle(SidebarRowInk.title(selected)).lineLimit(1)
-                Text(active.needsRepair ? "Pairing lapsed" : active.hostLabel)
+                Text(active.needsRepair ? "Needs re-pairing" : active.hostLabel)
                     .font(Theme.font(11))
                     .foregroundStyle(warn ? Theme.warning : selected ? SidebarRowInk.detail(true) : Theme.textFaint)
                     .lineLimit(1)

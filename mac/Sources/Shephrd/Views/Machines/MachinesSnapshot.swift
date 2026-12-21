@@ -73,8 +73,37 @@ enum MachinesSnapshot {
             box("dddddddddddd", "worker-no-session", worker: true, usd: 0.02),
         ]
         for i in 0..<16 { boxes.append(box(String(format: "e%011d", i), "shephrd-s\(i)", owner: owner("wA:t\(i + 4)", "shephrd", "Session number \(i + 1)", "feat/s\(i + 1)", usd: 0.1 * Double(i)), usd: 0.1 * Double(i))) }
-        return decode(boxes + [mac("ses_unknown1", owner: nil), mac("ses_job2", owner: nil, job: true, cost: 0.31),
+        return decode(worstDevices() + boxes + [mac("ses_unknown1", owner: nil), mac("ses_job2", owner: nil, job: true, cost: 0.31),
                                mac("ses_long3", owner: owner("wA:t2", "totalis-client-portal-with-a-very-long-workspace-name", long, "feat/long"))])
+    }
+
+    /// break-ui: paired devices at their worst. Two live ones with long and CJK names, then 12 lapsed: long names, CJK,
+    /// emoji, a one-letter name, phones and Macs, never seen (`lastSeenAt` null) and seen long ago, `expiresAt` in the past.
+    private static func worstDevices() -> [String] {
+        func device(_ i: Int, _ name: String, scope: String, seenDays: Double?, lapsed: Bool) -> String {
+            let seen = seenDays.map { String(ms(days: $0)) } ?? "null"
+            let expires = lapsed ? ms(days: -Double(3 + i)) : ms(days: 80)
+            return "{\"id\":\"device:w\(i)\",\"kind\":\"device\",\"name\":\(jsonString(name)),\"status\":\"\(lapsed ? "needs-repair" : "ok")\",\"detail\":\"\",\"actions\":[\"revoke\"],"
+                + "\"device\":{\"scope\":\"\(scope)\",\"lastSeenAt\":\(seen),\"expiresAt\":\(expires),\"lapsed\":\(lapsed)}}"
+        }
+        let live = [
+            device(0, "Alexandria-Konstantinopoulos-Wolfeschlegelstein's very long named iPhone 15 Pro Max", scope: "phone", seenDays: -0.2, lapsed: false),
+            device(1, "山田太郎のMacBook Pro 🖥️", scope: "full", seenDays: -0.01, lapsed: false),
+        ]
+        let names: [(String, String, Double?)] = [
+            ("Alexandria-Konstantinopoulos-Wolfeschlegelstein's very long named iPhone 15 Pro Max", "phone", nil),
+            ("山田太郎のiPhone", "phone", -120), ("李小龍的 iPad 🐉", "phone", nil), ("Maya's 📱🔥💥 iPhone", "phone", -97),
+            ("Ü", "phone", -300), ("Old Mac mini (garage) with a really quite remarkably long device name indeed", "full", -140),
+            ("מחשב נייד של דוד", "full", nil), ("Ωmega-Ünïcödé MacBook Air", "full", -200), ("🧪", "full", -91),
+            ("iPhone", "phone", -100), ("iPhone", "phone", -110), ("Studio display Mac Studio of the design team, third floor", "full", nil),
+        ]
+        let lapsed = names.enumerated().map { device($0.offset + 2, $0.element.0, scope: $0.element.1, seenDays: $0.element.2, lapsed: true) }
+        return live + lapsed
+    }
+
+    private static func jsonString(_ s: String) -> String {
+        (try? JSONSerialization.data(withJSONObject: [s], options: [.withoutEscapingSlashes]))
+            .flatMap { String(data: $0, encoding: .utf8) }.map { String($0.dropFirst().dropLast()) } ?? "\"?\""
     }
 
     static func fixtureRows(worst: Bool = false) -> [MachineServerRow] {

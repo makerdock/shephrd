@@ -195,7 +195,7 @@ final class MachinesStore {
             row.reason = "Not read yet"
         }
         // A pairing the connection store already knows is dead says so even when the read hasn't failed yet.
-        if c.needsRepair, row.reason == nil { row.reason = "Needs pairing again" }
+        if c.needsRepair, row.reason == nil { row.reason = "Needs re-pairing" }
         return row
     }
 

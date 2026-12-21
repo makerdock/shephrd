@@ -133,7 +133,7 @@ function deviceMachine(d: LanDevice, now: number): Machine {
     detail: moved ? `${kind} · address changed: re-pair` : expired ? `${kind} · lapsed ${relative(d.expiresAt, now)}, unused: pair it again` : `${kind} · ${seen}`,
     sessions: [],
     actions: ['revoke'],
-    device: { scope: d.scope, lastSeenAt: d.lastSeenAt, expiresAt: d.expiresAt },
+    device: { scope: d.scope, lastSeenAt: d.lastSeenAt, expiresAt: d.expiresAt, lapsed: expired },
   };
 }
 

@@ -18,7 +18,7 @@ export type MachineKind = 'server' | 'device' | 'box' | 'nomac' | 'ssh';
  * One word for the row's dot:
  * - `ok`: usable. `busy` / `overloaded`: the server's load level (system/ load guard).
  * - `paused`: a paused or stopped box, or the server with Pause all on.
- * - `needs-repair`: a device whose token expired (pair it again), or a CLI that isn't signed in.
+ * - `needs-repair`: a device whose token lapsed (pair it again), or a CLI that isn't signed in.
  * - `unreachable`: couldn't be read or reached (herdr not connected, a box in an unknown state, a CLI error).
  */
 export type MachineStatus = 'ok' | 'busy' | 'overloaded' | 'paused' | 'needs-repair' | 'unreachable';
@@ -68,7 +68,10 @@ export interface MachineDeviceInfo {
   scope: 'phone' | 'full';
   /** Epoch ms; null before its first request. */
   lastSeenAt: number | null;
+  /** When it would lapse if unused (slid forward on every use). */
   expiresAt: number;
+  /** The server's verdict, by its own clock: unused for 90 days. Clients show this, not `expiresAt` against theirs. Absent from an older server. */
+  lapsed?: boolean;
 }
 
 export interface MachineBoxInfo {

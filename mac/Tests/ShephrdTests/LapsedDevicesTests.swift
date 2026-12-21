@@ -45,4 +45,24 @@ final class LapsedDevicesTests: XCTestCase {
         let row = MachineServerRow(id: "b", name: "box", address: "10.0.0.7:4871", isRemote: true, needsRepair: false)
         XCTAssertEqual(MachinesView.serverDetail(row, now: now), "10.0.0.7:4871")
     }
+
+    func testTheServersVerdictBeatsThisMacsClock() {
+        // A Mac whose clock runs 100 days fast must not call a live device lapsed (nor the reverse).
+        var live = device("Skewed", seenDays: -1, expiresDays: 30)
+        live.device?.lapsed = false
+        let farFuture = now.addingTimeInterval(100 * 86_400)
+        XCTAssertFalse(MachinesView.isLapsed(live, now: farFuture))
+        var dead = device("Dead", seenDays: -100, expiresDays: 30)
+        dead.device?.lapsed = true
+        XCTAssertTrue(MachinesView.isLapsed(dead, now: now))
+        // An older server sends no verdict: fall back to the date.
+        XCTAssertTrue(MachinesView.isLapsed(device("Old", seenDays: -1, expiresDays: -1), now: now))
+    }
+
+    func testTheHeaderCountsOnlyActiveDevicesAsPaired() {
+        var list = MachineList()
+        list.machines = [device("A", seenDays: -1, expiresDays: 80), device("B", seenDays: -1, expiresDays: 80),
+                         device("C", seenDays: -99, expiresDays: -9, status: .needsRepair)]
+        XCTAssertEqual(MachinesView.summary(rows: [], list: list, now: now), "0 servers, 2 paired devices, 1 lapsed, 0 cloud boxes.")
+    }
 }

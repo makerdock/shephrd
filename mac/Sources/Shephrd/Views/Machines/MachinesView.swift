@@ -23,6 +23,9 @@ struct MachinesView: View {
     @State private var confirming: Confirm?
     /// The folded "Lapsed (n)" group under Paired devices.
     @State private var showLapsed = false
+    /// Past the first `lapsedPreview` rows of the expanded group.
+    @State private var showAllLapsed = false
+    static let lapsedPreview = 5
     /// Off-screen renders draw plain stacks (no ScrollView, Menu or `.task`).
     private let snapshot: Bool
     private let now: Date
@@ -142,7 +145,7 @@ struct MachinesView: View {
     private func head(list: MachineList?) -> some View {
         let needs = Self.needsYou(rows: machines.rows, list: list, now: now)
         return FolioHead(title: "Machines") {
-            (FolioSentence.strong(Self.summary(rows: machines.rows, list: list))
+            (FolioSentence.strong(Self.summary(rows: machines.rows, list: list, now: now))
                 + (needs > 0 ? FolioSentence.need("  \(needs) need\(needs == 1 ? "s" : "") you.") : Text("")))
                 .lineLimit(2)
                 .contentTransition(.numericText())
@@ -156,11 +159,15 @@ struct MachinesView: View {
         .padding(.bottom, 22)
     }
 
-    /// "2 servers, 3 paired devices, 3 cloud boxes." (devices and boxes of the server this window shows).
-    static func summary(rows: [MachineServerRow], list: MachineList?) -> String {
+    /// "2 servers, 3 paired devices, 12 lapsed, 3 cloud boxes." (devices and boxes of the server this window shows; a
+    /// lapsed device is counted apart, never as paired).
+    static func summary(rows: [MachineServerRow], list: MachineList?, now: Date = Date()) -> String {
         var bits = [Fmt.plural(rows.count, "server")]
         if let list {
-            bits.append(Fmt.plural(list.machines.filter { $0.kind == .device }.count, "paired device"))
+            let devices = list.machines.filter { $0.kind == .device }
+            let lapsed = devices.filter { isLapsed($0, now: now) }.count
+            bits.append(Fmt.plural(devices.count - lapsed, "paired device"))
+            if lapsed > 0 { bits.append("\(lapsed) lapsed") }
             bits.append(Fmt.plural(list.machines.filter { $0.kind == .box }.count, "cloud box", "cloud boxes"))
         }
         return bits.joined(separator: ", ") + "."
@@ -176,7 +183,8 @@ struct MachinesView: View {
     /// A device the server let lapse (unused for 90 days): its `expiresAt` is the server's, read fresh with the list.
     static func isLapsed(_ d: Machine, now: Date) -> Bool {
         guard let info = d.device else { return false }
-        return info.expiresAt <= now.timeIntervalSince1970 * 1000
+        // The server's own verdict first (no clock skew); an older server only sends `expiresAt`.
+        return info.lapsed ?? (info.expiresAt <= now.timeIntervalSince1970 * 1000)
     }
 
     // MARK: Servers
@@ -268,7 +276,12 @@ struct MachinesView: View {
         .accessibilityLabel("Lapsed devices, \(lapsed.count)")
         .accessibilityValue(showLapsed ? "shown" : "hidden")
         if showLapsed || snapshot {
-            ForEach(lapsed) { d in deviceRow(d, lapsed: true) }
+            ForEach(showAllLapsed ? lapsed : Array(lapsed.prefix(Self.lapsedPreview))) { d in deviceRow(d, lapsed: true) }
+            if lapsed.count > Self.lapsedPreview {
+                Button(showAllLapsed ? "Show fewer" : "Show all (\(lapsed.count))") { showAllLapsed.toggle() }
+                    .buttonStyle(FolioButtonStyle(kind: .ghost))
+                    .padding(.vertical, 8)
+            }
         }
     }
 
@@ -309,7 +322,7 @@ struct MachinesView: View {
         } else {
             bits.append("never connected")
         }
-        if info.expiresAt <= now.timeIntervalSince1970 * 1000 { bits.append("lapsed") }
+        if isLapsed(d, now: now) { bits.append("lapsed") }
         return bits.joined(separator: " · ")
     }
 

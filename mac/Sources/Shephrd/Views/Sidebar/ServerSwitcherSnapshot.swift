@@ -199,7 +199,7 @@ enum ServerSwitcherSnapshot {
         let expiry = VStack(alignment: .leading, spacing: 10) {
             ServerSwitcherLabel(active: store.server, now: now).padding(.horizontal, 10).frame(width: Theme.sidebarWidth)
             SwitcherMenuRows().padding(.leading, 14)
-            Text("Once the server refused it (unused for 90 days):").font(Theme.font(11)).foregroundStyle(Theme.textFaint).padding(.leading, 14).padding(.top, 6)
+            Text("Once the server refused it (revoked, lapsed or a changed certificate):").font(Theme.font(11)).foregroundStyle(Theme.textFaint).padding(.leading, 14).padding(.top, 6)
             ServerSwitcherLabel(active: lapsed, now: now).padding(.horizontal, 10).frame(width: Theme.sidebarWidth)
         }
         .padding(.vertical, 10).padding(.trailing, 14)

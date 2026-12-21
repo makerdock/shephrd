@@ -178,7 +178,7 @@ final class MachineMoveStore {
 
     /// Why a server can't be picked now; nil when it can.
     static func unavailable(_ c: ServerConnection, now: Date = Date()) -> String? {
-        if c.needsRepair { return "Pairing lapsed. Pair it again" }
+        if c.needsRepair { return "Needs re-pairing" }
         return nil
     }
 

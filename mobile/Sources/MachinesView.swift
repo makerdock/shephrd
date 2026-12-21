@@ -219,7 +219,7 @@ struct MachinesView: View {
         } else {
             bits.append("never connected")
         }
-        if info.expiresAt <= now.timeIntervalSince1970 * 1000 { bits.append("lapsed") }
+        if info.lapsed ?? (info.expiresAt <= now.timeIntervalSince1970 * 1000) { bits.append("lapsed") }
         return bits.joined(separator: " · ")
     }
 

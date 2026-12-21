@@ -125,7 +125,8 @@ describe('machines: assembly', () => {
     assert.deepEqual(server!.server, { herdrConnected: true, load: { level: 'busy', perCore: 0.8, cores: 10, manualPause: false }, disk: { freeBytes: LOAD.disk.freeBytes, totalBytes: LOAD.disk.totalBytes }, memory: 'normal' });
     assert.equal(phone!.detail, 'phone · seen 2 min ago');
     assert.deepEqual(phone!.actions, ['revoke']);
-    assert.deepEqual(phone!.device, { scope: 'phone', lastSeenAt: NOW - 120_000, expiresAt: NOW + 12 * DAY });
+    assert.deepEqual(phone!.device, { scope: 'phone', lastSeenAt: NOW - 120_000, expiresAt: NOW + 12 * DAY, lapsed: false });
+    assert.equal(laptop!.device!.lapsed, true, 'the server says lapsed, by its own clock');
     assert.equal(laptop!.detail, 'Mac · lapsed 2 days ago, unused: pair it again');
     assert.deepEqual(laptop!.actions, ['revoke'], 'a lapsed device can be removed');
     assert.deepEqual(b1!.sessions, ['wA:t2']);
