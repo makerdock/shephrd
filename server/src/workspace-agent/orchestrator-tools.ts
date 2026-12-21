@@ -137,7 +137,7 @@ export function orchestratorTools(ctx: OrchestratorToolContext, ops: SessionOps 
     const c = capacityChoice();
     const local = { ...opts, runner: 'local' as const, runnerReason: c.reason, runnerBy: c.chosenBy, runnerCode: c.code };
     const out = await ops.admit(
-      { kind: 'session', label: opts.title, workspaceId: ctx.workspaceId, payload: local, callerPaneId: null, explicitLocal: true },
+      { kind: 'session', label: opts.title, workspaceId: ctx.workspaceId, payload: local, callerPaneId: null, explicitLocal: true, localOnly: { code: c.code, reason: c.reason } },
       () => ops.spawn(ctx.ws(), local),
       (s, e) => report(e ? `Queued Session "${opts.title}" could not start: ${e.message}` : `Queued Session "${opts.title}" started now that a local slot is free: ${JSON.stringify(s)}`),
     );
@@ -255,7 +255,7 @@ export function orchestratorTools(ctx: OrchestratorToolContext, ops: SessionOps 
               run: () => ops.spawn(ctx.ws(), placed),
               admit: (start) =>
                 ops.admit(
-                  { kind: 'session', label: a.title, workspaceId: ctx.workspaceId, payload: placed, callerPaneId: null, explicitLocal: deliberate },
+                  { kind: 'session', label: a.title, workspaceId: ctx.workspaceId, payload: placed, callerPaneId: null, explicitLocal: deliberate, ...(deliberate ? { localOnly: { code: runnerCode ?? 'pinned', reason: runnerReason } } : {}) },
                   start,
                   (s, err) => report(err ? `Queued Session "${a.title}" could not start: ${err.message}` : `Queued Session "${a.title}" started now that a local slot is free: ${JSON.stringify(s)}`),
                   // The limit is full and Instabox is on: a box instead of waiting, unless it is local on purpose (above).
