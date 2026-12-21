@@ -168,6 +168,10 @@ export interface SlotQueueItem {
   canMoveToCloud: boolean;
   /** The user (or the agent) asked for `runner: 'local'`: it stays local and queued. */
   explicitLocal: boolean;
+  /** Pinned to this machine on purpose (`explicitLocal`): why, as the fixed code and its text. Never moved to a box without `override`. */
+  localOnly?: { code: string; reason: string };
+  /** A pinned item the user may still send to a box: `POST /system/slots/move-to-cloud` with `override: true` (the apps confirm first). */
+  canOverrideToCloud?: boolean;
   /** A move to the cloud is running for it: not movable or cancellable until it ends (it goes, or comes back). */
   moving?: boolean;
 }
@@ -179,6 +183,14 @@ export interface SlotAgent {
   workspaceId: string;
   /** `shephrd`: Shephrd stamped it (Session, Project, Worker, idea agent); `seen`: a tab or agent started outside Shephrd. */
   source: 'shephrd' | 'seen';
+  /** herdr's `agent_status`. Absent from an older server. */
+  status?: string;
+  /** Whether it takes a slot: false once it has been done, idle or (Ideas) not working past its grace period. Absent: counted. */
+  counted?: boolean;
+  /** Why it no longer takes a slot, e.g. `released (blocked > 30 min)`. The pane stays open: this is counting only. */
+  released?: string;
+  /** One of the Ideas pipeline's planning panes. */
+  ideas?: boolean;
 }
 
 /** The hard local-agent limit (Settings → "Local agents at once"): `GET /api/system/slots`, also `SystemLoad.slots`. */
@@ -189,7 +201,7 @@ export interface LocalSlots {
   defaultLimit: number;
   /** The user set `limit` themselves. */
   custom: boolean;
-  /** Slots taken: running agents plus launches just started that herdr doesn't show yet. */
+  /** Slots taken: counted agents (`agents[].counted !== false`) plus launches just started that herdr doesn't show yet. */
   used: number;
   agents: SlotAgent[];
   queue: SlotQueueItem[];

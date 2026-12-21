@@ -22,7 +22,7 @@ struct LoadBanner: View {
                         .fixedSize(horizontal: false, vertical: true)
                     ForEach(l.slots.queue) { q in
                         HStack {
-                            Text("#\(q.position) \(q.label)").font(.footnote).lineLimit(1)
+                            Text("#\(q.position) \(q.label)\(q.localOnly.map { " · local only (\($0.reason))" } ?? "")").font(.footnote).lineLimit(2)
                             Spacer(minLength: 0)
                             if q.canMoveToCloud { Button("Cloud") { Task { await store.slotQueueAction("move-to-cloud", q) } } }
                             Button("Cancel", role: .destructive) { Task { await store.slotQueueAction("cancel", q) } }

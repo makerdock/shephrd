@@ -47,9 +47,10 @@ extension APIClient {
 
     /// The hard local-agent limit's queue actions (`POST /system/slots/cancel`, `/move-to-cloud`) and the limit setting
     /// (`PUT /system/slots/limit`, nil = the default).
-    func slotAction(_ action: String, id: String) async throws -> SlotActionResult {
+    func slotAction(_ action: String, id: String, override: Bool = false) async throws -> SlotActionResult {
+        struct Body: Encodable { var id: String; var override: Bool? }
         do {
-            return try await send(SlotActionResult.self, "POST", "system/slots/\(action)", body: ["id": id], timeout: APIClient.slowTimeout)
+            return try await send(SlotActionResult.self, "POST", "system/slots/\(action)", body: Body(id: id, override: override ? true : nil), timeout: APIClient.slowTimeout)
         } catch APIError.http(status: 409, body: let body) {
             if let r = try? JSONDecoder().decode(SlotActionResult.self, from: Data(body.utf8)) { return r }
             throw APIError.http(status: 409, body: body)
@@ -100,10 +101,10 @@ extension AppStore {
     }
 
     /// Cancel a queued local launch, or start it in a cloud box instead (`action`: `cancel` or `move-to-cloud`).
-    func slotQueueAction(_ action: String, _ item: SlotQueueItem) async {
+    func slotQueueAction(_ action: String, _ item: SlotQueueItem, override: Bool = false) async {
         guard !demo else { return }
         do {
-            let r = try await api.slotAction(action, id: item.id)
+            let r = try await api.slotAction(action, id: item.id, override: override)
             systemLoad?.slots = r.slots
             toast = r.ok ? (action == "cancel" ? "Cancelled \(item.label)" : "Moving \(item.label) to the cloud… the Workspace agent is told when it is done") : (r.error ?? "Couldn't do that")
         } catch {
