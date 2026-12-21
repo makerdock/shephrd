@@ -260,6 +260,14 @@ All four get the Session brief and outcome footer as their first message (once t
 on screen: folder trust, Codex's hook review). Codex, OpenCode and Devin also get the Shephrd role line Claude Code's
 SessionStart hook adds. Their shephrd MCP server is in their own config (`plugins/codex/install.sh`,
 `plugins/devin/install.sh`, `plugins/opencode/install.sh`); `spawn_session` returns a `warning` when it is missing.
+For Claude Code the shephrd MCP comes from the `shephrd@shephrd` plugin, and `spawn_session` returns a `warning` when
+(a) the plugin is not installed, (b) `enabledPlugins["shephrd@…"]` is `false`, (c) the plugin's marketplace is a directory
+that no longer holds `.claude-plugin/marketplace.json` (the plugin then fails to load with `cache-miss`) and Shephrd could
+not repair it, or (d) `settings.json` / `plugins/known_marketplaces.json` in Claude's config dir is not valid JSON, which
+Shephrd never overwrites. Before each local Claude launch, and at server start, Shephrd repoints a stale directory
+marketplace at the server's own checkout (`setup/plugin-marketplace.ts`); it never writes a temporary path (`/tmp`,
+`os.tmpdir()`, `~/.shephrd/worktrees/…`, or a git worktree: `.git` is a file) there, falling back to the worktree's main
+checkout when that is known, else it only warns. No Workspace policy hides the shephrd server from a Session.
 
 Claude Code only (hooks): AskUserQuestion and permission prompts held for the app (`/hooks/claude/prompt`, "Pending
 prompts" above) and live activity (`/hooks/claude`). On the other harnesses a question or permission prompt is the
