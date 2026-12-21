@@ -178,6 +178,13 @@ enum FigmaSnapshot {
         let wide = NSSize(width: 1440, height: 900)
         let narrow = NSSize(width: 1000, height: 700)
         shot("design-wide", wide, design: true)
+        // The left chat's composer with a whole-page chip and a selection chip (F8) beside the open design view.
+        store.composerChips["wA"] = [
+            ComposerChip(chip: CanvasChip(canvasId: "cnv-a1b2c3d4e6", version: 3, nodeIds: []), canvasName: "Cover"),
+            ComposerChip(chip: CanvasChip(canvasId: "cnv-a1b2c3d4e6", version: 3, nodeIds: ["f1", "g1", "b1"]), canvasName: "Onboarding / welcome back"),
+        ]
+        shot("design-wide-chips", wide, design: true)
+        store.composerChips["wA"] = nil
         shot("design-narrow", narrow, design: true)
         shot("design-narrow-collapsed-sidebar", narrow, collapsedSidebar: true, design: true)
         shot("design-very-narrow", NSSize(width: 800, height: 700), design: true)

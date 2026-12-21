@@ -301,6 +301,7 @@ struct FigmaTab: View {
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
+            .help(title)
             if closable {
                 Button(action: close) { Image(systemName: "xmark").font(.system(size: 9, weight: .bold)).frame(width: 16, height: 16).contentShape(Rectangle()) }
                     .buttonStyle(.plain).opacity(selected || hover ? 0.7 : 0).accessibilityLabel("Close \(title)")
