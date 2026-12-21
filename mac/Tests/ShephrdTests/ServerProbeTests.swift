@@ -3,13 +3,13 @@ import XCTest
 @testable import Shephrd
 
 /// The iPhone Machines page's probe states (`Models/ServerProbe.swift`, shared with the phone): ok, 401 expired, 401
-/// revoked, certificate changed, unreachable, an older server without `/api/machines`, and the pre-expiry notice.
+/// revoked, certificate changed, unreachable, an older server without `/api/machines`.
 final class ServerProbeTests: XCTestCase {
     private let now = Date(timeIntervalSince1970: 1_800_000_000)
     private func ms(days: Double) -> Double { (now.timeIntervalSince1970 + days * 86_400) * 1000 }
 
-    private func row(_ outcome: ServerProbeOutcome?, expiresAt: Double? = nil) -> ServerProbeRow {
-        ServerProbe.row(id: "box", name: "box-prod", address: "10.0.0.2:4849", expiresAt: expiresAt ?? ms(days: 20), outcome: outcome, now: now)
+    private func row(_ outcome: ServerProbeOutcome?) -> ServerProbeRow {
+        ServerProbe.row(id: "box", name: "box-prod", address: "10.0.0.2:4849", outcome: outcome)
     }
 
     private func list() throws -> MachineList {
@@ -24,7 +24,6 @@ final class ServerProbeTests: XCTestCase {
         XCTAssertEqual(r.name, "studio")
         XCTAssertEqual(r.load, .busy)
         XCTAssertEqual(r.agents, 2)
-        XCTAssertNil(r.expiry)
         XCTAssertFalse(r.needsRepair)
     }
 
@@ -36,14 +35,7 @@ final class ServerProbeTests: XCTestCase {
         XCTAssertNil(r.load)
     }
 
-    func testUnauthorizedAfterExpiryIsExpired() {
-        let r = row(.failed(URLError(.userAuthenticationRequired), unauthorized: true), expiresAt: ms(days: -1))
-        XCTAssertEqual(r.problem, .expired)
-        XCTAssertTrue(r.needsRepair)
-        XCTAssertEqual(r.expiry, .expired)
-    }
-
-    func testUnauthorizedBeforeExpiryIsRevoked() {
+    func testUnauthorizedIsRevokedOrLapsed() {
         let r = row(.failed(URLError(.userAuthenticationRequired), unauthorized: true))
         XCTAssertEqual(r.problem, .revoked)
         XCTAssertTrue(r.needsRepair)
@@ -66,13 +58,6 @@ final class ServerProbeTests: XCTestCase {
         let r = row(nil)
         XCTAssertTrue(r.isReachable)
         XCTAssertNil(r.list)
-    }
-
-    func testPreExpiryNoticeWithinThreeDays() {
-        let r = row(.answered(nil, nil), expiresAt: ms(days: 2))
-        XCTAssertEqual(r.expiry, .soon(days: 2))
-        XCTAssertEqual(r.expiry?.text, "Pairing expires in 2 days")
-        XCTAssertTrue(r.isReachable)
     }
 
     func testAddress() {

@@ -1888,8 +1888,8 @@ Every machine this server knows about, in one list (`server/src/machines/`, type
   one block matching its kind:
   - `server` (always first): `{herdrConnected, load {level, perCore, cores, manualPause}, disk {freeBytes, totalBytes}, memory}`
     from the load guard. `unreachable` while herdr isn't connected; `paused` while Pause all is on; else the load level.
-  - `device`: a paired phone or full-scope Mac, `{scope, lastSeenAt, expiresAt}`. Revoked devices are left out; an
-    expired one is `needs-repair` (pair it again), and so is a phone marked `needsRepairAt` (detail "address changed: re-pair"; it clears when that phone gets through again).
+  - `device`: a paired phone or full-scope Mac, `{scope, lastSeenAt, expiresAt, lapsed}` (`lapsed`: the server's verdict by its own clock, so a client with a skewed clock still files the device correctly; absent from an older server, which clients read as `expiresAt` passed). Revoked devices are left out; one
+    that lapsed (unused for 90 days, `expiresAt` passed) is `needs-repair` with the detail "lapsed … unused: pair it again" and still has the `revoke` action (the Mac files it under "Lapsed" and calls it Remove); an active device's detail has no expiry ("phone · seen 2 min ago"), and so is a phone marked `needsRepairAt` (detail "address changed: re-pair"; it clears when that phone gets through again).
   - `box`: one of Shephrd's Instabox boxes (`instabox ls --meta shephrd=1`), `{state, ownerSessionId, orphan, worker, workspaceName?}`.
     `orphan` is true when no live Session tab or cloud Worker pane uses it (the reaper deletes it once it pauses);
     `workspaceName` (from the box's `shephrd_workspace` label) still says where an orphan came from.
@@ -2689,7 +2689,7 @@ and reports `tls: false`.
 | GET | `/api/artifact-actions/:id` | An artifact's quick actions (`ArtifactActions`), as on localhost. Read-only. |
 | POST | `/api/artifact-actions/:id` `{index, version}` | Runs one of the artifact's own quick actions by index (the body carries no text, so the phone can only replay what the artifact offers). |
 | GET / POST | `/api/artifacts/:id/decision` | A plan artifact's decision state and its Approve / Request changes (`ArtifactDecisionRequest`), as on localhost; the phone's viewer calls it for the page's bridge. |
-| GET | `/api/lan/me` | LAN only: `LanMe` `{deviceId, name, expiresAt, scope, push}` for the calling token |
+| GET | `/api/lan/me` | LAN only: `LanMe` `{deviceId, name, expiresAt, scope, push}` for the calling token. `expiresAt` is the lapse time as slid by this very request (see Tokens); clients must not predict expiry from a stored copy |
 | POST | `/api/lan/push` `LanPushRequest` `{token?, environment?, muted?}` | LAN only, answered by the LAN app (never the API router), about the calling device only: its APNs device token (hex; `null` forgets it), which gateway it is for (`sandbox` / `production`), and its mute switch. Only the fields sent change. → `LanPush` `{registered, muted, configured}`; 400 on a malformed field. A token another pairing of the same phone had moves to this one. |
 | DELETE | `/api/lan/me` | LAN only, answered by the LAN app (never the API router), about the calling device only: revokes the bearer token that made the request and answers `204`; any later request with it gets `401`. No id parameter, so a device can never revoke another. It is the one `DELETE` besides the note-idea one on `LAN_ALLOWLIST` (phone scope can call it); a full-scope call is written to the audit log like any full-scope write. The Mac's "Revoke and forget…" and the iPhone's Unpair call it before forgetting the server. |
 | GET | `/api/workspaces/known` | `KnownWorkspaces` (repos that could be reopened) |
@@ -2773,8 +2773,7 @@ wrong, used or expired code → 401; more than 5 attempts per minute from one ad
 single use, valid 5 minutes, one at a time, and burnt after 10 wrong guesses. It is compared by SHA-256 in constant time.
 
 **Tokens.** `<deviceId>.<secret>` (16 hex `.` 43 base64url). The server stores only SHA-256(secret) (`lan_devices` in
-`shephrd.db`) and compares in constant time. Tokens expire after 30 days (`SHEPHRD_LAN_TOKEN_DAYS`); full-scope tokens after
-14 days (or `SHEPHRD_LAN_TOKEN_DAYS` if that is shorter). Revoking is final and also ends the device's open event stream.
+`shephrd.db`) and compares in constant time. A token is a **sliding pairing**: it lapses after 90 days without use (`SHEPHRD_LAN_TOKEN_DAYS` changes the window, both scopes alike), and every request that gets through moves `expires_at` out to 90 days from now. The write happens only when it would move the date by an hour or more, so a polling device writes about once an hour. The slide runs after the existing checks inside `LanDevices.verify`, so a revoked or lapsed token is never extended or revived (it needs a new pairing code, a new row), and `http/guard.ts` is unchanged. `LanPairResponse.expiresAt` and `LanDevice.expiresAt` are therefore "lapses at this time if unused", not a deadline. Rows revoked or lapsed 30 days ago are deleted (at start and daily), so `devices[]` below doesn't collect dead rows. Revoking is final and also ends the device's open event stream.
 
 **Device scopes.** Every device has a `scope` (`LanScope`, column `lan_devices.scope`; devices paired before scopes read
 as `phone`):
@@ -2799,7 +2798,7 @@ full-scope devices only (minus `PUT /api/lan`, see "Device scopes"):
 
 | Method | Path | Body | Returns |
 |---|---|---|---|
-| GET | `/api/lan` | | `LanStatus`: `enabled`, `listening`, `url`, `host`, `port`, `tls`, `fingerprint`, `error`, `pairing` (`{code, expiresAt, link, scope}` or null), `devices[]` (`LanDevice` with `scope`, and `needsRepairAt` when the listener's address or certificate changed after the phone paired; newest first, revoked/expired included), `allowlist[]` (the phone scope's), `remote` (`LanRemote` `{host, hostnames}`: the bound address when it came from `SHEPHRD_REMOTE_HOST` or Tailscale, else null; the `SHEPHRD_REMOTE_HOSTNAMES`) |
+| GET | `/api/lan` | | `LanStatus`: `enabled`, `listening`, `url`, `host`, `port`, `tls`, `fingerprint`, `error`, `pairing` (`{code, expiresAt, link, scope}` or null), `devices[]` (`LanDevice` with `scope`, and `needsRepairAt` when the listener's address or certificate changed after the phone paired; newest first, revoked and lapsed included until the 30-day sweep deletes them), `allowlist[]` (the phone scope's), `remote` (`LanRemote` `{host, hostnames}`: the bound address when it came from `SHEPHRD_REMOTE_HOST` or Tailscale, else null; the `SHEPHRD_REMOTE_HOSTNAMES`) |
 | PUT | `/api/lan` | `{enabled}` | `LanStatus`. Persisted in `<dataDir>/lan/settings.json`; turning it off closes every LAN connection. |
 | POST | `/api/lan/pairing` | `LanPairingRequest` `{scope?: 'phone'\|'full'}` (default `phone`; anything else → 400) | `LanStatus` with a fresh `pairing` of that scope (the old code stops working). 409 while not listening. `link`, the QR code's content, follows the scope: `shephrd-mobile://pair?url=<https://ip:port>&code=<code>&fp=<sha-256 hex>&name=<server name>&sid=<ServerInfo.id>` for `phone` (the iPhone app), `shephrd://pair?…` with the same parameters for `full` (the Mac app). `fp` is absent without TLS; `name` is `ServerInfo.name`, spaces as `%20`; `sid` is `ServerInfo.id`: a phone that already holds that server updates its entry in place (it matches on the id the pairing answers with), so "Re-pair phones" never adds a second entry. Built in `server/src/lan/link.ts`. |
 | DELETE | `/api/lan/pairing` | | `LanStatus`; cancels the open code. |

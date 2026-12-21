@@ -56,6 +56,8 @@ struct MachineDeviceInfo: Codable, Hashable, Sendable {
     var scope: String = "phone"
     var lastSeenAt: Double?
     var expiresAt: Double = 0
+    /// The server's verdict by its own clock (unused for 90 days); nil from an older server, which falls back to `expiresAt`.
+    var lapsed: Bool?
 }
 
 struct MachineBoxInfo: Codable, Hashable, Sendable {

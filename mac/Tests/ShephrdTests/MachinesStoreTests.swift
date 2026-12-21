@@ -76,7 +76,7 @@ final class MachinesStoreTests: XCTestCase {
         XCTAssertEqual(s.rows[0].load, .busy)
         XCTAssertEqual(s.rows[0].agents, 3)
         XCTAssertTrue(s.rows[0].isReachable)
-        XCTAssertEqual(s.rows[1].expiry, .soon(days: 2), "the M1 expiry warning rides along")
+        XCTAssertTrue(s.rows[1].isReachable, "a stored expiry two days off warns of nothing: the server slides it")
         XCTAssertEqual(s.active?.id, "box-1")
     }
 

@@ -599,12 +599,6 @@ struct ConnectionMenu: View {
             if let c = store.connection {
                 Section {
                     Text(c.url.host ?? "")
-                    // Within three days of the end (or past it) the warning replaces the date: re-pair before it runs out.
-                    if let expiry = PairExpiry.of(c.expiresAt) {
-                        Label(expiry.text, systemImage: "exclamationmark.triangle")
-                    } else {
-                        Text("Paired until \(Date(timeIntervalSince1970: c.expiresAt / 1000).formatted(date: .abbreviated, time: .omitted))")
-                    }
                 }
             }
             ServersSection()

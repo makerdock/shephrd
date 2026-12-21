@@ -18,10 +18,6 @@ struct ServerProbeRow: Identifiable, Equatable, Sendable {
     var name: String
     /// `host:port`.
     var address: String
-    /// ms since 1970: when this pairing's token runs out.
-    var pairedUntil: Double?
-    /// Within `PairExpiry.warnDays` of the end (or past it).
-    var expiry: PairExpiry?
     /// Why it can't be used right now; nil when it answered.
     var problem: ConnectionProblem?
     var load: LoadLevel?
@@ -31,14 +27,14 @@ struct ServerProbeRow: Identifiable, Equatable, Sendable {
 
     var isReachable: Bool { problem == nil }
 
-    /// Needs a new code (expired, revoked, certificate changed), as opposed to a new address.
+    /// Needs a new code (revoked or lapsed, certificate changed), as opposed to a new address.
     var needsRepair: Bool { problem?.needsRepair ?? false }
 }
 
 enum ServerProbe {
-    /// The row for one server. `expiresAt`: the pairing's, ms since 1970.
-    static func row(id: String, name: String, address: String, expiresAt: Double?, outcome: ServerProbeOutcome?, now: Date = Date()) -> ServerProbeRow {
-        var row = ServerProbeRow(id: id, name: name, address: address, pairedUntil: expiresAt, expiry: PairExpiry.of(expiresAt, now: now))
+    /// The row for one server.
+    static func row(id: String, name: String, address: String, outcome: ServerProbeOutcome?) -> ServerProbeRow {
+        var row = ServerProbeRow(id: id, name: name, address: address)
         switch outcome {
         case .answered(let info, let list)?:
             row.name = info?.name ?? name
@@ -48,7 +44,7 @@ enum ServerProbe {
                 row.agents = me.sessions.count
             }
         case .failed(let error, let unauthorized)?:
-            row.problem = ConnectionProblem.classify(error, unauthorized: unauthorized, expiresAt: expiresAt, now: now)
+            row.problem = ConnectionProblem.classify(error, unauthorized: unauthorized)
         case nil:
             break
         }

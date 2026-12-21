@@ -2,7 +2,7 @@ import AppKit
 import SwiftUI
 
 /// The sidebar header's server switcher: this window's server name and host (a laptop glyph for This Mac, a cloud for a
-/// remote box, a warning when it needs pairing again or its pairing runs out within `PairExpiry.warnDays`). Its menu moves this window to another server (the other windows
+/// remote box, a warning when it needs pairing again or its pairing lapsed). Its menu moves this window to another server (the other windows
 /// stay where they are, `WindowServerActions`), opens a server in a new window, pairs a new one (`PairServerSheet`) and
 /// revokes and forgets paired ones ("Revoke and forget…": the server revokes this Mac's token first; unreachable → "Forget anyway"). "Re-pair <name>…" opens the pair sheet bound to the active server (`PairServerSheet(replacing:)`).
 /// Removing the last server in client mode says the window goes back to onboarding. Off a window (the harnesses) it swaps the store instead (`AppStore.switchServer(to:)`).
@@ -126,13 +126,13 @@ struct ServerSwitcher: View {
     }
 
     static func title(_ c: ServerConnection, active: Bool, now: Date = Date()) -> String {
-        let note = c.needsRepair ? " (pair again)" : c.expiry(now: now).map { " (\($0.text.lowercased()))" } ?? ""
+        let note = c.needsRepair ? " (pair again)" : ""
         return (active ? "✓ " : "") + c.name + (c.isRemote ? " · \(c.hostLabel)" : "") + note
     }
 
-    /// "Re-pair <name>…" in the menu: a remote server that refused the token or whose pairing runs out soon.
+    /// "Re-pair <name>…" in the menu: a remote server that refused the token (lapsed or revoked).
     static func offersRepair(_ c: ServerConnection, now: Date = Date()) -> Bool {
-        c.isRemote && (c.needsRepair || c.expiry(now: now) != nil)
+        c.isRemote && c.needsRepair
     }
 
     /// The remove confirmation's message. In client mode the last server going takes the window back to onboarding.
@@ -146,11 +146,11 @@ struct ServerSwitcher: View {
 
     /// The dialog when the server can't be asked: forgetting anyway leaves the token valid on the server.
     static func unreachableMessage(_ c: ServerConnection, reason: String, now: Date = Date()) -> String {
-        "\(reason), so its copy of this Mac's token wasn't revoked. \(ServerRevoke.staysValidNote(expiresAt: c.expiresAt)) Forget anyway removes it from this Mac only; revoke the device on the server later (Machines or Settings → Phone)."
+        "\(reason), so its copy of this Mac's token wasn't revoked. \(ServerRevoke.staysValidNote) Forget anyway removes it from this Mac only; revoke the device on the server later (Machines or Settings → Phone)."
     }
 }
 
-/// The switcher's button: the active server's glyph, name and host (or "Needs pairing again", or the expiry warning).
+/// The switcher's button: the active server's glyph, name and host (or "Needs re-pairing": revoked, lapsed or a changed certificate all lead to a new code).
 /// Its own view so the off-screen render (`--render-server-switcher`) can draw it: `ImageRenderer` can't draw a `Menu`.
 struct ServerSwitcherLabel: View {
     var active: ServerConnection
@@ -159,18 +159,17 @@ struct ServerSwitcherLabel: View {
     var selected = false
 
     var body: some View {
-        let expiry = active.expiry(now: now)
-        let warn = active.needsRepair || expiry != nil
+        let warn = active.needsRepair
         HStack(spacing: 8) {
             Image(systemName: ServerSwitcher.glyph(active))
                 .font(.system(size: 12, weight: .medium))
-                .foregroundStyle(warn ? (expiry == .expired ? Theme.destructive : Theme.warning) : selected ? Theme.onInk : Theme.icon)
+                .foregroundStyle(warn ? Theme.warning : selected ? Theme.onInk : Theme.icon)
                 .frame(width: 14)
             VStack(alignment: .leading, spacing: 1) {
                 Text(active.name).font(Theme.font(12.5, .medium)).foregroundStyle(SidebarRowInk.title(selected)).lineLimit(1)
-                Text(active.needsRepair ? "Needs pairing again" : expiry?.text ?? active.hostLabel)
+                Text(active.needsRepair ? "Needs re-pairing" : active.hostLabel)
                     .font(Theme.font(11))
-                    .foregroundStyle(warn ? (expiry == .expired ? Theme.destructive : Theme.warning) : selected ? SidebarRowInk.detail(true) : Theme.textFaint)
+                    .foregroundStyle(warn ? Theme.warning : selected ? SidebarRowInk.detail(true) : Theme.textFaint)
                     .lineLimit(1)
             }
             Spacer(minLength: 0)

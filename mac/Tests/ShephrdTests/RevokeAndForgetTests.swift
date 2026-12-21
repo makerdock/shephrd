@@ -90,13 +90,13 @@ final class RevokeAndForgetTests: XCTestCase {
         let noToken = await ServerRevoke.send(to: url, token: nil, host: "h", session: session(status: 204))
         XCTAssertEqual(noToken, .alreadyGone)
         XCTAssertTrue(RevokeStub.seen.isEmpty, "no token, nothing sent")
-        let problem = UnpairProblem(id: "x", name: "Mac mini", expiresAt: 1_800_000_000_000, reason: "Couldn't reach 192.168.1.5")
+        let problem = UnpairProblem(id: "x", name: "Mac mini", reason: "Couldn't reach 192.168.1.5")
         XCTAssertEqual(problem.title, "Couldn't reach Mac mini")
-        XCTAssertTrue(problem.message.contains("The token stays valid on the server until "))
+        XCTAssertTrue(problem.message.contains("The token stays valid on the server until it is revoked or goes unused for 90 days"))
     }
 
-    func testForgetAnywayNoteNamesTheExpiry() {
-        let note = ServerRevoke.staysValidNote(expiresAt: box.expiresAt)
+    func testForgetAnywayNoteNamesTheIdleWindow() {
+        let note = ServerRevoke.staysValidNote
         XCTAssertTrue(note.hasPrefix("The token stays valid on the server until "))
         XCTAssertTrue(ServerSwitcher.unreachableMessage(box, reason: "Couldn't reach box.ts.net:4849").contains(note))
     }
