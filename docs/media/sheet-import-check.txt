@@ -1,0 +1,13 @@
+roots=2 nodes=12 rules=0 warnings=[]
+<div> ["data-name=Home"] background:#f0f4ff;height:300px;left:80px;position:absolute;top:80px;width:400px
+  <div> ["data-name=Title"] height:30px;left:20px;position:absolute;top:20px;width:200px
+    "Hello <Sheet> & "friends""
+  <div> ["data-name=r1"] background:#3366ff;height:60px;left:20px;position:absolute;top:70px;width:120px
+  <img> ["data-name=Hero", "src=data:image/png;base64,iVBORw0KGgoAAAANSU"] height:60px;left:160px;position:absolute;top:70px;width:100px
+  <svg> ["data-name=Arrow"] height:20px;left:20px;position:absolute;top:150px;width:40px
+    <path> [] 
+<div> ["data-figma-id=12:3", "data-figma-type=FRAME", "data-name=Figma card", "data-shephrd-readonly=true"] background:#ffffff;height:120px;left:560px;position:absolute;top:80px;width:200px
+  <div> ["data-figma-id=12:4", "data-name=Label", "data-shephrd-readonly=true"] height:20px;left:10px;position:absolute;top:10px;width:100px
+    "Read-only label"
+  <div> ["data-name=Annotation: check spacing", "data-shephrd-annotation=true"] height:20px;left:10px;position:absolute;top:60px;width:150px
+    "check spacing"
