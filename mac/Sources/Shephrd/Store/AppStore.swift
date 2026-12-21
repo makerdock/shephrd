@@ -100,6 +100,8 @@ final class AppStore {
     var viewingPR: PRRef?
     /// The design canvas open in the in-app canvas viewer (`Store/Canvases.swift`, `Views/Canvas/`), over the page like the PR viewer.
     var viewingCanvas: CanvasRef?
+    /// The Figma design workspace (`Store/Figma.swift`, `Views/Figma/`): Files grid, page tabs and the page's canvas, over the page area. The side chat stays.
+    var viewingFigma: FigmaRef?
     /// Per Workspace: its design canvases, newest first (`GET /workspaces/:id/canvases`). Absent until the first read.
     var canvases: [String: [CanvasSummary]] = [:]
     /// Per PR URL: the review, comment and replies written in its viewer and not sent yet (`PRReviewDraft`). Outlives the

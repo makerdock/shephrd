@@ -1,0 +1,288 @@
+import AppKit
+import SwiftUI
+
+/// The Figma design workspace over the page area (`RootView`, like the canvas viewer, but the side chat stays): a toolbar, then a tab
+/// strip (Files, one tab per open page, "+", Update) over the Files grid or the open page's canvas.
+struct FigmaDesignView: View {
+    @Environment(AppStore.self) private var store
+    @Environment(\.openSettings) private var openSettings
+    @Environment(\.renderingSnapshot) private var rendering
+    var ref: FigmaRef
+    var onClose: () -> Void
+    @State private var model: FigmaDesignModel
+
+    init(ref: FigmaRef, api: APIClient, onClose: @escaping () -> Void) {
+        self.ref = ref
+        self.onClose = onClose
+        _model = State(initialValue: FigmaDesignModel(workspaceId: ref.workspaceId, service: api))
+    }
+
+    /// Off-screen renders and tests: a model built by the caller.
+    init(model: FigmaDesignModel, ref: FigmaRef, onClose: @escaping () -> Void = {}) {
+        self.ref = ref
+        self.onClose = onClose
+        _model = State(initialValue: model)
+    }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            toolbar
+            Rectangle().fill(Theme.line).frame(height: 1)
+            tabStrip
+            Rectangle().fill(Theme.line).frame(height: 1)
+            content
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(Theme.surface)
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("Figma design workspace")
+        .task {
+            guard !rendering else { return }
+            await model.load()
+            if let key = ref.fileKey { await model.open(key: key, pageId: ref.pageId) }
+        }
+        .background {
+            Button("") { onClose() }.keyboardShortcut("[", modifiers: .command).disabled(store.showPalette)
+                .buttonStyle(.plain).frame(width: 0, height: 0).opacity(0).accessibilityHidden(true)
+        }
+    }
+
+    private func showKeys() {
+        AppUpdate.shared.settingsTab = .keys
+        openSettings()
+    }
+
+    // MARK: Toolbar
+
+    private var toolbar: some View {
+        HStack(alignment: .firstTextBaseline, spacing: 10) {
+            ViewerBackButton(help: "Back (⌘[)", action: onClose)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(model.file?.name ?? "Figma").font(Theme.font(15, .bold)).tracking(-0.3).foregroundStyle(Theme.textStrong)
+                    .lineLimit(1).truncationMode(.middle)
+                Text(subtitle).font(Theme.font(11.5)).foregroundStyle(Theme.text).lineLimit(1).truncationMode(.tail)
+            }
+            .frame(minWidth: 170, alignment: .leading)
+            .layoutPriority(1)
+            Spacer(minLength: 12)
+            connectionChip
+        }
+        .padding(.horizontal, 16).padding(.vertical, 12)
+    }
+
+    private var subtitle: String {
+        guard let f = model.file else { return "Design files linked to this Workspace" }
+        var parts = ["\(f.livePages.count) page\(f.livePages.count == 1 ? "" : "s")"]
+        if let o = f.owner, !o.isEmpty { parts.append(o) }
+        return parts.joined(separator: "  ·  ")
+    }
+
+    @ViewBuilder private var connectionChip: some View {
+        let c = Self.connection(model.status)
+        HStack(spacing: 6) {
+            Circle().fill(c.color).frame(width: 7, height: 7)
+            Text(c.text).font(Theme.font(12, .medium)).foregroundStyle(Theme.text).lineLimit(1).truncationMode(.tail)
+        }
+        .help(c.help)
+        .accessibilityElement(children: .combine)
+    }
+
+    /// What the connection chip says for the server's Figma status (pure, for tests).
+    static func connection(_ s: FigmaStatus?) -> (text: String, color: Color, help: String) {
+        guard let s else { return ("Figma", Theme.textFaint, "Reading the connection") }
+        switch s.state {
+        case .ok: return (s.user.map { "Connected · \(String($0.handle.prefix(40)))" } ?? "Connected", Theme.ok, "Figma accepted the token")
+        case .unknown: return ("Token set", Theme.textFaint, "Not used yet")
+        case .unconfigured: return ("Not connected", Theme.warning, "Add a token in Settings → Keys & secrets")
+        case .invalid: return ("Token refused", Theme.warning, "Figma refused the token")
+        case .limited: return ("Rate limited", Theme.warning, "Figma is rate limiting this server")
+        case .other: return ("Figma", Theme.textFaint, "")
+        }
+    }
+
+    // MARK: Tabs
+
+    private var tabStrip: some View {
+        HStack(spacing: 6) {
+            FigmaTab(title: "Files", icon: "square.grid.2x2", selected: model.tab == .files, closable: false, action: { model.tab = .files }, close: {})
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 4) {
+                    ForEach(model.openPages, id: \.self) { id in
+                        FigmaTab(title: model.page(id)?.name ?? id, icon: nil, selected: model.tab == .page(id), closable: true,
+                                 action: { model.tab = .page(id) }, close: { model.closeTab(id) })
+                            .motionTransition(Motion.item)
+                    }
+                }
+                .padding(.vertical, 2)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            addMenu
+            Spacer(minLength: 0).frame(width: 0)
+            updateButton
+        }
+        .padding(.horizontal, 12).padding(.vertical, 6)
+        .motion(Motion.standard, value: model.openPages)
+    }
+
+    @ViewBuilder private var addMenu: some View {
+        let pages = model.closedPages
+        let allOpen = model.file != nil && pages.isEmpty && !model.openPages.isEmpty
+        Menu {
+            ForEach(pages) { p in Button(String(p.name.prefix(80))) { model.openPage(p.id) } }
+        } label: {
+            Image(systemName: "plus").font(.system(size: 12, weight: .semibold)).frame(width: 26, height: 26).contentShape(Rectangle())
+        }
+        .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
+        .disabled(pages.isEmpty)
+        .help(model.file == nil ? "Open a file first" : (model.file?.livePages.isEmpty ?? true) ? "This file has no pages" : allOpen ? "Every page is open" : pages.isEmpty ? "No other pages to open" : "Open another page")
+        .accessibilityLabel("Open another page")
+    }
+
+    @ViewBuilder private var updateButton: some View {
+        // Ticks every second while a wait is on (the label counts down), and once a minute otherwise.
+        if model.limitedUntil != nil {
+            TimelineView(.periodic(from: .now, by: 1)) { ctx in updateLabelButton(ctx.date) }
+        } else {
+            TimelineView(.everyMinute) { ctx in updateLabelButton(ctx.date) }
+        }
+    }
+
+    private func updateLabelButton(_ date: Date) -> some View {
+        let l = model.updateLabel(at: date)
+        let warn: Bool = { if case .failed = model.update { return true }; if case .partial = model.update { return true }; return model.limitedUntil != nil }()
+        return Button { Task { await model.updateFile() } } label: {
+            HStack(spacing: 6) {
+                if model.update == .checking { ProgressView().controlSize(.small).scaleEffect(0.6).frame(width: 12, height: 12) }
+                else { Image(systemName: warn ? "exclamationmark.triangle.fill" : "arrow.triangle.2.circlepath").font(.system(size: 11, weight: .semibold)) }
+                Text(l.title).lineLimit(1).monospacedDigit().contentTransition(.numericText())
+            }
+        }
+        .buttonStyle(OutlineCapsuleButtonStyle(size: 12, foreground: warn ? Theme.warning : Theme.textStrong, horizontal: 11, height: 26))
+        .disabled(!model.canUpdate)
+        .help(l.detail ?? "")
+        .accessibilityLabel("Update from Figma")
+        .accessibilityValue(l.title)
+    }
+
+    // MARK: Content
+
+    @ViewBuilder private var content: some View {
+        switch model.tab {
+        case .files:
+            if let f = model.file, f.livePages.isEmpty {
+                state(spinner: false, "“\(Self.clip(f.name))” has no pages", "Figma lists no pages in this file. Update to check again, or pick another file.",
+                      action: ("Back to Files", { model.closeFile() }))
+            } else {
+                FigmaFilesGrid(model: model, openSettings: showKeys)
+            }
+        case .page(let id):
+            pageContent(id)
+        }
+    }
+
+    @ViewBuilder private func pageContent(_ id: String) -> some View {
+        if let p = model.page(id) {
+            if model.importing.contains(id) {
+                state(spinner: true, "Importing “\(Self.clip(p.name))”", "Reading the page from Figma and bringing its images. A big page takes a minute.")
+            } else if let e = model.importErrors[id] {
+                state(spinner: false, "Couldn't import this page", e, action: ("Try again", { Task { await model.importPage(id) } }))
+            } else if let cid = p.canvasId {
+                VStack(spacing: 0) {
+                    if p.removed == true { banner("Figma no longer lists this page. This is the last copy that was imported.") }
+                    else if p.truncated { banner("This page is larger than the 20,000-node limit, so part of it is left out.") }
+                    CanvasViewer(ref: CanvasRef(workspaceId: model.workspaceId, id: cid, name: p.name), api: store.api, embedded: true,
+                                 onSaved: { store.noteCanvasSaved($0) }, onClose: {})
+                        .id("\(cid)#\(model.pageRevision[id] ?? 0)")
+                }
+            } else {
+                state(spinner: false, "“\(Self.clip(p.name))” is not imported yet", "Import it to open it here as a canvas.", action: ("Import page", { Task { await model.importPage(id) } }))
+            }
+        } else {
+            state(spinner: false, "That page is gone", "Figma no longer lists it.", action: ("Back to Files", { model.tab = .files }))
+        }
+    }
+
+    private func banner(_ text: String) -> some View {
+        HStack(spacing: 8) {
+            Image(systemName: "info.circle.fill").foregroundStyle(Theme.warning)
+            Text(text).font(Theme.font(12)).foregroundStyle(Theme.text).lineLimit(2)
+            Spacer(minLength: 0)
+        }
+        .padding(.horizontal, 16).padding(.vertical, 8)
+        .background(Theme.warning.opacity(0.10))
+        .overlay(alignment: .bottom) { Rectangle().fill(Theme.line).frame(height: 1) }
+    }
+
+    private func state(spinner: Bool, _ title: String, _ text: String, action: (String, () -> Void)? = nil) -> some View {
+        VStack(spacing: 10) {
+            if spinner { ProgressView().controlSize(.small) } else { Image(systemName: "square.dashed").font(.system(size: 24, weight: .light)).foregroundStyle(Theme.iconFaint) }
+            Text(title).font(Theme.font(14, .semibold)).foregroundStyle(Theme.textStrong).lineLimit(2).multilineTextAlignment(.center)
+            Text(text).font(Theme.font(12.5)).foregroundStyle(Theme.text).multilineTextAlignment(.center).frame(maxWidth: 420)
+            if let action { Button(action.0, action: action.1).buttonStyle(OutlineCapsuleButtonStyle()) }
+        }
+        .padding(28)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    static func clip(_ s: String, _ n: Int = 60) -> String { s.count > n ? String(s.prefix(n)) + "…" : s }
+}
+
+/// A tab: an icon or the page's name (one line, truncated in the middle so "…v2 final" stays visible), a close button on pages.
+struct FigmaTab: View {
+    var title: String
+    var icon: String?
+    var selected: Bool
+    var closable: Bool
+    var action: () -> Void
+    var close: () -> Void
+    @State private var hover = false
+
+    var body: some View {
+        HStack(spacing: 6) {
+            Button(action: action) {
+                HStack(spacing: 6) {
+                    if let icon { Image(systemName: icon).font(.system(size: 11, weight: .medium)) }
+                    Text(title).font(Theme.font(12.5, selected ? .semibold : .medium)).lineLimit(1).truncationMode(.middle).frame(maxWidth: 170, alignment: .leading).fixedSize(horizontal: true, vertical: false)
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            if closable {
+                Button(action: close) { Image(systemName: "xmark").font(.system(size: 9, weight: .bold)).frame(width: 16, height: 16).contentShape(Rectangle()) }
+                    .buttonStyle(.plain).opacity(selected || hover ? 0.7 : 0).accessibilityLabel("Close \(title)")
+            }
+        }
+        .foregroundStyle(selected ? Theme.textStrong : Theme.text)
+        .padding(.horizontal, 10).frame(height: 26)
+        .background(Capsule().fill(selected ? Theme.ink3 : hover ? Theme.ink1 : .clear))
+        .onHover { hover = $0 }
+        .motion(Motion.quick, value: hover)
+        .motion(Motion.quick, value: selected)
+        .accessibilityElement(children: .contain)
+        .accessibilityAddTraits(selected ? .isSelected : [])
+    }
+}
+
+/// `RootView`'s Figma layer, a modifier of its own to keep `RootView.body` cheap to type-check: the design workspace over the page area
+/// while `store.viewingFigma` is set. The side chat stays beside it.
+struct FigmaDesignOverlay: ViewModifier {
+    var store: AppStore
+
+    func body(content: Content) -> some View {
+        content
+            .overlay {
+                if let f = store.viewingFigma {
+                    FigmaDesignView(ref: f, api: store.api, onClose: { store.closeFigma() })
+                        .id(f.id)
+                        .motionTransition(Motion.overlay)
+                }
+            }
+            .motion(Motion.standard, value: store.viewingFigma?.id)
+            // Picking another page (tab, Workspace, Overview, idea) or opening another reader leaves it, as the other readers do.
+            .onChange(of: ShellRoute.of(store)) { old, new in if !ShellRoute.samePage(old, new) { store.closeFigma() } }
+            .onChange(of: store.viewingArtifact?.id) { if store.viewingArtifact != nil { store.closeFigma() } }
+            .onChange(of: store.viewingPR?.id) { if store.viewingPR != nil { store.closeFigma() } }
+            .onChange(of: store.viewingCanvas?.id) { if store.viewingCanvas != nil { store.closeFigma() } }
+    }
+}
