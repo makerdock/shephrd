@@ -427,3 +427,13 @@ test('orphan: a failed delete is logged and never replaces the create error', as
   const log = await captureLog(() => assert.rejects(boxes.start(input(1)), /boom/));
   assert.ok(log.some((l) => l.includes('[cloud] orphan cleanup box=old-1 failed: ') && l.includes('nope')));
 });
+
+test('a failed setup keeps the box network line in the reason and deletes the box', async () => {
+  const p = new FakeProvider();
+  const net = 'prework-net: dns=github.com->FAIL ns:10.0.0.2 proxy=HTTPS_PROXY curl=HTTP/2 502 total=0.3s';
+  const filler = ['prework: tmux is missing; installing it', 'prework: installing the NoMac CLI', 'a', 'b', 'c', 'd'].join('\n');
+  p.handlers.push({ match: 'SHEPHRD_PREWORK_OK', reply: () => ({ code: 5, stdout: '', stderr: `${net}\n${filler}\nprework: git cannot reach GitHub over HTTPS (git said: error: 502)` }) });
+  const boxes = new CloudBoxes(p, { caps: () => ({ maxBoxes: 4, dailyUsd: 5 }), settings, nomac: async () => null });
+  await assert.rejects(boxes.start(input()), (e: Error) => e instanceof CloudError && e.message.includes('prework-net: dns=github.com->FAIL') && e.message.includes('cannot reach GitHub'));
+  assert.ok(p.calls.some((c) => c.op === 'remove'), 'the box is deleted');
+});

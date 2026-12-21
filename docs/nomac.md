@@ -4,6 +4,9 @@
 `~/.local/bin`). It comes with Xcode and iOS Simulators, is billed per minute while it runs (about $0.90/hour), and
 everything on it is deleted when it stops except `~/drive`.
 
+To run the iPhone app and look at or drive it (screenshots, taps, typing), use the Linux iOS simulator first
+(`docs/linuxsim.md`): it is cheaper. NoMac is for everything that compiles, and for the Mac app.
+
 ## Auth
 
 The CLI is logged in with an API key (Shephrd Settings, or `nomac login nmk_…`). The key is kept in
