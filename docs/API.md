@@ -519,8 +519,13 @@ per GitHub **owner** (`system:actions-infra:<owner>`, on the first Workspace, de
 says Actions can't start jobs and links `https://github.com/organizations/<owner>/settings/billing/summary`. While it is
 up the routine also reads the owner's other PRs; the card clears as soon as one of their check runs really runs
 (in progress, or finished with a conclusion that isn't `startup_failure`), after which failing checks behave as above again.
-A card nobody refreshed for 48 h is dropped. **Blocked is final for a head**: once a Session reports `blocked` on a
-recovery (`attention_blocked`: PR, code, head), the routine never sends the same recovery for that head again; a new push
+Only runs of the GitHub Actions app (`github-actions`) are judged: another app's check (Vercel…) neither raises nor
+clears the card. Matching is `startup_failure` first, then case-insensitive GitHub phrases ("recent account payments have
+failed", "spending limit", "not started because", no hosted runners, runner unavailable); a billing annotation is quoted
+over the generic startup line. A PR with an infra failure **and** a real code failure still takes the code path (rerun,
+then the Session) next to the card. The automatic recovery in `attention.ts` (the card's own "checks failing" dispatch)
+goes through the same read (`probePr`) and the same blocked check, so it can't send what the routine wouldn't. A card nobody refreshed for 48 h is dropped. **Blocked is final for a head**: once a Session reports `blocked` on a
+recovery (`attention_blocked`: PR, code, head; a report with no known head records nothing), the routine never sends the same recovery for that head again; a new push
 is a new question, and the user's Fix button is not affected.
 
 **Reviews** (`review-triage.ts`): on a PR with nothing else to do whose `reviewDecision` or `updatedAt` changed (at

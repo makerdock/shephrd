@@ -52,13 +52,15 @@ db.exec(`CREATE TABLE IF NOT EXISTS attention_blocked (pr_url TEXT NOT NULL, cod
 const BLOCKED_TTL_MS = 7 * 24 * 60 * 60_000;
 
 export function markBlocked(prUrl: string, code: string, headSha: string | null, reason: string, now = Date.now()) {
+  // Without a known head it would block every head: record nothing.
+  if (!headSha) return;
   db.prepare(`INSERT OR REPLACE INTO attention_blocked (pr_url, code, head_sha, reason, at) VALUES (?, ?, ?, ?, ?)`).run(prUrl.toLowerCase(), code, headSha, reason.slice(0, 300), now);
 }
 
-/** A Session reported blocked on this code for this head (or an unknown one) lately. */
+/** A Session reported blocked on this code for exactly this head lately. */
 export function blockedSame(prUrl: string, code: string, headSha: string | null, now = Date.now()): boolean {
   const r = db.prepare(`SELECT head_sha, at FROM attention_blocked WHERE pr_url = ? AND code = ?`).get(prUrl.toLowerCase(), code) as { head_sha: string | null; at: number } | undefined;
-  return !!r && now - r.at < BLOCKED_TTL_MS && (!r.head_sha || !headSha || r.head_sha === headSha);
+  return !!r && !!headSha && now - r.at < BLOCKED_TTL_MS && r.head_sha === headSha;
 }
 
 const MIN = 60_000;

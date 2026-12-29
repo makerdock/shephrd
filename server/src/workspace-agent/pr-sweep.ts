@@ -400,7 +400,8 @@ export class PrSweep {
         if (probe) {
           const o = seen.get(owner0) ?? { started: false, infra: false };
           if (probe.infra) {
-            infra = true;
+            // Next to a real code failure the Session still gets the code path; the card is raised either way.
+            infra = !probe.codeFailing;
             o.infra = true;
             if (!infraFor(owner0)) {
               raisedInfra.push(owner0);

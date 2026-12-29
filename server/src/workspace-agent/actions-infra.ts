@@ -14,43 +14,57 @@ export interface RunFact {
   conclusion: string | null;
   /** Messages of the run's annotations (only read for runs that did not succeed). */
   annotations: string[];
+  /** The GitHub App that made the run (`github-actions`, `vercel`…). Only Actions runs are judged; absent counts as Actions. */
+  app?: string | null;
 }
 
 export type InfraKind = 'billing' | 'runner';
 
 export interface ActionsProbe {
-  /** Jobs could not start: why. */
+  /** Jobs could not start: why (a billing annotation is quoted over the generic `startup_failure` line). */
   infra: { kind: InfraKind; reason: string } | null;
-  /** At least one check run really ran (so Actions is working again). */
+  /** At least one Actions run really ran (so Actions is working again). */
   started: boolean;
+  /** At least one Actions run ran and failed for real: the code-fix path still applies next to the infra card. */
+  codeFailing: boolean;
 }
 
-const BILLING = /recent account payments have failed|spending limit/i;
+const BILLING = /recent account payments (?:have )?failed|spending limit|billing issue|payments? (?:have |has )?failed/i;
 const NOT_STARTED =
-  /the job was not started|no (?:hosted )?runners? (?:are |is )?(?:available|online|matching)|(?:hosted )?runners? (?:is |are )?(?:not available|unavailable)|waiting for a runner to come online/i;
+  /not started because|the job was not started|no (?:hosted |self-hosted )?runners? (?:are |is )?(?:available|online|matching|found)|(?:hosted )?runners? (?:is |are )?(?:currently )?(?:not available|unavailable)|waiting for a runner to come online/i;
 
 /** Whether an annotation says the job was never started (billing, a spending limit, no runner). */
 export const notStarted = (text: string): boolean => BILLING.test(text) || NOT_STARTED.test(text);
 
-/** Classify one head commit's check runs, pure. */
+const isActions = (r: RunFact) => r.app === undefined || r.app === null || r.app === 'github-actions';
+
+/** Classify one head commit's check runs, pure. Only GitHub Actions runs count (a Vercel check says nothing about Actions). */
 export function classifyRuns(runs: readonly RunFact[]): ActionsProbe {
   let infra: ActionsProbe['infra'] = null;
+  let generic = false;
   let started = false;
+  let codeFailing = false;
   for (const r of runs) {
+    if (!isActions(r)) continue;
     const hit = r.annotations.find(notStarted);
     if (r.conclusion === 'startup_failure' || hit) {
-      if (!infra || (hit && BILLING.test(hit))) {
-        const billing = !!hit && BILLING.test(hit);
-        infra = {
-          kind: billing || r.conclusion === 'startup_failure' ? 'billing' : 'runner',
-          reason: (hit ?? 'The workflow run failed at startup (startup_failure)').slice(0, 300),
-        };
+      // `startup_failure` first; an annotation with the real reason replaces the generic line.
+      if (hit && (!infra || generic || (BILLING.test(hit) && infra.kind !== 'billing'))) {
+        infra = { kind: BILLING.test(hit) ? 'billing' : 'runner', reason: hit.slice(0, 300) };
+        generic = false;
+      } else if (!infra) {
+        infra = { kind: 'billing', reason: 'The workflow run failed at startup (startup_failure)' };
+        generic = true;
       }
       continue;
     }
-    if (r.status === 'in_progress' || (r.status === 'completed' && r.conclusion && !['cancelled', 'skipped', 'stale'].includes(r.conclusion))) started = true;
+    if (r.status === 'in_progress') started = true;
+    else if (r.status === 'completed' && r.conclusion && !['cancelled', 'skipped', 'stale'].includes(r.conclusion)) {
+      started = true;
+      if (r.conclusion === 'failure' || r.conclusion === 'timed_out') codeFailing = true;
+    }
   }
-  return { infra, started: started && !infra };
+  return { infra, started: started && !infra, codeFailing };
 }
 
 /** `https://github.com/o/r/pull/3` → `o`; null for anything else. */
@@ -113,4 +127,41 @@ export function infraCardText(r: InfraRow): { title: string; headline: string; s
     summary: `${n} PR${n === 1 ? '' : 's'} of ${r.owner} show failed checks that never ran. GitHub says: "${r.reason}". This is not a code problem, so the PR-ready check isn't re-running checks or asking Sessions to fix them. ${fix} The card goes away when a check run starts.`,
     at: r.since,
   };
+}
+
+// ---- The same read for paths outside the PR-ready routine (attention.ts's automatic recovery) --------------------
+
+export interface PrRefLike {
+  owner: string;
+  name: string;
+  number: number;
+}
+
+/** Where check runs come from; set in routes.ts (`PrGithub.checkRunFacts`), replaced by tests. Null: never classified. */
+export const checkRuns: { fn: ((ref: PrRefLike, sha: string) => Promise<RunFact[]>) | null } = { fn: null };
+
+const PROBE_TTL_MS = 60_000;
+const probed = new Map<string, { at: number; probe: ActionsProbe | null }>();
+
+/**
+ * Whether a failing PR's head is an Actions infra failure (`infra` set and no `codeFailing`: don't send it to a Session).
+ * Raises the owner's card when jobs can't start, clears it when a run started. Null when the runs couldn't be read.
+ */
+export async function probePr(prUrl: string, sha: string, now = Date.now()): Promise<ActionsProbe | null> {
+  const m = prUrl.match(/^https:\/\/github\.com\/([\w.-]+)\/([\w.-]+)\/pull\/(\d+)$/);
+  if (!m || !checkRuns.fn) return null;
+  const k = `${prUrl}@${sha}`;
+  const hit = probed.get(k);
+  if (hit && now - hit.at < PROBE_TTL_MS) return hit.probe;
+  let probe: ActionsProbe | null = null;
+  try {
+    probe = classifyRuns(await checkRuns.fn({ owner: m[1]!, name: m[2]!, number: Number(m[3]) }, sha));
+  } catch (err) {
+    console.error('[actions-infra] check runs unreadable:', (err as Error).message);
+  }
+  probed.set(k, { at: now, probe });
+  const owner = ownerOf(prUrl);
+  if (owner && probe?.infra) raiseInfra(owner, probe.infra.kind, probe.infra.reason, prUrl, now);
+  else if (owner && probe?.started) clearInfra(owner);
+  return probe;
 }

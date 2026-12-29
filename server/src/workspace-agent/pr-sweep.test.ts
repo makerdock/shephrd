@@ -20,7 +20,7 @@ import {
   type SweepContext,
   type SweepOwner,
 } from './pr-sweep.ts';
-import { Recovery, markBlocked, verdict, type RecoveryDeps, type RecoveryRow } from './recovery.ts';
+import { Recovery, blockedSame, markBlocked, verdict, type RecoveryDeps, type RecoveryRow } from './recovery.ts';
 
 /**
  * The PR-ready routine (pr-sweep.ts): the per-PR decision table (conflicts first, never a merge), the tick's caps and
@@ -192,7 +192,31 @@ describe('classifyRuns: Actions infra vs code failures', () => {
     const r = classifyRuns([{ name: 'test', status: 'completed', conclusion: 'failure', annotations: ['billing.test.ts: expected 3, got 4'] }]);
     assert.equal(r.infra, null);
     assert.equal(r.started, true);
-    assert.deepEqual(classifyRuns(ranRun), { infra: null, started: true });
+    assert.deepEqual(classifyRuns(ranRun), { infra: null, started: true, codeFailing: false });
+  });
+});
+
+describe('classifyRuns: wording, apps, mixed failures', () => {
+  const run = (annotations: string[], conclusion: string | null = 'failure', app: string | null = 'github-actions'): RunFact => ({ name: 'x', status: 'completed', conclusion, annotations, app });
+  it('known GitHub wording variants, case-insensitive, are infra', () => {
+    for (const text of ['Job NOT STARTED BECAUSE your account is locked', 'No hosted runners are available for this job', 'The hosted runner is currently unavailable', 'Your Spending Limit needs to be increased'])
+      assert.ok(classifyRuns([run([text])]).infra, text);
+  });
+  it('a Vercel annotation mentioning a spending limit is not Actions billing, and a passing Vercel run clears nothing', () => {
+    assert.equal(classifyRuns([run(['Your spending limit was reached'], 'failure', 'vercel')]).infra, null);
+    const ok = classifyRuns([run([], 'success', 'vercel')]);
+    assert.equal(ok.started, false);
+  });
+  it('the billing annotation is quoted over the generic startup_failure line, whatever the order', () => {
+    const startup = run([], 'startup_failure');
+    const bill = run([BILLING_MSG]);
+    assert.match(classifyRuns([startup, bill]).infra!.reason, /recent account payments/);
+    assert.match(classifyRuns([bill, startup]).infra!.reason, /recent account payments/);
+  });
+  it('a billing failure next to a real code failure reports both', () => {
+    const r = classifyRuns([run([BILLING_MSG]), run(['Error: expected 1 to equal 2'])]);
+    assert.ok(r.infra);
+    assert.equal(r.codeFailing, true);
   });
 });
 
@@ -290,6 +314,22 @@ describe('PrSweep: whole passes', () => {
     w.runs['billing-org/two#7'] = ranRun;
     await w.sweep.run(WS);
     assert.equal(activeInfra().length, 0);
+  });
+
+  it('mixed: a billing failure and a real failure on one PR raise the card and still take the code path', async () => {
+    const mixed = pr({ checks: 'failing', url: 'https://github.com/billing-org/one/pull/9', number: 9, repo: 'billing-org/one' });
+    db.prepare(`INSERT OR REPLACE INTO pr_cta_marks (pr_url, kind, value, at) VALUES (?, 'rerun', ?, ?)`).run(mixed.url.toLowerCase(), mixed.headSha!, NOW);
+    const w = world([mixed]);
+    w.runs['billing-org/one#9'] = [...billingRun, { name: 'unit', status: 'completed', conclusion: 'failure', annotations: ['Error: expected 1 to equal 2'] }];
+    await w.sweep.run(WS);
+    assert.equal(activeInfra().length, 1, 'the infra card is up');
+    assert.deepEqual(w.calls.filter((c) => c.startsWith('fix')), [`fix: #9 checks-failing`], 'the real failure is still fixed');
+  });
+
+  it('a block recorded without a head blocks nothing', () => {
+    markBlocked('https://github.com/o/sweep/pull/99', 'checks-failing', null, 'x', NOW);
+    assert.equal(blockedSame('https://github.com/o/sweep/pull/99', 'checks-failing', null, NOW), false);
+    assert.equal(blockedSame('https://github.com/o/sweep/pull/99', 'checks-failing', 'a'.repeat(40), NOW), false);
   });
 
   it('a normal test failure still re-runs, then dispatches', async () => {

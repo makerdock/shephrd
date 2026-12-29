@@ -46,6 +46,8 @@ const { newRequest, saveRequest } = await import('./ledger.ts');
 const { setWorkspaceReposForTest } = await import('./scope.ts');
 const { recordClosed } = await import('./archive.ts');
 const { Notifier } = await import('../notify/notifier.ts');
+const { checkRuns, activeInfra } = await import('./actions-infra.ts');
+const { markBlocked } = await import('./recovery.ts');
 
 const view = (number: number, p: Record<string, unknown> = {}) => ({
   number, title: `PR ${number}`, additions: 3, deletions: 1, author: { login: 'a' }, state: 'OPEN', isDraft: false, reviewDecision: null,
@@ -263,4 +265,31 @@ test('a dropped claim is fixed only when its Session drops it; a stale read neve
     Date.now = now;
   }
   assert.equal(w.sent.length, 2);
+});
+
+const failingChecks = { statusCheckRollup: [{ conclusion: 'FAILURE', status: 'COMPLETED' }] };
+const billing = [{ name: 'test', status: 'completed', conclusion: 'failure', annotations: ['The job was not started because recent account payments have failed or your spending limit needs to be increased.'], app: 'github-actions' }];
+const codeFail = [{ name: 'test', status: 'completed', conclusion: 'failure', annotations: ['Error: expected 1 to equal 2'], app: 'github-actions' }];
+
+test('automatic recovery of failing checks: a normal failure is sent, billing is not (one card), and a blocked head is not sent again', async () => {
+  const code = 'https://github.com/o/rec-a/pull/61';
+  const bill = 'https://github.com/o/rec-a/pull/62';
+  const blocked = 'https://github.com/o/rec-a/pull/63';
+  const runs: Record<string, unknown[]> = { 61: codeFail, 62: billing, 63: codeFail };
+  checkRuns.fn = async (ref) => runs[String(ref.number)] as never;
+  try {
+    // Session 1: a real failure (control). Session 2: Actions billing. Session 3: reported blocked on this head already.
+    markBlocked(blocked, 'checks-failing', 'sha63', 'needs a secret');
+    set({ prs: { [code]: view(61, failingChecks), [bill]: view(62, failingChecks), [blocked]: view(63, failingChecks) } });
+    const w = setup('wRec6', [tab('wRec6', 1, { plan: plan(code) }), tab('wRec6', 2, { plan: plan(bill) }), tab('wRec6', 3, { plan: plan(blocked) })], null);
+    await w.until(() => w.sent.length >= 1, 'the real failure is sent');
+    await w.until(() => activeInfra().length === 1, 'the billing card');
+    await w.rebuild();
+    await w.rebuild();
+    assert.deepEqual(w.sent.map((s) => s.to), ['wRec6:t1'], 'only the code failure reached a Session');
+    assert.deepEqual(activeInfra().map((r) => r.owner), ['o']);
+    assert.equal(activeInfra()[0]!.prs.length, 1);
+  } finally {
+    checkRuns.fn = null;
+  }
 });

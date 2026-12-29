@@ -585,17 +585,17 @@ export class PrGithub {
    * annotations when it did not succeed (`GET check-runs/{id}/annotations`, at most `ANNOTATION_READS` of them): what
    * tells "the job was never started" (billing, no runner) from a check that ran and failed.
    */
-  async checkRunFacts(ref: PrRef, sha: string): Promise<{ name: string; status: string; conclusion: string | null; annotations: string[] }[]> {
+  async checkRunFacts(ref: PrRef, sha: string): Promise<{ name: string; status: string; conclusion: string | null; annotations: string[]; app: string | null }[]> {
     const { http } = await this.api(`${base(ref)}/commits/${encodeURIComponent(sha)}/check-runs?per_page=100`);
     const body = obj(this.ok(http, 'Couldn’t read the check runs'));
     const runs = Array.isArray(body.check_runs) ? body.check_runs.map(obj) : [];
-    const out: { name: string; status: string; conclusion: string | null; annotations: string[] }[] = [];
+    const out: { name: string; status: string; conclusion: string | null; annotations: string[]; app: string | null }[] = [];
     let reads = 0;
     for (const r of runs) {
       const conclusion = str(r.conclusion);
-      const fact = { name: str(r.name) ?? '', status: str(r.status) ?? '', conclusion, annotations: [] as string[] };
+      const fact = { name: str(r.name) ?? '', status: str(r.status) ?? '', conclusion, annotations: [] as string[], app: str(obj(r.app).slug) ?? '' };
       const bad = conclusion !== null && !['success', 'neutral', 'skipped'].includes(conclusion);
-      if (bad && conclusion !== 'startup_failure' && typeof r.id === 'number' && reads < ANNOTATION_READS) {
+      if (bad && fact.app === 'github-actions' && conclusion !== 'startup_failure' && typeof r.id === 'number' && reads < ANNOTATION_READS) {
         reads += 1;
         const a = await this.api(`${base(ref)}/check-runs/${r.id}/annotations?per_page=20`).catch(() => null);
         const list = a && a.http.status >= 200 && a.http.status < 300 && Array.isArray(a.http.body) ? a.http.body.map(obj) : [];
