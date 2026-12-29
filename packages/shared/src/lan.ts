@@ -10,7 +10,7 @@ import type { ServerInfo } from './server.ts';
 /**
  * What a device token may reach on the LAN listener. `phone`: the narrow allowlist (the iPhone app). `full`: every
  * `/api` route, the `/api/lan` management routes included, except a denylist (`PUT /api/lan`: a remote caller can't
- * switch off its own access); for a Mac driving a remote server. Full tokens expire in 14 days, and every full-scope
+ * switch off its own access); for a Mac driving a remote server. A token lapses after 90 idle days (every use slides it), and every full-scope
  * write is appended to `<dataDir>/remote-audit.jsonl`.
  */
 export type LanScope = 'phone' | 'full';
@@ -21,7 +21,7 @@ export interface LanDevice {
   name: string;
   createdAt: number;
   lastSeenAt: number | null;
-  /** The token stops working at this time. */
+  /** The token lapses at this time if the device goes unused. Every request slides it to 90 days from then (at most hourly), so it only passes for a device nobody uses. */
   expiresAt: number;
   /** Set when revoked from the Mac; a revoked device never comes back (pair again). */
   revokedAt: number | null;
@@ -105,6 +105,7 @@ export interface LanPairResponse {
   /** `<deviceId>.<secret>`: send as `Authorization: Bearer <token>`. Shown once; the server keeps only its hash. */
   token: string;
   deviceId: string;
+  /** When this token lapses if unused (90 days from now, slid forward on every use). Clients must not predict expiry from it. */
   expiresAt: number;
   scope: LanScope;
   /** Which server the device just paired with (`GET /api/server`). */
@@ -115,6 +116,7 @@ export interface LanPairResponse {
 export interface LanMe {
   deviceId: string;
   name: string;
+  /** The current lapse time, already slid by this request (at most hourly). */
   expiresAt: number;
   scope: LanScope;
   push?: LanPush;

@@ -17,6 +17,8 @@ struct LanDevice: Codable, Hashable, Identifiable, Sendable {
     var name: String
     var createdAt: Double
     var lastSeenAt: Double?
+    /// When the token lapses if the device goes unused (ms since 1970). The server pushes it 90 days past every use, so
+    /// it only passes for a device nobody uses.
     var expiresAt: Double
     var revokedAt: Double?
     /// `LanScope.phone` or `LanScope.full`; nil from a server older than device scopes.

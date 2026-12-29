@@ -61,7 +61,7 @@ struct UnpairFixtureScreen: View {
         .task {
             try? await Task.sleep(nanoseconds: 400_000_000)
             if mode == "unreachable" {
-                store.unpairProblem = UnpairProblem(id: server.id, name: server.displayName, expiresAt: server.expiresAt,
+                store.unpairProblem = UnpairProblem(id: server.id, name: server.displayName,
                                                     reason: "Couldn't reach \(server.url.host ?? "the server")")
             } else {
                 store.unpairRequest = server

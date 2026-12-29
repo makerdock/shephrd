@@ -225,10 +225,10 @@ struct PhoneAccessView: View {
         let f = RelativeDateTimeFormatter()
         let date = { (ms: Double) in f.localizedString(for: Date(timeIntervalSince1970: ms / 1000), relativeTo: Date()) }
         if let r = d.revokedAt { return "Revoked \(date(r))" }
-        if !d.isActive() { return "Expired \(date(d.expiresAt))" }
+        if !d.isActive() { return "Lapsed \(date(d.expiresAt)): unused for 90 days" }
         if d.needsRepair { return "Address changed: re-pair" }
         let seen = d.lastSeenAt.map { "last seen \(date($0))" } ?? "not seen yet"
-        return "Paired \(date(d.createdAt)) · \(seen) · expires \(date(d.expiresAt))"
+        return "Paired \(date(d.createdAt)) · \(seen)"
     }
 
     private func load() async {

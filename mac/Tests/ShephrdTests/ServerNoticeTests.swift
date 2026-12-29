@@ -108,7 +108,7 @@ final class ServerNoticeTests: XCTestCase {
         var a = ServerAbsence()
         a.heard(ServerLifecycle(phase: "restarting", step: nil), now: t0)
         a.streamDropped(now: t0 + 1)
-        for p in [ConnectionProblem.expired, .revoked, .certificateChanged] {
+        for p in [ConnectionProblem.revoked, .certificateChanged] {
             XCTAssertNil(a.notice(live: false, problem: p, now: t0 + 2))
         }
     }

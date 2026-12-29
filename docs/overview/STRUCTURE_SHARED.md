@@ -74,10 +74,10 @@ runtime code. The Swift mirror is `mac/…/Models/RichUI.swift`, with `Ui`-prefi
 ## lan.ts
 
 Phone access over the same Wi-Fi (docs/API.md "Phone access (LAN)"), re-exported from `index.ts`: `LanStatus` (`GET /api/lan`,
-localhost only; `remote: LanRemote` `{host, hostnames}` for a server on a remote box over Tailscale), `LanDevice`, `LanPairing` (`code`, `expiresAt`, `link`: the QR code's `shephrd-mobile://pair?url&code&fp`),
+localhost only; `remote: LanRemote` `{host, hostnames}` for a server on a remote box over Tailscale), `LanDevice` (`expiresAt` = lapse time if unused, slid on every use), `LanPairing` (`code`, `expiresAt`, `link`: the QR code's `shephrd-mobile://pair?url&code&fp`),
 `LanSettingsRequest`, `LanPairRequest` / `LanPairResponse` (`POST /lan/pair` on the LAN listener), `LanMe` (with `push`),
 `LanPushRequest` / `LanPush` (`POST /api/lan/push`: the device's APNs token, gateway and mute switch). Device scopes:
-`LanScope` (`'phone' | 'full'`) on `LanDevice`, `LanPairing`, `LanPairResponse` and `LanMe`, and `LanPairingRequest {scope?}`
+`LanScope` (`'phone' | 'full'`) on `LanDevice` (`expiresAt` = lapse time if unused, slid on every use), `LanPairing`, `LanPairResponse` and `LanMe`, and `LanPairingRequest {scope?}`
 (`POST /api/lan/pairing`); Swift keeps `scope` as an optional string (`LanScope.phone` / `.full`, nil from an older server). The Swift mirror is
 `mac/…/Models/Lan.swift`, compiled into both the Mac app and the iOS app. `LanPairing.link` is `shephrd-mobile://pair?url&code&fp&name`
 for a phone code and `shephrd://pair?…` for a full one; `LanPairResponse.server` is the `ServerInfo` below (optional in Swift). A full code is what a Mac in client-only mode (no local server) pairs with; it needs no other wire type.

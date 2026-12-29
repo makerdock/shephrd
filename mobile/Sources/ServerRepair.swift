@@ -1,7 +1,7 @@
 import SwiftUI
 
 /// Why the active server can't be used, and the fix (`MobileStore.problem`, `ConnectionProblem` in PairHealth.swift):
-/// an expired or revoked token or a changed certificate leads with "Re-pair" (a new code, swapped into this server's
+/// a lapsed or revoked token or a changed certificate leads with "Re-pair" (a new code, swapped into this server's
 /// entry); an unreachable server leads with "Edit address" (the box may only have moved). Both are always offered.
 /// Falls back to the plain error line when the error isn't a connection problem (a failed request).
 /// While the server updates or restarts (`MobileStore.serverNotice`) that comes first (ServerNoticeBanner.swift), and
@@ -36,7 +36,6 @@ struct ConnectionProblemBanner: View {
 
     private var symbol: String {
         switch problem {
-        case .expired: return "clock.badge.exclamationmark"
         case .revoked: return "person.crop.circle.badge.xmark"
         case .certificateChanged: return "lock.trianglebadge.exclamationmark"
         case .unreachable: return "wifi.exclamationmark"
@@ -140,11 +139,10 @@ enum ConnectionProblemFixture: String {
         let info = ServerInfo(id: "fixture-box", name: "box-prod", hostname: "box-prod", os: "linux", version: "0.1.0", herdrVersion: "0.9.5")
         let c = Connection(url: URL(string: "https://100.101.102.103:4849")!, fingerprint: String(repeating: "ab", count: 32),
                            token: "fixture", deviceId: "fixture",
-                           expiresAt: self == .expired ? now - 3_600_000 : now + 2 * 86_400_000 + 600_000, server: info, name: "box-prod")
+                           expiresAt: now + 90 * 86_400_000, server: info, name: "box-prod")
         let problem: ConnectionProblem
         switch self {
-        case .expired, .repair: problem = .expired
-        case .revoked: problem = .revoked
+        case .expired, .repair, .revoked: problem = .revoked
         case .cert: problem = .certificateChanged
         case .offline: problem = .unreachable(detail: "The request timed out.")
         }

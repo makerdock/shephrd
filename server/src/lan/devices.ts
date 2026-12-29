@@ -6,15 +6,23 @@ import type { ApnsEnvironment } from '../notify/apns.ts';
 /**
  * Paired phones and their bearer tokens. A token is `<deviceId>.<secret>`; only sha256(secret) is stored, and it is
  * compared with `timingSafeEqual`, so neither a database leak nor response timing gives a usable token away.
- * A token expires (`ttlMs`, 30 days by default) and can be revoked from the Mac; both are final (pair again).
+ * A token is a sliding pairing: every request that gets through pushes `expires_at` out to `now + ttl` (90 days of
+ * idleness by default, `SHEPHRD_LAN_TOKEN_DAYS` to change it), so a device in use never lapses and an abandoned one does.
+ * The push is throttled (`SLIDE_MIN_MS`) so a polling client doesn't write on every request. A token can also be revoked
+ * from the Mac. A lapsed or revoked token is final (pair again): `verify` checks both before it extends anything.
+ * Rows revoked or lapsed for `SWEEP_AFTER_MS` are deleted (`sweep`).
  *
  * Each device has a scope (`lan/app.ts` enforces it): `phone`, the narrow allowlist, or `full`, every `/api` route but a
- * short denylist, for a Mac driving a remote server. A full token is close to a shell on the box, so it lives
- * `FULL_TTL_MS` (14 days), or less when `SHEPHRD_LAN_TOKEN_DAYS` is shorter. Rows from before scopes existed read as `phone`.
+ * short denylist, for a Mac driving a remote server. Both scopes slide the same window. Rows from before scopes existed
+ * read as `phone`.
  */
 
-const DEFAULT_TTL_MS = 30 * 24 * 60 * 60_000;
-export const FULL_TTL_MS = 14 * 24 * 60 * 60_000;
+/** How long a device may sit idle before its token lapses. */
+export const IDLE_TTL_MS = 90 * 24 * 60 * 60_000;
+/** `expires_at` only moves when the new value is at least this much later, so a busy device writes about once an hour. */
+export const SLIDE_MIN_MS = 60 * 60_000;
+/** A revoked or lapsed row is deleted this long after it ended. */
+export const SWEEP_AFTER_MS = 30 * 24 * 60 * 60_000;
 /** `lastSeenAt` is written at most this often per device, so a polling phone doesn't write on every request. */
 const SEEN_WRITE_MS = 60_000;
 
@@ -40,7 +48,7 @@ const sha256 = (s: string) => crypto.createHash('sha256').update(s).digest();
 
 export function tokenTtlMs(): number {
   const days = Number(process.env.SHEPHRD_LAN_TOKEN_DAYS);
-  return Number.isFinite(days) && days > 0 ? days * 24 * 60 * 60_000 : DEFAULT_TTL_MS;
+  return Number.isFinite(days) && days > 0 ? days * 24 * 60 * 60_000 : IDLE_TTL_MS;
 }
 
 export class LanDevices {
@@ -48,12 +56,14 @@ export class LanDevices {
   private now: () => number;
   private ttlMs: number;
   private fullTtlMs: number;
+  private slideMinMs: number;
 
-  constructor(db: DatabaseSync, opts: { now?: () => number; ttlMs?: number; fullTtlMs?: number } = {}) {
+  constructor(db: DatabaseSync, opts: { now?: () => number; ttlMs?: number; fullTtlMs?: number; slideMinMs?: number } = {}) {
     this.db = db;
     this.now = opts.now ?? Date.now;
     this.ttlMs = opts.ttlMs ?? tokenTtlMs();
-    this.fullTtlMs = opts.fullTtlMs ?? Math.min(FULL_TTL_MS, tokenTtlMs());
+    this.fullTtlMs = opts.fullTtlMs ?? this.ttlMs;
+    this.slideMinMs = opts.slideMinMs ?? SLIDE_MIN_MS;
     db.exec(`CREATE TABLE IF NOT EXISTS lan_devices (
       id TEXT PRIMARY KEY,
       name TEXT NOT NULL,
@@ -73,6 +83,14 @@ export class LanDevices {
     if (!cols.has('push_muted')) db.exec(`ALTER TABLE lan_devices ADD COLUMN push_muted INTEGER NOT NULL DEFAULT 0`);
     // The server's address or certificate changed under this phone (`markNeedsRepair`).
     if (!cols.has('needs_repair_at')) db.exec(`ALTER TABLE lan_devices ADD COLUMN needs_repair_at INTEGER`);
+    this.sweep();
+  }
+
+  /** Deletes rows that were revoked, or lapsed, `SWEEP_AFTER_MS` ago or earlier. Returns how many. */
+  sweep(): number {
+    const cutoff = this.now() - SWEEP_AFTER_MS;
+    const r = this.db.prepare(`DELETE FROM lan_devices WHERE (revoked_at IS NOT NULL AND revoked_at <= ?) OR expires_at <= ?`).run(cutoff, cutoff);
+    return Number(r.changes);
   }
 
   /** A new device and its token. The token is returned once and never stored. */
@@ -107,6 +125,13 @@ export class LanDevices {
     if (row.needs_repair_at != null) {
       this.db.prepare(`UPDATE lan_devices SET needs_repair_at = NULL WHERE id = ?`).run(id);
       row.needs_repair_at = null;
+    }
+    // Sliding pairing: a valid device that got through is good for a full idle window from now. Only after the checks
+    // above (a revoked or lapsed row never gets here) and only when it would move by `slideMinMs` or more.
+    const next = at + (row.scope === 'full' ? this.fullTtlMs : this.ttlMs);
+    if (next - row.expires_at >= this.slideMinMs) {
+      this.db.prepare(`UPDATE lan_devices SET expires_at = ? WHERE id = ?`).run(next, id);
+      row.expires_at = next;
     }
     if (row.last_seen_at == null || at - row.last_seen_at >= SEEN_WRITE_MS) {
       this.db.prepare(`UPDATE lan_devices SET last_seen_at = ? WHERE id = ?`).run(at, id);

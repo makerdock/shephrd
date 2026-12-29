@@ -27,7 +27,7 @@ import SwiftUI
 ///
 /// Fixtures only (re-pair and expiry, M1), after the four above:
 /// - `mac-switcher-expiry.png`: the switcher and its menu when the remote's pairing runs out in 2 days (the warning
-///   under its name, "Re-pair shephrd-standin…" in the menu), and the label once it has expired.
+///   under its name, "Re-pair shephrd-standin…" in the menu), and the label once its pairing lapsed.
 /// - `mac-offline-repair.png`: the offline banner after the remote refused the token (401), with "Re-pair…".
 /// - `mac-repair-sheet.png`: the re-pair sheet bound to the remote (names it and its current address), a new link pasted.
 /// - `mac-repair-other.png`: the same sheet after the code turned out to be for another server: the warning and
@@ -190,17 +190,17 @@ enum ServerSwitcherSnapshot {
         // Nothing connects: only `start()`/`switchServer` would.
         guard let prefs = UserDefaults(suiteName: suite) else { return false }
         let store = AppStore(demo: false, connections: fixtureStore.connections, prefs: prefs, serverId: remote.id)
-        // Runs out in 2 days: the same connection, re-added with that expiry.
+        // Its stored expiry is 2 days off, and says nothing: the server slides it on use, so the Mac never reads it.
         var soon = remote
         soon.expiresAt = (now.timeIntervalSince1970 + 2 * 86_400 + 600) * 1000
         guard store.connections.add(soon, token: "fixture") else { return false }
-        var expired = soon
-        expired.expiresAt = (now.timeIntervalSince1970 - 3_600) * 1000
+        var lapsed = soon
+        lapsed.needsRepair = true
         let expiry = VStack(alignment: .leading, spacing: 10) {
             ServerSwitcherLabel(active: store.server, now: now).padding(.horizontal, 10).frame(width: Theme.sidebarWidth)
             SwitcherMenuRows().padding(.leading, 14)
-            Text("Once it has run out:").font(Theme.font(11)).foregroundStyle(Theme.textFaint).padding(.leading, 14).padding(.top, 6)
-            ServerSwitcherLabel(active: expired, now: now).padding(.horizontal, 10).frame(width: Theme.sidebarWidth)
+            Text("Once the server refused it (revoked, lapsed or a changed certificate):").font(Theme.font(11)).foregroundStyle(Theme.textFaint).padding(.leading, 14).padding(.top, 6)
+            ServerSwitcherLabel(active: lapsed, now: now).padding(.horizontal, 10).frame(width: Theme.sidebarWidth)
         }
         .padding(.vertical, 10).padding(.trailing, 14)
         .background(Theme.canvas)
@@ -208,9 +208,9 @@ enum ServerSwitcherSnapshot {
 
         // The server answered 401: `AppStore.serverUnauthorized` marks it and goes offline (no stream to stop here).
         store.connections.setNeedsRepair(remote.id)
-        store.connection = .offline(reason: "\(remote.name) refused this Mac's token (expired or revoked). Pair it again.")
+        store.connection = .offline(reason: "\(remote.name) refused this Mac's token (revoked, or unused for 90 days). Pair it again.")
         let banner = VStack(spacing: 0) {
-            OfflineBanner(reason: "\(remote.name) refused this Mac's token (expired or revoked). Pair it again.")
+            OfflineBanner(reason: "\(remote.name) refused this Mac's token (revoked, or unused for 90 days). Pair it again.")
             Color.clear.frame(height: 12)
         }
         .background(Theme.surface)
@@ -290,7 +290,7 @@ enum ServerSwitcherSnapshot {
         let r = ImageRenderer(content: view
             .environment(store)
             .environment(\.renderingSnapshot, true)
-            .environment(\.colorScheme, .dark))
+            .environment(\.colorScheme, RenderAppearance.scheme))
         r.scale = 2
         r.proposedSize = ProposedViewSize(width: width, height: nil)
         guard let img = r.nsImage, let tiff = img.tiffRepresentation, let rep = NSBitmapImageRep(data: tiff),
@@ -305,14 +305,14 @@ enum ServerSwitcherSnapshot {
         let host = NSHostingView(rootView: view
             .environment(store)
             .environment(\.renderingSnapshot, true)
-            .environment(\.colorScheme, .dark)
+            .environment(\.colorScheme, RenderAppearance.scheme)
             .frame(width: width))
-        host.appearance = NSAppearance(named: .darkAqua)
+        host.appearance = RenderAppearance.ns
         let size = NSSize(width: width, height: host.fittingSize.height)
         host.frame = NSRect(origin: .zero, size: size)
         let window = NSWindow(contentRect: host.frame, styleMask: [.borderless], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
-        window.appearance = NSAppearance(named: .darkAqua)
+        window.appearance = RenderAppearance.ns
         window.contentView = host
         host.layoutSubtreeIfNeeded()
         // Let SwiftUI finish its first pass before drawing.

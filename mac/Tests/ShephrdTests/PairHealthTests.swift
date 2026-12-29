@@ -8,44 +8,25 @@ final class PairHealthTests: XCTestCase {
     private let now = Date(timeIntervalSince1970: 1_800_000_000)
     private func ms(days: Double) -> Double { (now.timeIntervalSince1970 + days * 86_400) * 1000 }
 
-    // MARK: Expiry
+    // MARK: No expiry countdown
 
-    func testExpiryInTwoDaysWarns() {
-        XCTAssertEqual(PairExpiry.of(ms(days: 2), now: now), .soon(days: 2))
-        XCTAssertEqual(PairExpiry.of(ms(days: 2), now: now)?.text, "Pairing expires in 2 days")
+    func testAStaleStoredExpiryNeverAsksForARepair() {
+        // The server slides the expiry on every use, so the date stored at pairing goes stale: nothing may read it.
+        let past = ServerConnection(id: "box", name: "box-prod", baseURL: URL(string: "https://10.0.0.2:4849/api")!, expiresAt: ms(days: -30))
+        XCTAssertFalse(past.wantsRepair)
+        XCTAssertFalse(ServerSwitcher.offersRepair(past, now: now))
+        XCTAssertEqual(ServerSwitcher.title(past, active: true, now: now), "✓ box-prod · 10.0.0.2:4849")
+        let soon = ServerConnection(id: "box", name: "box-prod", baseURL: URL(string: "https://10.0.0.2:4849/api")!, expiresAt: ms(days: 2))
+        XCTAssertEqual(ServerSwitcher.title(soon, active: false, now: now), "box-prod · 10.0.0.2:4849")
+        XCTAssertFalse(ServerSwitcher.offersRepair(soon, now: now))
     }
 
-    func testExpiryPastIsExpired() {
-        XCTAssertEqual(PairExpiry.of(ms(days: -1), now: now), .expired)
-        XCTAssertEqual(PairExpiry.of(ms(days: 0), now: now), .expired)
-        XCTAssertEqual(PairExpiry.of(ms(days: -1), now: now)?.text, "Pairing expired")
-    }
-
-    func testExpiryTenDaysAwayIsNothing() {
-        XCTAssertNil(PairExpiry.of(ms(days: 10), now: now))
-        XCTAssertNil(PairExpiry.of(ms(days: 3), now: now))
-        XCTAssertNil(PairExpiry.of(nil, now: now))
-    }
-
-    func testExpiryWordingNearTheEnd() {
-        XCTAssertEqual(PairExpiry.of(ms(days: 0.5), now: now)?.text, "Pairing expires today")
-        XCTAssertEqual(PairExpiry.of(ms(days: 1.5), now: now)?.text, "Pairing expires in 1 day")
-    }
-
-    func testThisMacNeverWarns() {
-        var local = ServerConnection.thisMac
-        local.expiresAt = ms(days: 1)
-        XCTAssertNil(local.expiry(now: now))
-    }
-
-    func testSwitcherTitleCarriesTheWarning() {
-        let c = ServerConnection(id: "box", name: "box-prod", baseURL: URL(string: "https://10.0.0.2:4849/api")!, expiresAt: ms(days: 2))
-        XCTAssertEqual(ServerSwitcher.title(c, active: false, now: now), "box-prod · 10.0.0.2:4849 (pairing expires in 2 days)")
+    func testARefusedTokenAsksForARepair() {
+        var c = ServerConnection(id: "box", name: "box-prod", baseURL: URL(string: "https://10.0.0.2:4849/api")!)
+        c.needsRepair = true
+        XCTAssertTrue(c.wantsRepair)
         XCTAssertTrue(ServerSwitcher.offersRepair(c, now: now))
-        var fine = c
-        fine.expiresAt = ms(days: 10)
-        XCTAssertEqual(ServerSwitcher.title(fine, active: true, now: now), "✓ box-prod · 10.0.0.2:4849")
-        XCTAssertFalse(ServerSwitcher.offersRepair(fine, now: now))
+        XCTAssertEqual(ServerSwitcher.title(c, active: false, now: now), "box-prod · 10.0.0.2:4849 (pair again)")
     }
 
     // MARK: Re-pair match
@@ -116,27 +97,26 @@ final class PairHealthTests: XCTestCase {
     // MARK: Connection problems (phone)
 
     func testNetworkErrorsReadInPlainWords() {
-        XCTAssertEqual(ConnectionProblem.classify(URLError(.timedOut), unauthorized: false, expiresAt: nil, now: now),
+        XCTAssertEqual(ConnectionProblem.classify(URLError(.timedOut), unauthorized: false),
                        .unreachable(detail: "It didn't answer in time."))
         // A bare NSError in the URL domain (what the phone's fixture and some stacks hand over) bridges the same way.
-        XCTAssertEqual(ConnectionProblem.classify(NSError(domain: NSURLErrorDomain, code: NSURLErrorCannotConnectToHost), unauthorized: false,
-                                                  expiresAt: nil, now: now),
+        XCTAssertEqual(ConnectionProblem.classify(NSError(domain: NSURLErrorDomain, code: NSURLErrorCannotConnectToHost), unauthorized: false),
                        .unreachable(detail: "Nothing answered at that address."))
     }
 
-    func testUnauthorizedPastExpiryIsExpired() {
-        XCTAssertEqual(ConnectionProblem.classify(URLError(.badServerResponse), unauthorized: true, expiresAt: ms(days: -1), now: now), .expired)
-        XCTAssertEqual(ConnectionProblem.classify(URLError(.badServerResponse), unauthorized: true, expiresAt: ms(days: 5), now: now), .revoked)
+    func testUnauthorizedIsRevokedOrLapsed() {
+        XCTAssertEqual(ConnectionProblem.classify(URLError(.badServerResponse), unauthorized: true), .revoked)
+        XCTAssertTrue(ConnectionProblem.revoked.detail.contains("90 days"))
     }
 
     func testPinFailureIsCertificateChangedNotOffline() {
-        XCTAssertEqual(ConnectionProblem.classify(URLError(.cancelled), unauthorized: false, expiresAt: nil, now: now), .certificateChanged)
-        XCTAssertEqual(ConnectionProblem.classify(URLError(.serverCertificateUntrusted), unauthorized: false, expiresAt: nil, now: now), .certificateChanged)
-        let offline = ConnectionProblem.classify(URLError(.notConnectedToInternet), unauthorized: false, expiresAt: nil, now: now)
+        XCTAssertEqual(ConnectionProblem.classify(URLError(.cancelled), unauthorized: false), .certificateChanged)
+        XCTAssertEqual(ConnectionProblem.classify(URLError(.serverCertificateUntrusted), unauthorized: false), .certificateChanged)
+        let offline = ConnectionProblem.classify(URLError(.notConnectedToInternet), unauthorized: false)
         guard case .unreachable = offline else { return XCTFail("offline should be unreachable, got \(offline)") }
         XCTAssertFalse(offline.needsRepair)
         XCTAssertTrue(ConnectionProblem.certificateChanged.needsRepair)
-        XCTAssertEqual(ConnectionProblem.expired.title("box-prod"), "The pairing with box-prod expired")
+        XCTAssertEqual(ConnectionProblem.revoked.title("box-prod"), "box-prod no longer accepts this device")
     }
 
     // MARK: Load footer

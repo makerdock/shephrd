@@ -149,6 +149,8 @@ export class LanListener {
     this.localPort = opts.localPort;
     fs.mkdirSync(this.dir, { recursive: true, mode: 0o700 });
     this.devices = new LanDevices(opts.db);
+    // Lapsed and revoked rows are deleted 30 days after they end: at start (the constructor) and then daily.
+    setInterval(() => this.devices.sweep(), 24 * 60 * 60_000).unref();
     this.lanApp = createLanApp({
       api: opts.api,
       manage: opts.manage?.(this),
