@@ -6,7 +6,7 @@ import { codexMirrorForLaunch, mirrorSkipNote } from './codex-mirror.ts';
 import type { CodexMirror } from './codex-mirror.ts';
 import { capabilityInventory } from './inventory.ts';
 import type { InventoryOptions } from './inventory.ts';
-import { getPolicy, resolve } from './policy.ts';
+import { getPolicy, isShephrdServer, resolve } from './policy.ts';
 import type { ResolvedCapabilities } from './policy.ts';
 import { configuredCapabilities, setAgentCapabilities } from './status.ts';
 
@@ -79,10 +79,10 @@ export function mcpJsonServerNames(dir: string | null | undefined): string[] {
 
 /** Pure: Claude's settings and args for a resolved policy and the repo's `.mcp.json` server names. */
 export function claudeLaunch(resolved: ResolvedCapabilities, projectServers: string[], settingsFile: string): LaunchPlan {
-  const denied = new Set(resolved.deniedMcps);
+  const denied = new Set(resolved.deniedMcps.filter((n) => !isShephrdServer(n)));
   const deny = [
     ...new Set([
-      ...resolved.deniedMcps.filter((n) => NAME.test(n)).map(claudeMcpRule),
+      ...[...denied].filter((n) => NAME.test(n)).map(claudeMcpRule),
       ...resolved.deniedSkills.filter((n) => NAME.test(n)).map((n) => `Skill(${n})`),
     ]),
   ];
@@ -95,7 +95,7 @@ export function claudeLaunch(resolved: ResolvedCapabilities, projectServers: str
 
 /** Pure: Codex's `-c` overrides, one per denied server that Codex's config has and has on. */
 export function codexLaunch(resolved: ResolvedCapabilities, inventory: CapabilityInventory): LaunchPlan {
-  const denied = new Set(resolved.deniedMcps);
+  const denied = new Set(resolved.deniedMcps.filter((n) => !isShephrdServer(n)));
   const args: string[] = [];
   for (const m of inventory.mcps) {
     const h = m.harnesses.codex;

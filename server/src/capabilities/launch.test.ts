@@ -83,7 +83,7 @@ describe('Claude', () => {
     // railway is only in Codex's config, but sensitive in the shared inventory, so Claude denies it too (harmless).
     assert.deepEqual(JSON.parse(text), {
       permissions: {
-        deny: ['mcp__figma', 'mcp__gone-server', 'mcp__linear', 'mcp__moneta', 'mcp__plugin_shephrd_shephrd', 'mcp__railway', 'mcp__repo-db', 'Skill(shephrd:shephrd-project)', 'Skill(tidycoder)'],
+        deny: ['mcp__figma', 'mcp__gone-server', 'mcp__linear', 'mcp__moneta', 'mcp__railway', 'mcp__repo-db', 'Skill(shephrd:shephrd-project)', 'Skill(tidycoder)'],
       },
       enabledMcpjsonServers: ['repo-tool'],
     });
@@ -101,7 +101,7 @@ describe('Claude', () => {
         ['context7', 'configured', false],
         ['figma', 'denied', false],
         ['moneta', 'denied', true],
-        ['plugin:shephrd:shephrd', 'denied', false],
+        ['plugin:shephrd:shephrd', 'configured', false],
         ['repo-db', 'denied', true],
         ['repo-tool', 'configured', false],
       ],

@@ -2,6 +2,7 @@
 import { raisePlaybookUpdateCard } from './playbook/update-card.ts';
 import './node-report.ts';
 import './devlog/install.ts';
+import { repairShephrdMarketplaceAtStart } from './setup/plugin-marketplace.ts';
 import fs from 'node:fs';
 import path from 'node:path';
 import express from 'express';
@@ -173,6 +174,8 @@ if (fs.existsSync(path.join(config.webDist, 'index.html'))) {
 
 // Built-in plugin skills (plan-lens) resolve by their bare name in every Workspace's Sessions (skills/builtin-link.ts).
 linkBuiltinSkills();
+// Local Claude Sessions get the shephrd tools from the shephrd plugin; repoint its marketplace if the directory it names is gone.
+void repairShephrdMarketplaceAtStart().catch((err) => console.error('[shephrd] plugin marketplace:', (err as Error).message));
 
 const listener = app.listen(config.port, config.host, () => {
   console.log(`[shephrd] listening on http://localhost:${config.port}  (version ${serverIdentity().current().version}, herdr socket: ${config.herdrSocket})`);

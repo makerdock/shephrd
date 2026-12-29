@@ -129,6 +129,11 @@ test('setupWarning: a Claude Session without the shephrd plugin is flagged at sp
     assert.ok(setupWarning('claude'));
     fs.writeFileSync(file, JSON.stringify({ version: 2, plugins: { 'shephrd@shephrd': [{}] } }));
     assert.equal(setupWarning('claude'), null);
+    // Installed but switched off in the user settings: its MCP never loads either.
+    fs.writeFileSync(path.join(dir, 'settings.json'), JSON.stringify({ enabledPlugins: { 'shephrd@shephrd': false } }));
+    assert.match(setupWarning('claude') ?? '', /switched off/);
+    fs.writeFileSync(path.join(dir, 'settings.json'), JSON.stringify({ enabledPlugins: { 'shephrd@shephrd': true } }));
+    assert.equal(setupWarning('claude'), null);
   } finally {
     if (prev === undefined) delete process.env.CLAUDE_CONFIG_DIR;
     else process.env.CLAUDE_CONFIG_DIR = prev;

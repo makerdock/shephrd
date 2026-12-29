@@ -5,6 +5,7 @@ import type { TabAgentKind } from '@shephrd/shared';
 import { sessionLaunchArgs } from '../capabilities/launch.ts';
 import type { SessionLaunchOptions } from '../capabilities/launch.ts';
 import { config } from '../config.ts';
+import { ensureShephrdMarketplace, marketplaceProblem } from '../setup/plugin-marketplace.ts';
 
 /**
  * What differs per harness when Shephrd starts an agent. Claude Code learns its Shephrd role from the plugin's
@@ -34,6 +35,8 @@ export const CODEX_NO_SUBAGENTS = ['-c', 'features.multi_agent=false', '-c', 'fe
 export function launchArgs(kind: string, workspaceId?: string, opts: SessionLaunchOptions = {}): string[] {
   const base = kind === 'codex' ? ['--no-daemon', '-c', 'check_for_update_on_startup=false', '-c', 'forced_login_method="chatgpt"', '-c', 'model_provider="openai"', ...CODEX_NO_SUBAGENTS] : [];
   // With a Workspace: its Agent tools policy, enforced at launch (Claude `--settings` deny, Codex `-c` disable).
+  // A local Claude Session gets its shephrd tools from the shephrd plugin: make sure its marketplace still exists first.
+  if (kind === 'claude') ensureShephrdMarketplace();
   return workspaceId ? [...base, ...sessionLaunchArgs(kind, workspaceId, opts)] : base;
 }
 
@@ -183,12 +186,26 @@ const CHECKS: Partial<Record<TabAgentKind, { file: () => string; has: (text: str
   },
 };
 
+/** Installed but switched off (`enabledPlugins["shephrd@…"]: false` in Claude's user settings): its MCP never loads. */
+function claudePluginDisabled(): string | null {
+  const stale = marketplaceProblem();
+  if (stale) return stale;
+  const file = path.join(process.env.CLAUDE_CONFIG_DIR ?? path.join(home(), '.claude'), 'settings.json');
+  try {
+    const enabled = (JSON.parse(readText(file) ?? '{}') as { enabledPlugins?: Record<string, unknown> }).enabledPlugins ?? {};
+    const off = Object.keys(enabled).some((k) => k.startsWith('shephrd@') && enabled[k] === false);
+    return off ? `Claude Code has the shephrd plugin switched off in ${file}, so this Session can't report back: set enabledPlugins["shephrd@…"] to true.` : null;
+  } catch {
+    return null;
+  }
+}
+
 /** Null when the harness can reach the shephrd MCP tools, else what to run so it can. */
 export function setupWarning(kind: string): string | null {
   const check = CHECKS[kind as TabAgentKind];
   if (!check) return null;
   const text = readText(check.file());
-  if (text && check.has(text)) return null;
+  if (text && check.has(text)) return kind === 'claude' ? claudePluginDisabled() : null;
   const what = kind === 'claude' ? 'shephrd plugin' : 'shephrd MCP server';
   return `${harnessName(kind)} has no ${what} in ${check.file()}, so this Session can't report back: ${check.fix ?? `run plugins/${kind}/install.sh in the shephrd repo`}.`;
 }

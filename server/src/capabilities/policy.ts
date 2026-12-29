@@ -150,16 +150,25 @@ function appendAudit(lines: CapabilityAuditLine[]) {
 }
 
 /**
+ * Shephrd's own MCP server (the Claude plugin's `plugin:shephrd:shephrd`, or `shephrd` in Codex, Devin and OpenCode).
+ * It carries `report_to_workspace` and the `todo_*` tools, so a Session without it cannot report back: no policy, sensitive
+ * rule or stale entry may hide it from a launch.
+ */
+export function isShephrdServer(name: string): boolean {
+  return /^(plugin:shephrd:)?shephrd$/i.test(name);
+}
+
+/**
  * Pure: what one orchestrator in the Workspace has hidden. `mcp.deny` and `skills.deny` apply to both targets. A
  * sensitive MCP in the inventory is denied for a `session` unless named in `optIn`; the Workspace agent keeps sensitive
  * MCPs (it is the user's own chat). A name denied outright is never also counted in `sensitiveDenied`.
  */
 export function resolve(policy: WorkspaceCapabilityPolicy, inventory: CapabilityInventory, target: PolicyTarget): ResolvedCapabilities {
-  const deny = new Set(policy.mcp.deny);
+  const deny = new Set(policy.mcp.deny.filter((n) => !isShephrdServer(n)));
   const optIn = new Set(policy.mcp.optIn);
   const sensitiveDenied =
     target === 'session'
-      ? [...new Set(inventory.mcps.filter((m) => m.sensitive && !optIn.has(m.name) && !deny.has(m.name)).map((m) => m.name))].sort()
+      ? [...new Set(inventory.mcps.filter((m) => !isShephrdServer(m.name) && m.sensitive && !optIn.has(m.name) && !deny.has(m.name)).map((m) => m.name))].sort()
       : [];
   return {
     deniedMcps: [...new Set([...deny, ...sensitiveDenied])].sort(),
