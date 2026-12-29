@@ -10,7 +10,7 @@ struct SetupLogin: Codable, Hashable, Sendable {
 }
 
 struct SetupTool: Codable, Hashable, Sendable, Identifiable {
-    /// `gh`, `claude`, `codex`, `opencode`, `devin`, `nomac`; a string, so a newer server's tool still decodes.
+    /// `gh`, `claude`, `codex`, `opencode`, `devin`, `nomac`, `paron`; a string, so a newer server's tool still decodes.
     var id: String
     var name: String
     /// `github`, `harness` or `extra`.
@@ -62,6 +62,7 @@ extension SetupTool {
         case "codex": return "OpenAI's agent, on your ChatGPT plan."
         case "claude": return "Anthropic's agent, on your Claude plan."
         case "nomac": return "Cloud Macs, so agents can build and run iOS and Mac apps."
+        case "paron": return "Builds iPhone apps, on a Mac or in an Instabox box."
         default: return "Not installed"
         }
     }

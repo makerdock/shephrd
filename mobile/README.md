@@ -19,7 +19,12 @@ also offers a GitHub repo picker the phone can't reach — `/api/github/*` isn't
 
 ## Build
 
-Needs Xcode and XcodeGen (`brew install xcodegen`).
+```bash
+mobile/scripts/paron.sh build     # → mobile/build/paron/Debug-iphonesimulator/Shephrd.app
+```
+
+On a Mac it uses your Xcode; elsewhere it builds in an Instabox box (`docs/paron.md`). By hand, with Xcode and XcodeGen
+(`brew install xcodegen`):
 
 ```bash
 cd mobile

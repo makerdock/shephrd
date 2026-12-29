@@ -113,6 +113,44 @@ export async function installClaude(signal: AbortSignal): Promise<void> {
 export const installNomac = (signal: AbortSignal) => npmInstall(['@nomac/cli'], signal);
 
 /**
+ * Paron (paron.dev), the iPhone app's build tool (docs/paron.md). Pinned: it is an alpha, so a new release is taken on
+ * purpose, with the SHA-256 GitHub shows for each archive. `mobile/scripts/paron.sh` reads the same pin for its box.
+ */
+const PARON_VERSION = '0.1.0-alpha.3';
+const PARON_SHA256: Record<string, string> = {
+  'Darwin-arm64': '92007e216f2c1d5b00b3b5b7c5c046b23270fb44501542c785c4089c62463da6',
+  'Linux-aarch64': 'a11960b629db25b49af3c5e8df7bdbb611fdcaa1d01c713cdb78150b412bd478',
+  'Linux-x86_64': '2d38f0e0bbab068a10a99698db1b8abb7dd70feed2ec522293d0daee5bef71fd',
+};
+
+export function paronAsset(platform: string = process.platform, arch: string = process.arch): { url: string; sha256: string } {
+  const system = ({ 'darwin-arm64': 'Darwin-arm64', 'linux-arm64': 'Linux-aarch64', 'linux-x64': 'Linux-x86_64' } as Record<string, string>)[`${platform}-${arch}`];
+  if (!system) throw new Error(`Paron has no build for ${platform} ${arch}.`);
+  return { url: `https://github.com/matinzd/paron/releases/download/v${PARON_VERSION}/paron-${system}.tar.xz`, sha256: PARON_SHA256[system]! };
+}
+
+/** Paron into `<prefix>/bin` and `<prefix>/lib/paron`, where its own installer puts it (it finds its engine from its own path). */
+export async function installParon(signal: AbortSignal, prefix: string = path.dirname(binDir())): Promise<void> {
+  const { url, sha256 } = paronAsset();
+  const archive = await download(url, signal);
+  if (createHash('sha256').update(archive).digest('hex') !== sha256) throw new Error("The Paron download didn't match its checksum, so it wasn't installed.");
+  // Unpacked beside its place, so the moves below never cross a disk.
+  fs.mkdirSync(prefix, { recursive: true });
+  const tmp = fs.mkdtempSync(path.join(prefix, '.shephrd-paron-'));
+  try {
+    const file = path.join(tmp, 'paron.tar.xz');
+    fs.writeFileSync(file, archive);
+    await must('Unpacking Paron', 'tar', ['-xf', file, '-C', tmp], signal);
+    for (const dir of ['bin', 'lib']) fs.mkdirSync(path.join(prefix, dir), { recursive: true });
+    fs.rmSync(path.join(prefix, 'lib', 'paron'), { recursive: true, force: true });
+    fs.renameSync(path.join(tmp, 'paron', 'lib', 'paron'), path.join(prefix, 'lib', 'paron'));
+    fs.renameSync(path.join(tmp, 'paron', 'bin', 'paron'), path.join(prefix, 'bin', 'paron'));
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+}
+
+/**
  * Claude Code's first-run theme screen would hold a Session's pane (nobody is watching it), so a server set up from the
  * app skips it. Every other key is kept, and a file that isn't JSON is left alone.
  */

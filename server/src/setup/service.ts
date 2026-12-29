@@ -77,9 +77,9 @@ export class Setup {
   /** Answers at once; poll `status` for the sign-in page, then the account. A running job is left alone. */
   async start(id: string): Promise<SetupStatus> {
     const spec = this.spec(id);
-    if (!spec.install || !spec.login) throw new SetupError(400, `Shephrd can't install ${spec.name}.`);
+    if (!spec.install) throw new SetupError(400, `Shephrd can't install ${spec.name}.`);
     if (!this.jobs.has(id)) {
-      const job: Job = { phase: this.deps.find(id) ? 'signing-in' : 'installing', abort: new AbortController(), child: null, login: null };
+      const job: Job = { phase: spec.login && this.deps.find(id) ? 'signing-in' : 'installing', abort: new AbortController(), child: null, login: null };
       // Set before anything is awaited, so two clicks share one job.
       this.jobs.set(id, job);
       this.errors.delete(id);
@@ -93,6 +93,12 @@ export class Setup {
         });
     }
     return this.status();
+  }
+
+  /** Install a tool that has no sign-in when it is missing (server start). A failure is that tool's `error` in `status`. */
+  async ensure(id: string): Promise<void> {
+    const spec = this.spec(id);
+    if (!spec.login && !(await this.probe(spec)).installed) await this.start(id);
   }
 
   async cancel(id: string): Promise<SetupStatus> {
@@ -136,7 +142,7 @@ export class Setup {
       signedIn: installed ? signIn.signedIn : false,
       account: signIn.account,
       ready: installed && signIn.signedIn !== false,
-      canStart: !!spec.install && !!spec.login,
+      canStart: !!spec.install,
       phase: job?.phase ?? null,
       login: job?.login ?? null,
       error: this.errors.get(spec.id) ?? (job ? null : (signIn.note ?? null)),
@@ -175,11 +181,12 @@ export class Setup {
     }
     const bin = this.deps.find(spec.id);
     if (!bin) throw new Error(`${spec.name} was installed, but its command isn't on this server's PATH.`);
+    if (!spec.login) return;
     job.abort.signal.throwIfAborted();
     job.phase = 'signing-in';
     await this.signIn(spec, bin, job);
     job.abort.signal.throwIfAborted();
-    await spec.login!.after?.(bin, this.deps.run);
+    await spec.login.after?.(bin, this.deps.run);
     this.probes.delete(spec.id);
     await this.usePrimary(spec);
   }

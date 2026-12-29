@@ -30,6 +30,7 @@ import { ideasRouter } from './ideas/routes.ts';
 import { IdeaArchiver, fleetArchiveDeps, liveIdeaActivity } from './ideas/archive.ts';
 import { warmCheapModel } from './workspace-agent/cheap-model.ts';
 import { setupPath } from './setup/exec.ts';
+import { setup } from './setup/service.ts';
 import { startLoadGuard } from './system/live.ts';
 import { registerLaunchers } from './system/launchers.ts';
 import { sweepUploads } from './handoff/store.ts';
@@ -161,6 +162,8 @@ const listener = app.listen(config.port, config.host, () => {
   void lan.init();
   void publicHost.init().catch((err) => console.error('[shephrd] public host:', (err as Error).message));
   registerServer({ id: serverIdentity().id, pid: process.pid, port: config.port, dataDir: config.dataDir, startedAt: Date.now() });
+  // The iPhone app's build tool (docs/paron.md): installed here when it is missing.
+  void setup.ensure('paron').catch((err) => console.error('[shephrd] paron:', (err as Error).message));
   // The first launch of a new Claude CLI binary is slow; pay it now, not on the first unnamed idea (ideas/naming.ts).
   void warmCheapModel().then((ms) => ms !== null && console.log(`[shephrd] cheap model warmed in ${ms} ms`));
 });

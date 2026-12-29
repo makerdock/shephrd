@@ -1754,8 +1754,8 @@ in. The Mac app shows nothing else until it does (`mac/…/Views/Setup/`). Wire 
 
 | Method | Path | What |
 |---|---|---|
-| GET | `/setup` | `SetupStatus`: `ready` and, per tool (`gh`, `codex`, `claude`, `devin`, `opencode`, `nomac`), installed, signed in, what `start` is doing, a pending sign-in's page and code, the last error. Checks are cached for 10 s |
-| POST | `/setup/:tool/start` | Installs the tool when it is missing, then signs it in. Answers at once; a running job is left alone. Poll `GET` every 2 s. 400 for `devin` and `opencode` (detected only), 404 for an unknown tool |
+| GET | `/setup` | `SetupStatus`: `ready` and, per tool (`gh`, `codex`, `claude`, `devin`, `opencode`, `nomac`, `paron`), installed, signed in, what `start` is doing, a pending sign-in's page and code, the last error. Checks are cached for 10 s |
+| POST | `/setup/:tool/start` | Installs the tool when it is missing, then signs it in (`paron` has no sign-in, and the server starts this by itself when it is missing). Answers at once; a running job is left alone. Poll `GET` every 2 s. 400 for `devin` and `opencode` (detected only), 404 for an unknown tool |
 | DELETE | `/setup/:tool/start` | Cancels it |
 | POST | `/setup/:tool/code` `{code}` | Claude Code: the code its page showed, written to the waiting CLI's stdin. 409 when no sign-in is waiting for one |
 

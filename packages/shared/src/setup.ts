@@ -1,10 +1,10 @@
 /**
  * Server setup (docs/API.md "Server setup"): whether the machine this server runs on has what Shephrd needs, GitHub's
- * CLI and at least one harness, both signed in. The apps hide everything else until `ready`. NoMac is optional and never
- * counts; Instabox has its own routes (`instabox.ts`). Never a token. Swift mirror: `mac/…/Models/Setup.swift`.
+ * CLI and at least one harness, both signed in. The apps hide everything else until `ready`. NoMac and Paron are optional and
+ * never count; Instabox has its own routes (`instabox.ts`). Never a token. Swift mirror: `mac/…/Models/Setup.swift`.
  */
 
-export type SetupToolId = 'gh' | 'claude' | 'codex' | 'opencode' | 'devin' | 'nomac';
+export type SetupToolId = 'gh' | 'claude' | 'codex' | 'opencode' | 'devin' | 'nomac' | 'paron';
 
 /** `github`: required. `harness`: one of them is required. `extra`: optional. */
 export type SetupToolKind = 'github' | 'harness' | 'extra';
@@ -27,7 +27,7 @@ export interface SetupTool {
   account: string | null;
   /** Installed and not known to be signed out. */
   ready: boolean;
-  /** `POST /api/setup/:tool/start` can install it and sign it in. False: only detected. */
+  /** `POST /api/setup/:tool/start` can install it and sign it in (Paron has no sign-in). False: only detected. */
   canStart: boolean;
   /** What `start` is doing now. */
   phase: 'installing' | 'signing-in' | null;

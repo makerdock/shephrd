@@ -7,7 +7,9 @@ import { type CloudSpawned, type CloudWorkerInput, FLEET_PARENT_TOKEN, FLEET_ROL
 import { originDefault, originRepo } from '../cloud/repo.ts';
 import { readInstaboxPrefs } from '../cloud/prefs.ts';
 import { CloudError } from '../cloud/lifecycle.ts';
+import { linuxSimFooter } from '../cloud/linuxsim.ts';
 import { nomacFooter, nomacSecret, nomacSignedIn, syncNomacSecret } from '../cloud/nomac.ts';
+import { paronFooter } from '../cloud/paron.ts';
 import { chooseWorkerRunner, isAppleWork } from '../cloud/worker-runner.ts';
 import { RUNNER_BY_TOKEN, RUNNER_NOTE_TOKEN } from '../herdr/model.ts';
 import { freeAgentName } from '../tabs/new-tab.ts';
@@ -154,7 +156,7 @@ export async function spawnWorker(c: Caller, args: WorkerArgs, deps: WorkerDeps 
   }
 
   const base = args.base ?? parentBranch ?? (await deps.currentBranch(c.orchestrator.session?.path || ws.root)) ?? (await deps.defaultBase(ws.root));
-  const brief = `${args.brief}${localWorkerFooter(parentName, base)}${apple ? nomacFooter('local') : ''}`;
+  const brief = `${args.brief}${localWorkerFooter(parentName, base)}${apple ? paronFooter() + linuxSimFooter() + nomacFooter('local') : ''}`; // Paron builds the iPhone app; the Linux simulator first: it is the cheaper way to run the iPhone app
   const out = await deps.local({ ws, parentPaneId: c.paneId, parentName, title: args.title, branch, base, brief, note, chosenBy });
   return { ...out, parentPaneId: c.paneId, branch, base, runner: 'local', ...(note ? { note } : {}) };
 }

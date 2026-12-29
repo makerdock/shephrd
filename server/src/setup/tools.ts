@@ -5,7 +5,7 @@ import { DatabaseSync } from 'node:sqlite';
 import type { SetupLogin, SetupToolId, SetupToolKind } from '@shephrd/shared';
 import { harnessName } from '../hierarchy/harness.ts';
 import { type RunResult, run } from './exec.ts';
-import { finishClaudeOnboarding, installClaude, installCodex, installGh, installNomac } from './install.ts';
+import { finishClaudeOnboarding, installClaude, installCodex, installGh, installNomac, installParon } from './install.ts';
 
 /** What differs per setup tool: its command, how to ask whether it is signed in, how to install it and sign it in. */
 
@@ -25,6 +25,7 @@ export interface SetupToolSpec {
   kind: SetupToolKind;
   check: (bin: string, run: Runner) => Promise<SignIn>;
   install?: (signal: AbortSignal) => Promise<void>;
+  /** None: nothing to sign in to, so installing it is the whole job (Paron). */
   login?: {
     args: string[];
     /** Environment variables that would make the CLI refuse or skip a real sign-in. */
@@ -188,6 +189,8 @@ export const SETUP_TOOLS: readonly SetupToolSpec[] = [
     install: installNomac,
     login: { args: ['login'], parse: (s) => parseDevice(s, ['nomac.app']) },
   },
+  // No account: being there is being ready. The server installs it by itself (`Setup.ensure`, index.ts).
+  { id: 'paron', name: 'Paron', kind: 'extra', check: async () => ({ signedIn: true, account: null }), install: installParon },
 ];
 
 export const setupRun: Runner = run;

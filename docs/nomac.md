@@ -4,6 +4,9 @@
 `~/.local/bin`). It comes with Xcode and iOS Simulators, is billed per minute while it runs (about $0.90/hour), and
 everything on it is deleted when it stops except `~/drive`.
 
+To build the iPhone app, use Paron first (`docs/paron.md`), and to look at or drive it (screenshots, taps, typing), the Linux
+iOS simulator (`docs/linuxsim.md`): neither needs a Mac. NoMac is for the Mac app, for tests, and for when those two can't be used.
+
 ## Auth
 
 The CLI is logged in with an API key (Shephrd Settings, or `nomac login nmk_…`). The key is kept in
@@ -90,7 +93,7 @@ Shephrd also guards the account: a daily cap (default $2, the Machines page), on
 under $3 or the day's spend reaches 80% of the cap, and no NoMac key for new boxes once the credit is under $1 or the cap
 is reached. On a PR, GitHub's macOS runner (`.github/workflows/swift.yml`, below; proposed in `docs/ci/swift.yml.proposed`) is the cheaper check.
 
-The iPhone app, only when `mobile/` changed (the same helper):
+The iPhone app, only when `mobile/` changed and Paron can't be used (the same helper):
 
 ```bash
 mac/scripts/nomac-run.sh "cd mobile && (command -v xcodegen || brew install xcodegen) >/dev/null &&

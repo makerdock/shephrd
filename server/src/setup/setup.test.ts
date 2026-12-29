@@ -10,7 +10,7 @@ import type { HarnessSettings } from '@shephrd/shared';
 import { isAllowed, isDeniedForFull } from '../lan/app.ts';
 import { redactDeep } from '../redact.ts';
 import type { RunResult } from './exec.ts';
-import { checksumOf, finishClaudeOnboarding, ghAsset } from './install.ts';
+import { checksumOf, finishClaudeOnboarding, ghAsset, paronAsset } from './install.ts';
 import { Setup, SetupError } from './service.ts';
 import { SETUP_TOOLS, type Runner, checkClaude, checkCodex, checkDevin, checkGh, checkNomac, checkOpencode, parseClaude, parseDevice } from './tools.ts';
 
@@ -179,6 +179,33 @@ test('the pasted code reaches the CLI stdin as one line, and only while it waits
   const s = await f.svc.code('claude', ' abc#def ');
   assert.equal(String(f.spawned[0]!.child.stdin.read()), 'abc#def\n');
   assert.ok(!JSON.stringify(s).includes('abc#def'));
+});
+
+test('Paron has no sign-in: installing it is the whole job, and the server start installs it only when it is missing', async () => {
+  let installs = 0;
+  const f = fake({ installed: [], signedIn: ['paron'], install: async () => void installs++ });
+  assert.deepEqual([(await f.tool('paron')).ready, (await f.tool('paron')).canStart], [false, true]);
+  await f.svc.ensure('paron');
+  await tick();
+  const done = await f.tool('paron');
+  assert.deepEqual([done.ready, done.phase, done.error, installs, f.spawned.length], [true, null, null, 1, 0]);
+  await f.svc.ensure('paron');
+  await f.svc.start('paron');
+  await tick();
+  assert.deepEqual([installs, f.spawned.length], [1, 0]);
+  // A tool with a sign-in is the user's to start.
+  await f.svc.ensure('nomac');
+  assert.equal(installs, 1);
+  const g = fake({ installed: [], signedIn: [], install: () => Promise.reject(new Error('no network')) });
+  await g.svc.ensure('paron');
+  await tick();
+  assert.equal((await g.tool('paron')).error, 'no network');
+});
+
+test('the Paron release for this machine, pinned with its checksum', () => {
+  assert.match(paronAsset('linux', 'x64').url, /\/paron-Linux-x86_64\.tar\.xz$/);
+  assert.match(paronAsset('darwin', 'arm64').sha256, /^[0-9a-f]{64}$/);
+  assert.throws(() => paronAsset('darwin', 'x64'), /no build for darwin x64/);
 });
 
 test('unknown tools are 404; detected-only ones cannot be started; a phone cannot reach setup', async () => {
