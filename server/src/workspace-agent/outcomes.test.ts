@@ -49,14 +49,15 @@ test('a plan Session whose supporting PR merged is NOT closed, and closes only o
   assert.equal(r.status, 'done');
   assert.equal(autoCloseReason('plan', r, [merged(7)], 'main'), 'its plan was approved');
 });
+const f = (over: Partial<SessionFacts>): SessionFacts => ({
+  id: 'ws:t1', workspaceId: 'ws', name: 'TestFlight upload', isSession: true, status: 'idle', needsYou: false, prompt: null,
+  stillRunning: null, plan: null, workers: '', activity: [], lastActivityLineAt: 0, commits: 0, pushes: 0, testRuns: 0,
+  failedTests: 0, prs: [], unsaved: [], quietMs: 30 * MIN, lastReply: null, leadAlive: true, outcome: 'pr', delivery: null, decision: null,
+  ...over,
+});
+
 
 test('the health check never calls an ops/plan Session done because a supporting PR landed', () => {
-  const f = (over: Partial<SessionFacts>): SessionFacts => ({
-    id: 'ws:t1', workspaceId: 'ws', name: 'TestFlight upload', isSession: true, status: 'idle', needsYou: false, prompt: null,
-    stillRunning: null, plan: null, workers: '', activity: [], lastActivityLineAt: 0, commits: 0, pushes: 0, testRuns: 0,
-    failedTests: 0, prs: [], unsaved: [], quietMs: 30 * MIN, lastReply: null, leadAlive: true, outcome: 'pr', delivery: null, decision: null,
-    ...over,
-  });
   const landed = [{ url: merged(19).url, number: 19, state: 'merged' as const, checks: 'passing' as const, mergeable: null, base: 'main' }];
   assert.equal(heuristic(f({ outcome: 'pr', prs: landed })).state, 'done');
   for (const outcome of ['ops', 'plan'] as const) {
@@ -190,4 +191,39 @@ test('plan approval closes only the Session that delivered the plan, not a sibli
 test('plan approval does not close the delivering Session while it has an open PR of its own', () => {
   const r = request({ delivery: deliver('plan'), decision: { kind: 'approve', note: null, at: T0 } });
   assert.equal(autoCloseReason('plan', r, [open(9)], 'main', undefined, 'ws:t1'), null);
+});
+
+// ---- Plan-first: the declared outcome stays `pr` ----------------------------------------------
+
+test('plan-first pr: its plan delivery keeps outcome pr, and approving it does not close the Session', () => {
+  const r = request({ outcome: 'pr', planFirst: true });
+  applyDelivery(r, deliver('plan'));
+  assert.equal(r.outcome, 'pr');
+  assert.equal(r.status, 'review');
+  assert.equal(awaitingUser(r), true);
+  assert.equal(applyDecision(r, 'approve', null, T0).kind, 'approve');
+  assert.equal(r.status, 'in-progress');
+  assert.equal(closeReady(r), null);
+  assert.equal(autoCloseReason('pr', r, [], 'main'), null);
+  assert.match(decisionPrompt(r.delivery!, r.decision!, true) ?? '', /build it now/);
+  // it closes when its PR merges, like any pr Session
+  assert.match(autoCloseReason('pr', r, [merged(5)], 'main') ?? '', /#5 merged/);
+});
+
+test('an explicit plan Session still becomes outcome plan, closes once approved and gets no build message', () => {
+  const r = request({ outcome: 'plan' });
+  applyDelivery(r, deliver('plan'));
+  assert.equal(r.outcome, 'plan');
+  const d = applyDecision(r, 'approve', null, T0);
+  assert.equal(r.status, 'done');
+  assert.equal(closeReady(r), 'its plan was approved');
+  assert.equal(decisionPrompt(r.delivery!, d), null);
+});
+
+test('health follows the declared outcome of a plan-first pr Session', () => {
+  const d = deliver('plan');
+  assert.equal(heuristic(f({ outcome: 'pr', delivery: d })).state, 'waiting');
+  const approved = heuristic(f({ outcome: 'pr', delivery: d, decision: { kind: 'approve', note: null }, quietMs: 3 * 60 * MIN }));
+  assert.notEqual(approved.state, 'done');
+  assert.notEqual(approved.state, 'waiting');
 });

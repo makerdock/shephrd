@@ -435,3 +435,5 @@ route's 413). The writes: `PrCommentRequest`, `PrInlineCommentRequest` and `PrLi
 the same names in `mac/…/Models/Wire.swift` (so the iPhone compiles them too); string unions are `String` there.
 
 `agent-config.ts`: `AgentConfigReport` / `SessionConfigRow` (`GET /api/agent-config`, the Outdated banner's data) and `AgentConfigApply`; the Workspace agent's side is `AgentConfigState` in `shephrd.ts` (`WorkspaceAgentState.config`). Swift mirrors in `mac/.../Models/AgentConfig.swift`, same commit.
+
+`RequestRecord.planFirst` (shared, Swift mirror `RequestRecord` in `Wire.swift`): triage added a plan-first step to a `pr` Session. Its `outcome` stays `pr`; the plan delivery is an intermediate approval and approving it never closes the Session.

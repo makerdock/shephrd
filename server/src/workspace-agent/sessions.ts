@@ -330,7 +330,7 @@ export interface Spawned {
   warning?: string | null;
   /** The intake triage of its request (direct or planned, why, by whom). */
   triage?: TriageDecision | null;
-  /** A `pr` Session of a planned request without an approved plan was spawned as a planner (`outcome: plan`) instead. */
+  /** A `pr` Session of a planned request without an approved plan starts with a plan for approval; its `outcome` stays as declared. */
   planFirst?: boolean;
 }
 
@@ -424,7 +424,7 @@ async function promptWithContext(ws: Workspace, opts: SpawnOpts, req: RequestRec
 
 /**
  * Every Session starts here: the intake gate (intake.ts) triages the request and records it on the ledger, a `planned`
- * request with no approved plan is spawned as a planner (`plan` outcome, brief led by `PLAN_FIRST_NOTE`), then the
+ * request with no approved plan gets a plan-first step (`planFirst`, brief led by `PLAN_FIRST_NOTE`; outcome unchanged), then the
  * Session itself starts (`startSession`). Enrichment starts first and runs beside all of it; only the brief waits for it.
  * Logs one `[spawn]` line with every stage's time (spawn-timing.ts).
  */

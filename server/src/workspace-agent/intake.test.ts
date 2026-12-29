@@ -20,8 +20,12 @@ test('direct: one executing Session, decision recorded on the request', async ()
 test('planned: planner first, then execution only after the plan is approved; registry tracks the plan', async () => {
   const w = ws();
   const g1 = await intakeGate(w, { request: 'big feature', prompt: 'p', kind: 'feature' }, decide('planned'));
-  assert.equal(g1.outcome, 'plan');
+  // the declared outcome is kept; plan-first is a flag stored on the request
+  assert.equal(g1.outcome, 'pr');
   assert.equal(g1.planFirst, true);
+  assert.equal(getRequest(g1.req.id)?.planFirst, true);
+  markDispatched(g1);
+  assert.equal(planForRequest(g1.req.id), null);
   // the plan session delivers: registered as a draft, linked from the request
   const plan = registerPlan(g1.req, { title: 'Big feature plan', artifactId: 'art-abcdef', tickets: ['t1', 't2'] });
   assert.equal(plan.status, 'draft');
@@ -29,7 +33,8 @@ test('planned: planner first, then execution only after the plan is approved; re
   assert.equal(listPlans(w).length, 1);
   // not approved: a second spawn for the same request is still planner-first, and is not re-triaged
   const again = await intakeGate(w, { request: 'big feature', prompt: 'p', kind: 'feature', requestId: g1.req.id }, decide('direct'));
-  assert.equal(again.outcome, 'plan');
+  assert.equal(again.outcome, 'pr');
+  assert.equal(again.planFirst, true);
   assert.equal(again.triage?.class, 'planned');
   assert.equal(planReady(g1.req.id), false);
   // approved: execution passes the gate, then dispatches, then finishes
@@ -48,6 +53,10 @@ test('an explicit plan/answer outcome is not gated or triaged', async () => {
   const g = await intakeGate(ws(), { request: 'research', prompt: 'p', kind: 'feature', outcome: 'answer' }, decide('planned'));
   assert.equal(g.outcome, 'answer');
   assert.equal(g.triage, null);
+  assert.equal(g.planFirst, false);
+  const p = await intakeGate(ws(), { request: 'design', prompt: 'p', kind: 'feature', outcome: 'plan' }, decide('planned'));
+  assert.equal(p.outcome, 'plan');
+  assert.equal(p.planFirst, false);
 });
 
 test('finishPlan leaves a plan that never started executing alone; a revised plan stays running', async () => {

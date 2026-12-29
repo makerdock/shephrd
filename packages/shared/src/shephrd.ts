@@ -1011,6 +1011,11 @@ export interface RequestRecord {
   triage?: TriageDecision | null;
   /** The plan registered for it (`PlanRecord.id`), when it was planned. */
   planId?: string | null;
+  /**
+   * Triage put a plan step in front of this request's `pr` Session: it delivers a plan for approval first, then builds.
+   * `outcome` stays `pr` (done = its PR merged); approving the plan never closes the Session.
+   */
+  planFirst?: boolean | null;
   status: 'open' | 'in-progress' | 'review' | 'done' | 'cancelled';
   sessions: { orchestratorId: string; paneId: string; label: string }[];
   prs: { url: string; number: number | null; title: string | null }[];

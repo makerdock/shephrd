@@ -124,6 +124,8 @@ test('cloud: the box is made and prepared while enrichment (and triage before it
   const slow = async (i: { requestId: string }) => (await new Promise((x) => setTimeout(x, 20)), (triaged = true), triage('planned')(i));
   const out = await spawnSession(ws, { ...opts('Cloud one'), runner: 'cloud' }, { enrich, triage: slow, cloud: r.cloud, log: (l) => lines.push(l) });
   assert.equal(out.planFirst, true);
+  assert.equal(out.outcome, 'pr', 'triage adds a plan step; the declared outcome is kept');
+  assert.equal(getRequest(out.requestId)?.outcome, 'pr');
   assert.equal(r.execs().length, 2);
   assert.ok(briefIn(r.execs()[1]!).includes(`${PLAN_FIRST_NOTE}${PROMPT}\n\n${ENRICH_HEADING}`));
   assert.equal(getRequest(out.requestId)?.enrichment, 'ADDENDUM');
