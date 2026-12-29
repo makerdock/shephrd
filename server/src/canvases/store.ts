@@ -6,7 +6,8 @@ import {
   CANVAS_FIGMA_LIMITS,
   CANVAS_LIMITS,
   CANVAS_NODE_TYPES,
-  CANVAS_SCHEMA_VERSION,
+  CANVAS_SCHEMA_VERSIONS,
+  migrateScene,
   type Canvas,
   type CanvasAsset,
   type CanvasNode,
@@ -59,6 +60,13 @@ export const LIMITS = {
   nodes: envInt('SHEPHRD_CANVAS_MAX_NODES', 5000),
 };
 
+/**
+ * `schemaV2`: new scenes are written as v2 and every read upgrades v1 in memory (`migrateScene`). Off (default) until the Mac page that
+ * understands v2 ships: an older page refuses `schemaVersion: 2`, so with the flag off scenes keep the version they arrive with.
+ * Files already on disk are never rewritten either way. Mutable so tests can flip it.
+ */
+export const FLAGS = { schemaV2: process.env.SHEPHRD_CANVAS_SCHEMA_V2 === '1' };
+
 export class CanvasError extends Error {
   status: number;
   /** Set on a 409: the version the canvas is at now. */
@@ -84,6 +92,8 @@ export const canvasDir = (c: Pick<CanvasSummary, 'id' | 'workspaceId'>) => path.
 
 const NODE_KEYS = new Set(['id', 'type', 'name', 'x', 'y', 'w', 'h', 'parentId', 'props']);
 const NODE_ID = /^[\w.:-]+$/;
+const EXTRA_LISTS = ['pages', 'styles', 'variables'] as const;
+const MAX_EXTRA = 1000;
 
 const bad = (msg: string): never => {
   throw new CanvasError(400, msg);
@@ -111,8 +121,23 @@ function checkJson(v: unknown, depth: number, where: string): void {
 export function validateScene(raw: unknown, caps: { nodes: number; sceneBytes: number } = LIMITS): { scene: CanvasScene; json: string; bytes: number } {
   if (!isPlain(raw)) bad('scene must be an object');
   const s = raw as Record<string, unknown>;
-  for (const k of Object.keys(s)) if (k !== 'schemaVersion' && k !== 'nodes') bad(`scene: unknown field "${k}"`);
-  if (s.schemaVersion !== CANVAS_SCHEMA_VERSION) bad(`scene.schemaVersion must be ${CANVAS_SCHEMA_VERSION}`);
+  for (const k of Object.keys(s)) if (k !== 'schemaVersion' && k !== 'nodes' && !EXTRA_LISTS.includes(k as never)) bad(`scene: unknown field "${k}"`);
+  if (!CANVAS_SCHEMA_VERSIONS.includes(s.schemaVersion as never)) bad(`scene.schemaVersion must be ${CANVAS_SCHEMA_VERSIONS.join(' or ')}`);
+  const extras: Partial<Record<(typeof EXTRA_LISTS)[number], Record<string, unknown>[]>> = {};
+  for (const k of EXTRA_LISTS) {
+    if (s[k] === undefined) continue;
+    if (s.schemaVersion !== 2) bad(`scene.${k} needs schemaVersion 2`);
+    const l = s[k];
+    if (!Array.isArray(l) || l.length > MAX_EXTRA) bad(`scene.${k} must be a list of at most ${MAX_EXTRA}`);
+    const ids = new Set<string>();
+    (l as unknown[]).forEach((e, i) => {
+      if (!isPlain(e) || typeof e.id !== 'string' || !NODE_ID.test(e.id) || e.id.length > CANVAS_LIMITS.nodeId) return bad(`scene.${k}[${i}] must be an object with an id`);
+      if (ids.has(e.id)) bad(`scene.${k}[${i}]: duplicate id "${e.id}"`);
+      ids.add(e.id);
+      checkJson(e, 0, `scene.${k}[${i}]`);
+    });
+    extras[k] = l as Record<string, unknown>[];
+  }
   if (!Array.isArray(s.nodes)) bad('scene.nodes must be a list');
   const list = s.nodes as unknown[];
   if (list.length > caps.nodes) throw new CanvasError(413, `a scene holds at most ${caps.nodes} nodes`);
@@ -161,14 +186,15 @@ export function validateScene(raw: unknown, caps: { nodes: number; sceneBytes: n
       cur = byId.get(cur.parentId);
     }
   }
-  const scene: CanvasScene = { schemaVersion: CANVAS_SCHEMA_VERSION, nodes };
-  const json = JSON.stringify(scene);
+  const scene: CanvasScene = { schemaVersion: s.schemaVersion as 1 | 2, nodes, ...extras } as CanvasScene;
+  const out = FLAGS.schemaV2 ? migrateScene(scene) : scene;
+  const json = JSON.stringify(out);
   const bytes = Buffer.byteLength(json);
   if (bytes > caps.sceneBytes) throw new CanvasError(413, `the scene is over ${Math.round(caps.sceneBytes / 1024)} KB`);
-  return { scene, json, bytes };
+  return { scene: out, json, bytes };
 }
 
-export const emptyScene = (): CanvasScene => ({ schemaVersion: CANVAS_SCHEMA_VERSION, nodes: [] });
+export const emptyScene = (): CanvasScene => ({ schemaVersion: FLAGS.schemaV2 ? 2 : 1, nodes: [] });
 
 export function readName(raw: unknown): string {
   if (typeof raw !== 'string' || !raw.trim()) return bad('name is required');
@@ -254,7 +280,8 @@ export function readScene(workspaceId: string, id: string, version: number): Can
   const file = canvasFile(c, `v${version}/scene.json`);
   if (!file) return null;
   try {
-    return parseJson<CanvasScene>(fs.readFileSync(file, 'utf8'));
+    const scene = parseJson<CanvasScene>(fs.readFileSync(file, 'utf8'));
+    return scene && FLAGS.schemaV2 ? migrateScene(scene) : scene;
   } catch {
     return null;
   }

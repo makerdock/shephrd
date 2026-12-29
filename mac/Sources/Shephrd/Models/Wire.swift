@@ -3417,6 +3417,7 @@ indirect enum CanvasJSON: Codable, Hashable, Sendable {
 
 enum CanvasNodeType: String, LenientEnum {
     case frame = "FRAME", text = "TEXT", image = "IMAGE", rect = "RECT", vector = "VECTOR", group = "GROUP"
+    case boolean = "BOOLEAN", ellipse = "ELLIPSE", star = "STAR", polygon = "POLYGON", line = "LINE"
     case unknown
     static let unknownCase = CanvasNodeType.unknown
 }
@@ -3448,9 +3449,13 @@ struct CanvasNode: Codable, Hashable, Identifiable, Sendable {
 }
 
 struct CanvasScene: Codable, Hashable, Sendable {
-    /// Always 1 (`CANVAS_SCHEMA_VERSION`); the server refuses any other.
+    /// 1 or 2 (`CANVAS_SCHEMA_VERSIONS`); the server refuses any other. The page and `CanvasBridge` still speak 1 only.
     var schemaVersion: Int = 1
     var nodes: [CanvasNode]
+    /// v2 (optional, absent on a v1 scene): pages, shared styles and variables, kept as opaque JSON.
+    var pages: [CanvasJSON]?
+    var styles: [CanvasJSON]?
+    var variables: [CanvasJSON]?
 }
 
 /// Where a canvas came from (shared: `CanvasSource`), set only by the server's importers. A `figma` canvas is one page of a Figma file
