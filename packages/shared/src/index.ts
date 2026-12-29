@@ -55,7 +55,11 @@ import type { SkillsEvent } from './skills.ts';
 import type { ServerLifecycleEvent } from './update.ts';
 import type { AgentLevel, AgentSessionRow, ClosedSession, ExecutionInfo, ListItemFields, MessageDecision, PendingPrompt, ProjectPlan, ScheduledItems, SessionInfo, RunnerChosenBy, RunnerPin, SessionPhase, SessionRunner, SessionTodo, ShephrdEvent, WorkspaceAgentState } from './shephrd.ts';
 
-export type AgentStatus = 'idle' | 'working' | 'blocked' | 'done' | 'unknown';
+/**
+ * `dead`: the agent's process is gone though its pane (and, for a cloud Session, its box) is still there. Shephrd sets it
+ * (cloud Sessions today); herdr never reports it.
+ */
+export type AgentStatus = 'idle' | 'working' | 'blocked' | 'done' | 'unknown' | 'dead';
 
 /**
  * Which harness an agent runs on, for the harness mark beside its name. The known ones are `claude` (Claude Code),

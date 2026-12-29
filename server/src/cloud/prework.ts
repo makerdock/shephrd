@@ -8,6 +8,7 @@
  */
 
 import { RELAY_DENY, RELAY_HOOK_JS, RELAY_HOOK_MATCHER } from './relay-hook.ts';
+import { KILL_GUARD_JS, KILL_GUARD_MATCHER } from './kill-guard.ts';
 import fs from 'node:fs';
 import { ensureNomacScript } from './nomac.ts';
 
@@ -628,6 +629,7 @@ fi
 mark git
 ${depsScript(input.backgroundDeps !== false)}mark deps
 echo '${b64(RELAY_HOOK_JS)}' | base64 -d > "$HOME/.shephrd/relay-guard" && chmod 0755 "$HOME/.shephrd/relay-guard"
+echo '${b64(KILL_GUARD_JS)}' | base64 -d > "$HOME/.shephrd/kill-guard" && chmod 0755 "$HOME/.shephrd/kill-guard"
 echo '${b64(contextJson(input.context))}' | base64 -d > "$HOME/.shephrd/context.json"
 : > "$HOME/.shephrd/outbox.jsonl"
 rm -rf "$HOME/.shephrd/inbox" "$HOME/.shephrd/pending" && mkdir -p "$HOME/.shephrd/inbox"
@@ -661,6 +663,9 @@ const guard = require("os").homedir() + "/.shephrd/relay-guard";
 t.permissions = Object.assign({}, t.permissions);
 t.permissions.deny = [...new Set([...(t.permissions.deny || []), ...JSON.parse(process.argv[3])])];
 t.hooks.PreToolUse = t.hooks.PreToolUse.filter((x) => !JSON.stringify(x).includes("/.shephrd/relay-guard")).concat({ matcher: process.argv[4], hooks: [{ type: "command", command: JSON.stringify(guard), timeout: 10 }] });
+// No pkill -f that would also match the agents own command line (kill-guard.ts).
+const kguard = require("os").homedir() + "/.shephrd/kill-guard";
+t.hooks.PreToolUse = t.hooks.PreToolUse.filter((x) => !JSON.stringify(x).includes("/.shephrd/kill-guard")).concat({ matcher: "${KILL_GUARD_MATCHER}", hooks: [{ type: "command", command: JSON.stringify(kguard), timeout: 10 }] });
 fs.writeFileSync(s, JSON.stringify(t, null, 2));
 ' '${dir}' '${JSON.stringify(BOX_ENV)}' '${JSON.stringify(RELAY_DENY)}' '${RELAY_HOOK_MATCHER}'
 mark settings

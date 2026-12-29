@@ -25,6 +25,7 @@ import type {
 } from '@shephrd/shared';
 import { config } from './config.ts';
 import { HerdrWatcher, createWorkspace, getSnapshot, isHerdrDisconnect, paneProcessInfo } from './herdr/client.ts';
+import { deadAgents, markAgentAlive } from './cloud/agent-live.ts';
 import { AGENT_EXITED, ExitedPanes } from './herdr/exited.ts';
 import { UNKNOWN_AGENT_KIND, buildWorkspaces, ideasWorkspaceIds } from './herdr/model.ts';
 import { HarnessDetector } from './herdr/harness-detect.ts';
@@ -391,7 +392,7 @@ export class Fleet extends EventEmitter implements CheckSource {
   }
 
   private async refresh() {
-    const snap = await getSnapshot();
+    const snap = withDeadAgents(await getSnapshot());
     this.state.herdrConnected = true;
     this.state.herdrVersion = snap.version;
     const first = this.snapshot === null;
@@ -527,6 +528,7 @@ export class Fleet extends EventEmitter implements CheckSource {
     }
     for (const paneId of [...this.seen.keys()]) if (!current.has(paneId)) this.seen.delete(paneId);
     this.exited.keepOnly(new Set(snap.panes.map((p) => p.pane_id)));
+    for (const id of deadAgents().keys()) if (!snap.panes.some((p) => p.pane_id === id)) markAgentAlive(id);
     for (const tab of snap.tabs) this.tabLabels.set(tab.tab_id, tab.label);
 
     this.publishState();
@@ -1022,4 +1024,19 @@ function transcriptWrittenAt(tracker: { lastWriteAt: number; file: string }): nu
   } catch {
     return 0;
   }
+}
+
+/**
+ * A cloud Session's agent that is gone (found by `cloud/agent-live.ts`) shows as `dead`, not as the `working` or `idle`
+ * herdr last heard: it is not mid-turn, so it can be closed, and nobody waits for it.
+ */
+export function withDeadAgents(snap: HerdrSnapshot, dead: ReadonlyMap<string, unknown> = deadAgents()): HerdrSnapshot {
+  if (!dead.size) return snap;
+  const mark = <T extends { pane_id: string; agent_status: AgentStatus }>(a: T): T => (dead.has(a.pane_id) ? { ...a, agent_status: 'dead' } : a);
+  // A tab is dead when every agent in it is.
+  const tabs = snap.tabs.map((t) => {
+    const own = snap.agents.filter((a) => a.tab_id === t.tab_id);
+    return own.length && own.every((a) => dead.has(a.pane_id)) ? { ...t, agent_status: 'dead' as const } : t;
+  });
+  return { ...snap, agents: snap.agents.map(mark), panes: snap.panes.map(mark), tabs };
 }

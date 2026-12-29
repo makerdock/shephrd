@@ -24,6 +24,8 @@ import { revertToPrevious } from './last-good.ts';
 import { agentConfigReport, configTarget, readAutoMoveSessions, writeAutoMoveSessions } from './agent-config.ts';
 import { preflightOrchestratorConfig } from './config-preflight.ts';
 import { phoneSettingsRouter } from '../phone-settings.ts';
+import { agentGone } from '../cloud/agent-live.ts';
+import { cloudAgentGone } from '../cloud/session.ts';
 import { instabox } from '../cloud/service.ts';
 import { onHarnessSettingsChange } from '../settings.ts';
 import { MigrationQueue } from './migration-queue.ts';
@@ -303,6 +305,7 @@ export function workspaceAgentRouter(fleet: Fleet, prompts: PromptParser) {
           failedTests: (id: string, ms: number) => activity.failedTests(id, ms),
           lastMessage: (pane: string) => fleet.lastMessage(pane),
           isTestCommand,
+          agentDied: async (o: Parameters<typeof attention.shipFacts>[0]) => ((await cloudAgentGone(o, o.leadPaneId, 120_000)) ? (agentGone(o.leadPaneId)?.evidence ?? null) : null),
           prRoutine: listReminders(rm.workspaceId, true).some((x) => x.builtin === 'pr-ready' && x.enabled),
           outcome: (o: Parameters<typeof attention.shipFacts>[0]) => {
             const r = requestForSession(o.session?.requestId ?? null, o.leadPaneId);

@@ -44,7 +44,7 @@ import { prInScope, workspaceRepos } from './scope.ts';
 import { closingScratch } from '../scratch/live.ts';
 import { hasCommits, refuseWorkspaceRoot } from '../worktrees/primary-guard.ts';
 import { inFlightFor, inFlightNote } from '../handoff/store.ts';
-import { CLOUD_FOOTER, closeCloud, cloudActed, spawnCloud } from '../cloud/session.ts';
+import { CLOUD_FOOTER, closeCloud, cloudActed, cloudAgentGone, spawnCloud } from '../cloud/session.ts';
 import { macVerdict } from '../cloud/worker-runner.ts';
 import { originDefault, originRepo } from '../cloud/repo.ts';
 import { type RunnerChoice, chooseRunner } from '../cloud/default-runner.ts';
@@ -868,7 +868,10 @@ async function prepareClose(
   // its last plan and the PRs its harness opened, so the closed Session still links to them. Read beside the checks.
   const raised = opts.prs ? Promise.resolve(opts.prs) : closingPrs(fleet, o).catch(() => []);
   const { lead, cwd, isWorktree, main, branch, shared } = await closeTarget(fleet, o);
-  if (lead?.status === 'working' && !opts.stop) return { closed: false, reason: `"${o.name}" is working right now; closing would cut it off.` };
+  // "Working" means a live agent mid-turn. A cloud Session's agent that is gone (its status is `dead`, or it still reads
+  // `working` because nothing has asked its box yet) has no turn to cut off.
+  const agentGone = !!o.session?.cloud && !!lead && (lead.status === 'dead' || (lead.status === 'working' && (await cloudAgentGone(o, lead.paneId))));
+  if (lead?.status === 'working' && !agentGone && !opts.stop) return { closed: false, reason: `"${o.name}" is working right now; closing would cut it off.` };
   // A worktree another tab is in stays, so closing this tab loses nothing in it.
   const unsavedWork = isWorktree && !shared ? await unsaved(cwd) : [];
   // Work is never parked: unsaved work gets committed and PR'd first, or dropped on purpose (`discard`).
@@ -877,7 +880,7 @@ async function prepareClose(
   }
   // A cloud Session's work is in its box: check it there (unless discarding), then delete the box before the tab goes.
   if (o.session?.cloud) {
-    const box = await closeCloud(o, { discard: !!opts.discard, check: later });
+    const box = await closeCloud(o, { discard: !!opts.discard, check: later, agentGone });
     if (!box.closed) return { closed: false, reason: `"${o.name}": ${box.reason}` };
   }
   const kept: string[] = shared ? ['another tab is in it'] : [];
@@ -910,7 +913,7 @@ async function prepareClose(
   /** Whether its worktree was removed; why not goes on `kept`. */
   const teardown = async (): Promise<boolean> => {
     if (later && o.session?.cloud) {
-      const box = await closeCloud(o, { discard: !!opts.discard }).catch((err: Error) => ({ closed: false as const, reason: `its box could not be deleted: ${err.message}` }));
+      const box = await closeCloud(o, { discard: !!opts.discard, agentGone }).catch((err: Error) => ({ closed: false as const, reason: `its box could not be deleted: ${err.message}` }));
       if (!box.closed) throw new BoxStays(box.reason);
     }
     let removedWorktree = false;

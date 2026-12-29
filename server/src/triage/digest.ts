@@ -92,6 +92,7 @@ const STATUS_WORDS: Record<AgentStatus, string> = {
   idle: 'idle',
   done: 'idle',
   unknown: 'unknown',
+  dead: 'DEAD (its agent process exited)',
 };
 
 function tally(t: SpawnTally & { inProcess?: number }, role: string): string | null {

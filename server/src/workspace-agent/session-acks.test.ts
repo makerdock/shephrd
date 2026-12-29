@@ -27,6 +27,7 @@ const { getRequest, newRequest } = await import('./ledger.ts');
 const { getRecord } = await import('../store/session-records.ts');
 const { HerdrError } = await import('../herdr/client.ts');
 const { cloud } = await import('../cloud/session.ts');
+const { markAgentAlive } = await import('../cloud/agent-live.ts');
 const { FakeProvider } = await import('../cloud/provider.ts');
 const { instanceId } = await import('../cloud/instance-id.ts');
 const { config } = await import('../config.ts');
@@ -450,6 +451,55 @@ describe('close_session of a cloud Session', () => {
     assert.match(out.reason as string, /2 unpushed commits/);
     assert.equal(closedTab(o.id), null);
     assert.ok(provider.boxes.has(o.session!.cloud!.box) && tabs.includes(o.id));
+  });
+
+  describe('whose agent process is gone', () => {
+    // herdr last heard `working`, as it does for an agent killed mid-turn (`pkill -f next-server` took it out with the shell).
+    const goneBox = (alive = false) => {
+      const o = box();
+      o.status = 'working';
+      o.agents[0]!.status = 'working';
+      provider.handlers.push({ match: 'SHEPHRD_AGENT_', reply: () => ({ code: 0, stdout: alive ? 'SHEPHRD_AGENT_ALIVE\n' : 'SHEPHRD_AGENT_GONE\nSHEPHRD_AGENT_EVIDENCE Claude Code is not in the foreground of the box terminal; it is running: bash -l\n', stderr: '' }) });
+      return o;
+    };
+    afterEach(() => markAgentAlive('w1:p' + n));
+
+    it('is closed, not refused as "working right now"', async () => {
+      facts = [clean];
+      const o = goneBox();
+      const out = await tools()('close_session', { session: o.id, reason: 'agent died' });
+      assert.equal(out.closed, true, JSON.stringify(out));
+      await until(() => !tabs.includes(o.id), 'closed');
+      assert.ok(!provider.boxes.has(o.session!.cloud!.box));
+    });
+
+    it('with discard: true closes even with unpushed work', async () => {
+      facts = [dirty];
+      const o = goneBox();
+      const out = await tools()('close_session', { session: o.id, reason: 'abandoned', discard: true });
+      assert.equal(out.closed, true, JSON.stringify(out));
+      await until(() => !tabs.includes(o.id), 'closed');
+    });
+
+    it('without discard still refuses unpushed work, and says so (not "working", and not "have it push")', async () => {
+      facts = [dirty];
+      const o = goneBox();
+      const out = await tools()('close_session', { session: o.id, reason: 'done' });
+      assert.equal(out.closed, false);
+      assert.match(out.reason as string, /2 unpushed commits/);
+      assert.match(out.reason as string, /agent has exited/);
+      assert.match(out.reason as string, /reopen the Session/);
+      assert.doesNotMatch(out.reason as string, /working right now/);
+      assert.ok(provider.boxes.has(o.session!.cloud!.box) && tabs.includes(o.id));
+    });
+
+    it('a live agent mid-turn is still refused', async () => {
+      facts = [clean];
+      const o = goneBox(true);
+      const out = await tools()('close_session', { session: o.id, reason: 'done' });
+      assert.equal(out.closed, false);
+      assert.match(out.reason as string, /working right now/);
+    });
   });
 
   it('answers before the box is deleted, looks again first, then deletes it before the tab goes', async () => {

@@ -52,7 +52,7 @@ test('a plan Session whose supporting PR merged is NOT closed, and closes only o
 const f = (over: Partial<SessionFacts>): SessionFacts => ({
   id: 'ws:t1', workspaceId: 'ws', name: 'TestFlight upload', isSession: true, status: 'idle', needsYou: false, prompt: null,
   stillRunning: null, plan: null, workers: '', activity: [], lastActivityLineAt: 0, commits: 0, pushes: 0, testRuns: 0,
-  failedTests: 0, prs: [], unsaved: [], quietMs: 30 * MIN, lastReply: null, leadAlive: true, outcome: 'pr', delivery: null, decision: null,
+  failedTests: 0, prs: [], unsaved: [], quietMs: 30 * MIN, lastReply: null, leadAlive: true, agentDied: null, outcome: 'pr', delivery: null, decision: null,
   ...over,
 });
 
