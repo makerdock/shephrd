@@ -27,13 +27,14 @@ import { asksUser, markActed, markDone, onActed, phaseOf, showsCards, stillRunni
 import { closeSession, closeTarget, sendToSession, unsaved } from './sessions.ts';
 import { nomacLowNow } from '../cloud/nomac.ts';
 import { keptCard } from '../worktrees/sweep.ts';
+import { activeInfra, infraCardText, probePr } from './actions-infra.ts';
 import { worktreeSweep } from '../worktrees/live.ts';
 import { applyDecision, approvalMessage, autoCloseReason, awaitingUser, closeReady, decisionPrompt, decisionReport, decisionsFor, deliveryTitle, OutcomeError, outcomeOf, ownPrs } from './outcomes.ts';
 import { closedTab, getClosed, listClosed, reopenSession, wasReopened } from './archive.ts';
 import { deliverWhenReady } from '../herdr/client.ts';
 import { systemTurn } from '../transcripts/notice.ts';
 import { closedForGood, follow, resolveTarget, retarget, type TargetSources } from './card-targets.ts';
-import { isActive, MAX_AUTO, Recovery, type RecoveryRow, type RecoveryTarget } from './recovery.ts';
+import { blockedSame, isActive, MAX_AUTO, Recovery, type RecoveryRow, type RecoveryTarget } from './recovery.ts';
 import { learnDecision, learnOutcome } from '../memory/learn.ts';
 import { artifactMedia, mergeMedia, prBodyMedia, type PrMedia } from '../media/media.ts';
 import { cardPrMedia, persistCardMedia } from '../media/chat-media.ts';
@@ -1099,6 +1100,12 @@ export class Attention {
       if (owner.live.phase && !showsCards(owner.live.phase)) continue;
       await refresh(item, 15_000);
       if (AUTO_CODES[item.mergeBlocker ?? ''] !== code || item.pr.state !== 'open') continue;
+      if (code === 'checks-failing') {
+        // Checks that never ran (Actions billing, no runner) are nothing a Session can fix; one that already reported blocked on this head isn't asked again.
+        if (blockedSame(item.pr.url, code, item.pr.headSha ?? null)) continue;
+        const probe = item.pr.headSha ? await probePr(item.pr.url, item.pr.headSha) : null;
+        if (probe?.infra && !probe.codeFailing) continue;
+      }
       const message = code === 'foreign-repo' ? "Can't merge: that PR isn't in this Workspace's repo." : friendlyMergeError(item.pr, '');
       this.recovery.begin({ item, workspaceId: origin(item), pr: item.pr, action: 'check', code, message, detail: null, ownRepo });
     }
@@ -2135,6 +2142,16 @@ export class Attention {
         // The condition cleared: a dismissal ends with it, so the card shows again if it comes back.
         this.stableKeys.delete('system:nomac-low');
         db.prepare(`DELETE FROM attention_dismissed WHERE id = 'system:nomac-low'`).run();
+      }
+
+      // GitHub Actions can't start jobs (billing, a spending limit, no runner; pr-sweep.ts): one card per GitHub owner, on the first Workspace.
+      if (this.fleet.state.workspaces[0] === ws) {
+        for (const r of activeInfra()) {
+          const id = `system:actions-infra:${r.owner}`;
+          // A dismissal holds until the problem returns after it cleared (a new `since`).
+          this.stableKeys.set(id, { key: `infra|${r.since}`, legacy: '' });
+          items.push({ id, workspaceId: ws.id, kind: 'system', ...infraCardText(r), orchestratorId: null, paneId: null, requestId: null, pr: null, options: [], actions: ['dismiss'] });
+        }
       }
 
       const chat = await this.chatCards(ws.id, ws.orchestrators);

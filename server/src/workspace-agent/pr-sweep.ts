@@ -2,8 +2,9 @@ import type { AttentionPr, PrSweepLine, SessionPr } from '@shephrd/shared';
 import { db } from '../store/db.ts';
 import type { PrRef, PrReviewSet } from '../github/pr-detail.ts';
 import { settled } from './merge-gate.ts';
+import { activeInfra, classifyRuns, clearInfra, infraFor, ownerOf, pruneInfra, raiseInfra, type RunFact } from './actions-infra.ts';
 import { closeEligible, conflicted, markRerun, rerunDone } from './pr-ctas.ts';
-import { MAX_AUTO, type RecoveryRow } from './recovery.ts';
+import { MAX_AUTO, blockedSame, type RecoveryRow } from './recovery.ts';
 import { classify, decisionCard, isHandled, markPendingFix, markSent, pendingReviews, reviewText, storedVerdict, type TriageVerdict } from './review-triage.ts';
 
 /**
@@ -17,6 +18,9 @@ import { classify, decisionCard, isHandled, markPendingFix, markSent, pendingRev
  *   prompt says to report a product choice as blocked with choices, which becomes your decision card). A PR with
  *   conflicts is never ready. `mergeable` null is GitHub still working it out: wait, and read it fresh after two such reads.
  * - **checks failing** → re-run the failed runs once per head commit (flakes cost no agent), then the Session fixes them.
+ *   Unless Actions never started the jobs (`startup_failure`, billing / spending-limit / no-runner annotations,
+ *   actions-infra.ts): that is no code failure, so nothing is re-run or sent, and one card per GitHub owner says why.
+ * - **a Session already reported `blocked` on this failure** (same PR, same code, same head) → not sent again.
  * - **behind** its base, no conflicts → Update branch on GitHub (no agent); if GitHub refuses, the Session updates it.
  * - **a draft quiet 14 days whose Session is closed** → closed, with a comment; the branch is kept; a card says so.
  * - anything else (ready, running, review, branch rules) → nothing: the row's buttons are yours.
@@ -52,6 +56,10 @@ export interface SweepContext {
   /** A recovery for it failed and was handed on: not again by itself. */
   escalated: boolean;
   now: number;
+  /** Actions could not start this head's jobs (billing, spending limit, no runner): not a code failure. */
+  infra?: boolean;
+  /** A Session reported blocked on this code for this head already: never the same recovery twice. */
+  blocked?: (code: SweepFixCode) => boolean;
 }
 
 /** What the routine remembers per PR (`pr_sweep`). */
@@ -73,6 +81,11 @@ export const NULL_READS_REFETCH = 2;
 
 /** What to do about one PR, pure. Never a merge. */
 export function decidePr(pr: AttentionPr, ctx: SweepContext, mem: SweepMemory, rerunHead: (sha: string | null | undefined) => boolean): SweepAction {
+  const a = decideRaw(pr, ctx, mem, rerunHead);
+  return a.kind === 'fix' && ctx.blocked?.(a.code) ? { kind: 'none', why: 'its Session reported blocked on this already' } : a;
+}
+
+function decideRaw(pr: AttentionPr, ctx: SweepContext, mem: SweepMemory, rerunHead: (sha: string | null | undefined) => boolean): SweepAction {
   if (settled(pr)) return { kind: 'none', why: pr.state };
   if (!ctx.owned) return { kind: 'none', why: 'not raised by a Session here' };
   if (ctx.fixing) return { kind: 'none', why: 'a fix is under way' };
@@ -84,6 +97,7 @@ export function decidePr(pr: AttentionPr, ctx: SweepContext, mem: SweepMemory, r
   }
   if (conflicted(pr)) return { kind: 'fix', code: 'conflicts' };
   if (pr.mergeable === null) return { kind: 'wait', refetch: mem.nullReads + 1 >= NULL_READS_REFETCH };
+  if (pr.checks === 'failing' && ctx.infra) return { kind: 'none', why: 'Actions could not start the jobs (billing or runners)' };
   if (pr.checks === 'failing') return pr.headSha && !rerunHead(pr.headSha) ? { kind: 'rerun' } : { kind: 'fix', code: 'checks-failing' };
   if (pr.mergeState === 'BEHIND') return pr.headSha && mem.updateFailedHead === pr.headSha ? { kind: 'fix', code: 'behind' } : { kind: 'update-branch' };
   return { kind: 'none', why: 'nothing the routine can do' };
@@ -245,6 +259,8 @@ export interface PrSweepDeps {
   github: {
     updateBranch: (ref: PrRef, sha: string | null) => Promise<unknown>;
     rerunFailed: (ref: PrRef, sha: string) => Promise<number>;
+    /** `PrGithub.checkRunFacts`. Absent: every failing check counts as code. */
+    checkRunFacts?: (ref: PrRef, sha: string) => Promise<RunFact[]>;
     close: (ref: PrRef, comment: string) => Promise<void>;
   };
   toSession: (orchestratorId: string, text: string) => Promise<void>;
@@ -358,15 +374,51 @@ export class PrSweep {
     const waits: string[] = [];
     const decided: string[] = [];
     let triaged = 0;
+    // Per GitHub owner: did an Actions run start / fail to start on one of its PRs this pass (actions-infra.ts).
+    const seen = new Map<string, { started: boolean; infra: boolean }>();
+    pruneInfra(now);
+    const raisedInfra: string[] = [];
+    const probes = new Map<string, Promise<ReturnType<typeof classifyRuns> | null>>();
     for (const row of rows) {
       let pr = await this.deps.read(row.url, 60_000);
       if (!pr) continue;
+      const owner0 = ownerOf(row.url);
+      const ref0 = refOf(row.url);
+      let infra = false;
+      // Looked at when checks fail, and for an owner with a card up, on any PR (that is how the card clears).
+      if (owner0 && ref0 && pr.headSha && this.deps.github.checkRunFacts && (pr.checks === 'failing' || activeInfra().some((r) => r.owner === owner0))) {
+        const sha = pr.headSha;
+        let p = probes.get(`${row.url}@${sha}`);
+        if (!p) {
+          p = this.deps.github.checkRunFacts(ref0, sha).then(classifyRuns, (err: Error) => {
+            console.error('[pr-sweep] check runs unreadable:', err.message);
+            return null;
+          });
+          probes.set(`${row.url}@${sha}`, p);
+        }
+        const probe = await p;
+        if (probe) {
+          const o = seen.get(owner0) ?? { started: false, infra: false };
+          if (probe.infra) {
+            // Next to a real code failure the Session still gets the code path; the card is raised either way.
+            infra = !probe.codeFailing;
+            o.infra = true;
+            if (!infraFor(owner0)) {
+              raisedInfra.push(owner0);
+              this.deps.changed();
+            }
+            raiseInfra(owner0, probe.infra.kind, probe.infra.reason, row.url, now);
+          }
+          if (probe.started) o.started = true;
+          seen.set(owner0, o);
+        }
+      }
       const mem = getMemory(row.url);
       const rec = this.deps.recovery(row.url);
       const fixing = !!rec && (rec.status === 'fixing' || rec.status === 'waiting');
       const escalated = !!rec && rec.status === 'needs-you';
       const owner = this.deps.owner(workspaceId, row, pr);
-      const ctx: SweepContext = { owned: true, owner, fixing, escalated, now };
+      const ctx: SweepContext = { owned: true, owner, fixing, escalated, now, infra, blocked: (code) => blockedSame(row.url, code, pr!.headSha ?? null, now) };
       let action = decidePr(pr, ctx, mem, (sha) => rerunDone(row.url, sha));
       if (action.kind === 'wait' && action.refetch) {
         pr = (await this.deps.read(row.url, 0)) ?? pr;
@@ -390,6 +442,8 @@ export class PrSweep {
       if (action.kind === 'none' || action.kind === 'wait') continue;
       cands.push({ url: row.url, pr, row, action, owner });
     }
+    // Actions ran something for an owner and failed to start nothing: the card is over.
+    for (const [owner, o] of seen) if (o.started && !o.infra && clearInfra(owner)) this.deps.changed();
     const plan = planTick(cands, this.deps.activeFixes(workspaceId));
     const done: string[] = [];
     const note = (url: string, text: string, tone: PrSweepLine['tone'], patch: Partial<SweepMemory> = {}) => {
@@ -470,6 +524,7 @@ export class PrSweep {
       );
     }
     done.push(...decided);
+    for (const o of raisedInfra) done.push(`GitHub Actions can't start jobs for ${o} (billing, a spending limit or no runner), so its failed checks are not code failures: nothing is re-run or sent to Sessions, and one card tells the user`);
     if (done.length) this.deps.changed();
     const deferred = plan.deferred.length ? ` ${plan.deferred.length} more wait for the next check (a Session is busy, or the caps).` : '';
     const message = done.length ? `${done.join('; ')}.${deferred} Merging stays the user's: don't merge_pr these; the Merge button is on each row.` : null;

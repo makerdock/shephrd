@@ -35,6 +35,7 @@ import { PrReview, prReviewRouter } from './pr-review.ts';
 import { PrActionError, PrActions, prActionsRouter } from './pr-actions.ts';
 import { allCtaPrefs } from './pr-ctas.ts';
 import { PrSweep } from './pr-sweep.ts';
+import { checkRuns } from './actions-infra.ts';
 import { PrGithub } from '../github/pr-detail.ts';
 import { messageLead } from '../http/session-chat.ts';
 import { deliverWhenReady } from '../herdr/client.ts';
@@ -612,6 +613,7 @@ export function workspaceAgentRouter(fleet: Fleet, prompts: PromptParser) {
   // also sent to the Session that owns the PR (its chat path; a closed one is reopened, as the app's Reopen does) or,
   // with none, to the Workspace agent. The reads are also on the LAN; the writes are not.
   const prGithub = new PrGithub();
+  checkRuns.fn = (ref, sha) => prGithub.checkRunFacts(ref, sha);
   const prReview = new PrReview({
     github: prGithub,
     workspaceRoot: (id) => {

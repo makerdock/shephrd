@@ -362,6 +362,9 @@ export interface PrRef {
 const key = (r: PrRef) => `${r.owner}/${r.name}#${r.number}`.toLowerCase();
 const base = (r: PrRef) => `repos/${encodeURIComponent(r.owner)}/${encodeURIComponent(r.name)}`;
 
+/** Failed check runs whose annotations one `checkRunFacts` reads. */
+const ANNOTATION_READS = 10;
+
 export class PrGithub {
   private run: GhRunner;
   private now: () => number;
@@ -575,6 +578,32 @@ export class PrGithub {
     if (!id) throw new GithubError(404, 'GitHub has no such PR.');
     await this.graphql({ query: MARK_READY, variables: { id } }, 'Couldn’t mark it ready', true);
     this.forget(ref);
+  }
+
+  /**
+   * The check runs of the head commit `sha` (REST `GET commits/{sha}/check-runs`), each with the messages of its
+   * annotations when it did not succeed (`GET check-runs/{id}/annotations`, at most `ANNOTATION_READS` of them): what
+   * tells "the job was never started" (billing, no runner) from a check that ran and failed.
+   */
+  async checkRunFacts(ref: PrRef, sha: string): Promise<{ name: string; status: string; conclusion: string | null; annotations: string[]; app: string | null }[]> {
+    const { http } = await this.api(`${base(ref)}/commits/${encodeURIComponent(sha)}/check-runs?per_page=100`);
+    const body = obj(this.ok(http, 'Couldn’t read the check runs'));
+    const runs = Array.isArray(body.check_runs) ? body.check_runs.map(obj) : [];
+    const out: { name: string; status: string; conclusion: string | null; annotations: string[]; app: string | null }[] = [];
+    let reads = 0;
+    for (const r of runs) {
+      const conclusion = str(r.conclusion);
+      const fact = { name: str(r.name) ?? '', status: str(r.status) ?? '', conclusion, annotations: [] as string[], app: str(obj(r.app).slug) ?? '' };
+      const bad = conclusion !== null && !['success', 'neutral', 'skipped'].includes(conclusion);
+      if (bad && fact.app === 'github-actions' && conclusion !== 'startup_failure' && typeof r.id === 'number' && reads < ANNOTATION_READS) {
+        reads += 1;
+        const a = await this.api(`${base(ref)}/check-runs/${r.id}/annotations?per_page=20`).catch(() => null);
+        const list = a && a.http.status >= 200 && a.http.status < 300 && Array.isArray(a.http.body) ? a.http.body.map(obj) : [];
+        fact.annotations = list.flatMap((x) => str(x.message) ?? []);
+      }
+      out.push(fact);
+    }
+    return out;
   }
 
   /**

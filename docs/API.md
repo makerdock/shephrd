@@ -510,6 +510,23 @@ it is silent and the reminder's `lastResult` says what it checked. A fix it star
 agent, not to Needs you (recovery.ts `escalate` for `action: 'sweep'`), unless the Session raised a decision card. Each
 row's `sweep` line says what is under way or what was done (6 h).
 
+**Actions infra failures** (`actions-infra.ts`): when a PR's checks fail, the routine reads the head commit's check runs
+(`PrGithub.checkRunFacts`: `GET commits/{sha}/check-runs` plus the annotations of failed runs). A run with conclusion
+`startup_failure`, or an annotation saying the job was never started ("recent account payments have failed or your
+spending limit needs to be increased", "no hosted runners are available", a runner not available) is an **infra**
+failure, not code: that PR is not re-run and its Session is not sent "fix the checks". One informational Needs-you card
+per GitHub **owner** (`system:actions-infra:<owner>`, on the first Workspace, deduped across PRs, repos and Workspaces)
+says Actions can't start jobs and links `https://github.com/organizations/<owner>/settings/billing/summary`. While it is
+up the routine also reads the owner's other PRs; the card clears as soon as one of their check runs really runs
+(in progress, or finished with a conclusion that isn't `startup_failure`), after which failing checks behave as above again.
+Only runs of the GitHub Actions app (`github-actions`) are judged: another app's check (Vercel…) neither raises nor
+clears the card. Matching is `startup_failure` first, then an annotation that says the job was "not started" ("The job was not started because recent account payments have failed or your spending limit needs to be increased", no hosted runners, runner unavailable); billing or runner words alone, as in a test's failure message, stay a code failure; a billing annotation is quoted
+over the generic startup line. A PR with an infra failure **and** a real code failure still takes the code path (rerun,
+then the Session) next to the card. The automatic recovery in `attention.ts` (the card's own "checks failing" dispatch)
+goes through the same read (`probePr`) and the same blocked check, so it can't send what the routine wouldn't. A card nobody refreshed for 48 h is dropped. **Blocked is final for a head**: once a Session reports `blocked` on a
+recovery (`attention_blocked`: PR, code, head; a report with no known head records nothing), the routine never sends the same recovery for that head again; a new push
+is a new question, and the user's Fix button is not affected.
+
 **Reviews** (`review-triage.ts`): on a PR with nothing else to do whose `reviewDecision` or `updatedAt` changed (at
 most 3 a tick), the routine reads its reviews and open threads (`PrGithub.reviews`, one small GraphQL query) and takes
 each new changes request, or comment-only review with an open thread. It skips the author's own, approvals and
