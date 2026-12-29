@@ -3,8 +3,19 @@ import { execFileSync, spawn, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { describe, it } from 'node:test';
+import { after, describe, it } from 'node:test';
 import { nomacFooter } from './nomac.ts';
+
+/** Every temp dir a test makes (each ~6 MB of staged copies; a loop of runs filled the disk), removed when the file is done. */
+const tmpRoots: string[] = [];
+const mkTmp = (prefix: string) => {
+  const d = fs.mkdtempSync(path.join(os.tmpdir(), prefix));
+  tmpRoots.push(d);
+  return d;
+};
+after(() => {
+  for (const d of tmpRoots) fs.rmSync(d, { recursive: true, force: true });
+});
 
 const scripts = path.resolve(import.meta.dirname, '../../../mac/scripts');
 const runSh = path.join(scripts, 'nomac-run.sh');
@@ -18,7 +29,7 @@ const diskSh = path.join(scripts, 'nomac-disk.sh');
  * folder; `pull` fails once the Mac is gone. A Mac started by another folder shows as `running_elsewhere` until `attach`.
  */
 function world() {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'nomac-world-'));
+  const root = mkTmp('nomac-world-');
   const fake = path.join(root, 'fake');
   const bin = path.join(root, 'bin');
   fs.mkdirSync(path.join(fake, 'machome', 'drive', 'src'), { recursive: true });
@@ -79,12 +90,14 @@ exit 0
       /** Same, in the background: resolves when it exits. */
       start: (a: string[], extra: Record<string, string> = {}) => {
         const [o, c] = args(a, extra);
-        return new Promise<{ status: number | null; stderr: string }>((res) => {
+        let stderr = '';
+        const done = new Promise<{ status: number | null; stderr: string }>((res) => {
           const p = spawn(c[0], c.slice(1), o);
-          let stderr = '';
           p.stderr.on('data', (d) => (stderr += d));
           p.on('close', (status) => res({ status, stderr }));
         });
+        /** `live()`: what it has written to stderr so far. */
+        return Object.assign(done, { live: () => stderr });
       },
     };
   };
@@ -94,16 +107,28 @@ exit 0
 }
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+/** Poll `cond` every 20 ms until it holds; fail with `what` after `ms` (generous: it only matters when something is really stuck). */
+async function waitFor(cond: () => boolean, what: string, ms = 60_000) {
+  const end = Date.now() + ms;
+  while (!cond()) {
+    if (Date.now() > end) assert.fail(what);
+    await sleep(20);
+  }
+}
 
 describe('nomac-run.sh: Sessions share one Mac by lease (fake NoMac account)', () => {
   it('two Sessions overlap: one is done and the Mac keeps running; the last one done stops it, and exactly one Mac was started', async () => {
     const w = world();
     const a = w.box('fix/a');
     const b = w.box('fix/b');
-    // A's command is long; B starts in the middle of it, finishes first and says --done.
-    const runA = a.start(['--done', 'sleep 2; echo A-ran > nomac-out/a.txt']);
-    await sleep(700);
+    // A's command holds until the test says so; B starts once A is really running (it holds its lease), finishes first and says
+    // --done. Marker files, not sleeps: under load A's staging can take any time, and a fixed delay either misses the overlap or ends it.
+    const started = path.join(w.root, 'a-started');
+    const release = path.join(w.root, 'a-release');
+    const runA = a.start(['--done', `touch '${started}'; while [ ! -e '${release}' ]; do sleep 0.05; done; echo A-ran > nomac-out/a.txt`]);
+    await waitFor(() => fs.existsSync(started), 'A never started its command');
     const rb = b.run(['--done', 'echo B-ran > nomac-out/b.txt']);
+    fs.writeFileSync(release, '');
     assert.equal(rb.status, 0, rb.stderr);
     assert.match(rb.stderr, /lease released; the Mac stays up for the other Sessions/);
     assert.equal(w.count('stop'), 0, 'B must not stop the Mac A still holds');
@@ -239,8 +264,9 @@ describe('nomac-run.sh: Sessions share one Mac by lease (fake NoMac account)', (
     // The Mac is "closing" (A released the last lease; its `nomac stop` has not happened yet).
     fs.writeFileSync(path.join(w.macHome, '.shephrd-nomac', 'closing'), '');
     const b = w.box('fix/b');
-    const rb = b.start(['--done', 'echo hi']);
-    await sleep(500);
+    const rb = b.start(['--done', 'echo hi'], { NOMAC_POLL_SECS: '2' });
+    // B has been told "closing" once it says so; it then sleeps a poll (2 s here) before it asks again, and the stop lands in that gap.
+    await waitFor(() => /being stopped by another Session/.test(rb.live()), 'B never saw "closing"');
     // The stop lands; B's next try starts a new Mac.
     fs.rmSync(path.join(w.fake, 'mac'));
     fs.rmSync(path.join(w.fake, 'machome', '.shephrd-nomac'), { recursive: true });
@@ -485,7 +511,7 @@ describe('nomac-run.sh stages the worktree as hard links on its own disk (Linux)
 
 describe('nomac-lease.sh (the lease book on the Mac)', () => {
   const book = () => {
-    const home = fs.mkdtempSync(path.join(os.tmpdir(), 'nomac-lease-'));
+    const home = mkTmp('nomac-lease-');
     const lease = (...a: string[]) => {
       const r = spawnSync('bash', [leaseSh, ...a], { encoding: 'utf8', env: { ...process.env, HOME: home } });
       return { code: r.status, out: r.stdout.trim() };
@@ -555,7 +581,7 @@ describe('nomac-lease.sh (the lease book on the Mac)', () => {
  * drive as 100 GB of which what is under `src` is used, so free space really rises when the script deletes.
  */
 function drive() {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'nomac-disk-'));
+  const root = mkTmp('nomac-disk-');
   const src = path.join(root, 'home', 'drive', 'src');
   const leases = path.join(root, 'home', '.shephrd-nomac', 'leases');
   const bin = path.join(root, 'bin');
