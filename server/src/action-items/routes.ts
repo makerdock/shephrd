@@ -47,6 +47,8 @@ export interface ActionItemRouterDeps {
   extract?: Extractor;
   granolaKey?: () => string | null;
   fetch?: typeof fetch;
+  /** The clock (tests pin it, so dated fixtures don't age out of the 14-day window). */
+  now?: () => number;
 }
 
 export function actionItemsRouter(fleet: Fleet, deps: ActionItemRouterDeps = {}) {
@@ -56,6 +58,7 @@ export function actionItemsRouter(fleet: Fleet, deps: ActionItemRouterDeps = {})
     extract: deps.extract ?? extractWithHaiku,
     granolaKey: deps.granolaKey ?? granolaKeyFromEnv,
     fetch: deps.fetch,
+    now: deps.now,
     request: ledgerLookup,
     emit: (summary) => fleet.emit('event', { type: 'action-items', summary } satisfies ServerEvent),
   });
