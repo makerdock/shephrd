@@ -114,6 +114,8 @@ private struct PRMdBlockView: View {
             }
             .frame(maxWidth: 480, maxHeight: 320, alignment: .leading)
             .accessibilityLabel(alt.isEmpty ? "Image" : alt)
+        case .linkedImage(let alt, _, _):
+            Text(alt.isEmpty ? "Image" : alt).font(Theme.font(12)).foregroundStyle(Theme.textFaint)   // drawn properly in the next commit
         case .rule:
             Rectangle().fill(Theme.line).frame(height: 1)
         }
