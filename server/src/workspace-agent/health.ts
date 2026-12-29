@@ -294,7 +294,9 @@ export function heuristic(f: SessionFacts): Classification {
     if (f.failedTests >= 3) return c('stuck', 'failing-tests', `looping on a failing test (${f.failedTests} failing runs since the last check)`, 'send_to_session: stop, read the failure, and fix the cause before re-running');
     return c('moving', 'working', f.stillRunning ?? 'working', 'none');
   }
-  if (f.outcome !== 'pr') {
+  // A plan-first `pr` Session waiting on its plan's approval (or revising it) is judged by that delivery; once the plan is
+  // approved it is judged by its PRs like any `pr` Session.
+  if (f.outcome !== 'pr' || (f.delivery?.outcome === 'plan' && f.decision?.kind !== 'approve')) {
     const outcome = nonPr(f);
     if (outcome) return outcome;
   }
@@ -338,8 +340,8 @@ function nonPr(f: SessionFacts): Classification | null {
     if (f.quietMs < STUCK_QUIET_MS) return k('moving', 'revising', `revising after the user's ${f.decision.kind}`, 'none');
     return k('stuck', `after-${f.decision.kind}`, `quiet since the user asked for ${f.decision.kind === 'retry' ? 'a retry' : 'changes'}`, `send_to_session: apply the user's note${f.decision.note ? ` ("${clip(f.decision.note, 120)}")` : ''} and deliver again`);
   }
-  const q = f.outcome === 'plan' ? 'Approve the plan or request changes (its Needs you card)' : needsUserStep(d as OutcomeDelivery) ? `Run the last step: ${d.command}` : 'Check the result (its Needs you card)';
-  return k('waiting', `delivered:${f.outcome}:${d.deliveredAt}`, `its ${f.outcome} is delivered and waits on the user`, 'it is on the user\'s Needs you card; mention it once, no nudging the Session', q);
+  const q = d.outcome === 'plan' ? 'Approve the plan or request changes (its Needs you card)' : needsUserStep(d as OutcomeDelivery) ? `Run the last step: ${d.command}` : 'Check the result (its Needs you card)';
+  return k('waiting', `delivered:${d.outcome}:${d.deliveredAt}`, `its ${d.outcome} is delivered and waits on the user`, 'it is on the user\'s Needs you card; mention it once, no nudging the Session', q);
 }
 
 const STATES: HealthState[] = ['moving', 'stuck', 'waiting', 'done'];

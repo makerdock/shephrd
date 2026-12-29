@@ -116,6 +116,9 @@ export function readDelivery(body: Record<string, unknown>, declared: SessionOut
   return d;
 }
 
+/** A plan-first `pr` request: its plan delivery is an approval step, and the Session goes on to build. */
+export const isPlanStep = (r: Pick<RequestRecord, 'planFirst' | 'outcome'> | null | undefined): boolean => !!r?.planFirst && (!r.outcome || r.outcome === 'pr');
+
 /** Whether a delivered ops result still needs the user to do the last step (a `command`), so it isn't verified yet. */
 export const needsUserStep = (d: OutcomeDelivery) => d.outcome === 'ops' && !!d.command;
 
@@ -124,7 +127,8 @@ export const needsUserStep = (d: OutcomeDelivery) => d.outcome === 'ops' && !!d.
  * The request goes to `review` while the user has a call to make (a plan, an ops step that is theirs), else `done`.
  */
 export function applyDelivery(r: RequestRecord, d: OutcomeDelivery): RequestRecord {
-  r.outcome = d.outcome;
+  // A plan-first `pr` Session delivers its plan as an intermediate approval: its declared outcome stays `pr`.
+  if (!isPlanStep(r)) r.outcome = d.outcome;
   r.delivery = d;
   r.decision = null;
   if (r.status !== 'cancelled') r.status = d.outcome === 'plan' || needsUserStep(d) ? 'review' : 'done';
@@ -145,7 +149,8 @@ export function applyDecision(r: RequestRecord, kind: OutcomeDecisionKind, note:
   if (kind === 'request-changes' && !text) throw new OutcomeError(400, 'Say what to change.');
   const decision: OutcomeDecision = { kind, note: text, at: now, by: 'user' };
   r.decision = decision;
-  if (r.status !== 'cancelled') r.status = kind === 'request-changes' || kind === 'retry' || kind === 'approve-step' ? 'in-progress' : 'done';
+  const building = kind === 'approve' && isPlanStep(r);
+  if (r.status !== 'cancelled') r.status = kind === 'request-changes' || kind === 'retry' || kind === 'approve-step' || building ? 'in-progress' : 'done';
   return decision;
 }
 
@@ -163,13 +168,15 @@ export function approvalMessage(d: OutcomeDelivery, decision: OutcomeDecision, t
 }
 
 /** What the Session is told about the user's decision, or null when it needs no message (it will be closed). */
-export function decisionPrompt(d: OutcomeDelivery, decision: OutcomeDecision): string | null {
+export function decisionPrompt(d: OutcomeDelivery, decision: OutcomeDecision, building = false): string | null {
   const note = decision.note ? `\n\nThe user said: ${decision.note}` : '';
   switch (decision.kind) {
     case 'request-changes':
       return `The user reviewed your plan and asked for changes.${note}\n\nRevise the plan, republish it over the same artifact${d.artifactId ? ` (${d.artifactId})` : ''}, and deliver it again with report_to_workspace status delivered.`;
     case 'approve-step':
       return approvalMessage(d, decision, true);
+    case 'approve':
+      return building ? `[shephrd approval] The user approved your plan${decision.note ? `. They said: ${decision.note}` : ''}. Approved, build it now: implement it in this Session, push, open the PR and report pr-opened. You are done when the PR merges; this approval does not end your Session.` : null;
     case 'retry':
       return `The user asked you to retry the ops work.${note}\n\nFind out what went wrong, do it again, verify it, and deliver again with report_to_workspace status delivered.`;
     default:
@@ -178,11 +185,12 @@ export function decisionPrompt(d: OutcomeDelivery, decision: OutcomeDecision): s
 }
 
 /** One line for the Workspace agent about a decision the user made on a card. */
-export function decisionReport(name: string, orchestratorId: string | null, requestId: string, d: OutcomeDelivery, decision: OutcomeDecision, live: boolean): string {
+export function decisionReport(name: string, orchestratorId: string | null, requestId: string, d: OutcomeDelivery, decision: OutcomeDecision, live: boolean, building = false): string {
   const who = `"${name}"${orchestratorId ? ` [${orchestratorId}]` : ''}`;
   const note = decision.note ? ` Their note: ${decision.note}` : '';
   switch (decision.kind) {
     case 'approve':
+      if (building) return `The user approved the plan from ${who} (request ${requestId}).${note} ${live ? 'Shephrd told it to build now; it keeps running and is done when its PR merges.' : 'Its tab is closed: reopen_session it and tell it to build the approved plan.'} Do not spawn another Session for it.`;
       return `The user approved the plan from ${who} (request ${requestId}).${note} It closes by itself. If they want it built, spawn_session a pr Session from the plan with requestId ${requestId} (the intake gate lets it through now the plan is approved)${d.artifactId ? ` (${d.artifactId})` : ''}.`;
     case 'request-changes':
       return `The user asked ${who} to change its plan (request ${requestId}).${note} ${live ? 'Shephrd sent it the note; it will deliver again.' : 'Its tab is closed: reopen_session it and pass the note on.'}`;
@@ -211,9 +219,11 @@ export const outcomeOf = (r: Pick<RequestRecord, 'outcome'> | null | undefined, 
  * - ops: verified on delivery (no `command` left for the user) unless they asked for a retry, or they marked it done;
  * - answer: delivered.
  */
-export function closeReady(r: Pick<RequestRecord, 'delivery' | 'decision'> | null, selfId?: string | null): string | null {
+export function closeReady(r: Pick<RequestRecord, 'delivery' | 'decision' | 'planFirst' | 'outcome'> | null, selfId?: string | null): string | null {
   const d = r?.delivery;
   if (!d) return null;
+  // A plan-first `pr` Session's plan is a step: approving it never closes the Session (it closes when its PR merges).
+  if (isPlanStep(r)) return null;
   // The delivery and its decision belong to the Session that delivered: another Session on the same request, still
   // building, is never closed by them.
   if (selfId && d.orchestratorId && d.orchestratorId !== selfId) return null;
@@ -238,10 +248,10 @@ export function awaitingUser(r: Pick<RequestRecord, 'delivery' | 'decision'> | n
 }
 
 /** The card title for a delivery. */
-export function deliveryTitle(d: OutcomeDelivery, name: string): string {
+export function deliveryTitle(d: OutcomeDelivery, name: string, planStep = false): string {
   switch (d.outcome) {
     case 'plan':
-      return `Review plan: ${name}`;
+      return planStep ? `Approve plan, then it builds: ${name}` : `Review plan: ${name}`;
     case 'ops':
       return needsUserStep(d) ? `Needs you to act: ${name}` : `Done: ${name}`;
     case 'answer':

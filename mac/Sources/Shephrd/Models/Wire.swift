@@ -1554,6 +1554,8 @@ struct RequestRecord: Codable, Hashable, Sendable, Identifiable {
     /// The intake triage (direct or planned) and the plan registered for it.
     var triage: TriageDecision?
     var planId: String?
+    /// Triage put a plan step in front of its `pr` Session: outcome stays `pr`, approving the plan does not close it.
+    var planFirst: Bool?
     var status: RequestStatus
     @DefaultEmpty var sessions: [RequestSession] = []
     @DefaultEmpty var prs: [RequestPR] = []

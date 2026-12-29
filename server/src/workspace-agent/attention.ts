@@ -28,7 +28,7 @@ import { closeSession, closeTarget, sendToSession, unsaved } from './sessions.ts
 import { nomacLowNow } from '../cloud/nomac.ts';
 import { keptCard } from '../worktrees/sweep.ts';
 import { worktreeSweep } from '../worktrees/live.ts';
-import { applyDecision, approvalMessage, autoCloseReason, awaitingUser, closeReady, decisionPrompt, decisionReport, decisionsFor, deliveryTitle, OutcomeError, outcomeOf, ownPrs } from './outcomes.ts';
+import { applyDecision, approvalMessage, autoCloseReason, awaitingUser, closeReady, decisionPrompt, decisionReport, decisionsFor, deliveryTitle, isPlanStep, OutcomeError, outcomeOf, ownPrs } from './outcomes.ts';
 import { closedTab, getClosed, listClosed, reopenSession, wasReopened } from './archive.ts';
 import { deliverWhenReady } from '../herdr/client.ts';
 import { systemTurn } from '../transcripts/notice.ts';
@@ -1365,7 +1365,10 @@ export class Attention {
     const card = this.find(id);
     const decision = applyDecision(r, kind, note);
     saveRequest(r);
+    const building = kind === 'approve' && isPlanStep(r);
     if (d.outcome === 'plan') setPlanStatus(r.id, kind === 'approve' ? 'approved' : 'draft');
+    // The plan-first Session builds it itself: the plan is being carried out now.
+    if (building) setPlanStatus(r.id, 'dispatched');
     // An approval (or a "not now") of a step is logged: who, when and the exact command, in the ledger (the request's
     // decision) and in the card's Cleared history.
     if ((kind === 'approve-step' || kind === 'not-now') && card) {
@@ -1380,7 +1383,7 @@ export class Attention {
     }
     const oid = d.orchestratorId ?? r.sessions.at(-1)?.orchestratorId ?? null;
     const o = oid ? this.fleet.orchestrators().find((x) => x.id === oid) : undefined;
-    const prompt = decisionPrompt(d, decision);
+    const prompt = decisionPrompt(d, decision, building);
     let sentTo: string | null = null;
     if (prompt && o) {
       await sendToSession(o, prompt, null);
@@ -1393,7 +1396,7 @@ export class Attention {
       // background report), with the exact command, so it can act on it. Nothing runs here.
       agent.send(approvalMessage(d, decision, false));
     } else {
-      agent.report(decisionReport(name, oid, r.id, d, decision, !!o));
+      agent.report(decisionReport(name, oid, r.id, d, decision, !!o, building));
     }
     this.emit({ type: 'request', request: r });
     this.soon();
@@ -2032,7 +2035,7 @@ export class Attention {
           id: `outcome:${r.id}`,
           workspaceId: ws.id,
           kind: d.outcome,
-          title: deliveryTitle(d, name),
+          title: deliveryTitle(d, name, isPlanStep(r)),
           summary: d.summary,
           at: d.deliveredAt,
           // card-targets.ts follows a reopened Session, or points Open at the closed one's transcript.
