@@ -121,6 +121,8 @@ describe('ActionItems', () => {
 });
 
 describe('Action items routes', () => {
+  /** The fixtures are dated 2026-12-14; pinning the clock keeps them inside the 7-day lookback and 14-day keep windows. */
+  const FIXTURE_NOW = Date.parse('2026-12-15T00:00:00Z');
   let server: Server;
   let base = '';
   const sent: { workspaceId: string; text: string }[] = [];
@@ -146,7 +148,7 @@ describe('Action items routes', () => {
   before(async () => {
     const app = express();
     app.use(express.json());
-    app.use(actionItemsRouter(fleet as unknown as Fleet, { store, extract, granolaKey: () => key, fetch: fakeFetch }));
+    app.use(actionItemsRouter(fleet as unknown as Fleet, { store, extract, granolaKey: () => key, fetch: fakeFetch, now: () => FIXTURE_NOW }));
     server = app.listen(0);
     base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
   });
