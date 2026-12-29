@@ -41,6 +41,26 @@ db.exec(`
   CREATE UNIQUE INDEX IF NOT EXISTS attention_recovery_active ON attention_recovery (pr_url) WHERE status IN ('fixing', 'waiting');
 `);
 
+
+/**
+ * What a Session reported `blocked` on: one row per PR and recovery code, with the head it was blocked on. The PR-ready
+ * routine never sends the same recovery again for the same head (`blockedSame`); a push is a new question, and the
+ * user's own Fix button (`retry`) is not stopped by it.
+ */
+db.exec(`CREATE TABLE IF NOT EXISTS attention_blocked (pr_url TEXT NOT NULL, code TEXT NOT NULL, head_sha TEXT, reason TEXT NOT NULL, at INTEGER NOT NULL, PRIMARY KEY (pr_url, code))`);
+
+const BLOCKED_TTL_MS = 7 * 24 * 60 * 60_000;
+
+export function markBlocked(prUrl: string, code: string, headSha: string | null, reason: string, now = Date.now()) {
+  db.prepare(`INSERT OR REPLACE INTO attention_blocked (pr_url, code, head_sha, reason, at) VALUES (?, ?, ?, ?, ?)`).run(prUrl.toLowerCase(), code, headSha, reason.slice(0, 300), now);
+}
+
+/** A Session reported blocked on this code for this head (or an unknown one) lately. */
+export function blockedSame(prUrl: string, code: string, headSha: string | null, now = Date.now()): boolean {
+  const r = db.prepare(`SELECT head_sha, at FROM attention_blocked WHERE pr_url = ? AND code = ?`).get(prUrl.toLowerCase(), code) as { head_sha: string | null; at: number } | undefined;
+  return !!r && now - r.at < BLOCKED_TTL_MS && (!r.head_sha || !headSha || r.head_sha === headSha);
+}
+
 const MIN = 60_000;
 /** How long a Session has to fix it before it comes back to the user. */
 export const FIX_DEADLINE_MS = 60 * MIN;
@@ -637,6 +657,7 @@ export class Recovery {
       const summary = redact(r.summary).slice(0, 600);
       if (r.status === 'blocked') {
         const needs = r.needs?.trim() ? redact(r.needs.trim()).slice(0, 300) : null;
+        markBlocked(row.prUrl, row.code, row.headSha, needs ?? summary, this.now());
         this.escalate(row, needs ?? summary, { tried: summary, userAction: needs ?? summary, askCard: r.askCard });
       } else {
         row.tried = summary;

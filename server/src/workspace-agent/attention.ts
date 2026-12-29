@@ -27,6 +27,7 @@ import { asksUser, markActed, markDone, onActed, phaseOf, showsCards, stillRunni
 import { closeSession, closeTarget, sendToSession, unsaved } from './sessions.ts';
 import { nomacLowNow } from '../cloud/nomac.ts';
 import { keptCard } from '../worktrees/sweep.ts';
+import { activeInfra, infraCardText } from './actions-infra.ts';
 import { worktreeSweep } from '../worktrees/live.ts';
 import { applyDecision, approvalMessage, autoCloseReason, awaitingUser, closeReady, decisionPrompt, decisionReport, decisionsFor, deliveryTitle, OutcomeError, outcomeOf, ownPrs } from './outcomes.ts';
 import { closedTab, getClosed, listClosed, reopenSession, wasReopened } from './archive.ts';
@@ -2135,6 +2136,16 @@ export class Attention {
         // The condition cleared: a dismissal ends with it, so the card shows again if it comes back.
         this.stableKeys.delete('system:nomac-low');
         db.prepare(`DELETE FROM attention_dismissed WHERE id = 'system:nomac-low'`).run();
+      }
+
+      // GitHub Actions can't start jobs (billing, a spending limit, no runner; pr-sweep.ts): one card per GitHub owner, on the first Workspace.
+      if (this.fleet.state.workspaces[0] === ws) {
+        for (const r of activeInfra()) {
+          const id = `system:actions-infra:${r.owner}`;
+          // A dismissal holds until the problem returns after it cleared (a new `since`).
+          this.stableKeys.set(id, { key: `infra|${r.since}`, legacy: '' });
+          items.push({ id, workspaceId: ws.id, kind: 'system', ...infraCardText(r), orchestratorId: null, paneId: null, requestId: null, pr: null, options: [], actions: ['dismiss'] });
+        }
       }
 
       const chat = await this.chatCards(ws.id, ws.orchestrators);

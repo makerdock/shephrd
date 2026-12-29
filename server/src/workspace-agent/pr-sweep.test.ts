@@ -2,6 +2,7 @@ import { after, beforeEach, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import type { AttentionItem, AttentionPr, Orchestrator, SessionPr } from '@shephrd/shared';
 import { db } from '../store/db.ts';
+import { activeInfra, infraCardText, classifyRuns, type RunFact } from './actions-infra.ts';
 import { fixPrompt } from './merge-gate.ts';
 import { rerunDone } from './pr-ctas.ts';
 import {
@@ -19,7 +20,7 @@ import {
   type SweepContext,
   type SweepOwner,
 } from './pr-sweep.ts';
-import { Recovery, verdict, type RecoveryDeps, type RecoveryRow } from './recovery.ts';
+import { Recovery, markBlocked, verdict, type RecoveryDeps, type RecoveryRow } from './recovery.ts';
 
 /**
  * The PR-ready routine (pr-sweep.ts): the per-PR decision table (conflicts first, never a merge), the tick's caps and
@@ -60,6 +61,8 @@ const wipe = () => {
   db.prepare(`DELETE FROM pr_sweep WHERE workspace_id = ?`).run(WS);
   db.prepare(`DELETE FROM pr_sweep_closed WHERE workspace_id = ?`).run(WS);
   db.prepare(`DELETE FROM attention_recovery WHERE workspace_id = ?`).run(WS);
+  db.prepare(`DELETE FROM actions_infra`).run();
+  db.prepare(`DELETE FROM attention_blocked WHERE pr_url LIKE 'https://github.com/billing-org/%' OR pr_url LIKE 'https://github.com/o/sweep/%'`).run();
 };
 beforeEach(wipe);
 after(wipe);
@@ -174,11 +177,30 @@ describe('planTick: one message per Session, capped', () => {
   });
 });
 
+const BILLING_MSG = 'The job was not started because recent account payments have failed or your spending limit needs to be increased. Please check the "Billing & plans" section in your settings';
+const billingRun: RunFact[] = [{ name: 'test', status: 'completed', conclusion: 'failure', annotations: [BILLING_MSG] }];
+const ranRun: RunFact[] = [{ name: 'test', status: 'completed', conclusion: 'success', annotations: [] }];
+
+describe('classifyRuns: Actions infra vs code failures', () => {
+  it('billing annotation, startup_failure and runner annotations are infra', () => {
+    assert.equal(classifyRuns(billingRun).infra?.kind, 'billing');
+    assert.equal(classifyRuns([{ name: 'ci', status: 'completed', conclusion: 'startup_failure', annotations: [] }]).infra?.kind, 'billing');
+    const r = classifyRuns([{ name: 'ci', status: 'completed', conclusion: 'failure', annotations: ['The job was not started because no hosted runners are available'] }]);
+    assert.equal(r.infra?.kind, 'runner');
+  });
+  it('a test failure (even one that mentions billing) is not infra, and a run that ran counts as started', () => {
+    const r = classifyRuns([{ name: 'test', status: 'completed', conclusion: 'failure', annotations: ['billing.test.ts: expected 3, got 4'] }]);
+    assert.equal(r.infra, null);
+    assert.equal(r.started, true);
+    assert.deepEqual(classifyRuns(ranRun), { infra: null, started: true });
+  });
+});
+
 describe('PrSweep: whole passes', () => {
   function world(prs: AttentionPr[], owners: Record<string, SweepOwner | null> = {}) {
     const calls: string[] = [];
     const fixing = new Set<string>();
-    const w = { prs, calls, fixing, updateFails: false };
+    const w = { prs, calls, fixing, updateFails: false, runs: {} as Record<string, RunFact[]> };
     const deps: PrSweepDeps = {
       prs: async () =>
         w.prs.map(
@@ -200,6 +222,7 @@ describe('PrSweep: whole passes', () => {
           calls.push(`update #${ref.number}`);
         },
         rerunFailed: async (ref) => (calls.push(`rerun #${ref.number}`), 1),
+        checkRunFacts: async (ref) => w.runs[`${ref.owner}/${ref.name}#${ref.number}`] ?? [],
         close: async (ref, comment) => void calls.push(`close #${ref.number}: ${comment}`),
       },
       toSession: async (id) => void calls.push(`tell ${id}`),
@@ -238,6 +261,63 @@ describe('PrSweep: whole passes', () => {
     assert.ok(rerunDone(failing.url, failing.headSha));
     assert.match(out.message ?? '', /don't merge_pr these/);
     assert.ok(!w.calls.some((c) => c.includes(`#${ready.number}`)), 'a ready PR is left for the user’s Merge');
+  });
+
+  it('billing failure: no re-run, no dispatch, one card for two PRs of one owner, cleared once checks start', async () => {
+    const a = pr({ checks: 'failing', url: 'https://github.com/billing-org/one/pull/5', number: 5, repo: 'billing-org/one' });
+    const b = pr({ checks: 'failing', url: 'https://github.com/billing-org/two/pull/7', number: 7, repo: 'billing-org/two' });
+    const w = world([a, b]);
+    w.runs['billing-org/one#5'] = billingRun;
+    w.runs['billing-org/two#7'] = billingRun;
+    const out = await w.sweep.run(WS);
+    assert.deepEqual(w.calls.filter((c) => /^(rerun|fix)/.test(c)), []);
+    assert.equal(rerunDone(a.url, a.headSha), false);
+    const cards = activeInfra();
+    assert.equal(cards.length, 1);
+    assert.equal(cards[0]!.owner, 'billing-org');
+    assert.equal(cards[0]!.prs.length, 2);
+    const text = infraCardText(cards[0]!);
+    assert.match(text.summary, /https:\/\/github\.com\/organizations\/billing-org\/settings\/billing/);
+    assert.match(out.message ?? '', /can't start jobs for billing-org/);
+    // Still failing next tick: nothing sent, still one card, no repeated message.
+    const again = await w.sweep.run(WS);
+    assert.deepEqual(w.calls.filter((c) => /^(rerun|fix)/.test(c)), []);
+    assert.equal(activeInfra().length, 1);
+    assert.equal(again.message, null);
+    // Billing fixed: a run starts on a PR of that owner (checks pending or passing) and the card clears.
+    w.prs = [{ ...a, checks: 'pending' }, b];
+    w.runs['billing-org/one#5'] = [{ name: 'test', status: 'in_progress', conclusion: null, annotations: [] }];
+    w.runs['billing-org/two#7'] = ranRun;
+    await w.sweep.run(WS);
+    assert.equal(activeInfra().length, 0);
+  });
+
+  it('a normal test failure still re-runs, then dispatches', async () => {
+    const failing = pr({ checks: 'failing' });
+    const w = world([failing]);
+    w.runs['o/sweep#' + failing.number] = [{ name: 'test', status: 'completed', conclusion: 'failure', annotations: ['Error: expected 1 to equal 2'] }];
+    await w.sweep.run(WS);
+    assert.ok(w.calls.includes(`rerun #${failing.number}`));
+    assert.equal(activeInfra().length, 0);
+    // Same head, re-run done: the Session is sent the failure.
+    const w2 = world([failing]);
+    w2.runs['o/sweep#' + failing.number] = w.runs['o/sweep#' + failing.number]!;
+    await w2.sweep.run(WS);
+    assert.deepEqual(w2.calls.filter((c) => c.startsWith('fix')), [`fix: #${failing.number} checks-failing`]);
+  });
+
+  it('a Session that reported blocked on a failure is not sent the same recovery again', async () => {
+    const failing = pr({ checks: 'failing' });
+    db.prepare(`INSERT OR REPLACE INTO pr_cta_marks (pr_url, kind, value, at) VALUES (?, 'rerun', ?, ?)`).run(failing.url.toLowerCase(), failing.headSha!, NOW);
+    markBlocked(failing.url, 'checks-failing', failing.headSha!, 'needs a secret', NOW);
+    const w = world([failing]);
+    await w.sweep.run(WS);
+    assert.deepEqual(w.calls.filter((c) => c.startsWith('fix')), []);
+    // A new head is a new question.
+    w.prs = [{ ...failing, headSha: 'f'.repeat(40) }];
+    db.prepare(`INSERT OR REPLACE INTO pr_cta_marks (pr_url, kind, value, at) VALUES (?, 'rerun', ?, ?)`).run(failing.url.toLowerCase(), 'f'.repeat(40), NOW);
+    await w.sweep.run(WS);
+    assert.equal(w.calls.filter((c) => c.startsWith('fix')).length, 1);
   });
 
   it('a second pass over the same state sends nothing again', async () => {
