@@ -9,6 +9,12 @@ describe('isOpaqueReasoning', () => {
     assert.equal(isOpaqueReasoning(blob), true);
     assert.equal(isOpaqueReasoning(blob.match(/.{1,64}/g)!.join('\n')), true);
   });
+  it('flags a payload with a dotted version prefix, whole or as a partial stream', () => {
+    const versioned = 'rt1.0.3OQbhmtXDG9UB5GhxWhqymUMTIPGoVxlP5qBDYQDwlK3az726ePHGr4Wp/' + blob;
+    assert.equal(isOpaqueReasoning(versioned), true);
+    assert.equal(mayBeOpaqueReasoning(versioned.slice(0, 20)), true);
+    assert.equal(mayBeOpaqueReasoning(versioned), true);
+  });
   it('keeps readable text, short tokens and code', () => {
     for (const t of ['', 'Let me check the build log first.', 'Thinking', 'abc123', 'The path is server/src/transcripts/eve.ts and it is fine.', '**Plan**\n\n- read the file\n- fix it']) {
       assert.equal(isOpaqueReasoning(t), false, t);

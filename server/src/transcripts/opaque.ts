@@ -3,7 +3,8 @@
  * not readable, so it never becomes a "Reasoning" fold.
  */
 const MIN_OPAQUE_LEN = 32;
-const BASE64_TOKEN = /^[A-Za-z0-9+/_=-]+$/;
+// With "." as well: a payload can carry a dotted version prefix ("rt1.0.3OQbhmt…"), and one dot kept the whole blob readable.
+const BASE64_TOKEN = /^[A-Za-z0-9+/_=.-]+$/;
 
 /** True when `text` is an opaque payload: at least one long run of base64-alphabet characters and no readable words. */
 export function isOpaqueReasoning(text: string): boolean {
