@@ -1495,6 +1495,12 @@ export interface AttentionItem {
    * "conflicts": the card offers "Fix conflicts" (`POST /attention/fix`).
    */
   mergeBlocker?: string | null;
+  /**
+   * Only with `mergeBlocker` "checks failing": the owner's GitHub Actions can't start jobs (billing, spending limit, no
+   * runner; actions-infra.ts), so the failure is not the code's. The apps offer "Merge anyway" behind a confirm
+   * (`POST /attention/merge` `{anyway: true}`, which re-checks the runs). Absent otherwise.
+   */
+  mergeInfra?: boolean;
   /** For `blocked`/`approval`: the choices, answered via `/agents/:paneId/prompt/answer` or `/workspaces/:id/agent/approval`. */
   options: { key: string; label: string; description: string | null }[];
   /** `approve` … `acknowledge`: the outcome decisions this card offers (`OUTCOME_DECISIONS`, outcomes.ts). */

@@ -511,22 +511,27 @@ struct NeedsYouCard: View {
         if !mergeArmed { DismissSplitButton(item: item, compact: compact, quiet: quiet) }
     }
 
-    /// Any card with a PR: Merge (two taps), Fix checks, or a lock; then Open when there is no Merge.
+    /// Any card with a PR: Merge (two taps), or why it can't merge and Fix / Merge anyway; then Open.
     @ViewBuilder private var trailingActions: some View {
         // Any card with a PR: Merge (two taps), or why not as a muted chip.
         if item.pr != nil { CardMergeSlot(item: item, armed: $mergeArmed) }
         if let pr = item.pr, OpenBoardButton.shows(mergeArmed: mergeArmed) { OpenBoardButton(repo: pr.repo, number: pr.number, url: pr.url) }
         // An orphan system card: Stop (two taps), the only way Shephrd ever signals the process.
         if item.canStopOrphan { OrphanStopButton(item: item) }
-        // A merged or closed PR's card: its ✓ and Dismiss are the actions, no primary Open.
-        if !item.prSettled, item.pr == nil || !(item.canMerge || store.mergeProgress[AppStore.mergeKey(item)] != nil),
+        // A merged or closed PR's card: its ✓ and Dismiss are the actions, no Open.
+        // Open stays on every PR card: the aqua primary when nothing can be merged, an outlined secondary beside Merge
+        // (hidden while the confirm is open, which needs the width).
+        let merging = item.canMerge || store.mergeProgress[AppStore.mergeKey(item)] != nil
+        if !item.prSettled, !mergeArmed,
            item.kind == .done || (item.kind == .pr && item.actions.contains("open")),
            store.canOpenSession(item) || item.pr != nil {
+            let secondary = item.pr != nil && merging
             Button { store.openAttention(item) } label: {
-                // Aqua: the one button that answers is the aqua field with `onField` text.
-                Text("Open").font(Theme.font(13, .semibold)).foregroundStyle(Theme.onField).lineLimit(1)
+                // Aqua: the one button that answers is the aqua field with `onField` text; beside Merge it is outlined.
+                Text("Open").font(Theme.font(13, .semibold)).foregroundStyle(secondary ? Theme.textStrong : Theme.onField).lineLimit(1)
                     .padding(.horizontal, 18).padding(.vertical, 8)
-                    .background(Capsule().fill(Theme.field))
+                    .background(secondary ? AnyShapeStyle(Color.clear) : AnyShapeStyle(Theme.field), in: Capsule())
+                    .overlay(Capsule().strokeBorder(secondary ? Theme.line : Color.clear))
                     .fixedSize()
             }
             .buttonStyle(CardPressStyle())

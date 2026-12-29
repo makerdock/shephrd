@@ -161,13 +161,15 @@ struct PRStateBadge: View {
 
 /// The Needs-you card's Merge button (lock, white pill), shared with the chat's PR card. `MergeControl`'s first step.
 struct MergeButton: View {
+    /// "Merge anyway" on a PR whose checks failed only because Actions couldn't run (`MergeButtonState.blockedInfra`).
+    var title = "Merge"
     var action: () -> Void
 
     var body: some View {
         Button(action: action) {
             HStack(spacing: 6) {
                 Image(systemName: "lock.fill").font(.system(size: 10))
-                Text("Merge").font(Theme.font(13, .semibold))
+                Text(title).font(Theme.font(13, .semibold)).lineLimit(1).fixedSize()
             }
         }
         // Aqua redesign: a PR that is ready is waiting on you, so Merge is the one aqua button (the mocks' `Merge`
@@ -227,6 +229,9 @@ struct MergeControl: View {
     var label: String
     /// `owner/repo #n · title`, the confirm's tooltip.
     var detail: String
+    /// "Merge anyway": checks failed only because Actions couldn't run. Same inline confirm, worded for the override, and
+    /// `anyway` goes to the server, which re-reads the runs before it lets the PR through.
+    var anyway = false
     /// The confirm row is showing. The card owns it so it can make room (the Needs-you footer hides Dismiss meanwhile).
     @Binding var armed: Bool
     @FocusState private var focused: Bool
@@ -236,7 +241,7 @@ struct MergeControl: View {
         Group {
             switch phase {
             case .idle:
-                MergeButton { armed = true }
+                MergeButton(title: anyway ? "Merge anyway" : "Merge") { armed = true }
             case .confirming:
                 confirmRow
             case .merging:
@@ -283,7 +288,7 @@ struct MergeControl: View {
         HStack(spacing: 8) {
             // The words give way before the number does: "Squash-merge #99999?", then "Merge #99999?" on a narrow card.
             ViewThatFits(in: .horizontal) {
-                ForEach(["Squash-merge \(label)?", "Merge \(label)?"], id: \.self) { words in
+                ForEach(anyway ? ["Merge \(label) with failing checks?", "Merge \(label) anyway?"] : ["Squash-merge \(label)?", "Merge \(label)?"], id: \.self) { words in
                     Text(words).font(Theme.font(12.5, .medium)).foregroundStyle(Theme.textStrong).lineLimit(1).fixedSize()
                 }
                 Text("\(label)?").font(Theme.font(12.5, .medium)).foregroundStyle(Theme.textStrong).lineLimit(1)
@@ -344,7 +349,7 @@ struct MergeControl: View {
 
     private func confirm() {
         armed = false
-        store.merge(item)
+        store.merge(item, anyway: anyway)
     }
 
     private func cancel() { armed = false }

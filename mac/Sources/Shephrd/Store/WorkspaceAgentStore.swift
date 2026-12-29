@@ -58,10 +58,11 @@ extension APIClient {
 
     /// Squash-merges the item's PR. `url` pins the PR the confirm showed (the server refuses any other). Returns the
     /// server's `output`.
-    func mergeAttention(id: String, url: String?) async throws -> String {
+    func mergeAttention(id: String, url: String?, anyway: Bool = false) async throws -> String {
         struct Out: Decodable { var output: String?; var error: String? }
-        var body = ["id": id]
-        if let url { body["url"] = url }
+        // `anyway` is sent only when true: the server reads anything else as a plain Merge.
+        struct Body: Encodable { var id: String; var url: String?; var anyway: Bool? }
+        let body = Body(id: id, url: url, anyway: anyway ? true : nil)
         let out = try await send(Out.self, "POST", "attention/merge", body: body, timeout: APIClient.slowTimeout)
         return out.output ?? out.error ?? "Merged"
     }
@@ -409,7 +410,7 @@ extension AppStore {
 
     /// Squash-merges after the card's inline confirm (`MergeControl`). Progress and the result show on the card through
     /// `mergeProgress`; a merged Needs-you card stays up briefly with its ✓ before the list drops it.
-    func merge(_ item: AttentionItem) {
+    func merge(_ item: AttentionItem, anyway: Bool = false) {
         let key = Self.mergeKey(item)
         guard mergeProgress[key] != .merging else { return }
         mergeProgress[key] = .merging
@@ -424,7 +425,7 @@ extension AppStore {
             }
             mergeFailures[key] = nil
             do {
-                _ = try await api.mergeAttention(id: item.id, url: item.pr?.url)
+                _ = try await api.mergeAttention(id: item.id, url: item.pr?.url, anyway: anyway)
                 mergeProgress[key] = .merged
                 try? await Task.sleep(for: .seconds(1.5))
                 await loadAttention(workspaceId: item.workspaceId)

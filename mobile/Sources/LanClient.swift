@@ -391,8 +391,10 @@ final class LanClient: @unchecked Sendable {
     /// `gh pr merge` can take a while, so this waits longer than the session's 15 s.
     /// A refusal or `gh` failure throws `MergeRefused` (`AttentionMergeError`: one plain line, `gh`'s words for Details,
     /// the card read again).
-    func mergeAttention(id: String, url: String) async throws {
-        let (data, response) = try await session.data(for: request("POST", "api/attention/merge", body: ["id": id, "url": url], timeout: 75))
+    func mergeAttention(id: String, url: String, anyway: Bool = false) async throws {
+        struct Body: Encodable { var id: String; var url: String; var anyway: Bool? }
+        let body = Body(id: id, url: url, anyway: anyway ? true : nil)
+        let (data, response) = try await session.data(for: request("POST", "api/attention/merge", body: body, timeout: 75))
         guard let http = response as? HTTPURLResponse, !(200..<300).contains(http.statusCode) else { return }
         if http.statusCode == 401 && token != nil { throw Failure.unauthorized }
         if let e = try? JSONDecoder().decode(AttentionMergeError.self, from: data) { throw MergeRefused(error: e) }

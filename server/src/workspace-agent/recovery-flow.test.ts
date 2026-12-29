@@ -293,3 +293,32 @@ test('automatic recovery of failing checks: a normal failure is sent, billing is
     checkRuns.fn = null;
   }
 });
+
+test('Merge anyway: failing checks pass only when the runs show Actions never started them', async () => {
+  const bill = 'https://github.com/o/rec-a/pull/71';
+  const runs: Record<string, unknown[]> = { 71: billing };
+  checkRuns.fn = async (ref) => runs[String(ref.number)] as never;
+  const now = Date.now;
+  try {
+    set({ prs: { [bill]: view(71, failingChecks) } });
+    const w = setup('wRec7', [tab('wRec7', 1, { plan: plan(bill) })], null);
+    await w.until(() => activeInfra().length === 1 && !!w.card('wRec7', `pr:${bill}`), 'the card, with its owner flagged as infra');
+    await w.rebuild();
+    assert.equal(w.card('wRec7', `pr:${bill}`)?.mergeInfra, true, 'the card offers Merge anyway');
+    // Without `anyway`, a failing PR is refused as before.
+    await assert.rejects(w.attention.merge(`pr:${bill}`, bill));
+    // The runs now show a real failure (the probe cache is a minute old): refused, nothing merged.
+    runs[71] = codeFail;
+    Date.now = () => now() + 70_000;
+    await assert.rejects(w.attention.merge(`pr:${bill}`, bill, { anyway: true }), /Can't merge anyway/);
+    assert.deepEqual(merged().filter((u) => u === bill), []);
+    // Jobs never started: it goes through.
+    runs[71] = billing;
+    Date.now = () => now() + 140_000;
+    await w.attention.merge(`pr:${bill}`, bill, { anyway: true });
+    assert.deepEqual(merged().filter((u) => u === bill), [bill]);
+  } finally {
+    Date.now = now;
+    checkRuns.fn = null;
+  }
+});

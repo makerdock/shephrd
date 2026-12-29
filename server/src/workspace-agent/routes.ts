@@ -801,11 +801,12 @@ export function workspaceAgentRouter(fleet: Fleet, prompts: PromptParser) {
   // Merge a card's PR (you confirmed it on the card). Also on the LAN for a paired phone (lan/app.ts): `url` pins the PR
   // the confirm showed, and the PR is re-read and refused unless it is open, not a draft, without conflicts and not failing.
   // A refusal or a `gh` failure answers `AttentionMergeError`: one plain line, `gh`'s words under `detail`, and the card
-  // with its PR read again, so the card shows what is true now.
+  // with its PR read again, so the card shows what is true now. `anyway: true` (the card's "Merge anyway", only offered with
+  // `mergeInfra`) lets failing checks through only when their runs show Actions never started them (not code failures).
   r.post('/attention/merge', async (req, res) => {
     const url = typeof req.body?.url === 'string' ? req.body.url : null;
     try {
-      res.json({ ok: true, output: await attention.merge(String(req.body?.id ?? ''), url) });
+      res.json({ ok: true, output: await attention.merge(String(req.body?.id ?? ''), url, { anyway: req.body?.anyway === true }) });
     } catch (err) {
       const body: AttentionMergeError =
         err instanceof MergeError ? { error: err.message, detail: err.detail, item: err.item, recoveryId: err.recoveryId } : { error: "Couldn't merge. Try again.", detail: (err as Error).message.slice(0, 1200), item: null };

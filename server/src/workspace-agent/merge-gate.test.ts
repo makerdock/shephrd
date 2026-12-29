@@ -1,6 +1,7 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import type { AttentionItem, AttentionPr } from '@shephrd/shared';
+import { raiseInfra, clearInfra } from './actions-infra.ts';
 import { fixPrompt, friendlyMergeError, gateMerge, mergeBlocker, mergeChoice, mergeDetail, pickCardPr, prRefUrls, settled } from './merge-gate.ts';
 
 const pr = (p: Partial<AttentionPr> = {}): AttentionPr => ({
@@ -139,5 +140,23 @@ describe('merge gate', () => {
     assert.ok(c.includes(p.url));
     assert.ok(fixPrompt('checks', p).includes(p.url));
     assert.match(fixPrompt('checks', p), /failing checks/);
+  });
+});
+
+describe('merge gate: infra hint', () => {
+  it('flags failing checks as mergeInfra only while the owner has an Actions infra row', () => {
+    clearInfra('o');
+    assert.equal(gateMerge(card(pr({ checks: 'failing' }), ['open'])).mergeInfra, undefined);
+    raiseInfra('o', 'billing', 'not started', 'https://github.com/o/r/pull/12');
+    try {
+      const c = gateMerge(card(pr({ checks: 'failing' }), ['open']));
+      assert.equal(c.mergeInfra, true);
+      assert.equal(c.mergeBlocker, 'checks failing');
+      assert.ok(!c.actions.includes('merge'), 'still blocked: Merge anyway is a separate, confirmed ask');
+      assert.equal(gateMerge(card(pr({ checks: 'failing', mergeable: false }), ['open'])).mergeInfra, undefined, 'conflicts are not infra');
+      assert.equal(gateMerge(card(pr(), ['open'])).mergeInfra, undefined, 'green needs no override');
+    } finally {
+      clearInfra('o');
+    }
   });
 });

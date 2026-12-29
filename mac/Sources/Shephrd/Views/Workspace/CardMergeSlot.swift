@@ -5,9 +5,10 @@ import SwiftUI
 /// in place, the same `/attention/merge` path as the chat's PR card). Not mergeable: the server's reason
 /// (`AttentionItem.mergeBlocker`) as a muted chip. It stays a `MergeControl` once a merge has started, so the card
 /// shows the spinner, the ✓ or the error until the feed drops it.
-/// Now: the PR row above already shows why (its checks, Draft, Conflicts or Merged pill), so the footer doesn't say it
-/// again: failing checks with a live Session offer "Fix checks", anything else is a compact lock with the reason in its
-/// tooltip (`MergeBlockedIcon`), which keeps a narrow sidebar's footer on one or two clean rows.
+/// A blocked PR says why in one visible line ("Checks failing", "Has conflicts", "Draft": `MergeButtonState`), next to
+/// "Fix checks" / "Fix conflicts" when a Session can take it. When the checks failed only because Actions couldn't run
+/// (billing, runner: `AttentionItem.mergeInfra`) there is no code to fix, so it offers "Merge anyway" instead, with its
+/// own inline confirm; the server re-reads the runs before it lets that through.
 /// Live: the PR is read again whenever the card comes into view (`NeedsYouCard`, `AppStore.refreshCardPr`), so a PR
 /// merged or closed elsewhere shows "✓ Merged #n" / "Closed" (Dismiss is next to it), and a conflicting one offers
 /// "Fix conflicts" (`FixButton`) instead of a Merge that would fail.
@@ -17,12 +18,30 @@ struct CardMergeSlot: View {
     @Binding var armed: Bool
 
     var body: some View {
-        if item.prSettled {
+        // The mapping is `MergeButtonState` (Wire.swift, unit-tested); a merge in flight keeps the control on screen
+        // so the spinner, the ✓ or the error shows until the feed drops the card.
+        let inFlight = store.mergeProgress[AppStore.mergeKey(item)] != nil
+        switch item.mergeButtonState {
+        case .settled:
             SettledPRBadge(item: item)
-        } else if item.canMerge || store.mergeProgress[AppStore.mergeKey(item)] != nil {
+        case .ready:
             MergeControl(item: item, label: item.prLabel, detail: detail, armed: $armed)
-        } else if item.pr != nil, let reason = item.mergeBlocker {
-            if store.canFix(item) { FixButton(item: item) } else { MergeBlockedIcon(reason: reason) }
+        case _ where inFlight:
+            MergeControl(item: item, label: item.prLabel, detail: detail, anyway: item.mergeInfra == true, armed: $armed)
+        case .blocked(let reason):
+            // The reason in words (the PR row's pill alone is easy to miss), and Fix when a Session can take it.
+            HStack(spacing: 8) {
+                MergeBlockedChip(reason: reason)
+                if store.canFix(item) { FixButton(item: item) }
+            }
+        case .blockedInfra(let reason):
+            // Checks never ran (billing or runner), so a Session can't fix them: say so, and offer Merge anyway.
+            HStack(spacing: 8) {
+                if !armed { MergeBlockedChip(reason: reason) }
+                MergeControl(item: item, label: item.prLabel, detail: detail, anyway: true, armed: $armed)
+            }
+        case .hidden:
+            EmptyView()
         }
     }
 
@@ -49,22 +68,6 @@ struct MergeBlockedChip: View {
         .help("Can't merge yet: \(reason)")
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("Can't merge: \(reason)")
-    }
-}
-
-/// Why Merge is held back, as a compact lock where it would be: the reason is in the tooltip, since the PR row above
-/// already shows it as a pill.
-struct MergeBlockedIcon: View {
-    var reason: String
-
-    var body: some View {
-        Image(systemName: "lock.fill").font(.system(size: 10, weight: .semibold))
-            .foregroundStyle(Theme.textFaint)
-            .frame(width: 28, height: 28)
-            .background(Circle().strokeBorder(Theme.line))
-            .help("Can't merge yet: \(reason)")
-            .accessibilityElement(children: .ignore)
-            .accessibilityLabel("Can't merge: \(reason)")
     }
 }
 

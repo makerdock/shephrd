@@ -941,7 +941,7 @@ export class Attention {
    * merge choice), and the Workspace agent hears about it; a PR, done or blocked card goes on the next rebuild, and the
    * Session auto-closes as any merged one does.
    */
-  async merge(id: string, url?: string | null): Promise<string> {
+  async merge(id: string, url?: string | null, opts: { anyway?: boolean } = {}): Promise<string> {
     const item = this.find(id);
     if (!item?.pr) throw new MergeError('This card has no PR to merge.', null, null);
     const prUrl = item.pr.url;
@@ -960,7 +960,12 @@ export class Attention {
       this.resolveMerged(item, pr);
       return 'already merged';
     }
-    if (mergeBlocker(pr)) throw await this.recoverMerge(item, pr, mergeFailureCode(pr, ''), friendlyMergeError(pr, ''), null);
+    const blocker = mergeBlocker(pr);
+    if (blocker && !(blocker === 'checks failing' && opts.anyway && (await this.checksFailOnlyForInfra(pr)))) {
+      // "Merge anyway" was asked for but the runs are code failures (or unreadable): refuse in plain words, no recovery run.
+      if (blocker === 'checks failing' && opts.anyway) throw new MergeError("Can't merge anyway: the failing checks ran and failed, they are not a billing or runner problem.", null, this.find(id));
+      throw await this.recoverMerge(item, pr, mergeFailureCode(pr, ''), friendlyMergeError(pr, ''), null);
+    }
     const method = process.env.SHEPHRD_MERGE_METHOD ?? 'squash';
     let out: { stdout: string; stderr: string };
     try {
@@ -983,6 +988,13 @@ export class Attention {
     await this.applyPr({ ...pr, state: 'merged' });
     this.resolveMerged(item, pr);
     return (out.stdout || out.stderr).trim();
+  }
+
+  /** The head's check runs say Actions never started the jobs and nothing really failed (actions-infra.ts). Read fresh, never from the card. */
+  private async checksFailOnlyForInfra(pr: AttentionPr): Promise<boolean> {
+    if (!pr.headSha) return false;
+    const probe = await probePr(pr.url, pr.headSha);
+    return !!probe?.infra && !probe.codeFailing;
   }
 
   /**
