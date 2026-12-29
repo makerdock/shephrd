@@ -51,6 +51,10 @@ struct CopyField: View {
 enum PairCommand {
     static func cli(mac: Bool) -> String { mac ? "shephrd pair --scope full" : "shephrd pair" }
     static func npm(mac: Bool) -> String { mac ? "npm run pair -- --scope full" : "npm run pair" }
+    /// For a box with no Shephrd yet (or no `shephrd` on PATH): downloads `deploy/vps/install.sh` and runs it (the URL
+    /// `deploy/vps/cloud-init.yaml` uses). Saved to a file first, not piped: the script reads secrets from a stdin
+    /// that is not a terminal. It is idempotent, and its first full install prints the Mac's pairing link itself.
+    static let install = "curl -fsSL https://raw.githubusercontent.com/makerdock/shephrd/main/deploy/vps/install.sh -o shephrd-install.sh && sudo bash shephrd-install.sh"
 }
 
 /// Numbered steps for getting a pairing code from a shell on the server, each command one click to copy.
@@ -65,6 +69,8 @@ struct PairCommandSteps: View {
             step(1, "On the server, run:") {
                 CopyField(text: PairCommand.cli(mac: mac))
                 CopyField(text: PairCommand.npm(mac: mac), label: "Or, in the server's Shephrd folder")
+                // A box that has no Shephrd yet (a new remote server) has neither command: this one puts it there.
+                CopyField(text: PairCommand.install, label: "No shephrd there yet? Install it first (Ubuntu or Debian)")
             }
             step(2, then) { EmptyView() }
         }
