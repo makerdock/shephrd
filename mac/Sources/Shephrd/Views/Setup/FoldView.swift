@@ -42,6 +42,12 @@ enum FlockLayout {
                 FoldDot(label: "Work", place: entering ? .fold : .out)]
     }
 
+    /// The whole flock in one place: under the crook it is the logo (the welcome screen), out on the grass it is the
+    /// start of setup.
+    static func dots(all place: FoldDot.Place) -> [FoldDot] {
+        ["GitHub", "Agent", "Work"].map { FoldDot(label: $0, place: place) }
+    }
+
     /// Two dots never stand on one spot: the second one at the gate waits a step behind.
     static func x(_ i: Int, in dots: [FoldDot]) -> CGFloat {
         let ahead = dots[i].place == .gate && dots[..<i].contains { $0.place == .gate }
@@ -79,6 +85,8 @@ struct FoldView: View {
     var dots: [FoldDot]
     /// The dot whose row the pointer is on: it hops once.
     var hovered: Int?
+    /// The names under the dots. Off, the picture is the bare mark (the welcome screen); they fade in when it turns on.
+    var showLabels = true
     var width: CGFloat = 380
     @Environment(\.renderingSnapshot) private var rendering
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -88,7 +96,7 @@ struct FoldView: View {
 
     var body: some View {
         Group {
-            if rendering { still } else { FoldLayers(dots: dots, hovered: hovered, scale: k, reduceMotion: reduceMotion, dark: scheme == .dark) }
+            if rendering { still } else { FoldLayers(dots: dots, hovered: hovered, showLabels: showLabels, scale: k, reduceMotion: reduceMotion, dark: scheme == .dark) }
         }
         .frame(width: width, height: FlockLayout.height * k + 26)
         .accessibilityElement(children: .ignore)
@@ -107,6 +115,7 @@ struct FoldView: View {
                     .position(x: FlockLayout.x(i, in: dots) * k, y: FlockLayout.dotY * k)
                 Text(d.label).font(Theme.font(11.5, .medium)).foregroundStyle(d.place == .out ? Theme.text : Theme.textStrong)
                     .fixedSize()
+                    .opacity(showLabels ? 1 : 0)
                     .position(x: FlockLayout.x(i, in: dots) * k, y: FlockLayout.dotY * k + r + 14)
             }
         }
@@ -116,6 +125,7 @@ struct FoldView: View {
 private struct FoldLayers: NSViewRepresentable {
     var dots: [FoldDot]
     var hovered: Int?
+    var showLabels = true
     var scale: CGFloat
     var reduceMotion: Bool
     /// The view's appearance: the layers hold plain `CGColor`s, so `Theme`'s colours are resolved for it here, and
@@ -134,6 +144,7 @@ private struct FoldLayers: NSViewRepresentable {
         var flock: [Sheep] = []
         var hovered: Int?
         var still: Bool?
+        var labelled: Bool?
         override var isFlipped: Bool { true }
         override func hitTest(_ point: NSPoint) -> NSView? { nil }
 
@@ -195,7 +206,18 @@ private struct FoldLayers: NSViewRepresentable {
             if s.place != d.place || v.still != reduceMotion { graze(s, d.place, index: i) }
             s.place = d.place
             s.x = x
+            // The names fade in or out with `showLabels` (the first pass just sets them).
+            let opacity: Float = showLabels ? 1 : 0
+            if let was = v.labelled, was != showLabels {
+                let a = CABasicAnimation(keyPath: "opacity")
+                a.fromValue = s.label.presentation()?.opacity ?? (was ? 1 : 0)
+                a.toValue = opacity
+                a.duration = reduceMotion ? 0.12 : 0.5
+                s.label.add(a, forKey: "label")
+            }
+            s.label.opacity = opacity
         }
+        v.labelled = showLabels
         v.still = reduceMotion
         if hovered != v.hovered {
             v.hovered = hovered

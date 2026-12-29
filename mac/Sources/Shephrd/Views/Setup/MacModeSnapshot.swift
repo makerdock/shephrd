@@ -14,7 +14,8 @@ enum MacModeSnapshot {
         var ok = true
 
         let (fresh, _) = registry(mode: nil)
-        ok = draw(MacModeView(), fresh, out.appendingPathComponent("1-onboarding.png")) && ok
+        ok = draw(MacModeView(), fresh, out.appendingPathComponent("0-welcome.png")) && ok
+        ok = draw(MacModeView(welcome: false), fresh, out.appendingPathComponent("1-onboarding.png")) && ok
         ok = draw(MacModeView(choice: .connect, link: link), fresh, out.appendingPathComponent("2-connect-link.png")) && ok
         ok = draw(MacModeView(choice: .connect, byHand: true, address: "https://example-host.tail1234.ts.net:4859", code: "K7QM2-XR9TB"), fresh,
                   out.appendingPathComponent("3-connect-by-hand.png")) && ok
@@ -22,6 +23,7 @@ enum MacModeSnapshot {
                               error: ServerPairing.Failure.certificateMismatch.errorDescription), fresh,
                   out.appendingPathComponent("4-connect-error.png")) && ok
         ok = draw(MacModeView(choice: .local), fresh, out.appendingPathComponent("5-run-locally.png")) && ok
+        ok = draw(MacModeView(choice: .local, serverInstalled: true), fresh, out.appendingPathComponent("5b-run-locally-server-found.png")) && ok
 
         let (client, _) = registry(mode: .client)
         ok = draw(settings, client, out.appendingPathComponent("6-settings-client.png"), size: NSSize(width: 640, height: 240)) && ok
