@@ -520,8 +520,7 @@ says Actions can't start jobs and links `https://github.com/organizations/<owner
 up the routine also reads the owner's other PRs; the card clears as soon as one of their check runs really runs
 (in progress, or finished with a conclusion that isn't `startup_failure`), after which failing checks behave as above again.
 Only runs of the GitHub Actions app (`github-actions`) are judged: another app's check (Vercel…) neither raises nor
-clears the card. Matching is `startup_failure` first, then case-insensitive GitHub phrases ("recent account payments have
-failed", "spending limit", "not started because", no hosted runners, runner unavailable); a billing annotation is quoted
+clears the card. Matching is `startup_failure` first, then an annotation that says the job was "not started" ("The job was not started because recent account payments have failed or your spending limit needs to be increased", no hosted runners, runner unavailable); billing or runner words alone, as in a test's failure message, stay a code failure; a billing annotation is quoted
 over the generic startup line. A PR with an infra failure **and** a real code failure still takes the code path (rerun,
 then the Session) next to the card. The automatic recovery in `attention.ts` (the card's own "checks failing" dispatch)
 goes through the same read (`probePr`) and the same blocked check, so it can't send what the routine wouldn't. A card nobody refreshed for 48 h is dropped. **Blocked is final for a head**: once a Session reports `blocked` on a

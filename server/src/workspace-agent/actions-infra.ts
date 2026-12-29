@@ -30,11 +30,11 @@ export interface ActionsProbe {
 }
 
 const BILLING = /recent account payments (?:have )?failed|spending limit|billing issue|payments? (?:have |has )?failed/i;
-const NOT_STARTED =
-  /not started because|the job was not started|no (?:hosted |self-hosted )?runners? (?:are |is )?(?:available|online|matching|found)|(?:hosted )?runners? (?:is |are )?(?:currently )?(?:not available|unavailable)|waiting for a runner to come online/i;
+/** The context that makes a phrase infra: GitHub says the job was never started. A test message alone ("expected spending limit to be 100") is code. */
+const NOT_STARTED = /\b(?:was )?not started\b/i;
 
 /** Whether an annotation says the job was never started (billing, a spending limit, no runner). */
-export const notStarted = (text: string): boolean => BILLING.test(text) || NOT_STARTED.test(text);
+export const notStarted = (text: string): boolean => NOT_STARTED.test(text);
 
 const isActions = (r: RunFact) => r.app === undefined || r.app === null || r.app === 'github-actions';
 

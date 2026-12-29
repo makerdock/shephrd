@@ -199,8 +199,15 @@ describe('classifyRuns: Actions infra vs code failures', () => {
 describe('classifyRuns: wording, apps, mixed failures', () => {
   const run = (annotations: string[], conclusion: string | null = 'failure', app: string | null = 'github-actions'): RunFact => ({ name: 'x', status: 'completed', conclusion, annotations, app });
   it('known GitHub wording variants, case-insensitive, are infra', () => {
-    for (const text of ['Job NOT STARTED BECAUSE your account is locked', 'No hosted runners are available for this job', 'The hosted runner is currently unavailable', 'Your Spending Limit needs to be increased'])
+    for (const text of ['Job NOT STARTED BECAUSE your account is locked', 'The job was not started because no hosted runners are available', 'The job was not started because the hosted runner is currently unavailable', 'The job was not started: your Spending Limit needs to be increased'])
       assert.ok(classifyRuns([run([text])]).infra, text);
+  });
+  it('a real test failure that mentions billing words, with no "not started" context, stays code', () => {
+    for (const text of ['expected spending limit to be 100', 'AssertionError: recent account payments have failed', 'No hosted runners are available (fixture)']) {
+      const r = classifyRuns([run([text])]);
+      assert.equal(r.infra, null, text);
+      assert.equal(r.codeFailing, true, text);
+    }
   });
   it('a Vercel annotation mentioning a spending limit is not Actions billing, and a passing Vercel run clears nothing', () => {
     assert.equal(classifyRuns([run(['Your spending limit was reached'], 'failure', 'vercel')]).infra, null);
