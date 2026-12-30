@@ -25,6 +25,7 @@ const args = process.argv.slice(2);
 const [cmd, sub, url] = args;
 const state = JSON.parse(fs.readFileSync(${JSON.stringify(stateFile)}, 'utf8'));
 if (cmd === 'pr' && sub === 'view' && state.prs[url]) process.stdout.write(JSON.stringify(state.prs[url]));
+else if (cmd === 'pr' && sub === 'comment' && state.failComment) { process.stderr.write('comment failed'); process.exit(1); }
 else if (cmd === 'pr' && (sub === 'merge' || sub === 'comment') && state.prs[url]) {
   fs.appendFileSync(${JSON.stringify(logFile)}, JSON.stringify(args) + '\\n');
   if (sub === 'merge') { state.prs[url].state = 'MERGED'; fs.writeFileSync(${JSON.stringify(stateFile)}, JSON.stringify(state)); }
@@ -37,14 +38,14 @@ process.env.PATH = `${bin}:${process.env.PATH}`;
 
 const { mergePr } = await import('./attention.ts');
 const { checkRuns } = await import('./actions-infra.ts');
-const { headShaOf, recordApprovalFromDecision, approvalFor } = await import('./merge-approvals.ts');
+const { headShaOf, noteCardHead, recordApprovalFromDecision, approvalFor, APPROVAL_TTL_MS } = await import('./merge-approvals.ts');
 
 const root = mkdtempSync(path.join(tmpdir(), 'shephrd-ws-pass-'));
 execFileSync('git', ['init', '-q', root]);
 execFileSync('git', ['-C', root, 'remote', 'add', 'origin', 'https://github.com/o/c.git']);
 
 const BILLING = 'The job was not started because recent account payments have failed or your spending limit needs to be increased.';
-const infraRun = (name: string) => ({ name, status: 'completed', conclusion: 'failure', annotations: [BILLING], app: 'github-actions' });
+const infraRun = (name: string) => ({ name, status: 'completed', conclusion: 'failure', annotations: [BILLING], app: 'github-actions', steps: 0 });
 let n = 200;
 /** A PR whose three jobs all failed at start-up, head `sha`. `patch` changes the gh view; `runs` replaces the check runs. */
 function setup(sha: string, patch: Record<string, unknown> = {}, runs: unknown[] = [infraRun('lint'), infraRun('test'), infraRun('build')], failing = runs.length) {
@@ -66,15 +67,20 @@ function existsState() {
 }
 const readState = () => JSON.parse(readFileSync(stateFile, 'utf8')) as { prs: Record<string, Record<string, unknown>> };
 
-/** The user picks "merge" on a card that names this PR, while the PR's head is `seenSha`. */
-function approve(url: string, seenSha: string, label = 'Apply migration 0022 and merge PR for me'): void {
-  headShaOf.fn = () => seenSha;
+/** The user picks a choice on a card that names this PR. The card showed head `seenSha`; the PR cache holds `cacheSha`. */
+function pick(url: string, seenSha: string, label: string, opts: { cacheSha?: string; now?: number } = {}) {
+  headShaOf.fn = () => opts.cacheSha ?? seenSha;
+  const id = `req_${Math.random().toString(36).slice(2)}`;
+  noteCardHead(`ask:${id}`, url, seenSha);
   const r = {
-    id: `req_${Math.random().toString(36).slice(2)}`,
+    id,
     workspaceId: 'wPass',
     chat: { kind: 'decision', question: 'Merge?', choices: [{ key: 'merge', label }, { key: 'wait', label: 'Not yet' }], refs: [{ kind: 'pr', label: '#14', url }], chosen: 'merge' },
   } as unknown as RequestRecord;
-  assert.ok(recordApprovalFromDecision(r), 'the pick is recorded as an approval');
+  return recordApprovalFromDecision(r, opts.now);
+}
+function approve(url: string, seenSha: string, label = 'Apply migration 0022 and merge PR #14 for me', opts: { cacheSha?: string; now?: number } = {}): void {
+  assert.ok(pick(url, seenSha, label, opts), 'the pick is recorded as an approval');
 }
 const log = () => readFileSync(logFile, 'utf8');
 
@@ -84,6 +90,7 @@ test('allowed: approved at this head, every failing check is an Actions start-up
   const out = await mergePr(url, root);
   assert.equal(out.merged, true, out.reason);
   const calls = log();
+  assert.match(calls, /"--match-head-commit","aaa1111"/, 'the merge is pinned to the approved head');
   assert.match(calls, /"pr","merge".*"--body".*Approved by the user on card ask:req_/s, 'squash body carries the record');
   assert.match(calls, /"pr","comment".*lint \(.*not started because recent account payments have failed/s, 'PR comment names the checks and why');
   assert.ok(approvalFor(url, 'aaa1111'));
@@ -140,8 +147,61 @@ test('a required review missing blocks', async () => {
   assert.match(out.reason ?? '', /required review is missing/);
 });
 
-test('a pick that is not a merge records no approval', () => {
-  headShaOf.fn = () => 'zzz';
-  const r = { id: 'req_x', workspaceId: 'w', chat: { kind: 'decision', question: 'q', choices: [{ key: 'wait', label: 'Not yet' }], refs: [{ kind: 'pr', label: 'p', url: 'https://github.com/o/c/pull/9' }], chosen: 'wait' } } as unknown as RequestRecord;
-  assert.equal(recordApprovalFromDecision(r), null);
+test('a negated or merely-mentioning label never approves; explicit merge labels do', () => {
+  const url = 'https://github.com/o/c/pull/9';
+  for (const label of ["Don't merge", 'Do not merge yet', 'Never merge this', 'Merge later', 'Wait for the merge', 'Not yet', 'Merge it, but not until Monday', 'Review the PR before merge']) {
+    assert.equal(pick(url, 'zzz', label), null, label);
+  }
+  for (const label of ['Merge', 'Merge it', 'Merge PR #14', 'Merge #14', 'Merge anyway', 'Apply migration 0022 and merge PR #14 for me']) {
+    assert.ok(pick(url, 'zzz', label), label);
+  }
+});
+
+test('a job that ran steps and failed is a code failure, even if its annotation says "not started"', async () => {
+  const spoof = { name: 'test', status: 'completed', conclusion: 'failure', annotations: [BILLING], app: 'github-actions', steps: 4 };
+  const a = setup('iii9999', {}, [infraRun('lint'), spoof]);
+  approve(a.url, 'iii9999');
+  assert.equal((await mergePr(a.url, root)).merged, false);
+  // steps unknown (not read) is not proof either
+  const b = setup('iii9998', {}, [{ ...spoof, steps: null }]);
+  approve(b.url, 'iii9998');
+  assert.equal((await mergePr(b.url, root)).merged, false);
+});
+
+test('startup_failure needs billing or runner evidence: an invalid workflow file refuses', async () => {
+  const invalid = { name: 'ci', status: 'completed', conclusion: 'startup_failure', annotations: ['Invalid workflow file: .github/workflows/ci.yml#L12'], app: 'github-actions' };
+  const a = setup('jjj1111', {}, [invalid]);
+  approve(a.url, 'jjj1111');
+  assert.equal((await mergePr(a.url, root)).merged, false);
+  const b = setup('jjj1112', {}, [{ ...invalid, annotations: [] as string[] }]);
+  approve(b.url, 'jjj1112');
+  assert.equal((await mergePr(b.url, root)).merged, false);
+  const c = setup('jjj1113', {}, [{ ...invalid, annotations: [BILLING] }]);
+  approve(c.url, 'jjj1113');
+  assert.equal((await mergePr(c.url, root)).merged, true);
+});
+
+test('an approval older than 24h is refused', async () => {
+  const { url } = setup('kkk2222');
+  approve(url, 'kkk2222', undefined, { now: Date.now() - APPROVAL_TTL_MS - 3_600_000 });
+  const out = await mergePr(url, root);
+  assert.equal(out.merged, false);
+  assert.match(out.reason ?? '', /older than 24 hours/);
+});
+
+test('the approval binds to the head the card showed: if the PR cache disagrees, nothing is approved', () => {
+  const url = 'https://github.com/o/c/pull/12';
+  assert.equal(pick(url, 'lll1111', 'Merge', { cacheSha: 'lll2222' }), null);
+  assert.equal(approvalFor(url, 'lll1111'), null);
+  assert.equal(approvalFor(url, 'lll2222'), null);
+});
+
+test('a failing PR comment after a successful merge does not report the merge as failed', async () => {
+  const { url } = setup('mmm3333');
+  approve(url, 'mmm3333');
+  const state = readState() as ReturnType<typeof readState> & { failComment?: boolean };
+  state.failComment = true;
+  writeFileSync(stateFile, JSON.stringify(state));
+  const out = await mergePr(url, root);
+  assert.equal(out.merged, true, out.reason);
 });

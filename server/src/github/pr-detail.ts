@@ -585,18 +585,24 @@ export class PrGithub {
    * annotations when it did not succeed (`GET check-runs/{id}/annotations`, at most `ANNOTATION_READS` of them): what
    * tells "the job was never started" (billing, no runner) from a check that ran and failed.
    */
-  async checkRunFacts(ref: PrRef, sha: string): Promise<{ name: string; status: string; conclusion: string | null; annotations: string[]; app: string | null }[]> {
+  async checkRunFacts(ref: PrRef, sha: string): Promise<{ name: string; status: string; conclusion: string | null; annotations: string[]; app: string | null; steps: number | null }[]> {
     const { http } = await this.api(`${base(ref)}/commits/${encodeURIComponent(sha)}/check-runs?per_page=100`);
     const body = obj(this.ok(http, 'Couldn’t read the check runs'));
     const runs = Array.isArray(body.check_runs) ? body.check_runs.map(obj) : [];
-    const out: { name: string; status: string; conclusion: string | null; annotations: string[]; app: string | null }[] = [];
+    const out: { name: string; status: string; conclusion: string | null; annotations: string[]; app: string | null; steps: number | null }[] = [];
     let reads = 0;
     for (const r of runs) {
       const conclusion = str(r.conclusion);
-      const fact = { name: str(r.name) ?? '', status: str(r.status) ?? '', conclusion, annotations: [] as string[], app: str(obj(r.app).slug) ?? '' };
+      const fact = { name: str(r.name) ?? '', status: str(r.status) ?? '', conclusion, annotations: [] as string[], app: str(obj(r.app).slug) ?? '', steps: null as number | null };
       const bad = conclusion !== null && !['success', 'neutral', 'skipped'].includes(conclusion);
-      if (bad && fact.app === 'github-actions' && conclusion !== 'startup_failure' && typeof r.id === 'number' && reads < ANNOTATION_READS) {
+      if (bad && fact.app === 'github-actions' && typeof r.id === 'number' && reads < ANNOTATION_READS) {
         reads += 1;
+        // A job's check-run id is its job id: how many of its steps executed (0: GitHub never started it).
+        if (conclusion !== 'startup_failure') {
+          const j = await this.api(`${base(ref)}/actions/jobs/${r.id}`).catch(() => null);
+          const steps = j && j.http.status >= 200 && j.http.status < 300 ? obj(j.http.body).steps : null;
+          if (Array.isArray(steps)) fact.steps = steps.map(obj).filter((x) => str(x.status) !== 'queued' && str(x.conclusion) !== 'skipped' && str(x.conclusion) !== null).length;
+        }
         const a = await this.api(`${base(ref)}/check-runs/${r.id}/annotations?per_page=20`).catch(() => null);
         const list = a && a.http.status >= 200 && a.http.status < 300 && Array.isArray(a.http.body) ? a.http.body.map(obj) : [];
         fact.annotations = list.flatMap((x) => str(x.message) ?? []);

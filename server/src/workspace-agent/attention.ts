@@ -28,7 +28,7 @@ import { closeSession, closeTarget, sendToSession, unsaved } from './sessions.ts
 import { nomacLowNow } from '../cloud/nomac.ts';
 import { keptCard } from '../worktrees/sweep.ts';
 import { activeInfra, infraCardText, probePr } from './actions-infra.ts';
-import { ciNote, headShaOf, mayPassInfraFailures, passRecord, recordPass } from './merge-approvals.ts';
+import { ciNote, headShaOf, mayPassInfraFailures, noteCardHead, passRecord, recordPass } from './merge-approvals.ts';
 import { worktreeSweep } from '../worktrees/live.ts';
 import { applyDecision, approvalMessage, autoCloseReason, awaitingUser, closeReady, decisionPrompt, decisionReport, decisionsFor, deliveryTitle, isPlanStep, OutcomeError, outcomeOf, ownPrs } from './outcomes.ts';
 import { closedTab, getClosed, listClosed, reopenSession, wasReopened } from './archive.ts';
@@ -361,18 +361,28 @@ export async function mergePr(ref: string, cwd?: string): Promise<{ merged: bool
   if (pr.mergeable === false) return { merged: false, url, reason: 'It has conflicts with its base: send the Session to rebase and push.' };
   const method = process.env.SHEPHRD_MERGE_METHOD ?? 'squash';
   const record = pass ? passRecord(pass.approval, pass.infra, url) : null;
+  let out: { stdout: string; stderr: string };
   try {
-    // The record goes in the squash commit body too (a rebase merge has no body to put it in).
+    // The record goes in the squash commit body too (a rebase merge has no body to put it in). A merge past failing checks
+    // is pinned to the approved head: a push after the check makes `gh` refuse instead of merging unapproved code.
     const body = record && method !== 'rebase' ? ['--body', record] : [];
-    const { stdout, stderr } = await run('gh', ['pr', 'merge', url, `--${method}`, ...body], { timeout: 60_000, env: { ...process.env, PATH, GH_PROMPT_DISABLED: '1' } });
-    prCache.delete(url);
-    if (pass) recordPass(pass.approval, pass.infra, url);
-    if (record) await run('gh', ['pr', 'comment', url, '--body', record], { timeout: 30_000, env: { ...process.env, PATH, GH_PROMPT_DISABLED: '1' } }).catch(() => undefined);
-    prMerged.fn?.({ ...pr, state: 'merged' });
-    return { merged: true, url, output: (stdout || stderr).trim(), approval: mergeApproval(pr.base) };
+    const pin = pass ? ['--match-head-commit', pass.approval.sha] : [];
+    out = await run('gh', ['pr', 'merge', url, `--${method}`, ...pin, ...body], { timeout: 60_000, env: { ...process.env, PATH, GH_PROMPT_DISABLED: '1' } });
   } catch (err) {
     return { merged: false, url, reason: (err as Error).message.slice(0, 400) };
   }
+  // The PR is merged. What follows (the ledger note, the PR comment) never turns that into a failure: log it.
+  prCache.delete(url);
+  if (pass && record) {
+    try {
+      recordPass(pass.approval, pass.infra, url);
+    } catch (err) {
+      console.error('[merge_pr] merged', url, 'but the ledger note failed:', (err as Error).message);
+    }
+    await run('gh', ['pr', 'comment', url, '--body', record], { timeout: 30_000, env: { ...process.env, PATH, GH_PROMPT_DISABLED: '1' } }).catch((err: Error) => console.error('[merge_pr] merged', url, 'but the PR comment failed:', err.message));
+  }
+  prMerged.fn?.({ ...pr, state: 'merged' });
+  return { merged: true, url, output: (out.stdout || out.stderr).trim(), approval: mergeApproval(pr.base) };
 }
 
 /**
@@ -2182,6 +2192,7 @@ export class Attention {
         item.pr = pickCardPr((await Promise.all(urls.map((u) => prInfo(u)))).filter((p): p is AttentionPr => !!p));
         // Checks that fail only because Actions never started: say so up front (and what the Session ran locally), so a
         // merge approval on this card is informed (merge-approvals.ts).
+        if (item.pr) noteCardHead(item.id, item.pr.url, item.pr.headSha);
         const note = item.pr ? await ciNote(item.pr, item.requestId, item.orchestratorId, ws.id) : null;
         if (note && !item.summary.startsWith(note)) item.summary = `${note}\n\n${item.summary}`;
       }
