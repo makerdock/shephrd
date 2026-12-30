@@ -353,7 +353,7 @@ Design canvases (docs/API.md "Canvases"), re-exported from `index.ts` (values to
 
 `CanvasChip` `{canvasId, version, nodeIds}`: a reference to part of a saved canvas version, sent as `canvasChips` on a message and resolved by the server (`server/src/canvases/resolve.ts`). Swift mirror: `mac/Sources/Shephrd/Models/CanvasChips.swift` (`CanvasChip`, and `ComposerChip` for the composer).
 
-Canvas edit ops (`canvas-ops.ts`, re-exported from `index.ts`; Figma-like D2): `CanvasOp` (`add`/`remove`/`update`/`move`), `CanvasNodePatch`, `ApplyCanvasOpsRequest`, `CANVAS_OPS_MAX` (500), `CanvasOpError` (`opIndex`) and the pure `applyCanvasOps(scene, ops) → {scene, inverse}` (atomic, never mutates, `inverse` = undo). `index` is a position in `scene.nodes` after the op. Swift mirror: `Models/Wire.swift` (`CanvasOp`, `CanvasNodePatch`, `ApplyCanvasOpsRequest`/`Result`; hand-written, not yet compiled).
+Canvas edit ops (`canvas-ops.ts`, re-exported from `index.ts`; Figma-like D2): `CanvasOp` (`add`/`remove`/`update`/`move`/`restore`), `CanvasNodePatch`, `CanvasRestoreEntry`, `ApplyCanvasOpsRequest`, `ApplyCanvasOpsResponse` (the 200 body), `CANVAS_OPS_MAX` (500), `CanvasOpError` (`opIndex`) and the pure `applyCanvasOps(scene, ops) → {scene, inverse}` (atomic, never mutates, `inverse` = undo). `index` is a position in `scene.nodes` after the op. Swift mirror: `Models/Wire.swift` (`CanvasOp`, `CanvasNodePatch`, `ApplyCanvasOpsRequest`/`Response`; hand-written, not yet compiled).
 
 ## artifacts.ts
 

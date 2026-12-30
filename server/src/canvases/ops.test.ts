@@ -7,7 +7,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { after, before, describe, it } from 'node:test';
 import express from 'express';
-import { CanvasOpError, applyCanvasOps, type Canvas, type CanvasNode, type CanvasOp, type CanvasScene } from '@shephrd/shared';
+import { CANVAS_OPS_MAX, CanvasOpError, applyCanvasOps, type Canvas, type CanvasNode, type CanvasOp, type CanvasScene } from '@shephrd/shared';
 
 /**
  * Canvas edit ops (Figma-like D2). The pure `applyCanvasOps` (apply, inverse/undo, atomic batches, cycles), then the store and route
@@ -76,6 +76,88 @@ describe('applyCanvasOps', () => {
   });
 });
 
+describe('applyCanvasOps: regressions from the tester (PR #647)', () => {
+  const chain = (n: number) => [node('root', { type: 'FRAME' }), ...Array.from({ length: n - 1 }, (_, k) => node(`n${k}`, { parentId: k === 0 ? 'root' : `n${k - 1}` }))];
+
+  it('a subtree of more than 500 nodes is removed and restored by ONE op each way', () => {
+    const s = scene2(node('before'), ...chain(5000), node('after'));
+    const out = applyCanvasOps(s, [{ op: 'remove', id: 'root' }]);
+    assert.equal(out.scene.nodes.length, 2);
+    assert.equal(out.inverse.length, 1);
+    assert.equal(out.inverse[0]?.op, 'restore');
+    const back = applyCanvasOps(out.scene, out.inverse);
+    assert.deepEqual(back.scene, s);
+    assert.equal(back.inverse.length, 1);
+    assert.deepEqual(applyCanvasOps(back.scene, back.inverse).scene, out.scene);
+  });
+
+  it('the inverse of an accepted batch is never longer than the batch (so it fits the cap)', () => {
+    const s = scene2(...chain(2000));
+    const ops: CanvasOp[] = [{ op: 'update', id: 'n5', patch: { x: 1 } }, { op: 'move', id: 'n7', parentId: null }, { op: 'remove', id: 'n10' }, { op: 'add', node: node('z') }];
+    const out = applyCanvasOps(s, ops);
+    assert.equal(out.inverse.length, ops.length);
+    assert.ok(out.inverse.length <= CANVAS_OPS_MAX);
+  });
+
+  it('20k nodes: one remove is one inverse op and the round trip is exact (complexity, not wall clock)', () => {
+    const s = scene2(...chain(20000));
+    const out = applyCanvasOps(s, [{ op: 'remove', id: 'root' }]);
+    assert.equal(out.inverse.length, 1);
+    assert.equal((out.inverse[0] as Extract<CanvasOp, { op: 'restore' }>).entries.length, 20000);
+    assert.deepEqual(applyCanvasOps(out.scene, out.inverse).scene.nodes.length, 20000);
+  });
+
+  it('restore refuses a detached node, a cycle, two roots, a clash and bad indexes', () => {
+    const s = scene2(node('a'), node('b'));
+    const e = (id: string, parentId: string | null, index: number) => ({ node: node(id, { parentId }), index });
+    failsAt(() => applyCanvasOps(s, [{ op: 'restore', entries: [] }]), 0);
+    failsAt(() => applyCanvasOps(s, [{ op: 'restore', entries: [e('r', null, 0), e('q', null, 1)] }]), 0);
+    failsAt(() => applyCanvasOps(s, [{ op: 'restore', entries: [e('r', null, 0), e('p', 'q', 1), e('q', 'p', 2)] }]), 0);
+    failsAt(() => applyCanvasOps(s, [{ op: 'restore', entries: [e('a', null, 0)] }]), 0);
+    failsAt(() => applyCanvasOps(s, [{ op: 'restore', entries: [e('r', 'ghost', 0)] }]), 0);
+    failsAt(() => applyCanvasOps(s, [{ op: 'restore', entries: [e('r', null, 5)] }]), 0);
+    failsAt(() => applyCanvasOps(s, [{ op: 'restore', entries: [e('r', null, 1), e('k', 'r', 1)] }]), 0);
+  });
+
+  it('props named like Object.prototype members survive unset and undo', () => {
+    for (const key of ['constructor', 'toString', 'valueOf', 'hasOwnProperty']) {
+      const s = scene2(node('a', { props: { [key]: 'v', other: 1 } }));
+      const out = applyCanvasOps(s, [{ op: 'update', id: 'a', patch: { unsetProps: [key] } }]);
+      assert.equal(Object.hasOwn(out.scene.nodes[0]!.props, key), false, key);
+      assert.deepEqual(applyCanvasOps(out.scene, out.inverse).scene.nodes[0]!.props[key], 'v', key);
+      // Setting one that is absent is undone by unsetting it, not by writing undefined.
+      const set = applyCanvasOps(scene2(node('b')), [{ op: 'update', id: 'b', patch: { props: { [key]: 1 } } }]);
+      assert.deepEqual(applyCanvasOps(set.scene, set.inverse).scene.nodes[0]!.props, {}, key);
+    }
+  });
+
+  it('set and unset of the same key in one patch is undone to the original', () => {
+    const s = scene2(node('a', { props: { k: 1 } }));
+    const out = applyCanvasOps(s, [{ op: 'update', id: 'a', patch: { props: { k: 2 }, unsetProps: ['k'] } }]);
+    assert.deepEqual(applyCanvasOps(out.scene, out.inverse).scene, s);
+  });
+
+  it('rejects unknown fields in ops, patches, nodes and entries, and __proto__ keys in props', () => {
+    const s = scene2(node('a'));
+    const bad: unknown[] = [
+      { op: 'remove', id: 'a', extra: 1 },
+      { op: 'update', id: 'a', patch: { type: 'FRAME' } },
+      { op: 'update', id: 'a', patch: { parentId: null } },
+      { op: 'update', id: 'a', patch: { bogus: 1 } },
+      { op: 'add', node: { ...node('q'), bogus: 1 } },
+      { op: 'add', node: node('q'), extra: true },
+      { op: 'move', id: 'a', parentId: null, extra: 1 },
+      { op: 'restore', entries: [{ node: node('q'), index: 1, extra: 1 }] },
+      { op: 'update', id: 'a', patch: { props: JSON.parse('{"__proto__": "s"}') } },
+      { op: 'update', id: 'a', patch: { props: JSON.parse('{"deep": {"__proto__": 1}}') } },
+      { op: 'update', id: 'a', patch: { unsetProps: ['__proto__'] } },
+      { op: 'add', node: node('q', { props: JSON.parse('{"__proto__": 1}') }) },
+    ];
+    for (const op of bad) failsAt(() => applyCanvasOps(s, [op as CanvasOp]), 0);
+    assert.equal(({} as Record<string, unknown>).polluted, undefined);
+  });
+});
+
 describe('ops over the store and route (flag on)', () => {
   const ws = { id: 'w1', root: path.join(tmp, 'root'), orchestrators: [{ id: 'w1:t1', name: 'Workspace agent', level: 'workspace', agents: [{ paneId: 'w1:p1' }], spawned: [], session: null }] };
   const fleet = Object.assign(new EventEmitter(), { state: { workspaces: [ws] }, orchestratorOf: () => ws.orchestrators[0], workspaceOf: () => ws });
@@ -122,6 +204,15 @@ describe('ops over the store and route (flag on)', () => {
     const undo = await post(`/${c.id}/ops`, { baseVersion: 2, ops: ok.body.inverse });
     assert.equal(undo.status, 200);
     assert.deepEqual(undo.body.canvas.scene, c.scene);
+    // A 600-node subtree: one remove, and its inverse (one op) goes back through the route.
+    const big = (await post('', { name: 'Big', scene: scene2(node('r', { type: 'FRAME' }), ...Array.from({ length: 599 }, (_, k) => node(`k${k}`, { parentId: 'r' }))) })).body as Canvas;
+    const rm = await post(`/${big.id}/ops`, { baseVersion: 1, ops: [{ op: 'remove', id: 'r' }] });
+    assert.equal(rm.status, 200, JSON.stringify(rm.body));
+    assert.equal(rm.body.inverse.length, 1);
+    const re = await post(`/${big.id}/ops`, { baseVersion: 2, ops: rm.body.inverse });
+    assert.equal(re.status, 200, JSON.stringify(re.body));
+    assert.deepEqual(re.body.canvas.scene, big.scene);
+    assert.equal((await post(`/${big.id}/ops`, { baseVersion: 3, ops: [{ op: 'update', id: 'r', patch: { nope: 1 } }] })).status, 400);
     assert.equal((await post(`/cnv-000000000000/ops`, { baseVersion: 1, ops: [{ op: 'remove', id: 'a' }] })).status, 404);
   });
 });

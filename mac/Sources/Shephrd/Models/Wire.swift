@@ -3532,6 +3532,12 @@ struct CanvasNodePatch: Codable, Hashable, Sendable {
     var unsetProps: [String]?
 }
 
+/// One node of a `restore` (shared `CanvasRestoreEntry`): `index` is its position in the node list after the op.
+struct CanvasRestoreEntry: Codable, Hashable, Sendable {
+    var node: CanvasNode
+    var index: Int
+}
+
 /// A tagged union on `op`. `index` is a position in the scene's node list after the op.
 enum CanvasOp: Codable, Hashable, Sendable {
     case add(node: CanvasNode, index: Int?)
@@ -3539,8 +3545,10 @@ enum CanvasOp: Codable, Hashable, Sendable {
     case update(id: String, patch: CanvasNodePatch)
     /// `parentId` nil = top level: always encoded (the server needs the key).
     case move(id: String, parentId: String?, index: Int?)
+    /// A whole removed subtree put back in one op (the inverse of `remove`).
+    case restore(entries: [CanvasRestoreEntry])
 
-    private enum Keys: String, CodingKey { case op, node, index, id, patch, parentId }
+    private enum Keys: String, CodingKey { case op, node, index, id, patch, parentId, entries }
 
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: Keys.self)
@@ -3550,6 +3558,7 @@ enum CanvasOp: Codable, Hashable, Sendable {
         case "update": self = .update(id: try c.decode(String.self, forKey: .id), patch: try c.decode(CanvasNodePatch.self, forKey: .patch))
         case "move":
             self = .move(id: try c.decode(String.self, forKey: .id), parentId: try c.decodeIfPresent(String.self, forKey: .parentId), index: try c.decodeIfPresent(Int.self, forKey: .index))
+        case "restore": self = .restore(entries: try c.decode([CanvasRestoreEntry].self, forKey: .entries))
         default:
             throw DecodingError.dataCorruptedError(forKey: .op, in: c, debugDescription: "unknown canvas op")
         }
@@ -3566,6 +3575,8 @@ enum CanvasOp: Codable, Hashable, Sendable {
             try c.encode("update", forKey: .op); try c.encode(id, forKey: .id); try c.encode(patch, forKey: .patch)
         case .move(let id, let parentId, let index):
             try c.encode("move", forKey: .op); try c.encode(id, forKey: .id); try c.encode(parentId, forKey: .parentId); try c.encodeIfPresent(index, forKey: .index)
+        case .restore(let entries):
+            try c.encode("restore", forKey: .op); try c.encode(entries, forKey: .entries)
         }
     }
 }
@@ -3576,8 +3587,8 @@ struct ApplyCanvasOpsRequest: Codable, Sendable {
     var ops: [CanvasOp]
 }
 
-/// The 200 body of `POST …/:cid/ops`: the saved canvas and the ops that undo the batch.
-struct ApplyCanvasOpsResult: Codable, Sendable {
+/// The 200 body of `POST …/:cid/ops` (shared `ApplyCanvasOpsResponse`): the saved canvas and the ops that undo the batch.
+struct ApplyCanvasOpsResponse: Codable, Sendable {
     var canvas: DesignCanvas
     var inverse: [CanvasOp]
 }

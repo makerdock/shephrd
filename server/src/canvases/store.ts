@@ -10,6 +10,7 @@ import {
   CanvasOpError,
   applyCanvasOps,
   migrateScene,
+  type ApplyCanvasOpsResponse,
   type Canvas,
   type CanvasAsset,
   type CanvasNode,
@@ -380,7 +381,7 @@ export function saveCanvas(workspaceId: string, id: string, body: { baseVersion?
  * Edit ops (Figma-like D2, behind `FLAGS.schemaV2`): run a batch of `CanvasOp`s on the current scene and save the result as a new version
  * (the same compare-and-swap as a save). Returns the new canvas and the inverse ops (undo). A bad op is a 400 and nothing is saved.
  */
-export function applyOps(workspaceId: string, id: string, body: { baseVersion?: unknown; ops?: unknown }, author?: string, now = Date.now()): { canvas: Canvas; inverse: CanvasOp[] } {
+export function applyOps(workspaceId: string, id: string, body: { baseVersion?: unknown; ops?: unknown }, author?: string, now = Date.now()): ApplyCanvasOpsResponse {
   if (!FLAGS.schemaV2) throw new CanvasError(404, 'canvas edit ops are not enabled');
   const prev = getSummary(workspaceId, id);
   if (!prev) throw new CanvasError(404, 'no such canvas in this Workspace');
