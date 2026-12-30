@@ -94,15 +94,22 @@ describe('listMemories', () => {
   });
 });
 
+/**
+ * Words whose hash vector (embed.ts) overlaps "Staging runs on Railway." enough that `recall` lists that fact as a weak
+ * second hit (about 1 random word in 300 does, found by scanning). A random word made the test fail now and then.
+ */
+const COLLIDING = ['zqbfcceabcafmyanw42lx', 'zqeccedbacafmyanw5j6x', 'zqfafbcdfafcmyanw65ox'];
+
 describe('deleteMemory', () => {
-  it('is gone from the list, recall, both injections, the FTS index and the vectors; others stay', async () => {
+  for (const fixed of [undefined, ...COLLIDING]) it(`is gone from the list, recall, both injections, the FTS index and the vectors; others stay (${fixed ?? 'random word'})`, async () => {
     const w = ws();
-    const word = rare();
+    const word = fixed ?? rare();
     const id = remember({ kind: 'preference', ref: 'chat', workspaceId: w, text: `Always name the google login module ${word}.` })!;
     const other = remember({ kind: 'fact', ref: 'x', workspaceId: w, text: 'Staging runs on Railway.' })!;
     // A refresh rewrites the row, so an older copy of its terms sits in the index too.
     remember({ kind: 'preference', ref: 'chat', workspaceId: w, text: `always name the google login module ${word}` });
-    assert.equal(recall(`google login module ${word}`, w, 5).length, 1);
+    // Exactly one row holds the word (the refresh did not add a copy). A weak match on `other` may rank after it.
+    assert.equal(recall(`google login module ${word}`, w, 5).filter((h) => h.text.includes(word)).length, 1);
     assert.match(await agentMemoryBlock('google login module', w), new RegExp(word));
     assert.ok(indexHas(word), 'the probe finds an indexed word');
 
