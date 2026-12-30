@@ -3,6 +3,8 @@
 // Array order is z-order (and sibling order): a later node draws above an earlier one. Coordinates are relative to the
 // parent (root nodes: the canvas). `props` is open: known keys are drawn, unknown keys round-trip untouched.
 export const SCHEMA_VERSION = 1;
+/** What `parseScene` reads: v2 (the server's SHEPHRD_CANVAS_SCHEMA_V2) only adds optional fields and node types; the page still writes v1. */
+export const READ_VERSIONS = [1, 2];
 export const TYPES = ['FRAME', 'TEXT', 'IMAGE', 'RECT', 'VECTOR', 'GROUP', 'BOOLEAN', 'ELLIPSE', 'STAR', 'POLYGON', 'LINE'];
 export const MAX_NODES = 20000;
 
@@ -15,14 +17,40 @@ const num = (v, d, what) => {
   return v;
 };
 
-/** Parses scene JSON (a string or an object) into `{ nodes, version }`; throws `SceneError` on anything malformed. */
+const KNOWN = new Set(['schemaVersion', 'version', 'nodes']);
+/** Top-level fields beside the nodes (v2: pages, styles, variables, and anything later), kept verbatim so a save writes them back. */
+export function sceneExtras(raw) {
+  const out = {};
+  if (isObj(raw)) for (const k of Object.keys(raw)) if (!KNOWN.has(k) && k !== '__proto__') out[k] = raw[k];
+  return out;
+}
+
+const NODE_KNOWN = new Set(['id', 'type', 'name', 'x', 'y', 'w', 'h', 'parentId', 'props']);
+/** Node-level fields the page does not know (a later format), by node id, kept verbatim so a save writes them back. */
+export function nodeExtras(rawNodes) {
+  const out = new Map();
+  if (!Array.isArray(rawNodes)) return out;
+  for (const n of rawNodes) {
+    if (!isObj(n) || typeof n.id !== 'string') continue;
+    let extra = null;
+    for (const k of Object.keys(n)) if (!NODE_KNOWN.has(k) && k !== '__proto__') (extra ??= {})[k] = n[k];
+    if (extra) out.set(n.id, extra);
+  }
+  return out;
+}
+/** `{ schemaVersion, extra, nodeExtra }` for a raw scene: what `serializeScene` needs to write it back without losing anything. */
+export function sceneMetaOf(raw) {
+  return { schemaVersion: raw.schemaVersion, extra: sceneExtras(raw), nodeExtra: nodeExtras(raw.nodes) };
+}
+
+/** Parses scene JSON (a string or an object) into `{ nodes, version, schemaVersion, extra }`; throws `SceneError` on anything malformed. */
 export function parseScene(input) {
   let raw = input;
   if (typeof input === 'string') {
     try { raw = JSON.parse(input); } catch { throw new SceneError('scene is not valid JSON'); }
   }
   if (!isObj(raw)) throw new SceneError('scene must be an object');
-  if (raw.schemaVersion !== SCHEMA_VERSION) throw new SceneError(`unsupported schemaVersion ${JSON.stringify(raw.schemaVersion)}`);
+  if (!READ_VERSIONS.includes(raw.schemaVersion)) throw new SceneError(`unsupported schemaVersion ${JSON.stringify(raw.schemaVersion)}`);
   if (!Array.isArray(raw.nodes)) throw new SceneError('nodes must be an array');
   if (raw.nodes.length > MAX_NODES) throw new SceneError(`too many nodes (${raw.nodes.length})`);
   const version = raw.version === undefined ? 0 : num(raw.version, 0, 'version');
@@ -56,14 +84,20 @@ export function parseScene(input) {
       trail.add(p.id);
     }
   }
-  return { nodes, version };
+  return { nodes, version, ...sceneMetaOf(raw) };
 }
 
-/** The wire object for a node list (key order fixed so two saves of the same scene are byte-identical). */
-export function serializeScene(nodes, version = 0) {
-  const out = { schemaVersion: SCHEMA_VERSION, nodes: nodes.map((n) => ({
+/**
+ * The wire object for a node list (key order fixed so two saves of the same scene are byte-identical). `meta` ({ schemaVersion, extra }
+ * from `parseScene`) keeps a v2 scene v2 with its pages, styles and variables: a save never downgrades a scene or drops a field.
+ */
+export function serializeScene(nodes, version = 0, meta = null) {
+  const more = meta?.nodeExtra;
+  const out = { schemaVersion: meta?.schemaVersion ?? SCHEMA_VERSION, nodes: nodes.map((n) => ({
+    ...(more?.get(n.id)),
     id: n.id, type: n.type, name: n.name, x: n.x, y: n.y, w: n.w, h: n.h, parentId: n.parentId, props: n.props,
   })) };
+  if (meta?.extra) Object.assign(out, meta.extra);
   if (version) out.version = version;
   return out;
 }

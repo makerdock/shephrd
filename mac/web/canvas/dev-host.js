@@ -3,9 +3,19 @@ window.__canvasLog = [];
 window.webkit = { messageHandlers: { canvas: { postMessage(m) {
   window.__canvasLog.push(m);
   if (m.type === 'save') { window.__lastSave = m; setTimeout(() => window.shephrdCanvas.saved(m.baseVersion + 1), 0); }
+  if (m.type === 'ops' || m.type === 'refetch') relay(m);
   console.log('[canvas →host]', m.type, m.type === 'save' ? `${m.scene.nodes.length} nodes, base ${m.baseVersion}` : m);
   if (m.type === 'ready') queueMicrotask(boot);
 } } } };
+// Edit ops (`?ops=1`, needs serve.mjs's stand-in): relays the page's `ops` / `refetch` to the stand-in server like the Mac host would.
+async function relay(m) {
+  let r;
+  try {
+    const res = await fetch(m.type === 'ops' ? '/__host/ops' : '/__host/canvas', { method: 'POST', body: JSON.stringify({ baseVersion: m.baseVersion, ops: m.ops }) });
+    r = await res.json();
+  } catch (e) { r = { status: 0, body: { error: String(e) } }; }
+  window.shephrdCanvas.opsResult(m.id, r.status, r.body);
+}
 function sample() {
   const f = (id, x, y, w, h, name, props, parentId = null) => ({ id, type: 'FRAME', name, x, y, w, h, parentId, props });
   const t = (id, parentId, x, y, text, props = {}) => ({ id, type: 'TEXT', name: 'text', x, y, w: 0, h: 0, parentId, props: { text, autoW: true, ...props } });
@@ -35,6 +45,11 @@ function boot() {
   const q = new URLSearchParams(location.search);
   if (q.has('empty')) return;
   const s = q.get('stress');
-  window.shephrdCanvas.load(s ? stress(Number(s) || 1000) : sample());
+  const scene = s ? stress(Number(s) || 1000) : sample();
+  if (q.has('ops')) {
+    fetch('/__host/reset', { method: 'POST', body: JSON.stringify({ scene, version: 1 }) }).then(() => { window.shephrdCanvas.load(scene, 1, { ops: true }); window.__opsLoaded = true; });
+    return;
+  }
+  window.shephrdCanvas.load(scene);
   if (q.get('theme') === 'dark') window.shephrdCanvas.setTheme('dark');
 }

@@ -189,8 +189,9 @@ export class Editor {
     const d = this.drag;
     this.canvas.style.cursor = d?.kind === 'pan' ? 'grabbing' : this.space || this.tool === 'hand' ? 'grab' : this.tool === 'select' ? '' : this.tool === 'text' ? 'text' : 'crosshair';
   }
-  undo() { this.endEdit(true); if (this.scene.undo()) { this.afterHistory(); } }
-  redo() { this.endEdit(true); if (this.scene.redo()) { this.afterHistory(); } }
+  // With edit ops (host.ops), the host owns history: it applies the server's inverse ops and reloads the scene.
+  undo() { this.endEdit(true); if (this.host.ops) return void this.host.ops.undo(); if (this.scene.undo()) { this.afterHistory(); } }
+  redo() { this.endEdit(true); if (this.host.ops) return void this.host.ops.redo(); if (this.scene.redo()) { this.afterHistory(); } }
   afterHistory() {
     for (const id of [...this.selection]) if (!this.scene.get(id)) this.selection.delete(id);
     this.emitSelection(); this.changed();
