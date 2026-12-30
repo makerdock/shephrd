@@ -1,0 +1,220 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { OpsClient, diffOps, MAX_RETRIES } from '../src/ops-client.js';
+import { standinServer } from '../standin-ops.mjs';
+import { applyCanvasOps, CANVAS_OPS_MAX } from '../../../../packages/shared/src/canvas-ops.ts';
+
+const node = (id, over = {}) => ({ id, type: 'RECT', name: id, x: 0, y: 0, w: 10, h: 10, parentId: null, props: {}, ...over });
+const ids = (list) => list.map((n) => `${n.id}<${n.parentId ?? ''}`).join(' ');
+
+/** A page (a node list the test edits like the editor does: new arrays, unchanged nodes shared) against a stand-in server. */
+function setup(nodes = [node('f', { type: 'FRAME', w: 200, h: 200 }), node('a', { parentId: 'f', props: { fill: '#fff' } }), node('b')], opts = {}) {
+  const server = standinServer({ schemaVersion: 2, nodes }, 1);
+  const page = { list: nodes, loads: 0 };
+  const states = [];
+  let disabled = 0;
+  const client = new OpsClient({
+    transport: { post: async (v, ops) => server.post(v, ops), fetch: async () => server.fetch() },
+    version: 1, flushMs: 0, getCurrent: () => page.list,
+    onScene: (n) => { page.list = n; page.loads++; },
+    onState: (s) => states.push(s), onDisabled: () => { disabled++; }, ...opts,
+  });
+  const edit = async (fn) => { page.list = fn(page.list); client.edited(); await client.flush(); };
+  return { server, page, client, states, edit, disabled: () => disabled };
+}
+const setX = (id, x) => (l) => l.map((n) => (n.id === id ? { ...n, x } : n));
+
+test('diffOps: the ops replay to exactly the next list (add, remove, reparent, reorder, props)', () => {
+  const prev = [node('f', { type: 'FRAME' }), node('a', { parentId: 'f', props: { fill: '#fff', keep: 1 } }), node('b', { parentId: 'f' }), node('c')];
+  const cases = {
+    update: prev.map((n) => (n.id === 'a' ? { ...n, x: 5, name: 'A', props: { fill: '#000', extra: { d: [1] } } } : n)),
+    add: [...prev, node('d', { parentId: 'f' })],
+    'add parent+child': [...prev, node('p', { type: 'FRAME' }), node('k', { parentId: 'p' })],
+    'add child listed before parent': [...prev, node('k', { parentId: 'p' }), node('p', { type: 'FRAME' })],
+    remove: prev.filter((n) => n.id !== 'b'),
+    'remove subtree': prev.filter((n) => n.id !== 'f' && n.id !== 'a' && n.id !== 'b'),
+    'remove parent, children survive': prev.filter((n) => n.id !== 'f').map((n) => (n.parentId === 'f' ? { ...n, parentId: null } : n)),
+    reparent: prev.map((n) => (n.id === 'c' ? { ...n, parentId: 'f' } : n)),
+    reorder: [prev[3], prev[0], prev[2], prev[1]],
+    'reorder and edit': [prev[2], prev[1], prev[0], { ...prev[3], w: 99 }],
+  };
+  for (const [name, next] of Object.entries(cases)) {
+    const ops = diffOps(prev, next);
+    assert.deepEqual(applyCanvasOps({ schemaVersion: 2, nodes: prev }, ops).scene.nodes, next, name);
+  }
+  assert.deepEqual(diffOps(prev, prev.slice()), [], 'no change, no ops');
+});
+
+test('an edit goes out as ops against the held version and the returned inverse is the undo step', async () => {
+  const t = setup();
+  await t.edit(setX('a', 30));
+  assert.deepEqual(t.server.calls, [{ baseVersion: 1, ops: [{ op: 'update', id: 'a', patch: { x: 30 } }] }]);
+  assert.equal(t.server.version, 2);
+  assert.equal(t.client.version, 2);
+  assert.equal(t.client.canUndo, true);
+  assert.equal(t.client.canRedo, false);
+  assert.equal(t.states.at(-1).status, 'saved');
+});
+
+test('undo and redo apply the inverse ops, reload the page, and walk the stack', async () => {
+  const t = setup();
+  const original = t.page.list;
+  await t.edit(setX('a', 30));
+  await t.edit((l) => l.filter((n) => n.id !== 'b'));
+  await t.edit((l) => [...l, node('z', { w: 77 })]);
+  assert.equal(ids(t.page.list), 'f< a<f z<');
+
+  assert.equal(await t.client.undo(), true);
+  assert.equal(ids(t.page.list), 'f< a<f'); // z gone
+  assert.equal(await t.client.undo(), true);
+  assert.equal(ids(t.page.list), 'f< a<f b<'); // b back, in its place
+  assert.equal(t.page.list.find((n) => n.id === 'a').x, 30);
+  assert.equal(await t.client.undo(), true);
+  assert.deepEqual(t.page.list, original);
+  assert.deepEqual(t.server.scene.nodes, original);
+  assert.equal(t.client.canUndo, false);
+  assert.equal(await t.client.undo(), false, 'an empty stack does nothing and sends nothing');
+  const sent = t.server.calls.length;
+
+  assert.equal(await t.client.redo(), true);
+  assert.equal(await t.client.redo(), true);
+  assert.equal(await t.client.redo(), true);
+  assert.equal(ids(t.page.list), 'f< a<f z<');
+  assert.equal(t.page.list.find((n) => n.id === 'a').x, 30);
+  assert.equal(t.server.calls.length, sent + 3);
+  assert.equal(t.client.canRedo, false);
+  assert.equal(await t.client.redo(), false);
+});
+
+test('a new edit after an undo clears redo', async () => {
+  const t = setup();
+  await t.edit(setX('a', 30));
+  await t.client.undo();
+  assert.equal(t.client.canRedo, true);
+  await t.edit(setX('b', 5));
+  assert.equal(t.client.canRedo, false);
+});
+
+test('undo sends a pending edit first, so it is the step that is undone', async () => {
+  const t = setup([node('a'), node('b')], { flushMs: 10_000 });
+  t.page.list = setX('a', 40)(t.page.list);
+  t.client.edited();
+  assert.equal(t.client.canUndo, true);
+  await t.client.undo();
+  assert.equal(t.server.calls.length, 2); // the edit, then its inverse
+  assert.equal(t.page.list.find((n) => n.id === 'a').x, 0);
+});
+
+test('edits that follow each other are one batch and one undo step', async () => {
+  const t = setup([node('a'), node('b')], { flushMs: 20 });
+  for (const x of [1, 2, 3]) { t.page.list = setX('a', x)(t.page.list); t.client.edited(); }
+  await new Promise((r) => setTimeout(r, 80));
+  await t.client.chain;
+  assert.equal(t.server.calls.length, 1);
+  assert.equal(t.server.calls[0].ops[0].patch.x, 3);
+  await t.client.undo();
+  assert.equal(t.page.list.find((n) => n.id === 'a').x, 0);
+});
+
+test('409: refetches, retries the same ops on the new version, and shows the merged scene', async () => {
+  const t = setup();
+  t.server.foreign([{ op: 'add', node: node('theirs', { x: 7 }) }]); // the server moves to v2 behind the page's back
+  await t.edit(setX('a', 30));
+  assert.deepEqual(t.server.calls.map((c) => c.baseVersion), [1, 2]); // stale, then the retry
+  assert.equal(t.server.version, 3);
+  assert.equal(t.page.list.find((n) => n.id === 'a').x, 30);
+  assert.ok(t.page.list.some((n) => n.id === 'theirs'), 'the page now shows their node too');
+  assert.equal(t.client.version, 3);
+  assert.equal(t.states.at(-1).status, 'saved');
+  await t.client.undo(); // the step undoes only our edit
+  assert.equal(t.page.list.find((n) => n.id === 'a').x, 0);
+  assert.ok(t.page.list.some((n) => n.id === 'theirs'));
+});
+
+test('409 that never clears gives up after MAX_RETRIES, keeps the history, and says so', async () => {
+  const t = setup();
+  await t.edit(setX('a', 1));
+  let n = 0;
+  const post = t.server.post;
+  t.server.post = (v, ops) => { t.server.foreign([{ op: 'update', id: 'b', patch: { x: ++n } }]); return post(v, ops); };
+  await t.edit(setX('a', 2));
+  assert.equal(n, MAX_RETRIES + 1);
+  assert.equal(t.states.at(-1).status, 'failed');
+  assert.match(t.states.at(-1).error, /keeps changing/);
+  assert.equal(t.client.undoStack.length, 1, 'the failed edit added no step');
+  t.server.post = post;
+  await t.client.flush(); // retrying sends the edit that is still pending
+  assert.equal(t.states.at(-1).status, 'saved');
+  assert.equal(t.client.undoStack.length, 2);
+});
+
+test('a refused edit (400): the page goes back to the server scene and no step is recorded', async () => {
+  const t = setup();
+  await t.edit((l) => l.map((n) => (n.id === 'a' ? { ...n, w: 1e12 } : n))); // beyond the coordinate limit
+  assert.equal(t.states.at(-1).status, 'rejected');
+  assert.match(t.states.at(-1).error, /op 0/);
+  assert.equal(t.page.list.find((n) => n.id === 'a').w, 10);
+  assert.equal(t.client.canUndo, false);
+  assert.equal(t.server.version, 1);
+  await t.edit(setX('a', 3)); // the next edit still goes through
+  assert.equal(t.states.at(-1).status, 'saved');
+});
+
+test('an undo that no longer fits (400) is dropped with a message; older steps still work', async () => {
+  const t = setup();
+  await t.edit(setX('b', 9));
+  await t.edit((l) => [...l, node('z')]);
+  t.server.foreign([{ op: 'remove', id: 'z' }]); // the inverse of the add is `remove z`: z is already gone
+  assert.equal(await t.client.undo(), false);
+  assert.equal(t.states.at(-1).status, 'rejected');
+  assert.match(t.states.at(-1).error, /Could not undo/);
+  assert.equal(t.client.undoStack.length, 1);
+  assert.equal(await t.client.undo(), true);
+  assert.equal(t.page.list.find((n) => n.id === 'b').x, 0);
+});
+
+test('network down: edits stay pending, a failed undo keeps its step, retry works', async () => {
+  const t = setup();
+  await t.edit(setX('a', 30));
+  t.server.down = true;
+  assert.equal(await t.client.undo(), false);
+  assert.equal(t.states.at(-1).status, 'failed');
+  assert.equal(t.client.canUndo, true, 'the step is still there');
+  await t.edit(setX('b', 4));
+  assert.equal(t.states.at(-1).status, 'failed');
+  t.server.down = false;
+  await t.client.flush();
+  assert.equal(t.states.at(-1).status, 'saved');
+  assert.equal(t.server.scene.nodes.find((n) => n.id === 'b').x, 4);
+});
+
+test('ops off on the server (404): the client switches itself off and tells the page', async () => {
+  const t = setup();
+  t.server.enabled = false;
+  await t.edit(setX('a', 30));
+  assert.equal(t.disabled(), 1);
+  assert.equal(t.states.at(-1).status, 'disabled');
+  t.client.edited();
+  assert.equal(t.client.timer, null, 'nothing is scheduled any more');
+  assert.equal(await t.client.undo(), false);
+});
+
+test('a batch over the server cap goes in chunks, and one undo restores all of it', async () => {
+  const t = setup([node('a')]);
+  const many = Array.from({ length: CANVAS_OPS_MAX + 100 }, (_, i) => node(`n${i}`));
+  await t.edit((l) => [...l, ...many]);
+  assert.equal(t.server.calls.length, 2);
+  assert.equal(t.server.scene.nodes.length, 1 + many.length);
+  assert.equal(await t.client.undo(), true);
+  assert.equal(t.server.scene.nodes.length, 1);
+  assert.equal(t.client.canRedo, true);
+});
+
+test('reset (a host load) drops history and takes the new version', async () => {
+  const t = setup();
+  await t.edit(setX('a', 30));
+  t.client.reset(9);
+  assert.equal(t.client.version, 9);
+  assert.equal(t.client.canUndo, false);
+  assert.equal(t.client.canRedo, false);
+});

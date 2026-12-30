@@ -143,3 +143,20 @@ content-hashed and immutable, and nothing loads until the canvas first draws. Me
 Chromium with software GL, page navigation to the first drawn frame: **first open ≈ 0.75 s, reopen with a warm disk cache ≈ 0.38 s,
 zero requests for the hashed files on reopen**. A real WKWebView over the `shephrd-canvas://` scheme is owed (see the PR).
 
+
+## Edit ops (Figma-like M1, behind the server's `SHEPHRD_CANVAS_SCHEMA_V2`)
+
+With `load(scene, version, { ops: true })` the page stops posting `save` and sends edits as the shared canvas ops
+(`packages/shared/src/canvas-ops.ts`). The page cannot reach the server (CSP), so the host relays two messages and answers each:
+
+| page → host | host → page |
+|---|---|
+| `{type:'ops', id, baseVersion, ops}` = `POST …/canvases/:cid/ops` | `shephrdCanvas.opsResult(id, status, body)` with the HTTP status (0 = unreachable) and JSON body (`{canvas, inverse}`, `{error, currentVersion?}`) |
+| `{type:'refetch', id}` = `GET …/canvases/:cid` | the same, body = the `Canvas` |
+
+Edits within 250 ms go as one batch (one undo step). The inverse the server returns is the undo step; its inverse is the redo step. ⌘Z / ⇧⌘Z
+and the toolbar buttons use that stack (they are disabled when it is empty). **409**: the page refetches, retries the same ops on the new
+version (up to 3 times) and then shows the merged scene. **400**: the server's scene is reloaded, nothing is recorded, a note says why
+(an undo that no longer fits is dropped). **404** (ops off on the server): the page falls back to `save`. Unreachable: the edit stays pending and
+the note is a retry button. Without `{ops: true}` nothing changes. `npm test` covers the client; `npm run e2e:ops` drives the page in a browser
+against `standin-ops.mjs` (the real `applyCanvasOps` behind the server's compare-and-swap).

@@ -1,5 +1,5 @@
 {
- "entry": "canvas-13KCJSW36.js",
+ "entry": "canvas-1FVJWDO7O.js",
  "assets": {
   "canvaskit.wasm": "canvaskit-068a1bddc4.wasm",
   "harfbuzz.wasm": "harfbuzz-6eeed8e1bc.wasm",
@@ -34,12 +34,16 @@
    "bytes": 303220
   },
   {
-   "file": "canvas-13KCJSW36.js",
-   "bytes": 5997
+   "file": "canvas-1FVJWDO7O.js",
+   "bytes": 7623
   },
   {
    "file": "canvaskit-068a1bddc4.wasm",
    "bytes": 9961010
+  },
+  {
+   "file": "chunk-12CTCHEPZ.js",
+   "bytes": 810303
   },
   {
    "file": "chunk-12TR4EBO7.js",
@@ -48,6 +52,10 @@
   {
    "file": "chunk-13K3562WB.js",
    "bytes": 791
+  },
+  {
+   "file": "chunk-14VPSFEGJ.js",
+   "bytes": 11445
   },
   {
    "file": "chunk-157JHO3RV.js",
@@ -68,10 +76,6 @@
   {
    "file": "chunk-1DW4HTRNC.js",
    "bytes": 109939
-  },
-  {
-   "file": "chunk-1F32PZCNE.js",
-   "bytes": 808825
   },
   {
    "file": "chunk-1F6UV2SCM.js",
@@ -123,7 +127,7 @@
   },
   {
    "file": "index.html",
-   "bytes": 6853
+   "bytes": 7719
   },
   {
    "file": "taffy-dc3fdc9c96.wasm",

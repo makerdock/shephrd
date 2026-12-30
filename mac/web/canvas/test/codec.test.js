@@ -18,7 +18,7 @@ test('codec: round-trips, keeps unknown props and order', () => {
 
 test('codec: rejects malformed scenes with a SceneError', () => {
   const bad = [
-    '{', '[]', { schemaVersion: 2, nodes: [] }, { schemaVersion: 1 },
+    '{', '[]', { schemaVersion: 3, nodes: [] }, { schemaVersion: 0, nodes: [] }, { schemaVersion: 1 },
     { schemaVersion: 1, nodes: [{ id: 'a', type: 'BLOB' }] },
     { schemaVersion: 1, nodes: [{ id: 'a', type: 'RECT', x: 'no' }] },
     { schemaVersion: 1, nodes: [{ id: 'a', type: 'RECT', x: Infinity }] },
@@ -37,4 +37,10 @@ test('codec: fills defaults, repairs orphans and cycles', () => {
   assert.equal(nodes.find((n) => n.id === 'c').w, 0);
   assert.equal(nodes.find((n) => n.id === 'd').parentId, null);
   assert.equal(nodes.length, 4);
+});
+
+test('codec: reads schemaVersion 2 (the flagged server format) and still writes 1', () => {
+  const { nodes, version } = parseScene({ schemaVersion: 2, version: 3, nodes: [{ id: 'e', type: 'ELLIPSE', x: 1, y: 2, w: 3, h: 4 }], pages: [] });
+  assert.equal(nodes[0].type, 'ELLIPSE');
+  assert.equal(serializeScene(nodes, version).schemaVersion, 1);
 });

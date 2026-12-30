@@ -9,6 +9,7 @@
     "dev": "node dev.mjs",
     "test": "node --test test/*.test.js",
     "e2e": "node e2e/run.mjs",
+    "e2e:ops": "node e2e/ops.mjs",
     "perf": "node e2e/perf.mjs"
   },
   "dependencies": {

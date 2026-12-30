@@ -3,6 +3,8 @@
 // Array order is z-order (and sibling order): a later node draws above an earlier one. Coordinates are relative to the
 // parent (root nodes: the canvas). `props` is open: known keys are drawn, unknown keys round-trip untouched.
 export const SCHEMA_VERSION = 1;
+/** What `parseScene` reads: v2 (the server's SHEPHRD_CANVAS_SCHEMA_V2) only adds optional fields and node types; the page still writes v1. */
+export const READ_VERSIONS = [1, 2];
 export const TYPES = ['FRAME', 'TEXT', 'IMAGE', 'RECT', 'VECTOR', 'GROUP', 'BOOLEAN', 'ELLIPSE', 'STAR', 'POLYGON', 'LINE'];
 export const MAX_NODES = 20000;
 
@@ -22,7 +24,7 @@ export function parseScene(input) {
     try { raw = JSON.parse(input); } catch { throw new SceneError('scene is not valid JSON'); }
   }
   if (!isObj(raw)) throw new SceneError('scene must be an object');
-  if (raw.schemaVersion !== SCHEMA_VERSION) throw new SceneError(`unsupported schemaVersion ${JSON.stringify(raw.schemaVersion)}`);
+  if (!READ_VERSIONS.includes(raw.schemaVersion)) throw new SceneError(`unsupported schemaVersion ${JSON.stringify(raw.schemaVersion)}`);
   if (!Array.isArray(raw.nodes)) throw new SceneError('nodes must be an array');
   if (raw.nodes.length > MAX_NODES) throw new SceneError(`too many nodes (${raw.nodes.length})`);
   const version = raw.version === undefined ? 0 : num(raw.version, 0, 'version');
