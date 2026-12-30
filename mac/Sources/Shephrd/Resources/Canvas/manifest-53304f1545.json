@@ -1,5 +1,5 @@
 {
- "entry": "canvas-1E545M4WC.js",
+ "entry": "canvas-1UFO73ICL.js",
  "assets": {
   "canvaskit.wasm": "canvaskit-068a1bddc4.wasm",
   "harfbuzz.wasm": "harfbuzz-6eeed8e1bc.wasm",
@@ -34,8 +34,8 @@
    "bytes": 303220
   },
   {
-   "file": "canvas-1E545M4WC.js",
-   "bytes": 7998
+   "file": "canvas-1UFO73ICL.js",
+   "bytes": 8499
   },
   {
    "file": "canvaskit-068a1bddc4.wasm",
@@ -94,10 +94,6 @@
    "bytes": 399
   },
   {
-   "file": "chunk-1T4OU4FLA.js",
-   "bytes": 12161
-  },
-  {
    "file": "chunk-1T5SZ6J36.js",
    "bytes": 43119
   },
@@ -116,6 +112,10 @@
   {
    "file": "chunk-1WZ4QZT5M.js",
    "bytes": 8303
+  },
+  {
+   "file": "chunk-1XIPMOC77.js",
+   "bytes": 12246
   },
   {
    "file": "chunk-1YWSWRO73.js",

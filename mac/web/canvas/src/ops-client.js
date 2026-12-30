@@ -92,6 +92,7 @@ export class OpsClient {
   constructor({ transport, version, committed, getCurrent, onScene, onState, onDisabled, flushMs = FLUSH_MS }) {
     Object.assign(this, { transport, version, getCurrent, onScene, onState, onDisabled, flushMs });
     this.committed = committed ?? getCurrent(); // what the server has, in the page's own shape: a diff against it holds only real edits
+    this.lost = false;             // the note names an edit that was not kept: the page keeps it until dismissed
     this.undoStack = [];           // each entry: the ops that undo one batch
     this.redoStack = [];
     this.chain = Promise.resolve();
@@ -103,8 +104,8 @@ export class OpsClient {
 
   get canUndo() { return this.undoStack.length > 0 || this.timer !== null; }
   get canRedo() { return this.redoStack.length > 0; }
-  get state() { return { status: this.status, error: this.error, canUndo: this.canUndo, canRedo: this.canRedo, version: this.version }; }
-  _emit(status = this.status, error = null) { this.status = status; this.error = error; this.onState?.(this.state); }
+  get state() { return { status: this.status, error: this.error, lost: this.lost, canUndo: this.canUndo, canRedo: this.canRedo, version: this.version }; }
+  _emit(status = this.status, error = null) { this.status = status; this.error = error; this.lost = typeof error === 'string' && error.includes(LOST); this.onState?.(this.state); }
   _queue(task) { const p = this.chain.then(task); this.chain = p.catch(() => {}); return p; }
 
   /** The page has a new edit: batch it with the ones that follow within `flushMs`. */
@@ -221,15 +222,17 @@ export class OpsClient {
     return false;
   }
 
-  undo() { return this._queue(() => this._step(this.undoStack, this.redoStack, 'undo')); }
-  redo() { return this._queue(() => this._step(this.redoStack, this.undoStack, 'redo')); }
-  async _step(from, to, what) {
+  undo() { return this._queue(() => this._step('undo')); }
+  redo() { return this._queue(() => this._step('redo')); }
+  async _step(what) {
     if (this.disabled) return false;
     if (this.timer) { clearTimeout(this.timer); this.timer = null; await this._flush(); }
+    // Picked after the flush: a new edit replaces the redo stack, so a stale redo entry must not be popped.
+    const [from, to] = what === 'undo' ? [this.undoStack, this.redoStack] : [this.redoStack, this.undoStack];
     const entry = from.pop();
     if (!entry) return false;
     this._emit('saving');
-    const base = this.getCurrent();
+    const base = this.committed; // not the page: an edit made during the flush above is not on the server yet and must be re-applied
     this.rebased = false;
     try {
       const inverse = await this._send(entry);

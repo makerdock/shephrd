@@ -25,6 +25,24 @@ export function sceneExtras(raw) {
   return out;
 }
 
+const NODE_KNOWN = new Set(['id', 'type', 'name', 'x', 'y', 'w', 'h', 'parentId', 'props']);
+/** Node-level fields the page does not know (a later format), by node id, kept verbatim so a save writes them back. */
+export function nodeExtras(rawNodes) {
+  const out = new Map();
+  if (!Array.isArray(rawNodes)) return out;
+  for (const n of rawNodes) {
+    if (!isObj(n) || typeof n.id !== 'string') continue;
+    let extra = null;
+    for (const k of Object.keys(n)) if (!NODE_KNOWN.has(k) && k !== '__proto__') (extra ??= {})[k] = n[k];
+    if (extra) out.set(n.id, extra);
+  }
+  return out;
+}
+/** `{ schemaVersion, extra, nodeExtra }` for a raw scene: what `serializeScene` needs to write it back without losing anything. */
+export function sceneMetaOf(raw) {
+  return { schemaVersion: raw.schemaVersion, extra: sceneExtras(raw), nodeExtra: nodeExtras(raw.nodes) };
+}
+
 /** Parses scene JSON (a string or an object) into `{ nodes, version, schemaVersion, extra }`; throws `SceneError` on anything malformed. */
 export function parseScene(input) {
   let raw = input;
@@ -66,7 +84,7 @@ export function parseScene(input) {
       trail.add(p.id);
     }
   }
-  return { nodes, version, schemaVersion: raw.schemaVersion, extra: sceneExtras(raw) };
+  return { nodes, version, ...sceneMetaOf(raw) };
 }
 
 /**
@@ -74,7 +92,9 @@ export function parseScene(input) {
  * from `parseScene`) keeps a v2 scene v2 with its pages, styles and variables: a save never downgrades a scene or drops a field.
  */
 export function serializeScene(nodes, version = 0, meta = null) {
+  const more = meta?.nodeExtra;
   const out = { schemaVersion: meta?.schemaVersion ?? SCHEMA_VERSION, nodes: nodes.map((n) => ({
+    ...(more?.get(n.id)),
     id: n.id, type: n.type, name: n.name, x: n.x, y: n.y, w: n.w, h: n.h, parentId: n.parentId, props: n.props,
   })) };
   if (meta?.extra) Object.assign(out, meta.extra);

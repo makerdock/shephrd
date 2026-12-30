@@ -1,7 +1,7 @@
 // The host contract (see README.md): window.shephrdCanvas for Swift → page calls, webkit.messageHandlers.canvas for page → Swift.
 // This entry is small: the renderer (and its .wasm files) is loaded by `ensure()` the first time the canvas has something to draw.
 import { stage, lastStage } from './stage.js';
-import { parseScene, serializeScene, sceneExtras, SceneError, SCHEMA_VERSION } from './codec.js';
+import { parseScene, serializeScene, sceneMetaOf, SceneError, SCHEMA_VERSION } from './codec.js';
 
 const SAVE_DEBOUNCE_MS = 600;
 const MAX_ASSET_BASE64 = 28 * 1024 * 1024; // a 20 MB image
@@ -86,12 +86,14 @@ const transport = {
   fetch: () => request({ type: 'refetch' }),
 };
 let noteTimer = null;
-function showNote(text, retry) {
+/** `retry`: the note is a retry button. `sticky`: it stays until clicked (an edit that was not kept must not vanish on a timer). */
+function showNote(text, retry, sticky) {
   const el = $('opsnote');
   clearTimeout(noteTimer);
-  el.hidden = !text; el.textContent = text ? String(text).slice(0, 300) : ''; el.title = text ? String(text) : '';
-  el.classList.toggle('retry', !!retry);
-  if (text && !retry) noteTimer = setTimeout(() => { el.hidden = true; }, 6000);
+  el.hidden = !text; el.textContent = text ? String(text).slice(0, 300) : ''; el.title = text ? (sticky ? `${text} (click to dismiss)` : String(text)) : '';
+  el.classList.toggle('retry', !!retry || !!sticky);
+  el.dataset.sticky = sticky ? '1' : '';
+  if (text && !retry && !sticky) noteTimer = setTimeout(() => { el.hidden = true; }, 6000);
 }
 // The ops client (and the shared op code it carries) loads on first use, so a canvas without ops never fetches it.
 async function startOps(version) {
@@ -103,17 +105,17 @@ async function startOps(version) {
   ops = new OpsClient({
     transport, version, committed,
     getCurrent: () => editor.scene.list,
-    onScene: (nodes, v, scene) => { if (scene) sceneMeta = { schemaVersion: scene.schemaVersion, extra: sceneExtras(scene) }; editor.load({ nodes }, { keepView: true, figma }); baseVersion = v; },
+    onScene: (nodes, v, scene) => { if (scene) sceneMeta = sceneMetaOf(scene); editor.load({ nodes }, { keepView: true, figma }); baseVersion = v; },
     onState: (s) => {
       $('undo').disabled = !s.canUndo; $('redo').disabled = !s.canRedo;
-      showNote(s.status === 'rejected' || s.status === 'failed' ? (s.status === 'failed' ? `${s.error} Click to retry.` : s.error) : '', s.status === 'failed');
+      showNote(s.status === 'rejected' || s.status === 'failed' ? (s.status === 'failed' ? `${s.error} Click to retry.` : s.error) : '', s.status === 'failed', s.lost);
     },
     onDisabled: () => { ops = null; opsWanted = false; host.ops = undefined; editor.scene.past.length = 0; scheduleSave(); }, // the server has ops off: plain saves
   });
   host.ops = { undo: () => ops?.undo(), redo: () => ops?.redo() };
   if (editor.scene.list !== committed) ops.edited();
 }
-$('opsnote').addEventListener('click', () => { if ($('opsnote').classList.contains('retry')) ops?.flush(); });
+$('opsnote').addEventListener('click', () => { const el = $('opsnote'); if (el.dataset.sticky) { el.hidden = true; el.dataset.sticky = ''; } else if (el.classList.contains('retry')) ops?.flush(); });
 
 function save() {
   clearTimeout(saveTimer); saveTimer = null;
@@ -130,7 +132,7 @@ window.shephrdCanvas = {
   load(sceneJson, version, meta) {
     try {
       const parsed = parseScene(sceneJson);
-      sceneMeta = { schemaVersion: parsed.schemaVersion, extra: parsed.extra };
+      sceneMeta = { schemaVersion: parsed.schemaVersion, extra: parsed.extra, nodeExtra: parsed.nodeExtra };
       clearTimeout(saveTimer); saveTimer = null; // the host's scene wins over an unsent edit
       baseVersion = typeof version === 'number' ? version : parsed.version;
       figma = !!meta && meta.figma === true; // from the canvas's source: an imported page with no node yet is still a Figma canvas

@@ -335,3 +335,57 @@ test('codec: a v2 scene keeps its pages, styles, variables and schemaVersion thr
   const q = parseScene(v1);
   assert.deepEqual(serializeScene(q.nodes, 0, q), v1, 'a v1 scene stays exactly v1');
 });
+
+test('an edit made during the undo\'s own pre-flush is kept, not replaced by the server scene', async () => {
+  const t = setup([node('a'), node('b'), node('c')], { flushMs: 10_000 });
+  await t.edit(setX('a', 10));
+  t.server.latency = 40;
+  t.page.list = t.page.list.map((n) => (n.id === 'b' ? { ...n, y: 6 } : n)); // pending, not sent
+  t.client.edited();
+  const undoing = t.client.undo();
+  await new Promise((r) => setTimeout(r, 10)); // the pre-flush request is in the air
+  t.page.list = t.page.list.map((n) => (n.id === 'c' ? { ...n, y: 7 } : n));
+  t.client.edited();
+  await undoing;
+  await t.client.flush();
+  for (const list of [t.page.list, t.server.scene.nodes]) {
+    assert.equal(y('b')(list), 0, 'the pre-flushed edit is the step the undo reverted');
+    assert.equal(y('c')(list), 7, 'the edit made during the pre-flush');
+  }
+  assert.equal(t.states.at(-1).status, 'saved');
+});
+
+test('redo with an edit pending does not apply a stale redo step after it', async () => {
+  const t = setup([node('a'), node('b')], { flushMs: 10_000 });
+  await t.edit(setX('a', 30));
+  await t.client.undo();
+  assert.equal(t.client.canRedo, true);
+  t.page.list = t.page.list.map((n) => (n.id === 'b' ? { ...n, y: 5 } : n)); // a new edit, not yet sent
+  t.client.edited();
+  assert.equal(await t.client.redo(), false, 'the new edit cleared redo');
+  assert.equal(t.server.scene.nodes.find((n) => n.id === 'a').x, 0, 'the old redo step was not applied');
+  assert.equal(y('b')(t.server.scene.nodes), 5);
+  assert.equal(t.client.canRedo, false);
+});
+
+test('the note for an edit that was not kept is marked lost (the page keeps it until dismissed)', async () => {
+  const t = setup();
+  await t.edit((l) => [...l, node('z')]);
+  t.server.latency = 30;
+  const undoing = t.client.undo();
+  await new Promise((r) => setTimeout(r, 5));
+  t.page.list = t.page.list.map((n) => (n.id === 'z' ? { ...n, x: 50 } : n));
+  t.client.edited();
+  await undoing;
+  assert.equal(t.states.at(-1).lost, true);
+  await t.edit(setX('a', 3)); // the next normal state clears it
+  assert.equal(t.states.at(-1).lost, false);
+});
+
+test('codec: node-level fields the page does not know are written back by a save', () => {
+  const raw = { schemaVersion: 2, nodes: [{ id: 'a', type: 'RECT', name: 'a', x: 1, y: 2, w: 3, h: 4, parentId: null, props: {}, futureField: { k: [1] }, locked2: true }, { id: 'b', type: 'RECT', name: 'b', x: 0, y: 0, w: 1, h: 1, parentId: null, props: {} }] };
+  const p = parseScene(raw);
+  assert.deepEqual(serializeScene(p.nodes, 0, p), raw);
+  assert.deepEqual(serializeScene(p.nodes.slice().reverse(), 0, p).nodes.find((n) => n.id === 'a').futureField, { k: [1] }, 'matched by id, not by position');
+  assert.equal('futureField' in serializeScene(p.nodes, 0, null).nodes[0], false, 'no meta: as before');
+});
