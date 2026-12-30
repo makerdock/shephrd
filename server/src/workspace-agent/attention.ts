@@ -28,7 +28,7 @@ import { closeSession, closeTarget, sendToSession, unsaved } from './sessions.ts
 import { nomacLowNow } from '../cloud/nomac.ts';
 import { keptCard } from '../worktrees/sweep.ts';
 import { activeInfra, infraCardText, probePr } from './actions-infra.ts';
-import { ciNote, headShaOf, mayPassInfraFailures, noteCardHead, passRecord, recordPass } from './merge-approvals.ts';
+import { ciNote, headShaOf, mayPassInfraFailures, noteCardHead, passRecord, recordCardApproval, recordPass, revokeApproval } from './merge-approvals.ts';
 import { worktreeSweep } from '../worktrees/live.ts';
 import { applyDecision, approvalMessage, inDeliveryGrace, autoCloseReason, awaitingUser, closeReady, decisionPrompt, decisionReport, decisionsFor, deliveryTitle, isPlanStep, OutcomeError, outcomeOf, ownPrs } from './outcomes.ts';
 import { closedTab, getClosed, listClosed, reopenSession, wasReopened } from './archive.ts';
@@ -961,15 +961,28 @@ export class Attention {
       return 'already merged';
     }
     const blocker = mergeBlocker(pr);
-    if (blocker && !(blocker === 'checks failing' && opts.anyway && (await this.checksFailOnlyForInfra(pr)))) {
-      // "Merge anyway" was asked for but the runs are code failures (or unreadable): refuse in plain words, no recovery run.
-      if (blocker === 'checks failing' && opts.anyway) throw new MergeError("Can't merge anyway: the failing checks ran and failed, they are not a billing or runner problem.", null, this.find(id));
+    // "Merge anyway": the press is the user's approval of this PR at the head the card showed, and then the same gate
+    // as `merge_pr` decides (merge-approvals.ts `mayPassInfraFailures`), so a card can't merge what `merge_pr` would refuse.
+    let pass: Extract<Awaited<ReturnType<typeof mayPassInfraFailures>>, { ok: true }> | null = null;
+    if (blocker === 'checks failing' && opts.anyway) {
+      if (!item.pr.headSha || item.pr.headSha !== pr.headSha) throw new MergeError("This PR changed since the card showed it. Look at it again before merging.", null, this.find(id));
+      const approval = recordCardApproval(item, pr);
+      const verdict = approval ? await mayPassInfraFailures(pr) : null;
+      if (!verdict?.ok) {
+        if (approval) revokeApproval(approval);
+        throw new MergeError(`Can't merge anyway: ${verdict?.reason ?? 'the PR head is unknown.'}`, null, this.find(id));
+      }
+      pass = verdict;
+    } else if (blocker) {
       throw await this.recoverMerge(item, pr, mergeFailureCode(pr, ''), friendlyMergeError(pr, ''), null);
     }
     const method = process.env.SHEPHRD_MERGE_METHOD ?? 'squash';
+    const record = pass ? passRecord(pass.approval, pass.infra, prUrl) : null;
     let out: { stdout: string; stderr: string };
     try {
-      out = await run('gh', ['pr', 'merge', prUrl, `--${method}`], { timeout: 60_000, env: { ...process.env, PATH, GH_PROMPT_DISABLED: '1' } });
+      const body = record && method !== 'rebase' ? ['--body', record] : [];
+      const pin = pass ? ['--match-head-commit', pass.approval.sha] : [];
+      out = await run('gh', ['pr', 'merge', prUrl, `--${method}`, ...pin, ...body], { timeout: 60_000, env: { ...process.env, PATH, GH_PROMPT_DISABLED: '1' } });
     } catch (err) {
       // Read it again at once: the card shows what is true now (conflicts, merged elsewhere), not what it showed.
       const e = err as Error & { stderr?: string };
@@ -982,19 +995,20 @@ export class Attention {
       }
       throw await this.recoverMerge(item, fresh ?? pr, mergeFailureCode(fresh, raw), friendlyMergeError(fresh, raw), mergeDetail(raw));
     }
+    if (pass && record) {
+      try {
+        recordPass(pass.approval, pass.infra, prUrl);
+      } catch (err) {
+        console.error('[card merge] merged', prUrl, 'but the ledger note failed:', (err as Error).message);
+      }
+      await run('gh', ['pr', 'comment', prUrl, '--body', record], { timeout: 30_000, env: { ...process.env, PATH, GH_PROMPT_DISABLED: '1' } }).catch((err: Error) => console.error('[card merge] merged', prUrl, 'but the PR comment failed:', err.message));
+    }
     this.mergedHere.add(prUrl);
     prCache.delete(prUrl);
     // Every card that carried it goes now, into the history (a card covering other open PRs stays with the next one).
     await this.applyPr({ ...pr, state: 'merged' });
     this.resolveMerged(item, pr);
     return (out.stdout || out.stderr).trim();
-  }
-
-  /** The head's check runs say Actions never started the jobs and nothing really failed (actions-infra.ts). Read fresh, never from the card. */
-  private async checksFailOnlyForInfra(pr: AttentionPr): Promise<boolean> {
-    if (!pr.headSha) return false;
-    const probe = await probePr(pr.url, pr.headSha);
-    return !!probe?.infra && !probe.codeFailing;
   }
 
   /**

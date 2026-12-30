@@ -1498,7 +1498,7 @@ export interface AttentionItem {
   /**
    * Only with `mergeBlocker` "checks failing": the owner's GitHub Actions can't start jobs (billing, spending limit, no
    * runner; actions-infra.ts), so the failure is not the code's. The apps offer "Merge anyway" behind a confirm
-   * (`POST /attention/merge` `{anyway: true}`, which re-checks the runs). Absent otherwise.
+   * (`POST /attention/merge` `{anyway: true}`, the user's press approves the PR at the head shown, then the `merge_pr` gate decides). Absent otherwise.
    */
   mergeInfra?: boolean;
   /** For `blocked`/`approval`: the choices, answered via `/agents/:paneId/prompt/answer` or `/workspaces/:id/agent/approval`. */

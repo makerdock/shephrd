@@ -8,7 +8,7 @@ import SwiftUI
 /// A blocked PR says why in one visible line ("Checks failing", "Has conflicts", "Draft": `MergeButtonState`), next to
 /// "Fix checks" / "Fix conflicts" when a Session can take it. When the checks failed only because Actions couldn't run
 /// (billing, runner: `AttentionItem.mergeInfra`) there is no code to fix, so it offers "Merge anyway" instead, with its
-/// own inline confirm; the server re-reads the runs before it lets that through.
+/// own inline confirm; the press is the approval and the server applies `merge_pr`'s gate (`mayPassInfraFailures`) before it merges.
 /// Live: the PR is read again whenever the card comes into view (`NeedsYouCard`, `AppStore.refreshCardPr`), so a PR
 /// merged or closed elsewhere shows "✓ Merged #n" / "Closed" (Dismiss is next to it), and a conflicting one offers
 /// "Fix conflicts" (`FixButton`) instead of a Merge that would fail.
