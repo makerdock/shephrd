@@ -16,6 +16,8 @@ export interface RunFact {
   annotations: string[];
   /** The GitHub App that made the run (`github-actions`, `vercel`…). Only Actions runs are judged; absent counts as Actions. */
   app?: string | null;
+  /** Steps of the job that actually executed (not skipped). Absent/null: unknown. 0: the job never started. */
+  steps?: number | null;
 }
 
 export type InfraKind = 'billing' | 'runner';
@@ -164,4 +166,43 @@ export async function probePr(prUrl: string, sha: string, now = Date.now()): Pro
   if (owner && probe?.infra) raiseInfra(owner, probe.infra.kind, probe.infra.reason, prUrl, now);
   else if (owner && probe?.started) clearInfra(owner);
   return probe;
+}
+
+// ---- Judging a whole head commit for a merge past failing checks -------------------------------------------------
+
+/** Conclusions of a finished run that make a check "failing" (the same set `attention.ts` `readPr` counts). */
+const FAILED = new Set(['failure', 'timed_out', 'startup_failure', 'cancelled', 'action_required']);
+
+export interface InfraOnly {
+  /** Every failing check run is a GitHub Actions run that never started, with billing or runner evidence, and at least one exists. */
+  only: boolean;
+  /** The failing runs judged infra: name and why (the annotation). */
+  infra: { name: string; reason: string }[];
+  /** Failing runs that are NOT infra (a job that ran and failed, an invalid workflow, a non-Actions app): any one blocks. */
+  other: string[];
+}
+
+const RUNNER = /no (?:hosted )?runners?\b|runners? (?:is |are )?(?:not available|unavailable)|waiting for a runner/i;
+/** An annotation GitHub writes when it refuses to start a job for billing or runner reasons. A test's own text is not enough on its own: see `infraOnlyFailures`. */
+const infraEvidence = (text: string): boolean => BILLING.test(text) || (notStarted(text) && RUNNER.test(text));
+
+/**
+ * For a merge past failing checks: are ALL the failing runs Actions jobs that never started because of billing or no
+ * runner? A run counts only when it is a `github-actions` run with billing/runner evidence in its annotations AND it
+ * never started: conclusion `startup_failure`, or no step executed (`steps === 0`). A job that ran steps and failed is
+ * a code failure however its annotations read (a step can print "::error::The job was not started…"); a
+ * `startup_failure` without billing evidence (an invalid workflow file) is a refusal. Anything else failing (a Vercel
+ * check, a timed-out job) lands in `other`.
+ */
+export function infraOnlyFailures(runs: readonly RunFact[]): InfraOnly {
+  const infra: InfraOnly['infra'] = [];
+  const other: string[] = [];
+  for (const r of runs) {
+    if (!r.conclusion || !FAILED.has(r.conclusion)) continue;
+    const hit = isActions(r) ? r.annotations.find(infraEvidence) : undefined;
+    const neverStarted = r.conclusion === 'startup_failure' || r.steps === 0;
+    if (hit && neverStarted) infra.push({ name: r.name, reason: hit.slice(0, 300) });
+    else other.push(r.name);
+  }
+  return { only: infra.length > 0 && other.length === 0, infra, other };
 }
