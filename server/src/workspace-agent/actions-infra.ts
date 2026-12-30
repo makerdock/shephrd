@@ -165,3 +165,35 @@ export async function probePr(prUrl: string, sha: string, now = Date.now()): Pro
   else if (owner && probe?.started) clearInfra(owner);
   return probe;
 }
+
+// ---- Judging a whole head commit for a merge past failing checks -------------------------------------------------
+
+/** Conclusions of a finished run that make a check "failing" (the same set `attention.ts` `readPr` counts). */
+const FAILED = new Set(['failure', 'timed_out', 'startup_failure', 'cancelled', 'action_required']);
+
+export interface InfraOnly {
+  /** Every failing check run is a GitHub Actions run that never started (the #639 classification), and at least one exists. */
+  only: boolean;
+  /** The failing runs judged infra: name and why (the annotation, or the generic `startup_failure`). */
+  infra: { name: string; reason: string }[];
+  /** Failing runs that are NOT infra (a real failure, or a non-Actions app): any one of them blocks. */
+  other: string[];
+}
+
+/**
+ * For a merge past failing checks: are ALL the failing runs Actions start-up failures? Uses `notStarted` and the
+ * `github-actions`-only rule of `classifyRuns`, but where that asks "did infra show up", this asks "is nothing else
+ * failing": a failing Vercel check, a failed test job or a timed-out job each land in `other`.
+ */
+export function infraOnlyFailures(runs: readonly RunFact[]): InfraOnly {
+  const infra: InfraOnly['infra'] = [];
+  const other: string[] = [];
+  for (const r of runs) {
+    const hit = r.annotations.find(notStarted);
+    const failed = !!r.conclusion && FAILED.has(r.conclusion);
+    if (!failed && !(isActions(r) && hit)) continue;
+    if (isActions(r) && (r.conclusion === 'startup_failure' || hit)) infra.push({ name: r.name, reason: (hit ?? 'The workflow run failed at startup (startup_failure)').slice(0, 300) });
+    else other.push(r.name);
+  }
+  return { only: infra.length > 0 && other.length === 0, infra, other };
+}

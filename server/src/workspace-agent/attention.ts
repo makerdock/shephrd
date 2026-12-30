@@ -28,6 +28,7 @@ import { closeSession, closeTarget, sendToSession, unsaved } from './sessions.ts
 import { nomacLowNow } from '../cloud/nomac.ts';
 import { keptCard } from '../worktrees/sweep.ts';
 import { activeInfra, infraCardText, probePr } from './actions-infra.ts';
+import { ciNote, headShaOf, mayPassInfraFailures, passRecord, recordPass } from './merge-approvals.ts';
 import { worktreeSweep } from '../worktrees/live.ts';
 import { applyDecision, approvalMessage, autoCloseReason, awaitingUser, closeReady, decisionPrompt, decisionReport, decisionsFor, deliveryTitle, isPlanStep, OutcomeError, outcomeOf, ownPrs } from './outcomes.ts';
 import { closedTab, getClosed, listClosed, reopenSession, wasReopened } from './archive.ts';
@@ -234,6 +235,7 @@ export async function prInfo(url: string, maxAgeMs = PR_TTL_MS, settledMaxAgeMs 
 
 /** A PR as `prInfo` last read it, never calling `gh`: undefined when it was never read, null when the read failed. */
 export const cachedPr = (url: string): AttentionPr | null | undefined => prCache.get(url)?.pr;
+headShaOf.fn = (url) => prCache.get(url)?.pr?.headSha ?? null;
 
 /** When a PR merged (ms epoch), once read as merged. */
 export const prMergedAtOf = (url: string): number | null => prMergedAt.get(url) ?? null;
@@ -347,13 +349,25 @@ export async function mergePr(ref: string, cwd?: string): Promise<{ merged: bool
     return { merged: true, url, output: 'already merged' };
   }
   if (pr.state !== 'open') return { merged: false, url, reason: `It is ${pr.state}.` };
-  if (pr.checks === 'failing') return { merged: false, url, reason: 'Checks are failing: send the Session to fix them.' };
+  // The one way past failing checks: the user approved THIS PR at THIS head commit on a card and every failing check is an
+  // Actions job that never started (merge-approvals.ts). Anything else keeps the refusal.
+  let pass: Extract<Awaited<ReturnType<typeof mayPassInfraFailures>>, { ok: true }> | null = null;
+  if (pr.checks === 'failing') {
+    const verdict = await mayPassInfraFailures(pr);
+    if (!verdict.ok) return { merged: false, url, reason: verdict.reason };
+    pass = verdict;
+  }
   if (pr.checks === 'pending') return { merged: false, url, reason: 'Checks are still running: add a routine and merge when green.' };
   if (pr.mergeable === false) return { merged: false, url, reason: 'It has conflicts with its base: send the Session to rebase and push.' };
   const method = process.env.SHEPHRD_MERGE_METHOD ?? 'squash';
+  const record = pass ? passRecord(pass.approval, pass.infra, url) : null;
   try {
-    const { stdout, stderr } = await run('gh', ['pr', 'merge', url, `--${method}`], { timeout: 60_000, env: { ...process.env, PATH, GH_PROMPT_DISABLED: '1' } });
+    // The record goes in the squash commit body too (a rebase merge has no body to put it in).
+    const body = record && method !== 'rebase' ? ['--body', record] : [];
+    const { stdout, stderr } = await run('gh', ['pr', 'merge', url, `--${method}`, ...body], { timeout: 60_000, env: { ...process.env, PATH, GH_PROMPT_DISABLED: '1' } });
     prCache.delete(url);
+    if (pass) recordPass(pass.approval, pass.infra, url);
+    if (record) await run('gh', ['pr', 'comment', url, '--body', record], { timeout: 30_000, env: { ...process.env, PATH, GH_PROMPT_DISABLED: '1' } }).catch(() => undefined);
     prMerged.fn?.({ ...pr, state: 'merged' });
     return { merged: true, url, output: (stdout || stderr).trim(), approval: mergeApproval(pr.base) };
   } catch (err) {
@@ -2166,6 +2180,10 @@ export class Attention {
         const urls = named.filter((u) => prInScope(u, scope));
         if (!urls.length) continue;
         item.pr = pickCardPr((await Promise.all(urls.map((u) => prInfo(u)))).filter((p): p is AttentionPr => !!p));
+        // Checks that fail only because Actions never started: say so up front (and what the Session ran locally), so a
+        // merge approval on this card is informed (merge-approvals.ts).
+        const note = item.pr ? await ciNote(item.pr, item.requestId, item.orchestratorId, ws.id) : null;
+        if (note && !item.summary.startsWith(note)) item.summary = `${note}\n\n${item.summary}`;
       }
       items.push(...chat);
       // A decision that carries a PR stands for it: its separate PR card would be the same work twice (card-dedupe.ts).
