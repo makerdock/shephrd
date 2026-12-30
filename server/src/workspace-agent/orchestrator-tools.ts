@@ -8,6 +8,7 @@ import { storeUpload } from '../uploads/uploads.ts';
 import { compactArtifact, listArtifacts } from '../artifacts/store.ts';
 import type { Fleet } from '../fleet.ts';
 import { createMeeting, readMeeting } from '../store/meetings.ts';
+import { findReport } from './read-report.ts';
 import { getRequest, recallAsync, remember, saveRequest } from './ledger.ts';
 import { attachReleaseAsset } from '../handoff/release.ts';
 import { LOCAL_REASONS, NEEDS, runnerOrderText } from '@shephrd/shared';
@@ -427,6 +428,15 @@ export function orchestratorTools(ctx: OrchestratorToolContext, ops: SessionOps 
           'Search local long-term memory (the user\'s preferences and decisions, project facts, delivered outcomes, requests, Session reports, PRs, plans, Session replies) for anything relevant: keyword and meaning, newer and more important first. Use it before saying you don\'t know what happened.',
           { query: z.string(), allWorkspaces: z.boolean().optional() },
           async (a) => text(JSON.stringify(await recallAsync(a.query, a.allWorkspaces ? null : ctx.workspaceId, 10))),
+        ),
+        def(
+          'read_report',
+          'Read the FULL stored text of a delivered report (a plan/ops/answer Session\'s summary, details, command, link) by request id (its latest delivery), Session id (only that Session\'s own report) or artifact id. `truncated: true` means the Session\'s text was over its 20,000-character caps. Works after the Session closed and its box was deleted; the [report] in your chat caps very long details and points here.',
+          { id: z.string().describe('A request id (req_…), a Session id or label, or an artifact id (art-…).') },
+          async (a) => {
+            const f = findReport(ctx.workspaceId, a.id);
+            return text(f ? JSON.stringify(f) : `No delivered report for ${a.id}.`);
+          },
         ),
         def(
           'update_request',

@@ -30,7 +30,7 @@ import { keptCard } from '../worktrees/sweep.ts';
 import { activeInfra, infraCardText, probePr } from './actions-infra.ts';
 import { ciNote, headShaOf, mayPassInfraFailures, noteCardHead, passRecord, recordPass } from './merge-approvals.ts';
 import { worktreeSweep } from '../worktrees/live.ts';
-import { applyDecision, approvalMessage, autoCloseReason, awaitingUser, closeReady, decisionPrompt, decisionReport, decisionsFor, deliveryTitle, isPlanStep, OutcomeError, outcomeOf, ownPrs } from './outcomes.ts';
+import { applyDecision, approvalMessage, inDeliveryGrace, autoCloseReason, awaitingUser, closeReady, decisionPrompt, decisionReport, decisionsFor, deliveryTitle, isPlanStep, OutcomeError, outcomeOf, ownPrs } from './outcomes.ts';
 import { closedTab, getClosed, listClosed, reopenSession, wasReopened } from './archive.ts';
 import { deliverWhenReady } from '../herdr/client.ts';
 import { systemTurn } from '../transcripts/notice.ts';
@@ -772,6 +772,7 @@ export class Attention {
     const pulse = { asking: !!reply && asksUser(reply), userPromptAt: this.fleet.lastUserPromptAt?.(o.leadPaneId) ?? null, reportedDoneAt: this.reportedDone.get(o.id) ?? null };
     const reason = autoCloseReason(outcome, req, prs.map((p) => ({ ...p, mergedAt: prMergedAt.get(p.url) ?? p.updatedAt ?? null })), main, pulse, o.id);
     if (!reason) return;
+    if (inDeliveryGrace(outcome, req)) return;
     // What a PR Session delivered, kept as a durable memory (a retry writes the same words, which `remember` dedupes).
     if (outcome === 'pr' && prs.length) {
       learnOutcome(o.workspaceId, req?.id ?? o.id, `Merged ${prs.map((p) => `PR #${p.number ?? '?'}${p.title ? ` "${p.title}"` : ''}`).join(', ')} from "${o.name}"`, req?.text ?? null);

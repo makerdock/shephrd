@@ -442,7 +442,7 @@ const TOOLS = [
       type: 'object',
       properties: {
         status: { type: 'string', enum: ['started', 'progress', 'blocked', 'pr-opened', 'delivered', 'done'] },
-        summary: { type: 'string', description: 'One to three sentences: what happened, where (branch, PR). For `delivered`: the plan summary, the ops result, or the answer itself.' },
+        summary: { type: 'string', description: 'One to three sentences: what happened, where (branch, PR). For `delivered`: the plan summary, the ops result, or the answer itself. Up to 20,000 characters; longer is cut at a line and ends `[truncated N chars]`.' },
         headline: {
           type: 'string',
           description:
@@ -458,7 +458,7 @@ const TOOLS = [
         path: { type: 'string', description: '`delivered`, plan: a markdown file in your checkout; Shephrd publishes it for you.' },
         content: { type: 'string', description: '`delivered`, plan: the plan itself as Markdown, instead of artifactId/path (the only way from a cloud box).' },
         link: { type: 'string', description: '`delivered`, ops: the result URL (TestFlight, deploy, run).' },
-        details: { type: 'string', description: '`delivered`, ops: version, build number, what you verified.' },
+        details: { type: 'string', description: '`delivered`, ops: version, build number, what you verified; findings and long reports go here. Up to 20,000 characters (cut at a line, ending `[truncated N chars]`); your Workspace agent is sent the first 8,000 inline and reads the rest with read_report.' },
         command: { type: 'string', description: '`delivered`, ops: the exact step or command the user must run, when the last step is theirs.' },
         suggestedActions: {
           type: 'array',
@@ -798,6 +798,12 @@ const TOOLS = [
     description: "Search the Workspace's local long-term memory (the user's preferences and decisions, project facts, delivered outcomes, requests, Session reports, PRs, plans, closing replies) for context about earlier work. Keyword and meaning; newer and more important first.",
     inputSchema: { type: 'object', properties: { query: { type: 'string' }, limit: { type: 'number' } }, required: ['query'] },
     call: (a) => api('GET', `/recall?q=${encodeURIComponent(a.query)}${a.limit ? `&limit=${Number(a.limit)}` : ''}`),
+  },
+  {
+    name: 'read_report',
+    description: "Workspace agent only: the FULL stored text of a delivered report (summary, details, command, link) by request id (its latest delivery), Session id (only that Session's own report) or artifact id; `truncated: true` means the text was over its caps. Works after the Session closed and its box was deleted; a [report] that capped long details points here.",
+    inputSchema: { type: 'object', properties: { id: { type: 'string', description: 'A request id (req_…), Session id or label, or artifact id (art-…).' } }, required: ['id'] },
+    call: (a) => api('GET', `/reports/${encodeURIComponent(a.id)}`),
   },
   {
     name: 'telemetry_sessions',
