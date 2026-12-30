@@ -146,7 +146,7 @@ export class Scene {
     const props = { ...(partial.props || {}) };
     if (this.hasFigma) props.local = true; // the user's own mark on a Figma canvas: an Update keeps it
     const parentId = partial.parentId ?? null;
-    const native = { FRAME: 'FRAME', TEXT: 'TEXT', IMAGE: 'RECTANGLE', RECT: 'RECTANGLE', VECTOR: 'VECTOR', GROUP: 'GROUP' }[partial.type];
+    const native = { FRAME: 'FRAME', TEXT: 'TEXT', IMAGE: 'RECTANGLE', RECT: 'RECTANGLE', VECTOR: 'VECTOR', GROUP: 'GROUP', BOOLEAN: 'BOOLEAN_OPERATION', ELLIPSE: 'ELLIPSE', STAR: 'STAR', POLYGON: 'POLYGON', LINE: 'LINE' }[partial.type];
     this.graph.createNodeWithId(id, native, parentId ?? this.page, { name: partial.name || partial.type.toLowerCase(), x: r2(partial.x || 0), y: r2(partial.y || 0), width: Math.max(0, r2(partial.w || 0)), height: Math.max(0, r2(partial.h || 0)) });
     register(this.graph, id, partial.type, props);
     if (index !== undefined) this.graph.insertChildAt(id, parentId ?? this.page, index);

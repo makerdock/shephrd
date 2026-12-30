@@ -20,12 +20,12 @@ import { SceneGraph } from '@open-pencil/scene-graph';
 import { parseSVGPath } from '@open-pencil/scene-graph/parse-path';
 
 export const SCHEMA_VERSION = 1;
-export const TYPES = ['FRAME', 'TEXT', 'IMAGE', 'RECT', 'VECTOR', 'GROUP'];
+export const TYPES = ['FRAME', 'TEXT', 'IMAGE', 'RECT', 'VECTOR', 'GROUP', 'BOOLEAN', 'ELLIPSE', 'STAR', 'POLYGON', 'LINE'];
 export const INK = '#0A1112';
 export const INK_DARK = '#F0F4F4';
 const PLACEHOLDER = { r: 0.5, g: 0.55, b: 0.55, a: 0.16 };
 
-const NATIVE_TYPE = { FRAME: 'FRAME', TEXT: 'TEXT', IMAGE: 'RECTANGLE', RECT: 'RECTANGLE', VECTOR: 'VECTOR', GROUP: 'GROUP' };
+const NATIVE_TYPE = { FRAME: 'FRAME', TEXT: 'TEXT', IMAGE: 'RECTANGLE', RECT: 'RECTANGLE', VECTOR: 'VECTOR', GROUP: 'GROUP', BOOLEAN: 'BOOLEAN_OPERATION', ELLIPSE: 'ELLIPSE', STAR: 'STAR', POLYGON: 'POLYGON', LINE: 'LINE' };
 const propsStore = new WeakMap(); // graph -> Map<id, props>
 const pageStore = new WeakMap();  // graph -> page id
 const typeStore = new WeakMap();  // graph -> Map<id, canvas type> (IMAGE and RECT are both RECTANGLE natively)
@@ -47,13 +47,32 @@ export function parseColor(s) {
   const n = (i) => parseInt(h.slice(i, i + 2), 16) / 255;
   return { r: n(0), g: n(2), b: n(4), a: h.length === 8 ? n(6) : 1 };
 }
-const solid = (color) => ({ type: 'SOLID', color, opacity: 1, visible: true });
+// `#RRGGBBAA` carries its alpha in the paint's opacity (the colour's own `a` is not what the renderer multiplies by).
+const solid = (color) => ({ type: 'SOLID', color: { ...color, a: 1 }, opacity: color.a, visible: true });
 
 // ---- props -> native fields -------------------------------------------------------------------------------------
 const PRIMARY = { START: 'MIN', CENTER: 'CENTER', END: 'MAX', SPACE_BETWEEN: 'SPACE_BETWEEN' };
 const COUNTER = { START: 'MIN', CENTER: 'CENTER', END: 'MAX', STRETCH: 'STRETCH' };
 const ALIGN = { left: 'LEFT', center: 'CENTER', right: 'RIGHT' };
 const FIT = { cover: 'FILL', contain: 'FIT', fill: 'FILL' };
+const STROKE_ALIGN = { inside: 'INSIDE', center: 'CENTER', outside: 'OUTSIDE' };
+const dashOf = (d) => (Array.isArray(d) && d.length && d.every((v) => typeof v === 'number' && v >= 0 && Number.isFinite(v)) ? d : null);
+/** A v2 solid paint ({type:'SOLID', color}); gradients are drawn later (inspector ticket) and are skipped here, not guessed. */
+function paintOf(p) {
+  if (!p || p.type !== 'SOLID') return null;
+  const c = parseColor(p.color);
+  if (!c) return null;
+  const paint = solid(c);
+  paint.opacity = c.a * Math.min(1, Math.max(0, num(p.opacity, 1)));
+  paint.visible = p.visible !== false;
+  return paint;
+}
+function effectOf(e) {
+  const types = { DROP_SHADOW: 1, INNER_SHADOW: 1, LAYER_BLUR: 1, BACKGROUND_BLUR: 1 };
+  if (!e || !types[e.type]) return null;
+  const c = parseColor(e.color) || { r: 0, g: 0, b: 0, a: 0.25 };
+  return { type: e.type, color: c, offset: { x: num(e.x, 0), y: num(e.y, 0) }, radius: Math.max(0, num(e.blur, 0)), spread: num(e.spread, 0), visible: e.visible !== false };
+}
 const num = (v, d) => (typeof v === 'number' && Number.isFinite(v) ? v : d);
 
 function padding(p) {
@@ -68,8 +87,17 @@ export function nativeFields(type, props, geom, parentProps, parentType, opts = 
   const fill = parseColor(props.fill);
   const stroke = parseColor(props.stroke);
   f.fills = fill ? [solid(fill)] : [];
-  f.strokes = stroke ? [{ ...solid(stroke), weight: Math.max(0, num(props.strokeWidth, 1)), align: 'INSIDE' }] : [];
+  f.strokes = stroke ? [{ ...solid(stroke), weight: Math.max(0, num(props.strokeWidth, 1)), align: STROKE_ALIGN[props.strokeAlign] || 'INSIDE', ...(dashOf(props.dash) ? { dashPattern: dashOf(props.dash) } : {}) }] : [];
   f.cornerRadius = Math.max(0, num(props.radius, 0));
+  // v2 (schema): rotation in degrees, per-corner radii [tl, tr, br, bl], paint list, effects.
+  f.rotation = num(props.rotation, 0);
+  if (Array.isArray(props.radii) && props.radii.length === 4) {
+    const [tl, tr, br, bl] = props.radii.map((v) => Math.max(0, num(v, 0)));
+    Object.assign(f, { independentCorners: true, topLeftRadius: tl, topRightRadius: tr, bottomRightRadius: br, bottomLeftRadius: bl });
+  } else f.independentCorners = false;
+  if (Array.isArray(props.fills)) f.fills = props.fills.map(paintOf).filter(Boolean);
+  f.effects = Array.isArray(props.effects) ? props.effects.map(effectOf).filter(Boolean) : [];
+  if (type === 'STAR' || type === 'POLYGON') f.pointCount = Math.max(3, Math.floor(num(props.pointCount, type === 'STAR' ? 5 : 3)));
   f.opacity = Math.min(1, Math.max(0, num(props.opacity, 1)));
   f.visible = props.visible !== false;
   f.locked = props.locked === true;

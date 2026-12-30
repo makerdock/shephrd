@@ -3,7 +3,7 @@
 // Array order is z-order (and sibling order): a later node draws above an earlier one. Coordinates are relative to the
 // parent (root nodes: the canvas). `props` is open: known keys are drawn, unknown keys round-trip untouched.
 export const SCHEMA_VERSION = 1;
-export const TYPES = ['FRAME', 'TEXT', 'IMAGE', 'RECT', 'VECTOR', 'GROUP'];
+export const TYPES = ['FRAME', 'TEXT', 'IMAGE', 'RECT', 'VECTOR', 'GROUP', 'BOOLEAN', 'ELLIPSE', 'STAR', 'POLYGON', 'LINE'];
 export const MAX_NODES = 20000;
 
 export class SceneError extends Error {}

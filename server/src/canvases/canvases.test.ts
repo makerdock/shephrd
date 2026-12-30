@@ -47,10 +47,11 @@ describe('scene validation', () => {
   it('rejects unknown top-level and node fields, a bad version and shapes', () => {
     const cases: unknown[] = [
       { ...scene(), extra: 1 },
-      { schemaVersion: 2, nodes: [] },
+      { schemaVersion: 3, nodes: [] },
+      { schemaVersion: 1, nodes: [], pages: [] },
       { schemaVersion: 1 },
       scene({ ...node('a'), foo: 1 } as CanvasNode),
-      scene(node('a', { type: 'STAR' as never })),
+      scene(node('a', { type: 'SPARKLE' as never })),
       scene(node('a'), node('a')),
       scene(node('bad id')),
       scene(node('a', { x: Number.NaN })),
@@ -351,5 +352,77 @@ describe('routes', () => {
     const wrote = await api('PUT', `w1/canvases/${c.id}`, { json: { baseVersion: 1, scene: scene() }, headers: { 'x-shephrd-pane': 'w1:p2' } });
     assert.equal(wrote.status, 200);
     assert.equal(store.listVersions('w1', c.id)![0]!.author, 'Speed plan');
+  });
+});
+
+describe('schema v2 migration', () => {
+  // A v1 scene as the Figma importer and the page write it: read-only imported nodes, a local annotation, unknown props.
+  const V1_FIGMA = {
+    schemaVersion: 1 as const,
+    nodes: [
+      node('1:2', { type: 'FRAME', name: 'Card', w: 320, h: 200, props: { figma: true, fill: '#FFFFFF80', radius: 16, layout: { mode: 'VERTICAL', gap: 8 }, figmaId: '1:2', unknownKey: { deep: [1, 'x', null] } } }),
+      node('1:3', { type: 'TEXT', name: 'Title', parentId: '1:2', props: { figma: true, text: 'Hello', fontSize: 20 } }),
+      node('1:4', { type: 'IMAGE', name: 'Photo', parentId: '1:2', props: { figma: true, assetHash: 'd'.repeat(64), assetExt: 'png' } }),
+      node('note', { type: 'TEXT', name: 'Note', props: { local: true, text: 'mine' } }),
+    ],
+  };
+  const writeV1 = (ws: string) => {
+    const prev = store.FLAGS.schemaV2;
+    store.FLAGS.schemaV2 = false;
+    try {
+      return store.createCanvas(ws, { name: 'fixture', scene: V1_FIGMA }, 'user', 1, { kind: 'figma', fileKey: 'K', pageId: '0:1', fileVersion: '1' });
+    } finally {
+      store.FLAGS.schemaV2 = prev;
+    }
+  };
+
+  it('migrateScene is lossless and idempotent', async () => {
+    const { migrateScene } = await import('@shephrd/shared');
+    const once = migrateScene(V1_FIGMA);
+    assert.equal(once.schemaVersion, 2);
+    assert.deepEqual(once.nodes, V1_FIGMA.nodes);
+    assert.deepEqual(migrateScene(once), once);
+    assert.equal(V1_FIGMA.schemaVersion, 1, 'the input is not mutated');
+  });
+
+  it('with the flag off a v1 canvas stays v1 on read and write', () => {
+    const c = writeV1('wm1');
+    assert.equal(c.scene.schemaVersion, 1);
+    assert.equal(store.getCanvas('wm1', c.id)!.scene.schemaVersion, 1);
+  });
+
+  it('with the flag on a v1 canvas loads as v2, unchanged, and the file on disk is not rewritten', () => {
+    const c = writeV1('wm2');
+    const file = path.join(store.canvasDir(c), 'v1', 'scene.json');
+    const before = fs.readFileSync(file, 'utf8');
+    store.FLAGS.schemaV2 = true;
+    try {
+      const read = store.getCanvas('wm2', c.id)!;
+      assert.equal(read.scene.schemaVersion, 2);
+      assert.deepEqual(read.scene.nodes, V1_FIGMA.nodes);
+      assert.deepEqual(store.getCanvas('wm2', c.id)!.scene, read.scene, 'reading twice gives the same scene');
+      assert.equal(fs.readFileSync(file, 'utf8'), before);
+      // Saving the migrated scene back is accepted and writes v2; migrating that again changes nothing.
+      const saved = store.saveCanvas('wm2', c.id, { baseVersion: 1, scene: read.scene });
+      assert.equal(saved.scene.schemaVersion, 2);
+      assert.deepEqual(saved.scene.nodes, V1_FIGMA.nodes);
+      assert.equal(JSON.parse(fs.readFileSync(path.join(store.canvasDir(c), 'v2', 'scene.json'), 'utf8')).schemaVersion, 2);
+    } finally {
+      store.FLAGS.schemaV2 = false;
+    }
+  });
+
+  it('validates the v2 lists and the new node types', () => {
+    const ok = store.validateScene({ schemaVersion: 2, nodes: [node('s', { type: 'STAR', props: { rotation: 15, radii: [1, 2, 3, 4] } })], pages: [{ id: 'p1', name: 'Page 1' }], styles: [{ id: 'st1', kind: 'FILL', name: 'Brand', value: [{ type: 'SOLID', color: '#fff' }] }], variables: [] });
+    assert.equal(ok.scene.pages?.length, 1);
+    for (const bad of [{ pages: [{ name: 'no id' }] }, { pages: [{ id: 'a' }, { id: 'a' }] }, { styles: 'x' }, { variables: [{ id: 'v', modes: { a: Number.NaN } }] }]) {
+      assert.equal(status(() => store.validateScene({ schemaVersion: 2, nodes: [], ...bad })), 400);
+    }
+  });
+
+  it('a rejected save leaves the stored scene untouched', () => {
+    const c = store.createCanvas('wm3', { name: 'x', scene: scene(node('a')) });
+    assert.equal(status(() => store.saveCanvas('wm3', c.id, { baseVersion: 1, scene: scene(node('a'), node('a')) })), 400);
+    assert.equal(store.getCanvas('wm3', c.id)!.version, 1);
   });
 });

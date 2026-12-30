@@ -787,7 +787,7 @@ Client rules (`figma/client.ts`): only allowlisted read paths on `api.figma.com`
 
 ## Canvases (design canvas scenes)
 
-A lightweight, versioned design canvas per Workspace: a scene of nodes (`FRAME`, `TEXT`, `IMAGE`, `RECT`, `VECTOR`, `GROUP`) plus
+A lightweight, versioned design canvas per Workspace: a scene of nodes (`FRAME`, `TEXT`, `IMAGE`, `RECT`, `VECTOR`, `GROUP`; v2 adds `BOOLEAN`, `ELLIPSE`, `STAR`, `POLYGON`, `LINE`) plus
 content-addressed images. Types: `packages/shared/src/canvases.ts` (`Canvas`, `CanvasSummary`, `CanvasScene`, `CanvasNode`,
 `CreateCanvasRequest`, `SaveCanvasRequest`, `RestoreCanvasRequest`, `CanvasConflict`, `CanvasVersion`, `CanvasAsset`; the Mac's
 mirror calls `Canvas` `DesignCanvas`). Code: `server/src/canvases/`. Files: `<dataDir>/canvases/<workspaceId, ':' → '_'>/<id>/v<N>/scene.json`
@@ -802,6 +802,8 @@ verbatim, never interpreted.
 | GET | `/workspaces/:id/canvases/:cid[?version=N]` | `Canvas` with its scene (current, or a kept version). 404 when unknown or pruned. Also on the LAN. |
 | PUT | `/workspaces/:id/canvases/:cid` `{baseVersion, scene, name?}` | Compare-and-swap save: `baseVersion` must be the current version, else **409** `{error, currentVersion}` and nothing changes. Returns the new `Canvas` (version + 1). |
 | DELETE | `/workspaces/:id/canvases/:cid` | 204; removes the rows and the folder. |
+
+**Schema v2** (`CANVAS_SCHEMA_VERSIONS` = 1 and 2). A scene may carry `schemaVersion: 1` or `2`. v2 adds only optional things: top-level `pages[]`, `styles[]`, `variables[]` (objects with a unique `id`, at most 1,000 each, plain JSON; a v1 scene may not carry them) and a node `props` vocabulary the server never reads (`CanvasNodePropsV2`: `rotation`, `radii`, `strokeAlign`, `dash`, `fills`, `effects`, `constraints`, `layoutWrap`, `layoutSizing`, `componentId`, `overrides`, `styleRefs`, `pointCount`, `booleanOp`, `pageId`). Every v1 scene is a valid v2 scene once its version is bumped: `migrateScene` (shared) does exactly that, losslessly and idempotently (nodes, Figma read-only nodes and unknown props are untouched). Behind the flag `SHEPHRD_CANVAS_SCHEMA_V2=1` (default off, because the Mac page still refuses `schemaVersion: 2`) the server writes v2 and upgrades every read in memory; version files already on disk are never rewritten. With the flag off a scene keeps the version it arrives with.
 | GET | `/workspaces/:id/canvases/:cid/versions` | `CanvasVersion[]`, newest first (the last 50 are kept; older ones are pruned on save). Also on the LAN. |
 | POST | `/workspaces/:id/canvases/:cid/restore` `{version, baseVersion}` | Saves that version's scene as a new version (409 like a save, 404 if pruned). |
 | PUT | `/workspaces/:id/canvases/:cid/assets/:hash` | The body is the image (`image/*`); `:hash` is its sha256 (hex) and must match. png, jpeg, gif, webp by magic bytes (415 otherwise, SVG included). 200 `CanvasAsset`; storing it twice is a no-op. |

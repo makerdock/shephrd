@@ -198,3 +198,13 @@ describe('renderer', () => {
     for (const v of [[], [{ canvasId: 'cnv-0123456789ab', version: 1, nodeIds: [] }], 'zzz']) assert.equal(carriesChips(v), true);
   });
 });
+
+describe('server export of a v2 scene (known gap, see PR #641 "Before enabling v2")', () => {
+  it('draws the v1 types and silently drops the v2 shapes and v2 props', () => {
+    const s: CanvasScene = { schemaVersion: 2, nodes: [node('r', { type: 'RECT', props: { fill: '#ff0000', rotation: 30, effects: [{ type: 'DROP_SHADOW' }] } }), node('e', { type: 'ELLIPSE' }), node('s', { type: 'STAR' }), node('l', { type: 'LINE' })] };
+    const { svg } = sceneToSvg(s, []);
+    assert.equal((svg.match(/<rect x=/g) ?? []).length, 1, 'only the RECT is drawn');
+    assert.ok(!svg.includes('rotate') && !svg.includes('filter'), 'rotation and effects are not drawn');
+    assert.ok(!svg.includes('ellipse') && !svg.includes('polygon'), 'ELLIPSE, STAR, POLYGON, LINE, BOOLEAN are dropped');
+  });
+});

@@ -346,8 +346,8 @@ Figma connection (docs/API.md "Figma"), re-exported from `index.ts`: `FigmaState
 
 ## canvases.ts
 
-Design canvases (docs/API.md "Canvases"), re-exported from `index.ts` (values too): `CANVAS_SCHEMA_VERSION` (1), `CANVAS_NODE_TYPES` / `CanvasNodeType`
-(`FRAME`, `TEXT`, `IMAGE`, `RECT`, `VECTOR`, `GROUP`), `CANVAS_ID_PATTERN` (`cnv-` + 12 hex), `CANVAS_LIMITS`, `CanvasNode`, `CanvasScene`,
+Design canvases (docs/API.md "Canvases"), re-exported from `index.ts` (values too): `CANVAS_SCHEMA_VERSION` (2), `CANVAS_SCHEMA_VERSIONS` ([1, 2]), `migrateScene` (v1 → v2, lossless, idempotent), `CanvasPage`/`CanvasStyle`/`CanvasVariable`, `CanvasNodePropsV2`/`CanvasPaint`/`CanvasEffect` (the v2 `props` vocabulary, never read by the server), `CANVAS_NODE_TYPES` / `CanvasNodeType`
+(`FRAME`, `TEXT`, `IMAGE`, `RECT`, `VECTOR`, `GROUP`, `BOOLEAN`, `ELLIPSE`, `STAR`, `POLYGON`, `LINE`), `CANVAS_ID_PATTERN` (`cnv-` + 12 hex), `CANVAS_LIMITS`, `CanvasNode`, `CanvasScene`,
 `CanvasSummary`, `Canvas` (summary + scene), `CreateCanvasRequest`, `SaveCanvasRequest` (`baseVersion` CAS), `RestoreCanvasRequest`, `CanvasConflict`
 (the 409 body), `CanvasVersion`, `CanvasAsset`. Swift mirrors in `Models/Wire.swift` (`Canvas` is `DesignCanvas` there: SwiftUI has a `Canvas` view).
 

@@ -113,3 +113,33 @@ test('an IMAGE that names an asset keeps only the hash in props; bytes come from
   assert.equal(g.getNode('i').fills[0].type, 'IMAGE');
   assert.deepEqual(sceneFromGraph(g), scene);
 });
+
+test('#RRGGBBAA fills carry their alpha in the paint opacity, not as an opaque colour', () => {
+  const g = graphFromScene({ schemaVersion: 1, nodes: [{ id: 'a', type: 'RECT', name: 'a', x: 0, y: 0, w: 10, h: 10, parentId: null, props: { fill: '#FF000080' } }] });
+  const f = g.getNode('a').fills[0];
+  assert.equal(f.color.a, 1);
+  assert.ok(Math.abs(f.opacity - 128 / 255) < 1e-9);
+});
+
+test('v2 props map onto native fields: rotation, radii, stroke align and dash, effects, shapes', () => {
+  const props = { rotation: 30, radii: [1, 2, 3, 4], stroke: '#000000', strokeAlign: 'outside', dash: [4, 2], effects: [{ type: 'DROP_SHADOW', color: '#00000040', x: 1, y: 2, blur: 8 }, { type: 'bogus' }], pointCount: 6 };
+  const scene = { schemaVersion: 2, nodes: [
+    { id: 's', type: 'STAR', name: 's', x: 0, y: 0, w: 10, h: 10, parentId: null, props },
+    { id: 'e', type: 'ELLIPSE', name: 'e', x: 0, y: 0, w: 10, h: 10, parentId: null, props: {} },
+    { id: 'l', type: 'LINE', name: 'l', x: 0, y: 0, w: 10, h: 0, parentId: null, props: {} },
+  ] };
+  const g = graphFromScene(scene);
+  const n = g.getNode('s');
+  assert.equal(n.type, 'STAR');
+  assert.equal(n.rotation, 30);
+  assert.equal(n.independentCorners, true);
+  assert.deepEqual([n.topLeftRadius, n.topRightRadius, n.bottomRightRadius, n.bottomLeftRadius], [1, 2, 3, 4]);
+  assert.equal(n.strokes[0].align, 'OUTSIDE');
+  assert.deepEqual(n.strokes[0].dashPattern, [4, 2]);
+  assert.equal(n.effects.length, 1);
+  assert.equal(n.effects[0].radius, 8);
+  assert.equal(n.pointCount, 6);
+  assert.equal(g.getNode('e').type, 'ELLIPSE');
+  assert.equal(g.getNode('l').type, 'LINE');
+  assert.deepEqual(sceneFromGraph(g).nodes[0].props, props, 'props round-trip verbatim');
+});
