@@ -81,6 +81,23 @@ export function approvalExpired(url: string, sha: string, now = Date.now()): boo
   return !!row && now - row.approved_at > APPROVAL_TTL_MS;
 }
 
+/**
+ * The user pressed "Merge anyway" on a Needs-you card (`POST /attention/merge` `anyway`): that press approves this PR at the
+ * head the card showed, like a merge pick on a decision card. Null when the PR URL or head is unreadable. The caller revokes
+ * it (`revokeApproval`) when the gate then refuses, so a refused press leaves no approval behind for `merge_pr`.
+ */
+export function recordCardApproval(item: { id: string; workspaceId: string; requestId: string | null }, pr: AttentionPr, now = Date.now()): MergeApproval | null {
+  const k = prKey(pr.url);
+  if (!k || !pr.headSha) return null;
+  const a: MergeApproval = { ...k, sha: pr.headSha, cardId: item.id, requestId: item.requestId ?? '', workspaceId: item.workspaceId, choice: 'Merge anyway', approvedAt: now };
+  db.prepare(`INSERT OR REPLACE INTO merge_approvals (repo, number, sha, card_id, request_id, workspace_id, choice, approved_at, passed, passed_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, NULL, NULL)`).run(a.repo, a.number, a.sha, a.cardId, a.requestId, a.workspaceId, a.choice, a.approvedAt);
+  return a;
+}
+
+export function revokeApproval(a: MergeApproval): void {
+  db.prepare(`DELETE FROM merge_approvals WHERE repo = ? AND number = ? AND sha = ?`).run(a.repo, a.number, a.sha);
+}
+
 /** The head commit the PR was last read at (attention.ts `cachedPr`); set there, so this file never imports it. Only a cross-check: the approval binds to the head the card showed. */
 export const headShaOf: { fn: (url: string) => string | null } = { fn: () => null };
 

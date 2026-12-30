@@ -2475,6 +2475,9 @@ struct AttentionItem: Codable, Hashable, Sendable, Identifiable {
     /// With a `pr`: nil when Merge is offered (`actions` has `merge`), else why not ("draft", "conflicts",
     /// "checks failing", "merged", "closed"), shown as a muted chip in place of the button (server merge-gate.ts).
     var mergeBlocker: String?
+    /// With `mergeBlocker` "checks failing": the owner's GitHub Actions can't start jobs (billing, runner), so the
+    /// failure isn't the code's. The card offers "Merge anyway" behind a confirm (`POST /attention/merge` `anyway`).
+    var mergeInfra: Bool?
     @DefaultEmpty var options: [PromptOption] = []
     /// `answer`, `merge`, `open`, `close`, `dismiss`, `stop` (an orphan system card), and the outcome decisions
     /// `approve`, `request-changes`, `done`, `retry`, `acknowledge`.
@@ -2567,6 +2570,9 @@ struct AttentionItem: Codable, Hashable, Sendable, Identifiable {
     /// The card offers the Merge quick action on its PR (`POST /attention/merge`, two taps: Merge, then Confirm).
     var canMerge: Bool { pr != nil && actions.contains("merge") }
 
+    /// What the card's merge slot shows (see `MergeButtonState`): the one place that maps a PR's status to a button.
+    var mergeButtonState: MergeButtonState { MergeButtonState.of(hasPR: pr != nil, canMerge: canMerge, settled: prSettled, blocker: mergeBlocker, infra: mergeInfra == true) }
+
     /// Merge is held back only by failing checks, which the card's PR row already shows as its status pill: the footer
     /// offers "Fix checks" (the Session is asked to look into them) or stays quiet, never "checks failing" a second time.
     var blockedByChecks: Bool { mergeBlocker == "checks failing" }
@@ -2637,6 +2643,41 @@ struct AttentionRecovery: Codable, Hashable, Sendable {
 /// `GET /attention/pr-status?id=`: the card again with its PR read fresh (`AttentionPrStatus` in packages/shared).
 struct AttentionPrStatus: Codable, Sendable {
     var item: AttentionItem
+}
+
+/// What a Needs-you card's merge slot shows for its PR, as a pure mapping of the server's gate (`mergeBlocker`,
+/// `mergeInfra`, `actions`). Shared by the Mac card and the phone's.
+enum MergeButtonState: Equatable {
+    /// No PR, or a blocker this build doesn't name: no merge slot.
+    case hidden
+    /// Merged or closed: "✓ Merged" / "Closed".
+    case settled
+    /// Mergeable and green: the primary Merge button, enabled.
+    case ready
+    /// Not mergeable: the button is off and this one line says why ("Checks failing", "Has conflicts", "Draft").
+    case blocked(reason: String)
+    /// Checks fail only because Actions couldn't start jobs: the reason, and a "Merge anyway" behind a confirm.
+    case blockedInfra(reason: String)
+
+    static func of(hasPR: Bool, canMerge: Bool, settled: Bool, blocker: String?, infra: Bool) -> MergeButtonState {
+        guard hasPR else { return .hidden }
+        if settled { return .settled }
+        if canMerge { return .ready }
+        guard let blocker, !blocker.isEmpty else { return .hidden }
+        if blocker == "checks failing", infra { return .blockedInfra(reason: "Checks didn't run (Actions)") }
+        return .blocked(reason: reason(blocker))
+    }
+
+    /// The server's blocker word as the one line the card shows.
+    static func reason(_ blocker: String) -> String {
+        switch blocker {
+        case "checks failing": return "Checks failing"
+        case "conflicts": return "Has conflicts"
+        case "draft": return "Draft"
+        case "other repo": return "Other repo"
+        default: return blocker.prefix(1).uppercased() + blocker.dropFirst()
+        }
+    }
 }
 
 /// A refused or failed Merge (`POST /attention/merge`, 400; `AttentionMergeError`): one plain line for the card, what

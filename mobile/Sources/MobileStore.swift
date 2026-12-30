@@ -976,13 +976,13 @@ final class MobileStore {
     /// A card's Merge, after the explicit confirm tap (`POST /api/attention/merge`, on the LAN allowlist; the Mac checks
     /// the PR again and refuses one it can't merge). On success the card shows ✓ briefly, then the feed is re-read: the
     /// server has resolved it (and the Session closes itself as any merged one does). On failure the error stays on the card.
-    func merge(_ item: AttentionItem) async {
+    func merge(_ item: AttentionItem, anyway: Bool = false) async {
         guard let url = item.pr?.url, merges[url] != .merging else { return }
         guard let client else { merges[url] = .failed("Not connected to your Mac."); return }
         merges[url] = .merging
         mergeFailures[url] = nil
         do {
-            try await client.mergeAttention(id: item.id, url: url)
+            try await client.mergeAttention(id: item.id, url: url, anyway: anyway)
             merges[url] = .merged
             try? await Task.sleep(for: .seconds(1.5))
             if let items = try? await client.attention(item.workspaceId) { attention[item.workspaceId] = items }

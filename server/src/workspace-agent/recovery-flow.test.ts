@@ -46,6 +46,7 @@ const { newRequest, saveRequest } = await import('./ledger.ts');
 const { setWorkspaceReposForTest } = await import('./scope.ts');
 const { recordClosed } = await import('./archive.ts');
 const { Notifier } = await import('../notify/notifier.ts');
+const { db } = await import('../store/db.ts');
 const { checkRuns, activeInfra } = await import('./actions-infra.ts');
 const { markBlocked } = await import('./recovery.ts');
 
@@ -289,6 +290,63 @@ test('automatic recovery of failing checks: a normal failure is sent, billing is
     assert.deepEqual(w.sent.map((s) => s.to), ['wRec6:t1'], 'only the code failure reached a Session');
     assert.deepEqual(activeInfra().map((r) => r.owner), ['o']);
     assert.equal(activeInfra()[0]!.prs.length, 1);
+  } finally {
+    checkRuns.fn = null;
+  }
+});
+
+test('Merge anyway: the card press goes through merge_pr\'s gate (infraOnlyFailures + an approval at the head it showed)', async () => {
+  const bill = 'https://github.com/o/rec-a/pull/71';
+  const never = billing.map((r) => ({ ...r, steps: 0 }));
+  const vercel = { name: 'deploy', status: 'completed', conclusion: 'failure', annotations: ['Build failed'], app: 'vercel' };
+  const runs: Record<string, unknown[]> = { 71: never };
+  checkRuns.fn = async (ref) => runs[String(ref.number)] as never;
+  const now = Date.now;
+  const approvals = () => (db.prepare(`SELECT sha FROM merge_approvals WHERE repo = 'o/rec-a' AND number = 71`).all() as { sha: string }[]).map((r) => r.sha);
+  try {
+    set({ prs: { [bill]: view(71, failingChecks) } });
+    const w = setup('wRec7', [tab('wRec7', 1, { plan: plan(bill) })], null);
+    await w.until(() => activeInfra().length === 1 && !!w.card('wRec7', `pr:${bill}`), 'the card, with its owner flagged as infra');
+    await w.rebuild();
+    assert.equal(w.card('wRec7', `pr:${bill}`)?.mergeInfra, true, 'the card offers Merge anyway');
+    // Without `anyway`, a failing PR is refused as before, and no approval is written.
+    await assert.rejects(w.attention.merge(`pr:${bill}`, bill));
+    assert.deepEqual(approvals(), []);
+    // A real code failure: refused by the gate, and the refused press leaves no approval behind for merge_pr.
+    runs[71] = codeFail;
+    Date.now = () => now() + 70_000;
+    await assert.rejects(w.attention.merge(`pr:${bill}`, bill, { anyway: true }), /Can't merge anyway/);
+    assert.deepEqual(approvals(), []);
+    // A failing check that is not an Actions run (a Vercel deploy) sits beside the startup failure: still refused.
+    runs[71] = [...never, vercel];
+    Date.now = () => now() + 140_000;
+    await assert.rejects(w.attention.merge(`pr:${bill}`, bill, { anyway: true }), /Can't merge anyway/);
+    assert.deepEqual(merged().filter((u) => u === bill), []);
+    // Jobs never started: the press is the approval, and it goes through.
+    runs[71] = never;
+    Date.now = () => now() + 210_000;
+    await w.attention.merge(`pr:${bill}`, bill, { anyway: true });
+    assert.deepEqual(merged().filter((u) => u === bill), [bill]);
+    assert.deepEqual(approvals(), ['sha71'], 'the press is recorded as the user\'s approval at the head the card showed');
+  } finally {
+    Date.now = now;
+    checkRuns.fn = null;
+  }
+});
+
+test('Merge anyway: when the gate passes but gh then fails, the press leaves no approval behind', async () => {
+  const bill = 'https://github.com/o/rec-a/pull/72';
+  const never = billing.map((r) => ({ ...r, steps: 0 }));
+  checkRuns.fn = async () => never as never;
+  const approvals = () => (db.prepare(`SELECT sha FROM merge_approvals WHERE repo = 'o/rec-a' AND number = 72`).all() as { sha: string }[]).map((r) => r.sha);
+  try {
+    set({ prs: { [bill]: view(72, failingChecks) }, mergeFail: 'X Head branch was modified. Review and try again.' });
+    const w = setup('wRec8', [tab('wRec8', 1, { plan: plan(bill) })], null);
+    await w.until(() => !!w.card('wRec8', `pr:${bill}`), 'the card');
+    await w.rebuild();
+    await assert.rejects(w.attention.merge(`pr:${bill}`, bill, { anyway: true }));
+    assert.deepEqual(merged().filter((u) => u === bill), [bill], 'gh was asked to merge, and failed');
+    assert.deepEqual(approvals(), [], 'the failed merge revoked the approval');
   } finally {
     checkRuns.fn = null;
   }

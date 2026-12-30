@@ -38,14 +38,23 @@ struct CardMergeRow: View {
                 if item.prSettled {
                     settledRow
                 } else if item.canMerge || progress != nil {
-                    control(progress)
-                } else if item.fixProblem != nil, canFix {
-                    fixButton
-                } else if item.blockedByChecks {
-                    // The PR row above already shows the failing checks, and there is no Session to ask.
-                    EmptyView()
-                } else if let reason = item.mergeBlocker {
-                    MergeBlockedChip(reason: reason)
+                    control(progress, anyway: item.mergeInfra == true && !item.canMerge)
+                } else {
+                    // The reason in one visible line (`MergeButtonState`, Wire.swift), with Fix or Merge anyway beside it.
+                    switch item.mergeButtonState {
+                    case .blocked(let reason):
+                        HStack(spacing: 8) {
+                            MergeBlockedChip(reason: reason)
+                            if item.fixProblem != nil, canFix { fixButton }
+                        }
+                    case .blockedInfra(let reason):
+                        VStack(alignment: .leading, spacing: 8) {
+                            MergeBlockedChip(reason: reason)
+                            control(nil, anyway: true)
+                        }
+                    case .ready, .settled, .hidden:
+                        EmptyView()
+                    }
                 }
             }
             if let fixError {
@@ -129,7 +138,7 @@ struct CardMergeRow: View {
         return id
     }
 
-    @ViewBuilder private func control(_ progress: CardMerge?) -> some View {
+    @ViewBuilder private func control(_ progress: CardMerge?, anyway: Bool = false) -> some View {
         switch progress {
         case .merging:
             HStack(spacing: 8) {
@@ -145,7 +154,7 @@ struct CardMergeRow: View {
         case .failed:
             // The plain line (and Details) is `failureLine`, above; here only the way back in.
             VStack(alignment: .leading, spacing: 8) {
-                if armed { confirmRow } else {
+                if armed { confirmRow(anyway: anyway) } else {
                     Button("Retry merge", systemImage: "arrow.clockwise") {
                         store.clearMerge(item)
                         armed = true
@@ -154,18 +163,18 @@ struct CardMergeRow: View {
                 }
             }
         case nil:
-            if armed { confirmRow } else {
-                Button("Merge", systemImage: "arrow.triangle.merge") { armed = true }
-                    .buttonStyle(CapsuleButtonStyle(filled: true, height: 34))
-                    .accessibilityHint("Asks you to confirm before it squash-merges \(item.prLabel)")
+            if armed { confirmRow(anyway: anyway) } else {
+                Button(anyway ? "Merge anyway" : "Merge", systemImage: "arrow.triangle.merge") { armed = true }
+                    .buttonStyle(CapsuleButtonStyle(filled: !anyway, height: 34))
+                    .accessibilityHint(anyway ? "Asks you to confirm before it merges \(item.prLabel) although its checks didn't run" : "Asks you to confirm before it squash-merges \(item.prLabel)")
             }
         }
     }
 
     /// "Squash-merge #n?  ×  Confirm": the second tap merges.
-    private var confirmRow: some View {
+    private func confirmRow(anyway: Bool) -> some View {
         HStack(spacing: 8) {
-            Text("Squash-merge \(item.prLabel)?").font(.subheadline.weight(.semibold)).foregroundStyle(Theme.text)
+            Text(anyway ? "Merge \(item.prLabel) anyway?" : "Squash-merge \(item.prLabel)?").font(.subheadline.weight(.semibold)).foregroundStyle(Theme.text)
                 .lineLimit(1).minimumScaleFactor(0.85)
             Spacer(minLength: 4)
             Button("Cancel", systemImage: "xmark") { armed = false }
@@ -176,7 +185,7 @@ struct CardMergeRow: View {
                 .buttonStyle(.plain)
             Button("Confirm", systemImage: "lock.open.fill") {
                 armed = false
-                Task { await store.merge(item) }
+                Task { await store.merge(item, anyway: anyway) }
             }
             .buttonStyle(CapsuleButtonStyle(filled: true, height: 34))
         }

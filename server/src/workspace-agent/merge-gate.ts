@@ -1,5 +1,6 @@
 import type { AttentionFailureCode, AttentionFixProblem, AttentionItem, AttentionPr, ChatChoice, ChatRef } from '@shephrd/shared';
 import { norm } from './chat-cards.ts';
+import { infraFor, ownerOf } from './actions-infra.ts';
 
 /**
  * The Merge quick action on a Needs-you card (`AttentionItem.mergeBlocker`, `POST /attention/merge`). A card that carries
@@ -48,6 +49,11 @@ export function gateMerge(item: AttentionItem): AttentionItem {
   // The PR isn't in the card's Workspace repo (attention.ts sets it): no state of the PR makes it mergeable from here.
   const blocker = item.mergeBlocker === OTHER_REPO && !settled(item.pr) ? OTHER_REPO : mergeBlocker(item.pr);
   item.mergeBlocker = blocker;
+  // Checks fail only because the owner's Actions can't start jobs (billing, runner): the card offers "Merge anyway".
+  // A hint from the infra ledger; `POST /attention/merge` with `anyway` re-reads the runs before it lets one through.
+  const owner = ownerOf(item.pr.url);
+  if (blocker === 'checks failing' && owner && infraFor(owner)) item.mergeInfra = true;
+  else delete item.mergeInfra;
   const rest = item.actions.filter((a) => a !== 'merge');
   item.actions = blocker ? rest : ['merge', ...rest];
   if (settled(item.pr) && !item.actions.includes('dismiss')) item.actions = [...item.actions, 'dismiss'];
