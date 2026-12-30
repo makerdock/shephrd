@@ -16,7 +16,7 @@ import { setPlanStatus } from './plan-registry.ts';
 import { getRequest, listChatRequests, listRequests, requestForSession, saveRequest } from './ledger.ts';
 import { feedbackProgress, fixRequestFor, listFeedback } from './feedback.ts';
 import { anchorMessage, answerItem, decisionItem, pendingChat, resolveDecision } from './chat-cards.ts';
-import { cachedRepoPr, cachedWorkspaceRepoPrs, forceWorkspaceRepoPrs, repoGroups } from './repo-prs.ts';
+import { checksOf, countChecks, cachedRepoPr, cachedWorkspaceRepoPrs, forceWorkspaceRepoPrs, repoGroups } from './repo-prs.ts';
 import { allCtaPrefs, isReviewing, prCtas, prefsFor, rerunDone, type CtaFacts } from './pr-ctas.ts';
 import { closedCardText, getMemory, recentClosures, sweepLine, type SweepOwner } from './pr-sweep.ts';
 import { agentSessionRows, sessionsByBranch } from './session-tracker.ts';
@@ -247,12 +247,7 @@ async function readPr(url: string): Promise<AttentionPr | null> {
     });
     const j = JSON.parse(stdout);
     const checks: { conclusion?: string; state?: string; status?: string }[] = j.statusCheckRollup ?? [];
-    const isFailing = (c: (typeof checks)[number]) => ['FAILURE', 'ERROR', 'TIMED_OUT', 'CANCELLED'].includes(c.conclusion ?? c.state ?? '');
-    const isPending = (c: (typeof checks)[number]) => (!!c.status && c.status !== 'COMPLETED') || c.state === 'PENDING';
-    const failingCount = checks.filter(isFailing).length;
-    const pendingCount = checks.filter((c) => !isFailing(c) && isPending(c)).length;
-    const failing = failingCount > 0;
-    const pending = pendingCount > 0;
+    const counts = countChecks(checks);
     pr = {
       url,
       number: j.number ?? null,
@@ -262,7 +257,7 @@ async function readPr(url: string): Promise<AttentionPr | null> {
       deletions: j.deletions ?? null,
       author: j.author?.login ?? null,
       state: j.state === 'MERGED' ? 'merged' : j.state === 'CLOSED' ? 'closed' : j.isDraft ? 'draft' : 'open',
-      checks: checks.length ? (failing ? 'failing' : pending ? 'pending' : 'passing') : null,
+      checks: checksOf(checks),
       reviewDecision: j.reviewDecision || null,
       mergeable: j.mergeable === 'MERGEABLE' ? true : j.mergeable === 'CONFLICTING' ? false : null,
       mergeState: typeof j.mergeStateStatus === 'string' && j.mergeStateStatus ? j.mergeStateStatus : null,
@@ -270,7 +265,7 @@ async function readPr(url: string): Promise<AttentionPr | null> {
       base: j.baseRefName ?? null,
       head: j.headRefName ?? null,
       headSha: typeof j.headRefOid === 'string' ? j.headRefOid : null,
-      checkCounts: checks.length ? { passing: checks.length - failingCount - pendingCount, failing: failingCount, pending: pendingCount } : null,
+      checkCounts: checks.length ? counts : null,
       updatedAt: j.updatedAt ? Date.parse(j.updatedAt) || null : null,
     };
     const mergedAt = typeof j.mergedAt === 'string' ? Date.parse(j.mergedAt) : NaN;

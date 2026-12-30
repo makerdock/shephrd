@@ -95,13 +95,33 @@ interface GhPr {
 
 const ms = (s: string | undefined): number | null => (s ? Date.parse(s) || null : null);
 
+export type CheckClass = 'passing' | 'failing' | 'pending';
+
+/**
+ * One rollup entry as passing, failing or pending. An allowlist: only SUCCESS, NEUTRAL and SKIPPED pass; a check that has
+ * not finished (or has no conclusion yet) is pending; everything else fails, so STARTUP_FAILURE, ACTION_REQUIRED, STALE
+ * and any value GitHub adds later never read as green. Check runs carry `status` + `conclusion`, commit statuses `state`.
+ */
+export function classifyCheck(c: { conclusion?: string | null; state?: string | null; status?: string | null }): CheckClass {
+  const v = (c.conclusion || c.state || '').toUpperCase();
+  if (['SUCCESS', 'NEUTRAL', 'SKIPPED'].includes(v)) return 'passing';
+  if (c.status && c.status.toUpperCase() !== 'COMPLETED') return 'pending';
+  if (!v || v === 'PENDING' || v === 'EXPECTED') return 'pending';
+  return 'failing';
+}
+
+/** Passing / failing / pending counts of a rollup. */
+export function countChecks(rollup: GhPr['statusCheckRollup']): { passing: number; failing: number; pending: number } {
+  const n = { passing: 0, failing: 0, pending: 0 };
+  for (const c of rollup ?? []) n[classifyCheck(c)]++;
+  return n;
+}
+
 /** The checks' summary: failing beats pending beats passing; null when there are none (the same rule as `prInfo`). */
 export function checksOf(rollup: GhPr['statusCheckRollup']): AttentionPr['checks'] {
-  const checks = rollup ?? [];
-  if (!checks.length) return null;
-  if (checks.some((c) => ['FAILURE', 'ERROR', 'TIMED_OUT', 'CANCELLED'].includes(c.conclusion ?? c.state ?? ''))) return 'failing';
-  if (checks.some((c) => (!!c.status && c.status !== 'COMPLETED') || c.state === 'PENDING')) return 'pending';
-  return 'passing';
+  if (!rollup?.length) return null;
+  const n = countChecks(rollup);
+  return n.failing ? 'failing' : n.pending ? 'pending' : 'passing';
 }
 
 /**

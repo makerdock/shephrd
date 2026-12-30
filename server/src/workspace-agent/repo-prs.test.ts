@@ -4,7 +4,7 @@ import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import type { RepoPr, SessionPr } from '@shephrd/shared';
-import { cachedRepoPr, filterPrs, listPrs, otherPrs, parsePrFilter, peekRepoPrs, readRepoPrs, repoGroups, setRepoPrRunnerForTest, toRepoPr, workspaceRepoPrs } from './repo-prs.ts';
+import { cachedRepoPr, checksOf, classifyCheck, countChecks, filterPrs, listPrs, otherPrs, parsePrFilter, peekRepoPrs, readRepoPrs, repoGroups, setRepoPrRunnerForTest, toRepoPr, workspaceRepoPrs } from './repo-prs.ts';
 import { orchestratorTools, type OrchestratorToolContext } from './orchestrator-tools.ts';
 import { setWorkspaceReposForTest } from './scope.ts';
 
@@ -230,4 +230,27 @@ test('listPrs and the pr_list tool read the Workspace repo; an unknown repo has 
   setWorkspaceReposForTest(none, []);
   assert.deepEqual(await listPrs(none, {}), { repos: [], total: 0, prs: [] });
   setRepoPrRunnerForTest();
+});
+
+test('check rollup: only SUCCESS, NEUTRAL and SKIPPED pass; STARTUP_FAILURE and every other conclusion never do', () => {
+  const run = (conclusion: string) => ({ status: 'COMPLETED', conclusion });
+  for (const c of ['SUCCESS', 'NEUTRAL', 'SKIPPED']) assert.equal(classifyCheck(run(c)), 'passing', c);
+  for (const c of ['FAILURE', 'ERROR', 'TIMED_OUT', 'CANCELLED', 'STARTUP_FAILURE', 'ACTION_REQUIRED', 'STALE', 'SOMETHING_NEW'])
+    assert.equal(classifyCheck(run(c)), 'failing', c);
+  assert.equal(classifyCheck({ status: 'IN_PROGRESS', conclusion: '' }), 'pending');
+  assert.equal(classifyCheck({ status: 'QUEUED' }), 'pending');
+  assert.equal(classifyCheck({ status: 'COMPLETED' }), 'pending', 'completed without a conclusion is not green');
+  // Commit statuses carry `state` only.
+  assert.equal(classifyCheck({ state: 'SUCCESS' }), 'passing');
+  for (const s of ['FAILURE', 'ERROR']) assert.equal(classifyCheck({ state: s }), 'failing', s);
+  for (const s of ['PENDING', 'EXPECTED']) assert.equal(classifyCheck({ state: s }), 'pending', s);
+
+  assert.equal(checksOf([run('STARTUP_FAILURE')]), 'failing');
+  assert.equal(checksOf([run('STARTUP_FAILURE'), run('STARTUP_FAILURE')]), 'failing');
+  assert.equal(checksOf([run('STARTUP_FAILURE'), run('SUCCESS')]), 'failing');
+  assert.deepEqual(countChecks([run('STARTUP_FAILURE'), run('SUCCESS')]), { passing: 1, failing: 1, pending: 0 });
+  assert.deepEqual(countChecks([run('SUCCESS'), { status: 'QUEUED' }, run('STALE')]), { passing: 1, failing: 1, pending: 1 });
+  assert.equal(checksOf([run('SUCCESS'), run('SKIPPED')]), 'passing');
+  assert.equal(checksOf([run('SUCCESS'), { status: 'QUEUED' }]), 'pending');
+  assert.equal(checksOf([]), null);
 });
