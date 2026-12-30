@@ -183,15 +183,15 @@ test('a card clears itself when its PR merged or closed elsewhere, conflicts rea
 test('prInfo: a rollup of only STARTUP_FAILURE reads failing, never passing', async () => {
   const mk = (n: number, rollup: object[]) => view(n, { statusCheckRollup: rollup });
   const run = (conclusion: string) => ({ status: 'COMPLETED', conclusion });
-  const urls = [1, 2, 3].map((i) => `https://github.com/o/r/pull/${900 + i}`);
+  const [u1, u2, u3] = ['901', '902', '903'].map((n) => `https://github.com/o/r/pull/${n}`) as [string, string, string];
   setState({
     prs: {
-      [urls[0]]: mk(901, [run('STARTUP_FAILURE')]),
-      [urls[1]]: mk(902, [run('STARTUP_FAILURE'), run('SUCCESS')]),
-      [urls[2]]: mk(903, [run('SUCCESS'), run('NEUTRAL'), run('SKIPPED')]),
+      [u1]: mk(901, [run('STARTUP_FAILURE')]),
+      [u2]: mk(902, [run('STARTUP_FAILURE'), run('SUCCESS')]),
+      [u3]: mk(903, [run('SUCCESS'), run('NEUTRAL'), run('SKIPPED')]),
     },
   });
-  const [a, b, c] = await Promise.all(urls.map((u) => prInfo(u, 0)));
+  const [a, b, c] = await Promise.all([u1, u2, u3].map((u) => prInfo(u, 0)));
   assert.equal(a?.checks, 'failing');
   assert.deepEqual(a?.checkCounts, { passing: 0, failing: 1, pending: 0 });
   assert.equal(b?.checks, 'failing');
