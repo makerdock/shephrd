@@ -4,51 +4,94 @@ import { mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { describe, test } from 'node:test';
-import { KILL_GUARD_JS, killVerdict, type Ancestor } from './kill-guard.ts';
+import { KILL_GUARD_JS, killVerdict, type KillContext, type Proc } from './kill-guard.ts';
 
-// What runs above the hook in a box: Claude Code with the whole brief on its command line, its tmux wrapper, tmux.
+// A box: tmux (300) → the wrapper "sh -c claude …; exec bash -l" (400) → Claude Code (410), whose command line carries the
+// whole brief. Beside them: the plugin's MCP server (500, also says "claude"), a dev server (777) and a webpack in its own group (888).
 const brief = 'Plan: 20x faster dashboard navigation. Restart next-server and next start, then run playwright.';
-const above: Ancestor[] = [
-  { pid: 410, comm: 'claude', args: `claude --dangerously-skip-permissions ${brief}` },
-  { pid: 400, comm: 'sh', args: `sh -c claude --dangerously-skip-permissions "${brief}"; exec bash -l` },
-  { pid: 300, comm: 'tmux: server', args: 'tmux new-session -d -s agent' },
+const proc = (pid: number, ppid: number, pgid: number, sid: number, args: string, over: Partial<Proc> = {}): Proc => ({ pid, ppid, pgid, sid, user: 'box', tty: 'pts/3', comm: args.split(/\s+/)[0]!.replace(/^.*\//, ''), args, ...over });
+const tmux = proc(300, 1, 300, 300, 'tmux new-session -d -s agent');
+const wrapper = proc(400, 300, 400, 400, `sh -c claude --dangerously-skip-permissions "${brief}"; exec bash -l`);
+const claude = proc(410, 400, 400, 400, `claude --dangerously-skip-permissions ${brief}`);
+const procs: Proc[] = [
+  proc(1, 0, 1, 1, 'init', { user: 'root', tty: '?' }),
+  tmux,
+  wrapper,
+  claude,
+  proc(500, 410, 400, 400, 'node /home/box/.claude/plugins/shephrd/mcp/server.mjs --claude-plugin'),
+  proc(777, 1, 777, 777, 'next-server (v14.2.0)', { tty: '?' }),
+  proc(888, 1, 888, 888, 'node /app/node_modules/.bin/webpack serve', { tty: '?' }),
+  proc(999, 1, 999, 999, 'postgres', { user: 'postgres', tty: '?' }),
 ];
+const ctx = (over: Partial<KillContext> = {}): KillContext => ({ ancestors: [claude, wrapper, tmux], procs, hookPgid: 400, fuser: () => [], ...over });
+// The same box where Claude Code runs as `node …/claude-code/cli.js`: its process name is "node".
+const nodeClaude = proc(410, 400, 400, 400, `node /usr/lib/node_modules/@anthropic-ai/claude-code/cli.js ${brief}`);
+const nodeCtx = ctx({ ancestors: [nodeClaude, wrapper, tmux], procs: procs.map((p) => (p.pid === 410 ? nodeClaude : p)) });
 
-describe('self-kill guard: killVerdict', () => {
-  test('a pkill -f whose pattern is in the agent\'s own command line is refused, with the way out', () => {
-    for (const command of ['pkill -f next-server', 'pkill -f "next start"', 'pkill -9 -f next-server || true', 'cd app && pkill -f "next start"; npm start', 'sudo pkill -f playwright', "pkill -f 'next.*server'", 'pkill -9f next-server']) {
-      const why = killVerdict(command, above);
-      assert.match(why ?? '', /would also match this agent's own process \(pid 410/, command);
-      assert.match(why ?? '', /kill <pid>/);
+describe('self-kill guard: what is refused', () => {
+  const deny = (c: KillContext, commands: string[]) => {
+    for (const command of commands) {
+      const why = killVerdict(command, c);
+      assert.ok(why, `should be refused: ${command}`);
+      assert.match(why, /Not run\./);
     }
+  };
+
+  test('pkill and killall of a pattern in the agent\'s own command line', () => {
+    deny(ctx(), ['pkill -f next-server', 'pkill -f "next start"', 'pkill -9 -f claude', 'pkill -fe claude', 'pkill --full claude', 'pkill -9f claude', 'pkill -KILL -f claude', 'pkill -f -9 claude', 'pkill -e -f claude', 'pkill -f claude -9', "pkill -f 'next.*server'", 'sudo pkill -f claude', 'pkill -i -f CLAUDE', 'pkill claude', 'pkill -x claude', 'killall claude', 'killall -9 claude', 'killall -r "cla.*"', 'killall -s KILL -r claude', 'pkill tmux']);
+    deny(nodeCtx, ['killall -9 node', 'killall node', 'pkill node', 'pkill -x node', 'killall -r "no.e"']);
   });
 
-  test('pgrep -f feeding a kill is the same thing; listing alone is fine', () => {
-    assert.ok(killVerdict('pgrep -f next-server | xargs kill', above));
-    assert.ok(killVerdict('kill $(pgrep -f "next start")', above));
-    assert.equal(killVerdict('pgrep -af next-server', above), null);
-    assert.equal(killVerdict('pgrep -f next-server | grep -v 410 | xargs kill', above), null);
+  test('quoted, escaped and bracketed patterns are read as the shell reads them', () => {
+    deny(ctx(), ["pkill -f 'clau''de'", 'pkill -f cla\\ude', 'pkill -f "[c]laude"', "pkill -f 'cla'ude", 'pkill -f "cla""ude"', 'pkill -f \\claude']);
   });
 
-  test('killall and pkill by name refuse only the names of the agent\'s own processes', () => {
-    assert.ok(killVerdict('killall claude', above));
-    assert.ok(killVerdict('pkill claude', above));
-    assert.ok(killVerdict('pkill tmux', above));
-    assert.equal(killVerdict('killall next-server', above), null);
-    assert.equal(killVerdict('pkill -x node', above), null);
+  test('pgrep feeding a kill: substitutions, backticks and xargs', () => {
+    deny(ctx(), ['kill $(pgrep -f claude)', 'kill -9 $(pgrep -f claude)', 'kill -9 `pgrep -f claude`', 'kill "$(pgrep -f claude)"', 'kill -s KILL $(pgrep -f next-server)', 'pgrep -f claude | xargs kill', 'pgrep claude | xargs -r kill -9', 'pgrep -f next-server | xargs -r -n1 kill -TERM', 'pgrep -f claude | sudo xargs kill', 'kill $(pidof claude)', 'pidof claude | xargs kill', 'ps aux | grep claude | awk \'{print $2}\' | xargs kill', 'ps -ef | grep -e next-server | xargs kill -9']);
   });
 
-  test('legitimate kills pass: a pid, a pattern that is not in the agent\'s own line, a port', () => {
-    for (const command of ['kill 12345', 'kill -9 12345 12346', 'pkill -f vite-dev-never-mentioned', 'pkill -f "ts-node-xyz"', 'lsof -ti:3001 | xargs kill', 'npm run dev']) {
-      assert.equal(killVerdict(command, above), null, command);
-    }
-    assert.equal(killVerdict('kill 12345', above), null);
-    assert.equal(killVerdict('pkill -f vite-dev-never-mentioned', above), null);
-    assert.equal(killVerdict('pkill -f next-server', []), null, 'no ancestors known: nothing to protect');
+  test('wrappers and chains', () => {
+    deny(ctx(), ['sh -c "pkill -f claude"', "bash -lc 'pkill -f claude'", 'bash -c "kill $(pgrep -f claude)"', 'sh -c \'sh -c "pkill -f claude"\'', 'eval "pkill -f claude"', 'timeout 5 pkill -f claude', 'nohup pkill -f claude &', 'cd app; pkill -f claude', 'npm run build && pkill -f claude', 'false || pkill -f claude', 'echo a\npkill -f claude', 'FOO=1 pkill -f claude', '(pkill -f claude)', 'sh -c "pgrep -f claude" | xargs kill']);
+  });
+
+  test('pids, process groups and selectors that reach the agent', () => {
+    deny(ctx(), ['kill 410', 'kill -9 410', 'kill -9 777 410', 'kill 400', 'kill 300', 'kill $PPID', 'kill -9 ${PPID}', 'kill 0', 'kill -9 0', 'kill -- -400', 'kill -9 -400', 'kill -s KILL -- -400', 'kill -9 -1', 'kill -- -1', 'pkill -P 400', 'pkill -P 300,999', 'pkill -g 400', 'pkill -s 300', 'pkill -t pts/3', 'pkill -u box', 'pkill -U box -f .', 'pkill -9 -u $USER', 'pkill -v postgres']);
+  });
+
+  test('fuser -k on something the agent holds', () => {
+    deny(ctx({ fuser: () => [410] }), ['fuser -k 3000/tcp', 'fuser -k -9 /dev/pts/3', 'fuser -9k 3000/tcp']);
+  });
+
+  test('the reason names the pids to leave out and the way out', () => {
+    const why = killVerdict('pkill -f claude', ctx())!;
+    assert.match(why, /pid 410/);
+    assert.match(why, /leave out your own \(410, 400, 300\)/);
+    assert.match(why, /kill <pid>/);
   });
 });
 
-describe('self-kill guard: the hook script', () => {
+describe('self-kill guard: what still works', () => {
+  test('kills of unrelated pids, groups, names, patterns and ports', () => {
+    const c = ctx({ fuser: () => [888] });
+    for (const command of [
+      'kill 777', 'kill -9 777 888', 'kill -TERM 888', 'kill -s KILL 999', 'kill -- -888', 'kill -9 -888', 'kill 12345', 'kill -l',
+      'pkill -f webpack', 'pkill -9 -f "webpack serve"', 'pkill -f \'[w]ebpack\'', 'pkill webpack', 'pkill -P 888', 'pkill -g 888', 'pkill -u postgres', 'pkill -U postgres -f postgres', 'killall -9 webpack', 'killall postgres', 'killall -r "^post"', 'killall -9 -u postgres',
+      'kill $(pgrep -f webpack)', 'kill -9 `pgrep -f webpack`', 'pgrep -f webpack | xargs kill', 'pgrep -f webpack | xargs -r kill -9', 'kill $(lsof -ti:3001)', 'lsof -ti:3001 | xargs kill', 'ps aux | grep webpack | grep -v grep | awk \'{print $2}\' | xargs kill', 'fuser -k 3001/tcp', 'sh -c "pkill -f webpack"', 'bash -lc "kill $(pgrep -f webpack)"', 'cd app && pkill -f webpack; npm run dev',
+      'pgrep -f claude', 'pgrep -af next-server', 'pidof claude', 'ps aux | grep claude', 'echo "pkill -f claude is how you break it"', 'npm run dev', 'ls -la', 'grep -r claude src',
+    ]) assert.equal(killVerdict(command, c), null, command);
+  });
+
+  test('a listing that spares the agent is allowed to feed a kill', () => {
+    assert.equal(killVerdict('pgrep -f next-server | grep -v claude | xargs kill', ctx()), null);
+    assert.ok(killVerdict('pgrep -f next-server | grep -v webpack | xargs kill', ctx()));
+  });
+
+  test('nothing known above the hook: nothing to protect', () => {
+    assert.equal(killVerdict('pkill -f claude', { ancestors: [] }), null);
+  });
+});
+
+describe('self-kill guard: the hook script, run for real', () => {
   const file = path.join(mkdtempSync(path.join(tmpdir(), 'kill-guard-')), 'kill-guard');
   writeFileSync(file, KILL_GUARD_JS, { mode: 0o755 });
   const hook = (command: string, tool = 'Bash') => {
@@ -56,18 +99,21 @@ describe('self-kill guard: the hook script', () => {
     assert.equal(r.status, 0, r.stderr);
     return r.stdout ? (JSON.parse(r.stdout) as { hookSpecificOutput: { permissionDecision: string; permissionDecisionReason: string } }).hookSpecificOutput : null;
   };
+  // The hook's parent is this node process, whose command line names this file.
+  const mine = 'kill-guard.test';
+  const pgid = Number(spawnSync('ps', ['-o', 'pgid=', '-p', String(process.pid)], { encoding: 'utf8' }).stdout.trim());
+  const nowhere = `no-such-${'process'}-pattern-qzx`;
 
-  test('run as Claude Code runs it, a pkill -f that matches its parent (this test process) is denied', () => {
-    // The hook's parent is this node process, whose command line names this file.
-    const o = hook('pkill -f kill-guard.test');
-    assert.equal(o?.permissionDecision, 'deny');
-    assert.match(o?.permissionDecisionReason ?? '', /own process/);
+  test('what refuses in the table refuses against the real processes above it', () => {
+    for (const command of [`pkill -f ${mine}`, `kill $(pgrep -f ${mine})`, `pgrep -f ${mine} | xargs kill`, `sh -c "pkill -f ${mine}"`, `pkill -f '${mine.slice(0, 5)}''${mine.slice(5)}'`, 'kill $PPID', `kill ${process.pid}`, `pkill -P ${process.ppid}`, `pkill -g ${pgid}`, `kill -- -${pgid}`]) {
+      const o = hook(command);
+      assert.equal(o?.permissionDecision, 'deny', command);
+      assert.match(o?.permissionDecisionReason ?? '', /Not run\./);
+    }
   });
 
-  test('other commands, kills of pids and unrelated patterns print nothing', () => {
-    assert.equal(hook('kill 99999'), null);
-    assert.equal(hook('pkill -f no-such-process-pattern-qzx'), null);
-    assert.equal(hook('ls -la'), null);
-    assert.equal(hook('pkill -f kill-guard.test', 'Read'), null);
+  test('kills that are not the agent\'s own print nothing', () => {
+    for (const command of [`pkill -f ${nowhere}`, 'kill 99999', `kill $(pgrep -f ${nowhere})`, `pgrep -f ${nowhere} | xargs kill`, 'ls -la', 'echo hi']) assert.equal(hook(command), null, command);
+    assert.equal(hook(`pkill -f ${mine}`, 'Read'), null);
   });
 });
