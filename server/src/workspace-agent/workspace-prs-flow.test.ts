@@ -130,9 +130,12 @@ test('a PR is listed under the Session that raised it, not one that reviews or m
   // The first answer never waits on a cold `gh pr list`: the Session PRs now, the repo rows once the read lands.
   const cold = await attention.workspacePrs('wPrs');
   assert.deepEqual([cold.repoPrs, cold.repoPrsPending], [[], true]);
-  for (let i = 0; i < 100 && calls('pr list --repo') < 2; i++) await new Promise((r) => setTimeout(r, 50));
-  await new Promise((r) => setTimeout(r, 200));
-  const list = await attention.workspacePrs('wPrs');
+  // Wait for the read to land, not for a sleep: a call is logged when `gh` starts, and on a loaded machine it finishes much later.
+  let list = cold;
+  for (let i = 0; i < 600 && list.repoPrsPending; i++) {
+    await new Promise((r) => setTimeout(r, 50));
+    list = await attention.workspacePrs('wPrs');
+  }
   assert.equal(list.repoPrsPending, false);
   const by = new Map(list.prs.map((p) => [p.url, p]));
   assert.deepEqual([...by.keys()].sort(), [AUTHORED, CLOSED_AUTHOR, REVIEWERS_OWN, PLANNED, WORKERS, url(23)].sort(), 'only PRs somebody here raised, in this repo');
@@ -152,7 +155,7 @@ test('a PR is listed under the Session that raised it, not one that reviews or m
   // The settled-PR rest is the list's alone: 5 minutes on, the list serves the merged PR from the cache and reads the
   // open ones again; a default-TTL caller (a card, auto-close) reads the merged one again, as it did before the list existed.
   // The feed's own first build (it reads the ledger's PRs for cards) is over before the clock moves.
-  await new Promise((r) => setTimeout(r, 2_000));
+  await attention.flush();
   const settledReads = calls(`pr view ${CLOSED_AUTHOR}`);
   const openReads = calls(`pr view ${AUTHORED}`);
   mock.timers.enable({ apis: ['Date'], now: Date.now() });
