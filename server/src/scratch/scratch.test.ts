@@ -1,9 +1,10 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import fsp from 'node:fs/promises';
 import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
-import { after, afterEach, beforeEach, describe, it } from 'node:test';
+import { after, afterEach, beforeEach, describe, it, mock } from 'node:test';
 import express from 'express';
 
 /** Scratch cleanup over temp roots, fake process lists and a fake herdr. Nothing here looks at the real /tmp. */
@@ -169,6 +170,38 @@ describe('release: a closed session', () => {
     fs.chmodSync(path.join(a.long, 'scratchpad'), 0o555);
     await cleaner().release([A]);
     assert.deepEqual([...there(a.long), ...fs.readdirSync(root).filter((n) => n.startsWith('shephrd-gone-'))], [false]);
+  });
+
+  it('leaves nothing behind when a read-only folder sits beside many files', async () => {
+    // A failed delete used to be retried while its siblings were still being deleted, and left the folder behind.
+    for (let n = 0; n < 15; n++) {
+      const a = make(A);
+      for (const d of ['tasks', 'scratchpad']) {
+        fs.mkdirSync(path.join(a.long, d, 'pkg'), { recursive: true });
+        for (let i = 0; i < 200; i++) fs.writeFileSync(path.join(a.long, d, 'pkg', `f${i}`), 'x');
+      }
+      fs.chmodSync(path.join(a.long, 'scratchpad', 'pkg'), 0o555);
+      await cleaner().release([A]);
+      assert.deepEqual([...there(a.long, a.short), ...fs.readdirSync(root).filter((x) => x.startsWith('shephrd-gone-'))], [false, false]);
+    }
+  });
+
+  it('a folder it may not chmod (an empty one of root’s) is skipped and still deleted', async () => {
+    const a = make(A);
+    const empty = path.join(a.long, 'scratchpad', 'rootsdir');
+    fs.mkdirSync(empty);
+    const real = fsp.chmod.bind(fsp);
+    const chmod = mock.method(fsp, 'chmod', async (p: fs.PathLike, mode: fs.Mode) => {
+      if (String(p).endsWith('rootsdir')) throw Object.assign(new Error('EPERM: operation not permitted'), { code: 'EPERM' });
+      return real(p, mode);
+    });
+    try {
+      await cleaner().release([A]);
+      assert.ok(chmod.mock.calls.some((c) => String(c.arguments[0]).endsWith('rootsdir')));
+    } finally {
+      chmod.mock.restore();
+    }
+    assert.deepEqual([...there(a.long, a.short), ...fs.readdirSync(root).filter((x) => x.startsWith('shephrd-gone-'))], [false, false]);
   });
 
   it('never follows a symlink out', async () => {

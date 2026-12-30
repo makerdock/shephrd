@@ -179,8 +179,16 @@ export async function measure(dir: string): Promise<TreeFacts> {
 
 /** Make every folder in a tree writable again, following no symlink: Go's module cache is read-only, and stops a delete. */
 async function unlock(dir: string): Promise<void> {
-  await fsp.chmod(dir, 0o700);
-  for (const e of await fsp.readdir(dir, { withFileTypes: true })) if (e.isDirectory()) await unlock(path.join(dir, e.name));
+  // A folder we can't chmod (another owner's, e.g. root's and empty) may still be deletable: skip it, and let the delete
+  // that follows say what it can't remove.
+  await fsp.chmod(dir, 0o700).catch((err: NodeJS.ErrnoException) => {
+    if (err.code !== 'EPERM') throw err;
+  });
+  const entries = await fsp.readdir(dir, { withFileTypes: true }).catch((err: NodeJS.ErrnoException) => {
+    if (err.code !== 'EPERM' && err.code !== 'EACCES') throw err;
+    return [];
+  });
+  for (const e of entries) if (e.isDirectory()) await unlock(path.join(dir, e.name));
 }
 
 /**
@@ -201,12 +209,11 @@ export async function removeFolder(root: string, folder: string, uid: number): P
     if (fs.realpathSync(folder) !== path.join(fs.realpathSync(root), rel)) return false;
     const gone = GONE.test(rel) ? folder : path.join(root, `shephrd-gone-${randomUUID().replace(/-/g, '').slice(0, 12)}`);
     if (gone !== folder) fs.renameSync(folder, gone);
-    const rm = () => fsp.rm(gone, { recursive: true, force: true, maxRetries: 2 });
-    await rm().catch(async (err: NodeJS.ErrnoException) => {
-      if (err.code !== 'EACCES' && err.code !== 'EPERM') throw err;
-      await unlock(gone);
-      await rm();
-    });
+    // Unlocked first, never after a failed delete: `fsp.rm` removes a folder's entries in parallel, so one that fails on a
+    // read-only folder rejects while its siblings are still being deleted, and a second delete started then races them
+    // and can leave the folder behind.
+    await unlock(gone);
+    await fsp.rm(gone, { recursive: true, force: true, maxRetries: 2 });
     return true;
   } catch (err) {
     if ((err as NodeJS.ErrnoException).code === 'ENOENT') return false;
