@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { chmodSync, mkdtempSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { describe, test } from 'node:test';
@@ -183,29 +183,54 @@ describe('self-kill guard: the hook script, run for real', () => {
     for (const command of [`kill -0 ${process.pid}`, `pkill -f '[[:digit:]]zzz${nowhere}'`, 'tmux ls']) assert.equal(hook(command), null, command);
   });
 
-  test('a hung ps cannot cost the Bash call more than a few seconds, and the command goes through', () => {
-    const dir = mkdtempSync(path.join(tmpdir(), 'slow-ps-'));
-    writeFileSync(path.join(dir, 'ps'), '#!/bin/sh\nsleep 30\n');
-    chmodSync(path.join(dir, 'ps'), 0o755);
-    const t0 = Date.now();
-    const r = spawnSync('node', [file], { input: JSON.stringify({ tool_name: 'Bash', tool_input: { command: `pkill -f ${mine}` } }), encoding: 'utf8', env: { ...process.env, PATH: `${dir}:${process.env.PATH}` } });
-    assert.equal(r.status, 0);
-    assert.equal(r.stdout, '', 'fails open');
-    assert.ok(Date.now() - t0 < 4000, `took ${Date.now() - t0} ms`);
+  // A PATH dir whose `ps`, `grep` and `fuser` log one line per call, then run the real tool (or hang, with `hang`).
+  const shim = (hang: string[] = []) => {
+    const dir = mkdtempSync(path.join(tmpdir(), 'shim-'));
+    const log = path.join(dir, 'calls.log');
+    for (const tool of ['ps', 'grep', 'fuser']) {
+      const real = spawnSync('sh', ['-c', `command -v ${tool}`], { encoding: 'utf8' }).stdout.trim() || '/bin/false';
+      writeFileSync(path.join(dir, tool), `#!/bin/sh\necho ${tool} >> '${log}'\n${hang.includes(tool) ? 'exec sleep 30' : `exec '${real}' "$@"`}\n`, { mode: 0o755 });
+    }
+    const run = (command: string) => {
+      rmSync(log, { force: true });
+      const t0 = Date.now();
+      const r = spawnSync('node', [file], { input: JSON.stringify({ tool_name: 'Bash', tool_input: { command } }), encoding: 'utf8', env: { ...process.env, PATH: `${dir}:${process.env.PATH}` } });
+      const calls = existsSync(log) ? readFileSync(log, 'utf8').split('\n').filter(Boolean) : [];
+      return { r, calls, ms: Date.now() - t0 };
+    };
+    return run;
+  };
+
+  test('a hung ps and a hung grep cannot cost the Bash call more than its budget, and the command goes through', () => {
+    // Not a speed test: a hook without timeouts would sit in `sleep 30`, so the bound is far from the 2.5 s budget and from any load.
+    const run = shim(['ps', 'grep', 'fuser']);
+    for (const command of [`pkill -f ${mine}`, `pkill -f '(a|b)${mine}'`, 'fuser -k 3000/tcp']) {
+      const { r, ms } = run(command);
+      assert.equal(r.status, 0, r.stderr);
+      assert.equal(r.stdout, '', `fails open: ${command}`);
+      assert.ok(ms < 20000, `${command} took ${ms} ms`);
+    }
   });
 
-  test('the median overhead is under 50 ms, for a benign command and for one with a kill in it', () => {
-    const median = (command: string) => {
-      const ts: number[] = [];
-      for (let i = 0; i < 11; i++) {
-        const t = process.hrtime.bigint();
-        spawnSync('node', [file], { input: JSON.stringify({ tool_name: 'Bash', tool_input: { command } }), encoding: 'utf8' });
-        ts.push(Number(process.hrtime.bigint() - t) / 1e6);
-      }
-      return ts.sort((a, b) => a - b)[5]!;
-    };
-    assert.ok(median('npm test') < 50, 'benign');
-    assert.ok(median(`pkill -f ${nowhere}`) < 50, 'with a kill');
+  test('the hook is cheap by construction: no process-table read without a kill, one ps and a bounded number of helpers with one', () => {
+    // The old test timed 11 runs against 50 ms, which a busy CPU fails. Cost is counted in the helpers the hook starts instead.
+    const run = shim();
+    for (const command of ['npm test', 'ls -la', 'git log --grep kill', 'echo hi']) assert.deepEqual(run(command).calls, [], `benign: ${command}`);
+    const kill = run(`pkill -f ${nowhere}`);
+    assert.equal(kill.r.status, 0, kill.r.stderr);
+    assert.equal(kill.calls.filter((c) => c === 'ps').length, 1, 'one ps for the whole table');
+    assert.ok(kill.calls.length <= 3, `helpers: ${kill.calls.join(' ')}`);
+    assert.equal(run(`pgrep -f ${nowhere} | xargs kill`).calls.filter((c) => c === 'ps').length, 1);
+  });
+
+  test('every helper the hook starts has a timeout inside the 2.5 s budget', () => {
+    assert.match(KILL_GUARD_JS, /__killDeadline = Date\.now\(\) \+ 2500;/);
+    const calls = KILL_GUARD_JS.match(/execFileSync\('[a-z]+'[^\n]*/g) ?? [];
+    assert.ok(calls.length >= 3, 'ps, fuser and grep');
+    for (const c of calls) {
+      const ms = Number(/timeout: (\d+)/.exec(c)?.[1]);
+      assert.ok(ms > 0 && ms <= 2000, c);
+    }
   });
 
   test('kills that are not the agent\'s own print nothing', () => {
