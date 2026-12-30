@@ -179,8 +179,16 @@ export async function measure(dir: string): Promise<TreeFacts> {
 
 /** Make every folder in a tree writable again, following no symlink: Go's module cache is read-only, and stops a delete. */
 async function unlock(dir: string): Promise<void> {
-  await fsp.chmod(dir, 0o700);
-  for (const e of await fsp.readdir(dir, { withFileTypes: true })) if (e.isDirectory()) await unlock(path.join(dir, e.name));
+  // A folder we can't chmod (another owner's, e.g. root's and empty) may still be deletable: skip it, and let the delete
+  // that follows say what it can't remove.
+  await fsp.chmod(dir, 0o700).catch((err: NodeJS.ErrnoException) => {
+    if (err.code !== 'EPERM') throw err;
+  });
+  const entries = await fsp.readdir(dir, { withFileTypes: true }).catch((err: NodeJS.ErrnoException) => {
+    if (err.code !== 'EPERM' && err.code !== 'EACCES') throw err;
+    return [];
+  });
+  for (const e of entries) if (e.isDirectory()) await unlock(path.join(dir, e.name));
 }
 
 /**
