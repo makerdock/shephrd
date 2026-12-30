@@ -3519,6 +3519,80 @@ struct SaveCanvasRequest: Codable, Sendable {
     var name: String?
 }
 
+/// Edit ops (shared `canvas-ops.ts`; server-side only for now, behind `SHEPHRD_CANVAS_SCHEMA_V2`; the page does not send them yet).
+/// Written by hand and not compiled on the box that wrote it (NoMac was out of credit): build it before relying on it.
+struct CanvasNodePatch: Codable, Hashable, Sendable {
+    var name: String?
+    var x: Double?
+    var y: Double?
+    var w: Double?
+    var h: Double?
+    /// Shallow merge into the node's props.
+    var props: [String: CanvasJSON]?
+    var unsetProps: [String]?
+}
+
+/// One node of a `restore` (shared `CanvasRestoreEntry`): `index` is its position in the node list after the op.
+struct CanvasRestoreEntry: Codable, Hashable, Sendable {
+    var node: CanvasNode
+    var index: Int
+}
+
+/// A tagged union on `op`. `index` is a position in the scene's node list after the op.
+enum CanvasOp: Codable, Hashable, Sendable {
+    case add(node: CanvasNode, index: Int?)
+    case remove(id: String)
+    case update(id: String, patch: CanvasNodePatch)
+    /// `parentId` nil = top level: always encoded (the server needs the key).
+    case move(id: String, parentId: String?, index: Int?)
+    /// A whole removed subtree put back in one op (the inverse of `remove`).
+    case restore(entries: [CanvasRestoreEntry])
+
+    private enum Keys: String, CodingKey { case op, node, index, id, patch, parentId, entries }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: Keys.self)
+        switch try c.decode(String.self, forKey: .op) {
+        case "add": self = .add(node: try c.decode(CanvasNode.self, forKey: .node), index: try c.decodeIfPresent(Int.self, forKey: .index))
+        case "remove": self = .remove(id: try c.decode(String.self, forKey: .id))
+        case "update": self = .update(id: try c.decode(String.self, forKey: .id), patch: try c.decode(CanvasNodePatch.self, forKey: .patch))
+        case "move":
+            self = .move(id: try c.decode(String.self, forKey: .id), parentId: try c.decodeIfPresent(String.self, forKey: .parentId), index: try c.decodeIfPresent(Int.self, forKey: .index))
+        case "restore": self = .restore(entries: try c.decode([CanvasRestoreEntry].self, forKey: .entries))
+        default:
+            throw DecodingError.dataCorruptedError(forKey: .op, in: c, debugDescription: "unknown canvas op")
+        }
+    }
+
+    func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: Keys.self)
+        switch self {
+        case .add(let node, let index):
+            try c.encode("add", forKey: .op); try c.encode(node, forKey: .node); try c.encodeIfPresent(index, forKey: .index)
+        case .remove(let id):
+            try c.encode("remove", forKey: .op); try c.encode(id, forKey: .id)
+        case .update(let id, let patch):
+            try c.encode("update", forKey: .op); try c.encode(id, forKey: .id); try c.encode(patch, forKey: .patch)
+        case .move(let id, let parentId, let index):
+            try c.encode("move", forKey: .op); try c.encode(id, forKey: .id); try c.encode(parentId, forKey: .parentId); try c.encodeIfPresent(index, forKey: .index)
+        case .restore(let entries):
+            try c.encode("restore", forKey: .op); try c.encode(entries, forKey: .entries)
+        }
+    }
+}
+
+/// `POST …/:cid/ops`: compare-and-swap on `baseVersion` (409 `CanvasConflict` when stale).
+struct ApplyCanvasOpsRequest: Codable, Sendable {
+    var baseVersion: Int
+    var ops: [CanvasOp]
+}
+
+/// The 200 body of `POST …/:cid/ops` (shared `ApplyCanvasOpsResponse`): the saved canvas and the ops that undo the batch.
+struct ApplyCanvasOpsResponse: Codable, Sendable {
+    var canvas: DesignCanvas
+    var inverse: [CanvasOp]
+}
+
 /// `POST …/:cid/restore`.
 struct RestoreCanvasRequest: Codable, Sendable {
     var version: Int

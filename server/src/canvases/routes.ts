@@ -3,7 +3,7 @@ import express, { type Request, type Response } from 'express';
 import { CANVAS_FIGMA_LIMITS } from '@shephrd/shared';
 import { ScopeError, resolveCaller } from '../hierarchy/scope.ts';
 import type { Fleet } from '../fleet.ts';
-import { CanvasError, LIMITS, assetFile, createCanvas, deleteCanvas, getCanvas, listCanvases, listVersions, putAsset, restoreCanvas, saveCanvas } from './store.ts';
+import { CanvasError, LIMITS, applyOps, assetFile, createCanvas, deleteCanvas, getCanvas, listCanvases, listVersions, putAsset, restoreCanvas, saveCanvas } from './store.ts';
 
 /**
  * Design canvases over HTTP (docs/API.md "Canvases"), all under `/workspaces/:id/canvases`. A canvas belongs to one
@@ -69,6 +69,9 @@ export function canvasRouter(fleet: Fleet) {
   }));
 
   r.put(`${base}/:cid`, big, guarded((req, res, { workspaceId, author }) => void res.json(saveCanvas(workspaceId, String(req.params.cid), req.body ?? {}, author))));
+
+  // Edit ops (behind SHEPHRD_CANVAS_SCHEMA_V2: 404 while it is off). 200 `{canvas, inverse}`.
+  r.post(`${base}/:cid/ops`, big, guarded((req, res, { workspaceId, author }) => void res.json(applyOps(workspaceId, String(req.params.cid), req.body ?? {}, author))));
 
   r.delete(`${base}/:cid`, guarded((req, res, { workspaceId }) => {
     if (!deleteCanvas(workspaceId, String(req.params.cid))) return notFound(res);
