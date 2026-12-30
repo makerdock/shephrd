@@ -338,6 +338,7 @@ const FIXTURES: Record<string, Fixture> = {
   telemetry_summary: { caller: 'project', args: () => ({ session: 'parity-none' }), expect: { error: /No session/ }, note: 'No such session: a 404 both ways.' },
   telemetry_search: { caller: 'project', args: () => ({ text: 'parity', limit: 5 }), expect: 'ok', note: '' },
   prodwatch_query: { caller: 'project', args: () => ({ anomalyId: 'an-parity', query: 'error', sinceMinutes: 30, limit: 20 }), expect: { error: /No anomaly an-parity/ }, note: 'No such anomaly, so a 404 on both sides (the scope refusals are in prodwatch/query.test.ts).' },
+  read_report: { caller: 'workspace', args: () => ({ id: 'req_parity-none' }), expect: { error: /No delivered report/ }, note: 'Workspace-level caller; no such report, a 404 both ways (the lookup is in workspace-agent/read-report.test.ts).' },
   recall: { caller: 'project', args: () => ({ query: 'parity', limit: 3 }), expect: 'ok', note: '' },
   pr_list: { caller: 'project', args: () => ({ state: 'open', checks: 'failing', limit: 5 }), expect: 'ok', note: 'Reads the Workspace repo through gh; a repo with no GitHub remote answers an empty list.' },
   ask_alignment_question: { caller: 'project', args: async () => ({ alignmentId: await alignment(), text: 'Which tool first?', options: ['hierarchy', 'recall'] }), expect: 'ok', note: 'A fresh interview each way, started as the app starts one.' },

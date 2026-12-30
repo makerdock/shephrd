@@ -48,6 +48,7 @@ import { startConsolidation } from '../memory/consolidate.ts';
 import { memoryRouter } from '../memory/routes.ts';
 import { onPlaybookChange } from '../playbook/store.ts';
 import { OutcomeError, applyDelivery, outcomeOf, readDelivery } from './outcomes.ts';
+import { agentDeliveredText, findReport } from './read-report.ts';
 import { getArtifact } from '../artifacts/store.ts';
 import { setCommentDelivery } from '../public-host/delivery.ts';
 import { publishAndAnnounce, publisherFor } from '../artifacts/routes.ts';
@@ -1343,7 +1344,7 @@ export function workspaceAgentRouter(fleet: Fleet, prompts: PromptParser) {
         learnOutcome(o.workspaceId, reqRec.id, `Delivered ${d.outcome} from "${o.name}"${d.artifactId ? ` (${d.artifactId})` : ''}${d.link ? ` ${d.link}` : ''}`, reqRec.text, d.summary);
         emit({ type: 'request', request: reqRec });
         attention.soon();
-        delivered = ` Delivered ${d.outcome}${d.artifactId ? ` ${d.artifactId}` : ''}${d.link ? ` ${d.link}` : ''}${d.details ? ` (${d.details.slice(0, 200)})` : ''}${d.command ? `; the user must run: ${d.command.slice(0, 300)}` : ''}. It is on the user's "Needs you" card.`;
+        delivered = agentDeliveredText(d, reqRec.id);
       }
       // A Prod watch fix Session's PR (or its failure) moves its anomaly's card (prodwatch/pipeline.ts).
       if (typeof status === 'string') reportTap.reported?.({ status, requestText: reqRec?.text ?? '', summary, needs: typeof needs === 'string' ? needs : '' });
@@ -1437,6 +1438,19 @@ export function workspaceAgentRouter(fleet: Fleet, prompts: PromptParser) {
       res.json(resolveCard(caller.workspace.id, (req.body ?? {}) as Record<string, unknown>));
     } catch (err) {
       res.status(err instanceof ScopeError || err instanceof ResolveCardError ? err.status : 500).json({ error: (err as Error).message });
+    }
+  });
+
+  // `read_report` (Workspace agent): the full stored text of a delivered report, by request, Session or artifact id.
+  r.get('/mcp/reports/:id', (req, res) => {
+    try {
+      const pane = req.headers['x-shephrd-pane'];
+      const caller = resolveCaller(fleet, typeof pane === 'string' ? pane : undefined);
+      const found = findReport(caller.workspace.id, String(req.params.id));
+      if (!found) return void res.status(404).json({ error: `No delivered report for ${String(req.params.id)}.` });
+      res.json(found);
+    } catch (err) {
+      res.status(err instanceof ScopeError ? err.status : 500).json({ error: (err as Error).message });
     }
   });
 

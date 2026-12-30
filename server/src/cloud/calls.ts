@@ -397,6 +397,14 @@ export const CLOUD_CALLS: Record<string, CallSpec> = {
     },
     body: () => undefined,
   },
+  read_report: {
+    method: 'GET',
+    route: (a) => {
+      if (typeof a.id !== 'string' || !a.id.trim()) throw new CallArgError('id: required');
+      return `${MCP}/reports/${encodeURIComponent(a.id.trim().slice(0, 200))}`;
+    },
+    body: () => undefined,
+  },
   read_playbook: {
     method: 'GET',
     route: (a) => {

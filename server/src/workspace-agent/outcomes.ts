@@ -101,7 +101,7 @@ export function readDelivery(body: Record<string, unknown>, declared: SessionOut
     artifactId: str(body.artifactId, 64),
     path: str(body.path, 1000),
     link: str(body.link, 2000),
-    details: str(body.details, 2000),
+    details: str(body.details, 20_000),
     command: str(body.command, 2000),
     headline: readHeadline(body.headline),
     orchestratorId,

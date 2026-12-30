@@ -605,6 +605,7 @@ user's go-ahead.
 | POST | `/mcp/routines` `{title, prUrl? \| question?, everyMin?, hours?}` | Project agent's `add_routine`: a check on its own Project; when true the Workspace agent is pinged. `{id, everyMin, expiresAt}`. |
 | GET | `/workspaces/:id/routines` | `Routine[]`, newest first (active and finished). |
 | POST | `/hooks/claude` `{event, tool?, input?, output?, prompt?, message?}` | The shephrd Claude Code plugin's activity hook (`X-Shephrd-Pane`). `{ok, known}`. |
+| GET | `/mcp/reports/:id` | `read_report` (Workspace agent; also mapped for cloud calls): the full stored text of a delivered report by request id, Session id/label or artifact id, within the caller's Workspace: `{requestId, request, status, delivery: OutcomeDelivery, decision}`. Read from the ledger, so it works after the Session auto-closed and its box was deleted. 404 when nothing was delivered. The `[report]` the Workspace agent gets keeps `details` whole up to 8,000 characters, cut at a line with a `read_report <id>` pointer beyond that; stored `details` hold up to 20,000. A delivered ops/answer Session stays open `SHEPHRD_DELIVERED_GRACE_MS` (default 10 min, 0 = close at once) after it delivered, so follow-up questions still land; a decision on its card closes it without waiting. |
 | GET | `/mcp/recall?q=` | Session-side: recall within the caller's Workspace. |
 
 ### Memory list

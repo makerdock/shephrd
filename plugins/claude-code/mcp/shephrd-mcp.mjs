@@ -800,6 +800,12 @@ const TOOLS = [
     call: (a) => api('GET', `/recall?q=${encodeURIComponent(a.query)}${a.limit ? `&limit=${Number(a.limit)}` : ''}`),
   },
   {
+    name: 'read_report',
+    description: "Workspace agent only: the FULL stored text of a delivered report (summary, details, command, link) by request id, Session id or artifact id. Works after the Session closed and its box was deleted; a [report] that capped long details points here.",
+    inputSchema: { type: 'object', properties: { id: { type: 'string', description: 'A request id (req_…), Session id or label, or artifact id (art-…).' } }, required: ['id'] },
+    call: (a) => api('GET', `/reports/${encodeURIComponent(a.id)}`),
+  },
+  {
     name: 'telemetry_sessions',
     description:
       "Recorded history of the Sessions you may read (the Workspace agent: its whole Workspace; a Session: itself and its Workers; a Worker: itself), kept locally by Shephrd: list recent sessions, newest first, with action / error / prompt counts. Use it before writing a script over transcripts. Times are ISO. Page with `before` (an ISO time from `startedAt`).",

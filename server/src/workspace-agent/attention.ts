@@ -191,6 +191,17 @@ const PR_TTL_MS = 90_000;
 const SETTLED_PR_TTL_MS = 10 * 60_000;
 /** A Project is auto-closed only after its lead has been quiet this long (so a just-merged PR isn't mid-conversation). */
 const AUTO_CLOSE_QUIET_MS = 60_000;
+/**
+ * How long a delivered ops/answer Session stays open after it delivered, so the Workspace agent can still ask it
+ * follow-ups (its box is deleted on close). 10 min by default; `SHEPHRD_DELIVERED_GRACE_MS=0` closes at once. Not
+ * applied once the user decided on the card. Computed from the stored `deliveredAt`, so a restart doesn't reset it.
+ */
+export const deliveredGraceMs = () => {
+  const n = Number(process.env.SHEPHRD_DELIVERED_GRACE_MS);
+  return process.env.SHEPHRD_DELIVERED_GRACE_MS !== undefined && Number.isFinite(n) && n >= 0 ? n : 600_000;
+};
+export const inDeliveryGrace = (outcome: string, r: { delivery?: { deliveredAt: number } | null; decision?: unknown } | null, now = Date.now(), grace = deliveredGraceMs()) =>
+  outcome !== 'pr' && outcome !== 'plan' && !!r?.delivery && !r.decision && now - r.delivery.deliveredAt < grace;
 
 const defaultBranches = new Map<string, string>();
 /** The repo's default branch (`origin/HEAD`), else `main`. */
@@ -753,6 +764,7 @@ export class Attention {
     const pulse = { asking: !!reply && asksUser(reply), userPromptAt: this.fleet.lastUserPromptAt?.(o.leadPaneId) ?? null, reportedDoneAt: this.reportedDone.get(o.id) ?? null };
     const reason = autoCloseReason(outcome, req, prs.map((p) => ({ ...p, mergedAt: prMergedAt.get(p.url) ?? p.updatedAt ?? null })), main, pulse, o.id);
     if (!reason) return;
+    if (inDeliveryGrace(outcome, req)) return;
     // What a PR Session delivered, kept as a durable memory (a retry writes the same words, which `remember` dedupes).
     if (outcome === 'pr' && prs.length) {
       learnOutcome(o.workspaceId, req?.id ?? o.id, `Merged ${prs.map((p) => `PR #${p.number ?? '?'}${p.title ? ` "${p.title}"` : ''}`).join(', ')} from "${o.name}"`, req?.text ?? null);
