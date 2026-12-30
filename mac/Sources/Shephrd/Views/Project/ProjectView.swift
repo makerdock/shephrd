@@ -349,6 +349,7 @@ struct AgentStatusMark: View {
                     Circle().fill(Theme.field).frame(width: 7, height: 7)
                         .overlay(Circle().strokeBorder(ink, lineWidth: 1.5).frame(width: 10, height: 10))
                 case .done: Image(systemName: "checkmark").font(.system(size: 8, weight: .bold)).foregroundStyle(ink)
+                case .dead: Image(systemName: "bolt.slash").font(.system(size: 8, weight: .bold)).foregroundStyle(Theme.warning)
                 default: Circle().fill(onInk ? Theme.onInk.opacity(0.5) : Theme.iconFaint).frame(width: 7, height: 7)
                 }
             }

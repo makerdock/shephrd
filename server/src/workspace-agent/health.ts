@@ -81,6 +81,8 @@ export interface SessionFacts {
   quietMs: number;
   lastReply: string | null;
   leadAlive: boolean;
+  /** Evidence that a cloud Session's agent process exited in its box; null when it runs or can't be asked. */
+  agentDied: string | null;
   /** What it ends in; `pr` for Sessions from before outcomes. */
   outcome: SessionOutcome;
   /** Its plan/ops/answer delivery and the user's decision on it, when there is one. */
@@ -141,6 +143,8 @@ export interface FactSources {
   repos: ReadonlySet<string>;
   /** Its outcome, delivery and decision (from its ledger request). Absent: the pane stamp, else `pr`. */
   outcome?: (o: Orchestrator) => { outcome: SessionOutcome; delivery: OutcomeDelivery | null; decision: OutcomeDecision | null };
+  /** Why a cloud Session's agent process is gone (`cloud/agent-live.ts`), or null when it is running or can't be asked. */
+  agentDied?: (o: Orchestrator) => Promise<string | null>;
   /** The PR-ready routine is active in this Workspace (its built-in reminder is on). */
   prRoutine?: boolean;
 }
@@ -168,6 +172,7 @@ export async function gatherFacts(o: Orchestrator, since: number | null, src: Fa
   const lines = src.activity(o.id, windowMs).map((l) => ({ ...l, text: redactForeignPrs(l.text, src.repos) }));
   const ship = await src.ship(o).catch(() => ({ prs: [] as AttentionPr[], unsaved: [] as string[], prompt: null }));
   const raw = lead ? await src.lastMessage(o.leadPaneId).catch(() => null) : null;
+  const agentDied = await src.agentDied?.(o).catch(() => null) ?? null;
   const reply = raw ? redactForeignPrs(raw, src.repos) : null;
   const prs = scopePrs(ship.prs, src.repos);
   const todos = o.plan?.waves.flatMap((w) => w.todos) ?? [];
@@ -197,6 +202,7 @@ export async function gatherFacts(o: Orchestrator, since: number | null, src: Fa
     quietMs: quietSince([lead?.lastActivityAt, o.lastActivityAt, lines.at(-1)?.at], since, now),
     lastReply: reply ? tail(reply) : null,
     leadAlive: !!lead,
+    agentDied,
     outcome: out.outcome,
     delivery: out.delivery ? { outcome: out.delivery.outcome, command: out.delivery.command ?? null, deliveredAt: out.delivery.deliveredAt } : null,
     decision: out.decision ? { kind: out.decision.kind, note: out.decision.note } : null,
@@ -223,6 +229,7 @@ export function fingerprint(f: SessionFacts): string {
     quietBucket(f.quietMs),
     f.lastReply,
     f.leadAlive,
+    f.agentDied,
     f.outcome,
     f.delivery?.deliveredAt ?? null,
     f.decision?.kind ?? null,
@@ -238,7 +245,7 @@ export function describeFacts(f: SessionFacts): string {
 function describeFactsRaw(f: SessionFacts): string {
   const prs = f.prs.map((p) => `#${p.number ?? p.url} ${p.state}, checks ${p.checks ?? 'none'}${p.mergeable === false ? ', conflicts' : p.mergeable ? ', mergeable' : ''}`);
   return [
-    `${f.isSession ? 'Session' : 'Project'} "${f.name}" [${f.id}]: lead ${f.leadAlive ? f.status : 'pane is gone'}${f.needsYou ? ', blocked on the user' : ''}`,
+    `${f.isSession ? 'Session' : 'Project'} "${f.name}" [${f.id}]: lead ${f.leadAlive ? (f.agentDied ? `agent died in box (${f.agentDied})` : f.status) : 'pane is gone'}${f.needsYou ? ', blocked on the user' : ''}`,
     `Outcome: ${f.outcome}${f.outcome === 'pr' ? ' (done = its PR merged)' : ` (no PR expected; done = ${OUTCOME_DONE[f.outcome]})`}`,
     f.outcome !== 'pr' ? `Delivered: ${describeDelivery(f)}` : null,
     f.prompt ? `Prompt it shows: ${f.prompt}` : null,
@@ -286,6 +293,8 @@ export function heuristic(f: SessionFacts): Classification {
     key: `${state}:${key}`,
   });
   if (!f.leadAlive) return c('stuck', 'pane-gone', 'its lead pane is gone (crashed or closed)', 'read_session it; reopen or close_session it');
+  // A cloud Session whose Claude Code exited in a box that is still there: not "quiet", and nobody to nudge.
+  if (f.agentDied) return c('stuck', 'agent-died', `agent died in box: ${f.agentDied}`, 'read_session it to see where it stopped, then reopen_session to continue it, or close_session (discard: true drops unpushed work in its box)');
   if (f.needsYou) {
     const q = f.prompt ?? (f.lastReply ? tail(f.lastReply, 300) : 'it is blocked on a prompt');
     return c('waiting', `prompt:${norm(q).slice(0, 80)}`, 'blocked on a prompt', 'answer it if it is a small call; bring the user permission prompts and real decisions', q);

@@ -27,6 +27,7 @@ import { config } from '../config.ts';
 import { RESET_TERMINAL_MODES, clearPane, closeTab, createTab, getSnapshot, paneProcessInfo, readPane, reportAgent, resetPaneModes, sendKeys, sendText, stampPane } from '../herdr/client.ts';
 import { BOX_TOKEN, BRANCH_TOKEN, KIND_TOKEN, OUTCOME_TOKEN, PARENT_TOKEN, REQUEST_TOKEN, RUNNER_BY_TOKEN, RUNNER_CODE_TOKEN, RUNNER_REASON_TOKEN, RUNNER_TOKEN, SHORT_NAME_TOKEN, TODO_TOKEN } from '../herdr/model.ts';
 import type { HerdrSnapshot } from '../herdr/types.ts';
+import { agentGone, markAgentGone, probeAgent } from './agent-live.ts';
 import { CloudBridge, type PaneAgentState } from './bridge.ts';
 import { type Loopback, httpLoopback } from './calls.ts';
 import { InstaboxProvider } from './instabox.ts';
@@ -490,7 +491,7 @@ export async function reconnectMirror(paneId: string, opts: { fresh?: boolean } 
  * Close a cloud Session's box before its tab goes (`sessions.ts closeSession`). `check`: only say whether it could be
  * closed now, deleting nothing (the tool answers on that; the box is looked at again before it is deleted).
  */
-export async function closeCloud(o: Orchestrator, opts: { discard: boolean; check?: boolean }): Promise<CloseBoxOutcome> {
+export async function closeCloud(o: Orchestrator, opts: { discard: boolean; check?: boolean; agentGone?: boolean }): Promise<CloseBoxOutcome> {
   const box = o.session?.cloud?.box;
   if (!box) return { closed: true, deleted: false };
   const repo = (await repoOf(o)) ?? '';
@@ -503,6 +504,25 @@ export async function closeCloud(o: Orchestrator, opts: { discard: boolean; chec
   }
   return out;
 }
+
+/**
+ * Whether a cloud Session's agent process is gone, asked of its box now (and remembered, so its status turns `dead`). The
+ * same check `send_to_session` makes (`agent-live.ts`). False when the box can't be asked: that is not proof it died.
+ */
+export async function cloudAgentGone(o: Orchestrator, paneId: string = o.leadPaneId, maxAgeMs = 0): Promise<boolean> {
+  const box = o.session?.cloud?.box;
+  if (!box) return false;
+  if (agentGone(paneId)) return true;
+  // A box found alive is not asked again for `maxAgeMs` (the health check asks every Session each pass).
+  const seen = aliveAt.get(box);
+  if (maxAgeMs > 0 && seen !== undefined && Date.now() - seen < maxAgeMs) return false;
+  const life = await (async () => probeAgent(cloud().boxes.provider, box))().catch(() => null);
+  if (life?.state === 'alive') aliveAt.set(box, Date.now());
+  if (life?.state !== 'gone') return false;
+  markAgentGone(paneId, life.evidence ?? 'Claude Code is not running in the box');
+  return true;
+}
+const aliveAt = new Map<string, number>();
 
 /** The repo a cloud Session's box cloned: its Workspace's `origin` (the pane's cwd is the Workspace root). */
 const repoOf = (o: Orchestrator) => originRepo(o.session?.path || '');

@@ -36,6 +36,7 @@
  * a re-written line, so a restart never re-runs a call (its plugin gets `pending` instead).
  */
 import { type CloudReply, OUTBOX_PROTOCOL_VERSION } from '@shephrd/shared';
+import { markAgentAlive, markAgentGone, probeAgent } from './agent-live.ts';
 import { type CallContext, type Loopback, CLOUD_CALLS, runCall } from './calls.ts';
 import { BoxChannel, type ChannelTimings, RELAY_COMMAND } from './channel.ts';
 import { type CallEntry, type EventEntry, OUTBOX_ROUTES, OutboxDedupe, type OutboxEntry, isStale, parseOutboxChunk, stateForHook } from './outbox.ts';
@@ -132,7 +133,6 @@ interface Tracked {
 
 /** No hook for this long: check the agent is still there (a turn can run a long tool, so not sooner). */
 const QUIET_PROBE_MS = 5 * 60_000;
-export const AGENT_PROBE_SCRIPT = `if pgrep -f '[c]laude' >/dev/null 2>&1; then echo SHEPHRD_AGENT_ALIVE; else echo SHEPHRD_AGENT_GONE; fi`;
 export const LEASE_TASK = 'shephrd-turn';
 /** Passes a failed reply write is retried on (about 10 s on the fast poll). */
 const MAX_REPLY_RETRIES = 10;
@@ -191,6 +191,7 @@ export class CloudBridge {
     for (const t of this.boxes.values()) if (t.paneId === paneId) {
         t.lastSignalAt = this.now();
         if (t.state !== 'working') t.state = 'working';
+        markAgentAlive(t.paneId);
         if (this.timer) this.ensureChannel(t);
       }
   }
@@ -303,9 +304,10 @@ export class CloudBridge {
       return true;
     }
     if (box.state !== 'running') return false;
-    const out = await this.provider.exec(t.boxId, AGENT_PROBE_SCRIPT, { timeoutMs: 20_000 }).catch(() => null);
-    if (!out || out.code !== 0 || !out.stdout.includes('SHEPHRD_AGENT_')) return false;
-    if (out.stdout.includes('SHEPHRD_AGENT_ALIVE')) return false;
+    // The same check `send_to_session` makes (agent-live.ts): Claude Code is the box terminal's foreground process.
+    const life = await probeAgent(this.provider, t.boxId);
+    if (life.state !== 'gone') return false;
+    markAgentGone(t.paneId, life.evidence ?? 'Claude Code is not running in the box');
     await this.setState(t, 'idle');
     return true;
   }
@@ -564,6 +566,7 @@ export class CloudBridge {
 
   private async setState(t: Tracked, state: PaneAgentState) {
     t.state = state;
+    if (state === 'working' || state === 'blocked') markAgentAlive(t.paneId);
     if (state === 'idle' || state === 'unknown') t.channel?.close();
     await this.deps.reportState(t.paneId, state).catch((err) => console.error(`[cloud] report state ${t.paneId}:`, (err as Error).message));
     if (state === 'idle' || state === 'unknown') await this.syncLease(t).catch(() => {});

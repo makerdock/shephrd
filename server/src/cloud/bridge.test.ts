@@ -1,3 +1,4 @@
+import { agentGone } from './agent-live.ts';
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { CloudBridge, type PaneAgentState } from './bridge.ts';
@@ -240,7 +241,10 @@ test('a cloud agent that died mid-turn (no Stop) stops counting as working once 
   await h.bridge.tick();
   assert.equal(h.bridge.stateOf('p1'), 'idle');
   assert.deepEqual(h.states.at(-1), { pane: 'p1', state: 'idle' });
+  assert.ok(agentGone('p1'), 'and it is recorded as gone, so the Session shows dead');
   assert.equal(h.p.leases.size, 0, 'the lease no longer holds the box awake');
+  h.bridge.markWorking('p1');
+  assert.equal(agentGone('p1'), null, 'a Message sent to it (or a hook from it) says it is back');
 });
 
 test('a working box that is gone or paused with no live agent stops counting as working', async () => {

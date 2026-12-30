@@ -412,12 +412,12 @@ export class CloudBoxes {
    * Whether `close` would delete this box now: nothing is changed. `deleted`: there is a box to delete (one that's gone has
    * nothing to lose). Without `discard`, refuses while the checkout has uncommitted or unpushed work, or can't be read.
    */
-  closable(boxId: string, repo: string | undefined, opts: { discard: boolean }): Promise<CloseBoxOutcome> {
-    return this.mayDelete(boxId, repo, opts.discard, true);
+  closable(boxId: string, repo: string | undefined, opts: { discard: boolean; agentGone?: boolean }): Promise<CloseBoxOutcome> {
+    return this.mayDelete(boxId, repo, opts.discard, true, opts.agentGone);
   }
 
   /** `beside`: look into the box while the list is read. Never before a deletion: work could land after the look. */
-  private async mayDelete(boxId: string, repo: string | undefined, discard: boolean, beside: boolean): Promise<CloseBoxOutcome> {
+  private async mayDelete(boxId: string, repo: string | undefined, discard: boolean, beside: boolean, agentGone = false): Promise<CloseBoxOutcome> {
     const look = () => this.provider.exec(boxId, unpushedScript(repo), { timeoutMs: 60_000 }).catch(() => null);
     // Two CLI calls: a box this instance recorded as its own is looked into while the list is read. Any other waits for the list.
     const early = beside && !discard && this.recorded().has(boxId) ? look() : null;
@@ -434,14 +434,16 @@ export class CloudBoxes {
       const out = await (early ?? look());
       const facts = parseUnpushed(out?.code === 0 ? out.stdout : '');
       const lost = describeUnpushed(facts);
-      if (lost.length) return { closed: false, branch: facts.branch, reason: `the cloud box has ${lost.join(', ')}. Have it commit, push and open a PR, or close with discard: true to drop it.` };
+      // A gone agent can't be asked to push: its work is still in the box, so the way out is to reopen it (or drop it).
+      const way = agentGone ? "Its agent has exited, so it can't push them itself: reopen the Session to push them, or close with discard: true to drop them." : 'Have it commit, push and open a PR, or close with discard: true to drop it.';
+      if (lost.length) return { closed: false, branch: facts.branch, reason: `the cloud box has ${lost.join(', ')}. ${way}` };
     }
     return { closed: true, deleted: true };
   }
 
   /** Close a Session's box: the checks of `closable`, the box looked at last, right before it is deleted. With `discard`, its work is dropped. */
-  async close(boxId: string, repo: string | undefined, opts: { discard: boolean }): Promise<CloseBoxOutcome> {
-    const out = await this.mayDelete(boxId, repo, opts.discard, false);
+  async close(boxId: string, repo: string | undefined, opts: { discard: boolean; agentGone?: boolean }): Promise<CloseBoxOutcome> {
+    const out = await this.mayDelete(boxId, repo, opts.discard, false, opts.agentGone);
     if (!out.closed) return out;
     if (out.deleted) await this.removeBox(boxId);
     else this.forgetRecord(boxId);

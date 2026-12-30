@@ -179,7 +179,8 @@ struct HarnessSettings: Codable, Sendable {
 }
 
 enum AgentStatus: String, LenientEnum {
-    case idle, working, blocked, done, unknown
+    /// `dead`: the agent's process is gone though its pane or box is still there (Shephrd sets it; herdr never does).
+    case idle, working, blocked, done, unknown, dead
     static let unknownCase = AgentStatus.unknown
 }
 
