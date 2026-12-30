@@ -333,3 +333,21 @@ test('Merge anyway: the card press goes through merge_pr\'s gate (infraOnlyFailu
     checkRuns.fn = null;
   }
 });
+
+test('Merge anyway: when the gate passes but gh then fails, the press leaves no approval behind', async () => {
+  const bill = 'https://github.com/o/rec-a/pull/72';
+  const never = billing.map((r) => ({ ...r, steps: 0 }));
+  checkRuns.fn = async () => never as never;
+  const approvals = () => (db.prepare(`SELECT sha FROM merge_approvals WHERE repo = 'o/rec-a' AND number = 72`).all() as { sha: string }[]).map((r) => r.sha);
+  try {
+    set({ prs: { [bill]: view(72, failingChecks) }, mergeFail: 'X Head branch was modified. Review and try again.' });
+    const w = setup('wRec8', [tab('wRec8', 1, { plan: plan(bill) })], null);
+    await w.until(() => !!w.card('wRec8', `pr:${bill}`), 'the card');
+    await w.rebuild();
+    await assert.rejects(w.attention.merge(`pr:${bill}`, bill, { anyway: true }));
+    assert.deepEqual(merged().filter((u) => u === bill), [bill], 'gh was asked to merge, and failed');
+    assert.deepEqual(approvals(), [], 'the failed merge revoked the approval');
+  } finally {
+    checkRuns.fn = null;
+  }
+});

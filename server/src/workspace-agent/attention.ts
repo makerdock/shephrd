@@ -984,6 +984,8 @@ export class Attention {
       const pin = pass ? ['--match-head-commit', pass.approval.sha] : [];
       out = await run('gh', ['pr', 'merge', prUrl, `--${method}`, ...pin, ...body], { timeout: 60_000, env: { ...process.env, PATH, GH_PROMPT_DISABLED: '1' } });
     } catch (err) {
+      // The press did not merge: it leaves no approval behind for `merge_pr` (a retry asks again).
+      if (pass) revokeApproval(pass.approval);
       // Read it again at once: the card shows what is true now (conflicts, merged elsewhere), not what it showed.
       const e = err as Error & { stderr?: string };
       const raw = `${e.stderr || ''}\n${e.message}`.trim();
