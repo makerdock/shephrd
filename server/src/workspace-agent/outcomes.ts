@@ -82,6 +82,21 @@ export class OutcomeError extends Error {
   }
 }
 
+/** The cap on a delivery's `summary` and `details`. */
+export const DELIVERY_TEXT_CAP = 20_000;
+
+/** `v` cut at a line boundary over `max`, ending `[truncated N chars]`; `dropped` is N (0 when whole). */
+export function cutText(v: unknown, max: number): { text: string | null; dropped: number } {
+  if (typeof v !== 'string' || !v.trim()) return { text: null, dropped: 0 };
+  const t = v.trim();
+  if (t.length <= max) return { text: t, dropped: 0 };
+  const head = t.slice(0, max);
+  const nl = head.lastIndexOf('\n');
+  const kept = (nl > max / 2 ? head.slice(0, nl) : head).trimEnd();
+  const dropped = t.length - kept.length;
+  return { text: `${kept}\n[truncated ${dropped} chars]`, dropped };
+}
+
 const str = (v: unknown, max: number): string | null => (typeof v === 'string' && v.trim() ? v.trim().slice(0, max) : null);
 
 /**
@@ -93,19 +108,22 @@ export function readDelivery(body: Record<string, unknown>, declared: SessionOut
   const outcome = body.outcome === undefined ? declared : sessionOutcome(body.outcome);
   if (outcome === 'pr') throw new OutcomeError(400, 'This Session delivers a PR: report `pr-opened` with its link instead. `delivered` is for plan, ops and answer Sessions.');
   if (declared !== 'pr' && outcome !== declared) throw new OutcomeError(400, `This Session's outcome is ${declared}, not ${outcome}.`);
-  const summary = str(body.summary, 4000);
+  const sum = cutText(body.summary, DELIVERY_TEXT_CAP);
+  const summary = sum.text;
   if (!summary) throw new OutcomeError(400, 'summary is required');
+  const det = cutText(body.details, DELIVERY_TEXT_CAP);
   const d: OutcomeDelivery = {
     outcome,
     summary,
     artifactId: str(body.artifactId, 64),
     path: str(body.path, 1000),
     link: str(body.link, 2000),
-    details: str(body.details, 20_000),
+    details: det.text,
     command: str(body.command, 2000),
     headline: readHeadline(body.headline),
     orchestratorId,
     deliveredAt: now,
+    ...(sum.dropped + det.dropped > 0 ? { truncatedChars: sum.dropped + det.dropped } : {}),
   };
   if (d.artifactId && !/^art-[0-9a-f]{6,32}$/.test(d.artifactId)) throw new OutcomeError(400, `artifactId ${d.artifactId} is not an artifact id (art-…)`);
   if (d.link && !/^https?:\/\//i.test(d.link)) throw new OutcomeError(400, 'link must be an http(s) URL');
@@ -130,6 +148,8 @@ export function applyDelivery(r: RequestRecord, d: OutcomeDelivery): RequestReco
   // A plan-first `pr` Session delivers its plan as an intermediate approval: its declared outcome stays `pr`.
   if (!isPlanStep(r)) r.outcome = d.outcome;
   r.delivery = d;
+  // One entry per Session (its latest), so a report can be read by Session after a later delivery replaced `delivery`.
+  r.deliveries = [...(r.deliveries ?? []).filter((x) => x.orchestratorId !== d.orchestratorId || !d.orchestratorId), d].slice(-20);
   r.decision = null;
   if (r.status !== 'cancelled') r.status = d.outcome === 'plan' || needsUserStep(d) ? 'review' : 'done';
   return r;
@@ -321,3 +341,15 @@ export function autoCloseReason(
 export function ownPrs<T extends { url: string; head?: string | null }>(prs: readonly T[], own: { branch: string | null; urls: ReadonlySet<string> }): T[] {
   return prs.filter((p) => own.urls.has(p.url) || (!!own.branch && p.head === own.branch));
 }
+
+/**
+ * How long a delivered ops/answer Session stays open after it delivered, so the Workspace agent can still ask it
+ * follow-ups (its box is deleted on close). 10 min by default; `SHEPHRD_DELIVERED_GRACE_MS=0` closes at once. Not
+ * applied once the user decided on the card. Computed from the stored `deliveredAt`, so a restart doesn't reset it.
+ */
+export const deliveredGraceMs = () => {
+  const n = Number(process.env.SHEPHRD_DELIVERED_GRACE_MS);
+  return process.env.SHEPHRD_DELIVERED_GRACE_MS !== undefined && Number.isFinite(n) && n >= 0 ? n : 600_000;
+};
+export const inDeliveryGrace = (outcome: string, r: { delivery?: { deliveredAt: number } | null; decision?: unknown } | null, now = Date.now(), grace = deliveredGraceMs()) =>
+  outcome !== 'pr' && outcome !== 'plan' && !!r?.delivery && !r.decision && now - r.delivery.deliveredAt < grace;

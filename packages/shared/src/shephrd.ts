@@ -468,6 +468,8 @@ export interface OutcomeDelivery {
   /** The Session that delivered it (tab id). */
   orchestratorId: string | null;
   deliveredAt: number;
+  /** Characters of `summary` / `details` dropped over the 20,000-character caps (cut at a line, marked `[truncated N chars]`); absent when nothing was. */
+  truncatedChars?: number | null;
 }
 
 /**
@@ -1021,6 +1023,8 @@ export interface RequestRecord {
   prs: { url: string; number: number | null; title: string | null }[];
   /** A plan/ops/answer Session's result (`report_to_workspace` `delivered`); the latest one wins. */
   delivery?: OutcomeDelivery | null;
+  /** Every Session's own latest delivery on this request (one per `orchestratorId`, oldest first); `read_report` for a Session reads its entry. */
+  deliveries?: OutcomeDelivery[] | null;
   /** The user's call on `delivery`, from its card. Cleared by a new delivery. */
   decision?: OutcomeDecision | null;
   /** Set when the request came from the Workspace agent's chat (`answer_question`, `ask_decision`), with no Session. */

@@ -1342,6 +1342,8 @@ struct OutcomeDelivery: Codable, Hashable, Sendable {
     /// The card's text as the Session wrote it (`report_to_workspace` `headline`, ≤ 140 chars); `summary` and
     /// `details` go under the card's Details.
     var headline: String? = nil
+    /// Characters of `summary` / `details` cut at the 20,000-character caps (marked `[truncated N chars]`).
+    var truncatedChars: Double? = nil
 }
 
 /// The user's call on a delivery (`OutcomeDecisionKind`), sent with `POST /attention/outcome`.

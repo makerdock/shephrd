@@ -29,7 +29,7 @@ import { nomacLowNow } from '../cloud/nomac.ts';
 import { keptCard } from '../worktrees/sweep.ts';
 import { activeInfra, infraCardText, probePr } from './actions-infra.ts';
 import { worktreeSweep } from '../worktrees/live.ts';
-import { applyDecision, approvalMessage, autoCloseReason, awaitingUser, closeReady, decisionPrompt, decisionReport, decisionsFor, deliveryTitle, isPlanStep, OutcomeError, outcomeOf, ownPrs } from './outcomes.ts';
+import { applyDecision, approvalMessage, inDeliveryGrace, autoCloseReason, awaitingUser, closeReady, decisionPrompt, decisionReport, decisionsFor, deliveryTitle, isPlanStep, OutcomeError, outcomeOf, ownPrs } from './outcomes.ts';
 import { closedTab, getClosed, listClosed, reopenSession, wasReopened } from './archive.ts';
 import { deliverWhenReady } from '../herdr/client.ts';
 import { systemTurn } from '../transcripts/notice.ts';
@@ -191,17 +191,6 @@ const PR_TTL_MS = 90_000;
 const SETTLED_PR_TTL_MS = 10 * 60_000;
 /** A Project is auto-closed only after its lead has been quiet this long (so a just-merged PR isn't mid-conversation). */
 const AUTO_CLOSE_QUIET_MS = 60_000;
-/**
- * How long a delivered ops/answer Session stays open after it delivered, so the Workspace agent can still ask it
- * follow-ups (its box is deleted on close). 10 min by default; `SHEPHRD_DELIVERED_GRACE_MS=0` closes at once. Not
- * applied once the user decided on the card. Computed from the stored `deliveredAt`, so a restart doesn't reset it.
- */
-export const deliveredGraceMs = () => {
-  const n = Number(process.env.SHEPHRD_DELIVERED_GRACE_MS);
-  return process.env.SHEPHRD_DELIVERED_GRACE_MS !== undefined && Number.isFinite(n) && n >= 0 ? n : 600_000;
-};
-export const inDeliveryGrace = (outcome: string, r: { delivery?: { deliveredAt: number } | null; decision?: unknown } | null, now = Date.now(), grace = deliveredGraceMs()) =>
-  outcome !== 'pr' && outcome !== 'plan' && !!r?.delivery && !r.decision && now - r.delivery.deliveredAt < grace;
 
 const defaultBranches = new Map<string, string>();
 /** The repo's default branch (`origin/HEAD`), else `main`. */

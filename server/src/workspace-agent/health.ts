@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import type { AttentionPr, OutcomeDecision, OutcomeDelivery, Orchestrator, SessionOutcome } from '@shephrd/shared';
-import { closeReady, needsUserStep } from './outcomes.ts';
+import { closeReady, deliveredGraceMs, inDeliveryGrace, needsUserStep } from './outcomes.ts';
 import { db } from '../store/db.ts';
 import type { ActivityLine } from './activity.ts';
 import { asksUser, stillRunning } from './phase.ts';
@@ -285,6 +285,12 @@ export function heuristic(f: SessionFacts): Classification {
     action,
     key: `${state}:${key}`,
   });
+  // A Session that delivered is judged by its delivery first: its agent exiting after delivering (a closed box, a done
+  // turn) is not "died". (#643 orders dead-agent checks the same way; this side stays right without it.)
+  if (!f.leadAlive && deliveredNonPr(f)) {
+    const out = nonPr(f);
+    if (out) return out;
+  }
   if (!f.leadAlive) return c('stuck', 'pane-gone', 'its lead pane is gone (crashed or closed)', 'read_session it; reopen or close_session it');
   if (f.needsYou) {
     const q = f.prompt ?? (f.lastReply ? tail(f.lastReply, 300) : 'it is blocked on a prompt');
@@ -329,12 +335,19 @@ export function heuristic(f: SessionFacts): Classification {
   return c('moving', 'quiet', 'quiet, nothing pending', 'none');
 }
 
+/** A plan/ops/answer Session (or a plan-first `pr` Session still on its plan) that has a delivery. */
+const deliveredNonPr = (f: SessionFacts) => !!f.delivery && (f.outcome !== 'pr' || (f.delivery.outcome === 'plan' && f.decision?.kind !== 'approve'));
+
 /** A plan/ops/answer Session that delivered: done (closes by itself), waiting on the user's call, or stuck on a note. */
 function nonPr(f: SessionFacts): Classification | null {
   const d = f.delivery;
   if (!d) return null;
   const k = (state: HealthState, key: string, reason: string, action: string, question: string | null = null): Classification => ({ state, reason, question, sameAsBefore: false, action, key: `${state}:${key}` });
   const ready = closeReady({ delivery: d as OutcomeDelivery, decision: f.decision ? { ...f.decision, at: 0 } : null });
+  if (ready && inDeliveryGrace(d.outcome, { delivery: d, decision: f.decision })) {
+    const min = Math.max(1, Math.ceil((d.deliveredAt + deliveredGraceMs() - Date.now()) / 60_000));
+    return k('done', `delivered:${f.outcome}`, ready, `none: it stays open about ${min} more min on purpose, so you can still ask it follow-up questions (read_report has its text); Shephrd closes it after. Do not close_session it`);
+  }
   if (ready) return k('done', `delivered:${f.outcome}`, ready, 'none: Shephrd closes it by itself; close_session it if it is still open');
   if (f.decision && (f.decision.kind === 'request-changes' || f.decision.kind === 'retry')) {
     if (f.quietMs < STUCK_QUIET_MS) return k('moving', 'revising', `revising after the user's ${f.decision.kind}`, 'none');
@@ -474,7 +487,7 @@ function line(row: HealthRow, why: Decision['why']): string {
     case 'waiting':
       return `${who} ${why === 'resurface' ? 'is still waiting on the user (gentle reminder)' : 'is waiting on the user'}: "${row.question ?? row.reason}". Answer it yourself if it's a small call; bring it to the user only for merges, deploys, repo creation, permission prompts or real decisions.`;
     case 'done':
-      return `${who} is done: ${row.reason}. close_session it.`;
+      return row.action.includes('Do not close_session') ? `${who} is done: ${row.reason}. ${row.action.slice(6)}.` : `${who} is done: ${row.reason}. close_session it.`;
   }
 }
 

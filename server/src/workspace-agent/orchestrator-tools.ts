@@ -431,7 +431,7 @@ export function orchestratorTools(ctx: OrchestratorToolContext, ops: SessionOps 
         ),
         def(
           'read_report',
-          'Read the FULL stored text of a delivered report (a plan/ops/answer Session\'s summary, details, command, link) by request id, Session id or artifact id. Works after the Session closed and its box was deleted; the [report] in your chat caps very long details and points here.',
+          'Read the FULL stored text of a delivered report (a plan/ops/answer Session\'s summary, details, command, link) by request id (its latest delivery), Session id (only that Session\'s own report) or artifact id. `truncated: true` means the Session\'s text was over its 20,000-character caps. Works after the Session closed and its box was deleted; the [report] in your chat caps very long details and points here.',
           { id: z.string().describe('A request id (req_…), a Session id or label, or an artifact id (art-…).') },
           async (a) => {
             const f = findReport(ctx.workspaceId, a.id);

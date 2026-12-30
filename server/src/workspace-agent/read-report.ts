@@ -22,13 +22,15 @@ export function capAtLine(text: string, max: number): { text: string; cut: boole
 
 export function agentDeliveredText(d: OutcomeDelivery, requestId: string | null): string {
   const ref = requestId ?? d.orchestratorId ?? '';
+  // The pointer comes first: the remembered copy of this text must keep it however long the details are.
+  const pointer = ` (full text any time: read_report ${ref})`;
   let details = '';
   if (d.details) {
     const c = capAtLine(d.details, REPORT_DETAILS_CAP);
-    details = ` (${c.text}${c.cut ? `\n… [cut: full report: read_report ${ref}]` : ''})`;
+    details = ` (${c.text}${c.cut ? `\n… [cut at ${REPORT_DETAILS_CAP} chars: full report: read_report ${ref}]` : ''})`;
   }
   const command = d.command ? `; the user must run: ${capAtLine(d.command, REPORT_COMMAND_CAP).text}` : '';
-  return ` Delivered ${d.outcome}${d.artifactId ? ` ${d.artifactId}` : ''}${d.link ? ` ${d.link}` : ''}${details}${command}. It is on the user's "Needs you" card (full text any time: read_report ${ref}).`;
+  return ` Delivered ${d.outcome}${d.artifactId ? ` ${d.artifactId}` : ''}${d.link ? ` ${d.link}` : ''}${pointer}${details}${command}. It is on the user's "Needs you" card.`;
 }
 
 export interface FoundReport {
@@ -36,21 +38,56 @@ export interface FoundReport {
   request: string;
   status: RequestRecord['status'];
   delivery: OutcomeDelivery;
+  /** The user's call on the request's latest delivery; null for another Session's earlier one. */
   decision: RequestRecord['decision'];
+  /** The delivery's text was cut at the 20,000-character caps (`[truncated N chars]` marks where). */
+  truncated: boolean;
+  /** Other Sessions' deliveries on the same request (ask for one by its Session id). */
+  others: { orchestratorId: string | null; outcome: string; deliveredAt: number }[];
 }
 
-/** Request id (`req_…`), Session id (tab id, pane id or its label), or artifact id (`art-…`), within one Workspace. */
+const same = (a: OutcomeDelivery, b: OutcomeDelivery) => a.orchestratorId === b.orchestratorId && a.deliveredAt === b.deliveredAt;
+
+const deliveriesOf = (r: RequestRecord): OutcomeDelivery[] => {
+  const all = [...(r.deliveries ?? [])];
+  if (r.delivery && !all.some((d) => same(d, r.delivery!))) all.push(r.delivery);
+  return all;
+};
+
+const found = (r: RequestRecord, d: OutcomeDelivery): FoundReport => ({
+  requestId: r.id,
+  request: r.text,
+  status: r.status,
+  delivery: d,
+  decision: r.delivery && same(d, r.delivery) ? (r.decision ?? null) : null,
+  truncated: (d.truncatedChars ?? 0) > 0,
+  others: deliveriesOf(r)
+    .filter((x) => !same(x, d))
+    .map((x) => ({ orchestratorId: x.orchestratorId, outcome: x.outcome, deliveredAt: x.deliveredAt })),
+});
+
+/**
+ * Request id (`req_…`: its latest delivery), Session id / pane id / label (only that Session's own delivery), or artifact
+ * id, within one Workspace. A Session that never delivered is null: it never gets another Session's report.
+ */
 export function findReport(workspaceId: string, key: string): FoundReport | null {
   const k = key.trim();
   if (!k) return null;
-  const pick = (r: RequestRecord | null): FoundReport | null =>
-    r && r.workspaceId === workspaceId && r.delivery ? { requestId: r.id, request: r.text, status: r.status, delivery: r.delivery, decision: r.decision ?? null } : null;
-  const direct = pick(getRequest(k));
-  if (direct) return direct;
+  const own = (r: RequestRecord | null) => (r && r.workspaceId === workspaceId ? r : null);
+  const direct = own(getRequest(k));
+  if (direct?.delivery) return found(direct, direct.delivery);
   const all = listRequests(workspaceId, 500);
-  const hit =
-    all.find((r) => r.delivery?.artifactId === k) ??
-    all.find((r) => r.delivery?.orchestratorId === k) ??
-    all.find((r) => r.sessions.some((s) => s.orchestratorId === k || s.paneId === k || s.label === k));
-  return pick(hit ?? null);
+  for (const r of all) {
+    const hit = deliveriesOf(r).find((d) => d.artifactId === k);
+    if (hit) return found(r, hit);
+  }
+  for (const r of all) {
+    const ids = new Set([k]);
+    for (const s of r.sessions) if (s.orchestratorId === k || s.paneId === k || s.label === k) ids.add(s.orchestratorId);
+    const hit = deliveriesOf(r)
+      .filter((d) => d.orchestratorId && ids.has(d.orchestratorId))
+      .at(-1);
+    if (hit) return found(r, hit);
+  }
+  return null;
 }

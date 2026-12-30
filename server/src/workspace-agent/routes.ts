@@ -1446,6 +1446,7 @@ export function workspaceAgentRouter(fleet: Fleet, prompts: PromptParser) {
     try {
       const pane = req.headers['x-shephrd-pane'];
       const caller = resolveCaller(fleet, typeof pane === 'string' ? pane : undefined);
+      if (caller.level !== 'workspace') throw new ScopeError(403, 'read_report is for the Workspace agent; a Project agent has its own report in what it sent');
       const found = findReport(caller.workspace.id, String(req.params.id));
       if (!found) return void res.status(404).json({ error: `No delivered report for ${String(req.params.id)}.` });
       res.json(found);
