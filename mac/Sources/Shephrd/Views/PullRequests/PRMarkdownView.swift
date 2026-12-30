@@ -1,3 +1,4 @@
+import AppKit
 import SwiftUI
 
 /// A GitHub comment, drawn from `PRMarkdown.parse` (so nothing in it is raw HTML): paragraphs, headings, lists, quotes,
@@ -61,13 +62,13 @@ private struct PRMdBlockView: View {
     var body: some View {
         switch block {
         case .heading(let level, let s):
-            Text(PRMarkdown.attributed(s))
+            PRMdInlineText(s, line: level <= 1 ? 22 : 18)
                 .font(Theme.font(level <= 1 ? 20 : level == 2 ? 16 : 14, .semibold)).foregroundStyle(Theme.textStrong)
                 .padding(.top, level <= 2 ? 6 : 2)
                 .fixedSize(horizontal: false, vertical: true)
                 .textSelection(.enabled)
         case .paragraph(let s):
-            Text(PRMarkdown.attributed(s))
+            PRMdInlineText(s, line: 16)
                 .font(Theme.font(13.5)).foregroundStyle(Theme.textStrong).lineSpacing(3).tint(Theme.accent)
                 .fixedSize(horizontal: false, vertical: true)
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -86,7 +87,7 @@ private struct PRMdBlockView: View {
                     HStack(alignment: .firstTextBaseline, spacing: 6) {
                         Text(item.marker).font(Theme.font(13.5)).foregroundStyle(Theme.textFaint)
                             .frame(minWidth: 14, alignment: .trailing)
-                        Text(PRMarkdown.attributed(item.text))
+                        PRMdInlineText(item.text, line: 16)
                             .font(Theme.font(13.5)).foregroundStyle(Theme.textStrong).tint(Theme.accent)
                             .fixedSize(horizontal: false, vertical: true)
                             .textSelection(.enabled)
@@ -105,15 +106,11 @@ private struct PRMdBlockView: View {
         case .details(let summary, let body):
             PRMdDetails(summary: summary, content: body, depth: depth)
         case .image(let alt, let url):
-            AsyncImage(url: url) { phase in
-                switch phase {
-                case .success(let img): img.resizable().scaledToFit()
-                case .failure: Text(alt.isEmpty ? "Image" : alt).font(Theme.font(12)).foregroundStyle(Theme.textFaint)
-                default: ProgressView().controlSize(.small)
-                }
-            }
-            .frame(maxWidth: 480, maxHeight: 320, alignment: .leading)
-            .accessibilityLabel(alt.isEmpty ? "Image" : alt)
+            PRMdBlockImage(alt: alt, url: url)
+        case .linkedImage(let alt, let url, let href):
+            Link(destination: href) { PRMdBlockImage(alt: alt, url: url) }
+                .buttonStyle(.plain)
+                .help(alt.isEmpty ? href.absoluteString : alt)
         case .rule:
             Rectangle().fill(Theme.line).frame(height: 1)
         }
@@ -145,7 +142,7 @@ private struct PRMdTable: View {
     }
 
     private func cell(_ s: String, head: Bool) -> some View {
-        Text(PRMarkdown.attributed(s))
+        PRMdInlineText(s, line: 15)
             .font(Theme.font(12.5, head ? .semibold : .regular)).foregroundStyle(Theme.textStrong).tint(Theme.accent)
             .frame(minWidth: 60, maxWidth: 320, alignment: .leading)
             .fixedSize(horizontal: false, vertical: true)
@@ -168,7 +165,7 @@ private struct PRMdDetails: View {
                 HStack(alignment: .firstTextBaseline, spacing: 6) {
                     Image(systemName: "chevron.right").font(.system(size: 10, weight: .semibold))
                         .rotationEffect(.degrees(open ? 90 : 0)).foregroundStyle(Theme.textFaint)
-                    Text(PRMarkdown.attributed(summary)).font(Theme.font(13.5, .medium)).foregroundStyle(Theme.textStrong)
+                    PRMdInlineText(summary, line: 16).font(Theme.font(13.5, .medium)).foregroundStyle(Theme.textStrong)
                         .multilineTextAlignment(.leading).fixedSize(horizontal: false, vertical: true)
                     Spacer(minLength: 0)
                 }
@@ -186,5 +183,98 @@ private struct PRMdDetails: View {
             }
         }
         .motion(Motion.quick, value: open)
+    }
+}
+
+/// A picture that stands alone in a comment (a screenshot): up to 480 × 320 pt, its alt text where it can't load.
+private struct PRMdBlockImage: View {
+    let alt: String
+    let url: URL
+
+    var body: some View {
+        AsyncImage(url: url) { phase in
+            switch phase {
+            case .success(let img): img.resizable().scaledToFit()
+            case .failure: Text(alt.isEmpty ? "Image" : alt).font(Theme.font(12)).foregroundStyle(Theme.textFaint)
+            default: ProgressView().controlSize(.small)
+            }
+        }
+        .frame(maxWidth: 480, maxHeight: 320, alignment: .leading)
+        .accessibilityLabel(alt.isEmpty ? "Image" : alt)
+    }
+}
+
+/// Inline markdown with its images: one `Text` (so it wraps, selects and keeps its links like any text), with each image
+/// an inline attachment the height of the line (or the size the author gave, up to a cap). The image is decoration: the
+/// link is the text beside it. Until an image loads its place is held by a blank of the same height; when it can't load,
+/// its alt text stands there (as a link when the image was one), unless the text after it already says the same.
+struct PRMdInlineText: View {
+    private let spans: [PRMdSpan]
+    private let line: CGFloat
+    private let urls: [URL]
+    @State private var loaded: [URL: NSImage] = [:]
+    @State private var failed: Set<URL> = []
+
+    init(_ text: String, line: CGFloat = 16) {
+        let sp = PRMarkdown.spans(text)
+        spans = sp
+        self.line = line
+        var seen = Set<URL>()
+        urls = sp.compactMap { span -> URL? in
+            guard case .image(let im) = span, seen.insert(im.url).inserted else { return nil }
+            return im.url
+        }
+    }
+
+    var body: some View {
+        if urls.isEmpty {
+            composed(loaded: [:], failed: [])
+        } else {
+            composed(loaded: loaded, failed: failed)
+                .accessibilityLabel(PRMarkdown.plainText(spans))
+                .task(id: urls) { await load() }
+        }
+    }
+
+    private func composed(loaded: [URL: NSImage], failed: Set<URL>) -> Text {
+        var result = Text("")
+        for sp in spans {
+            switch sp {
+            case .text(let s):
+                result = result + Text(PRMarkdown.attributed(s))
+            case .image(let im):
+                result = result + imageText(im, loaded: loaded, failed: failed)
+            }
+        }
+        return result
+    }
+
+    private func imageText(_ im: PRMdImage, loaded: [URL: NSImage], failed: Set<URL>) -> Text {
+        if failed.contains(im.url) {
+            if im.altRepeated { return Text("") }
+            var a = AttributedString(im.alt.isEmpty ? "image" : im.alt)
+            if let h = im.href { a.link = h }
+            return Text(a)
+        }
+        let natural = loaded[im.url]?.size
+        let size = PRMarkdown.imageSize(im, natural: natural, line: line)
+        let img: NSImage
+        if let l = loaded[im.url], let copy = l.copy() as? NSImage {
+            copy.size = size
+            img = copy
+        } else {
+            img = NSImage(size: size)   // blank: holds the place so the line doesn't jump
+        }
+        return Text(Image(nsImage: img)).baselineOffset(-size.height * 0.2)
+    }
+
+    private func load() async {
+        for u in urls where loaded[u] == nil && !failed.contains(u) {
+            if let d = await PRInlineImageStore.shared.data(for: u), let img = PRInlineImageStore.decode(d) {
+                loaded[u] = img
+            } else {
+                failed.insert(u)
+            }
+        }
     }
 }
