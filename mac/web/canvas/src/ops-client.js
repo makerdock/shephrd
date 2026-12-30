@@ -124,7 +124,7 @@ export class OpsClient {
   reset(version) {
     clearTimeout(this.timer); this.timer = null;
     this.version = version; this.committed = this.getCurrent();
-    this.undoStack = []; this.redoStack = []; this.disabled = false;
+    this.undoStack = []; this.redoStack = []; this.disabled = false; this.rebased = false;
     this._emit('idle');
   }
 
@@ -135,7 +135,6 @@ export class OpsClient {
     try { ops = diffOps(this.committed, current); } catch (e) { return this._resync(`that edit cannot be saved (${e.message})`, current); }
     if (!ops.length) return false;
     this._emit('saving');
-    this.rebased = false;
     try {
       const inverse = await this._send(ops);
       this._record(inverse);
@@ -182,7 +181,7 @@ export class OpsClient {
       // Stale base: take the server's version number and retry the same ops on it (they address nodes by id).
       const theirs = await this._fetch();
       this.version = theirs.version;
-      this.rebased = true; // the page is brought up to date once the retry lands
+      this.rebased = true; // kept until `_load` shows the server's scene, even when this retry (or a later flush) fails first
     }
   }
   async _fetch() {
@@ -198,6 +197,7 @@ export class OpsClient {
    * names is gone), in which case the caller says so.
    */
   _load(canvas, base) {
+    this.rebased = false; // consumed: the page now shows the server's scene
     let mine = [];
     if (base) { try { mine = diffOps(base, this.getCurrent()); } catch { mine = null; } }
     this.onScene(canvas.scene.nodes, canvas.version, canvas.scene);
@@ -233,7 +233,6 @@ export class OpsClient {
     if (!entry) return false;
     this._emit('saving');
     const base = this.committed; // not the page: an edit made during the flush above is not on the server yet and must be re-applied
-    this.rebased = false;
     try {
       const inverse = await this._send(entry);
       to.push(inverse);

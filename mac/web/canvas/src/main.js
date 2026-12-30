@@ -1,6 +1,7 @@
 // The host contract (see README.md): window.shephrdCanvas for Swift → page calls, webkit.messageHandlers.canvas for page → Swift.
 // This entry is small: the renderer (and its .wasm files) is loaded by `ensure()` the first time the canvas has something to draw.
 import { stage, lastStage } from './stage.js';
+import { makeNote } from './note.js';
 import { parseScene, serializeScene, sceneMetaOf, SceneError, SCHEMA_VERSION } from './codec.js';
 
 const SAVE_DEBOUNCE_MS = 600;
@@ -85,16 +86,13 @@ const transport = {
   post: (baseVersion, list) => request({ type: 'ops', baseVersion, ops: list }),
   fetch: () => request({ type: 'refetch' }),
 };
-let noteTimer = null;
-/** `retry`: the note is a retry button. `sticky`: it stays until clicked (an edit that was not kept must not vanish on a timer). */
-function showNote(text, retry, sticky) {
+const note = makeNote((text, { retry, sticky } = {}) => {
   const el = $('opsnote');
-  clearTimeout(noteTimer);
   el.hidden = !text; el.textContent = text ? String(text).slice(0, 300) : ''; el.title = text ? (sticky ? `${text} (click to dismiss)` : String(text)) : '';
   el.classList.toggle('retry', !!retry || !!sticky);
-  el.dataset.sticky = sticky ? '1' : '';
-  if (text && !retry && !sticky) noteTimer = setTimeout(() => { el.hidden = true; }, 6000);
-}
+});
+/** `retry`: the note is a retry button. `sticky`: it stays until clicked, whatever state follows (an edit that was not kept must not vanish). */
+const showNote = (text, retry, sticky) => note.show(text, { retry, sticky });
 // The ops client (and the shared op code it carries) loads on first use, so a canvas without ops never fetches it.
 async function startOps(version) {
   if (!opsWanted || !editor) return;
@@ -115,7 +113,7 @@ async function startOps(version) {
   host.ops = { undo: () => ops?.undo(), redo: () => ops?.redo() };
   if (editor.scene.list !== committed) ops.edited();
 }
-$('opsnote').addEventListener('click', () => { const el = $('opsnote'); if (el.dataset.sticky) { el.hidden = true; el.dataset.sticky = ''; } else if (el.classList.contains('retry')) ops?.flush(); });
+$('opsnote').addEventListener('click', () => { if (note.click() === 'retry') ops?.flush(); });
 
 function save() {
   clearTimeout(saveTimer); saveTimer = null;

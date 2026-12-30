@@ -389,3 +389,72 @@ test('codec: node-level fields the page does not know are written back by a save
   assert.deepEqual(serializeScene(p.nodes.slice().reverse(), 0, p).nodes.find((n) => n.id === 'a').futureField, { k: [1] }, 'matched by id, not by position');
   assert.equal('futureField' in serializeScene(p.nodes, 0, null).nodes[0], false, 'no meta: as before');
 });
+
+test('409, then a network error on the retry, then success: the page still ends up on the server scene', async () => {
+  const t = setup();
+  t.server.foreign([{ op: 'update', id: 'b', patch: { w: 99 } }]); // the server is at v2
+  const post = t.server.post;
+  let calls = 0;
+  t.server.post = (v, ops) => { if (++calls === 2) throw new Error('boom'); return post(v, ops); }; // call 1: 409, call 2 (the retry): network error
+  t.page.list = setX('a', 5)(t.page.list);
+  t.client.edited();
+  await t.client.flush();
+  assert.equal(t.states.at(-1).status, 'failed');
+  await t.client.flush(); // succeeds on the new version
+  assert.equal(t.states.at(-1).status, 'saved');
+  assert.equal(t.page.list.find((n) => n.id === 'b').w, 99, 'their change is on the page');
+  assert.equal(t.page.list.find((n) => n.id === 'a').x, 5, 'and so is mine');
+  assert.deepEqual(t.page.list, t.server.scene.nodes);
+  assert.equal(t.client.version, t.server.version);
+});
+
+test('the same, when the failed retry was an undo', async () => {
+  const t = setup();
+  await t.edit(setX('a', 30));
+  t.server.foreign([{ op: 'update', id: 'b', patch: { w: 99 } }]);
+  const post = t.server.post;
+  let calls = 0;
+  t.server.post = (v, ops) => { if (++calls === 2) throw new Error('boom'); return post(v, ops); };
+  assert.equal(await t.client.undo(), false); // 409, then the network error
+  assert.equal(t.client.canUndo, true);
+  assert.equal(await t.client.undo(), true);
+  assert.deepEqual(t.page.list, t.server.scene.nodes);
+  assert.equal(t.page.list.find((n) => n.id === 'b').w, 99);
+});
+
+/** Seeded PRNG, so a failing run can be replayed. */
+const rng = (seed) => () => { seed = (seed + 0x6d2b79f5) | 0; let x = Math.imul(seed ^ (seed >>> 15), 1 | seed); x = (x + Math.imul(x ^ (x >>> 7), 61 | x)) ^ x; return ((x ^ (x >>> 14)) >>> 0) / 4294967296; };
+
+test('fuzz: random edits, undo, redo, foreign edits (409) and removals (400), 4% network faults: page and server converge', async () => {
+  const RUNS = Number(process.env.FUZZ_RUNS || 200);
+  for (let seed = 1; seed <= RUNS; seed++) {
+    const r = rng(seed);
+    const pick = (a) => a[Math.floor(r() * a.length)];
+    const t = setup([node('a'), node('b'), node('c', { type: 'FRAME', w: 100, h: 100 }), node('d', { parentId: 'c' })], { flushMs: 0 });
+    let faults = 0.04, serial = 0;
+    const post = t.server.post, fetch = t.server.fetch;
+    t.server.post = (v, ops) => { if (r() < faults) throw new Error('fault'); return post(v, ops); };
+    t.server.fetch = () => { if (r() < faults) throw new Error('fault'); return fetch(); };
+    const log = [];
+    for (let step = 0; step < 30; step++) {
+      const what = r();
+      const ids = t.page.list.map((n) => n.id);
+      const serverIds = t.server.scene.nodes.map((n) => n.id);
+      if (what < 0.4 && ids.length) { const id = pick(ids); const v = Math.floor(r() * 100); log.push(`x ${id}=${v}`); t.page.list = setX(id, v)(t.page.list); t.client.edited(); }
+      else if (what < 0.5) { const id = `n${++serial}`; log.push(`add ${id}`); t.page.list = [...t.page.list, node(id, { x: Math.floor(r() * 50) })]; t.client.edited(); }
+      else if (what < 0.58 && ids.length > 1) { const id = pick(ids); log.push(`rm ${id}`); const gone = new Set([id, ...t.page.list.filter((n) => n.parentId === id).map((n) => n.id)]); t.page.list = t.page.list.filter((n) => !gone.has(n.id)); t.client.edited(); }
+      else if (what < 0.7) await t.client.undo();
+      else if (what < 0.78) await t.client.redo();
+      else if (what < 0.88 && serverIds.length) { const id = pick(serverIds); log.push(`foreign y ${id}`); t.server.foreign([{ op: 'update', id, patch: { y: Math.floor(r() * 100) } }]); }
+      else if (what < 0.92 && serverIds.length > 1) { const id = pick(serverIds); log.push(`foreign rm ${id}`); t.server.foreign([{ op: 'remove', id }]); }
+      else await t.client.flush();
+      if (r() < 0.2) await new Promise((res) => setTimeout(res, 0));
+    }
+    faults = 0; // the network comes back: everything pending is sent
+    for (let i = 0; i < 4; i++) await t.client.flush();
+    const probe = t.page.list[0]?.id;
+    if (probe) { t.page.list = setX(probe, 777)(t.page.list); t.client.edited(); await t.client.flush(); }
+    assert.deepEqual(t.page.list, t.server.scene.nodes, `seed ${seed} diverged after: ${log.join('; ')}`);
+    assert.equal(t.client.version, t.server.version, `seed ${seed} version`);
+  }
+});
