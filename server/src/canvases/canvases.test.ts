@@ -277,6 +277,16 @@ describe('routes', () => {
   const api = (method: string, p: string, o: Parameters<typeof request>[3] = {}) => request(port, method, `/api/workspaces/${p}`, o);
   const j = <T>(r: Reply) => JSON.parse(r.text) as T;
 
+  it('edit ops are off while SHEPHRD_CANVAS_SCHEMA_V2 is unset: 404, and nothing changes', async () => {
+    const c = j<Canvas>(await api('POST', 'w1/canvases', { json: { name: 'FlagOff', scene: scene(node('a')) } }));
+    const r = await api('POST', `w1/canvases/${c.id}/ops`, { json: { baseVersion: 1, ops: [{ op: 'remove', id: 'a' }] } });
+    assert.equal(r.status, 404);
+    const after = j<Canvas>(await api('GET', `w1/canvases/${c.id}`));
+    assert.equal(after.version, 1);
+    assert.equal(after.scene.schemaVersion, 1);
+    assert.equal(after.scene.nodes.length, 1);
+  });
+
   it('creates, lists, reads, saves, 409s, versions, restores and deletes', async () => {
     const made = await api('POST', 'w1/canvases', { json: { name: 'Landing', scene: scene(node('a')) } });
     assert.equal(made.status, 201, made.text);

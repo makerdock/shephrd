@@ -7,10 +7,13 @@ import {
   CANVAS_LIMITS,
   CANVAS_NODE_TYPES,
   CANVAS_SCHEMA_VERSIONS,
+  CanvasOpError,
+  applyCanvasOps,
   migrateScene,
   type Canvas,
   type CanvasAsset,
   type CanvasNode,
+  type CanvasOp,
   type CanvasScene,
   type CanvasSource,
   type CanvasSummary,
@@ -371,6 +374,30 @@ export function saveCanvas(workspaceId: string, id: string, body: { baseVersion?
   if (body.baseVersion !== prev.version) throw new CanvasError(409, `stale baseVersion ${body.baseVersion}: the canvas is at version ${prev.version}`, prev.version);
   const v = validateScene(body.scene, prev.source ? CANVAS_FIGMA_LIMITS : LIMITS);
   return commit(prev, workspaceId, body.name === undefined ? prev.name : readName(body.name), v, author, now);
+}
+
+/**
+ * Edit ops (Figma-like D2, behind `FLAGS.schemaV2`): run a batch of `CanvasOp`s on the current scene and save the result as a new version
+ * (the same compare-and-swap as a save). Returns the new canvas and the inverse ops (undo). A bad op is a 400 and nothing is saved.
+ */
+export function applyOps(workspaceId: string, id: string, body: { baseVersion?: unknown; ops?: unknown }, author?: string, now = Date.now()): { canvas: Canvas; inverse: CanvasOp[] } {
+  if (!FLAGS.schemaV2) throw new CanvasError(404, 'canvas edit ops are not enabled');
+  const prev = getSummary(workspaceId, id);
+  if (!prev) throw new CanvasError(404, 'no such canvas in this Workspace');
+  if (!Number.isInteger(body.baseVersion)) bad('baseVersion is required (the version you read)');
+  if (body.baseVersion !== prev.version) throw new CanvasError(409, `stale baseVersion ${body.baseVersion}: the canvas is at version ${prev.version}`, prev.version);
+  if (!Array.isArray(body.ops) || body.ops.length === 0) bad('ops must be a non-empty list');
+  const cur = readScene(workspaceId, id, prev.version);
+  if (!cur) throw new CanvasError(404, `version ${prev.version} is not kept`);
+  let out: ReturnType<typeof applyCanvasOps>;
+  try {
+    out = applyCanvasOps(migrateScene(cur), body.ops as CanvasOp[]);
+  } catch (e) {
+    if (e instanceof CanvasOpError) bad(e.message);
+    throw e;
+  }
+  const canvas = commit(prev, workspaceId, prev.name, validateScene(out.scene, prev.source ? CANVAS_FIGMA_LIMITS : LIMITS), author, now);
+  return { canvas, inverse: out.inverse };
 }
 
 /** Save an old version's scene as a new version (history is never rewritten). */
