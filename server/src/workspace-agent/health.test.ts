@@ -229,3 +229,14 @@ test('quietSince: a missing timestamp is never read as the epoch', () => {
   assert.equal(quietSince([0, now - 60_000], now - 120_000, now), 60_000, 'the newest real stamp wins');
   assert.ok(quietSince([0], null, now) < 29_000_000 * 60_000);
 });
+
+test('a delivered ops Session whose pane or agent is gone reads as delivered, not stuck (window or not)', () => {
+  const delivery = { outcome: 'ops' as const, command: null, deliveredAt: Date.now() - 2 * MIN };
+  for (const over of [{ leadAlive: false }, { agentDied: 'claude exited in its box' }] as unknown as Partial<SessionFacts>[]) {
+    for (const deliveredAt of [Date.now() - 2 * MIN, Date.now() - 30 * MIN]) {
+      const c = heuristic(facts('wD:t1', { outcome: 'ops', delivery: { ...delivery, deliveredAt }, decision: null, ...over }));
+      assert.equal(c.state, 'done', JSON.stringify(over));
+    }
+  }
+  assert.equal(heuristic(facts('wD:t2', { outcome: 'ops', delivery: null, leadAlive: false })).key, 'stuck:pane-gone', 'undelivered and gone is still stuck');
+});

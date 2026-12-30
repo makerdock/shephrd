@@ -285,9 +285,10 @@ export function heuristic(f: SessionFacts): Classification {
     action,
     key: `${state}:${key}`,
   });
-  // A Session that delivered is judged by its delivery first: its agent exiting after delivering (a closed box, a done
-  // turn) is not "died". (#643 orders dead-agent checks the same way; this side stays right without it.)
-  if (!f.leadAlive && deliveredNonPr(f)) {
+  // A Session that delivered is judged by its delivery before any dead or stuck branch: its agent or pane being gone
+  // after delivering (a pane that closed, an agent that exited in its box: #643's `agentDied`) is not "died". Placed at
+  // the top so branches added below it later cannot win over it. Only an active Session (blocked, working) skips this.
+  if (deliveredNonPr(f) && !f.needsYou && f.status !== 'working' && !f.stillRunning) {
     const out = nonPr(f);
     if (out) return out;
   }
