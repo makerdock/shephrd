@@ -156,10 +156,13 @@ describe('self-kill guard: what still works', () => {
 });
 
 describe('self-kill guard: the hook script, run for real', () => {
+  // A hook that hangs must fail its test, not hang the suite: well above the hook's own 2.5 s budget.
+  const HOOK_TIMEOUT_MS = 10000;
   const file = path.join(mkdtempSync(path.join(tmpdir(), 'kill-guard-')), 'kill-guard');
   writeFileSync(file, KILL_GUARD_JS, { mode: 0o755 });
   const hook = (command: string, tool = 'Bash') => {
-    const r = spawnSync('node', [file], { input: JSON.stringify({ tool_name: tool, tool_input: { command } }), encoding: 'utf8' });
+    const r = spawnSync('node', [file], { input: JSON.stringify({ tool_name: tool, tool_input: { command } }), encoding: 'utf8', timeout: HOOK_TIMEOUT_MS });
+    assert.ok(!r.error && !r.signal, `hook timed out or was killed: ${r.error?.message ?? r.signal}`);
     assert.equal(r.status, 0, r.stderr);
     return r.stdout ? (JSON.parse(r.stdout) as { hookSpecificOutput: { permissionDecision: string; permissionDecisionReason: string } }).hookSpecificOutput : null;
   };
@@ -194,7 +197,8 @@ describe('self-kill guard: the hook script, run for real', () => {
     const run = (command: string) => {
       rmSync(log, { force: true });
       const t0 = Date.now();
-      const r = spawnSync('node', [file], { input: JSON.stringify({ tool_name: 'Bash', tool_input: { command } }), encoding: 'utf8', env: { ...process.env, PATH: `${dir}:${process.env.PATH}` } });
+      const r = spawnSync('node', [file], { input: JSON.stringify({ tool_name: 'Bash', tool_input: { command } }), encoding: 'utf8', env: { ...process.env, PATH: `${dir}:${process.env.PATH}` }, timeout: HOOK_TIMEOUT_MS });
+      assert.ok(!r.error && !r.signal, `hook timed out or was killed (${command}): ${r.error?.message ?? r.signal}`);
       const calls = existsSync(log) ? readFileSync(log, 'utf8').split('\n').filter(Boolean) : [];
       return { r, calls, ms: Date.now() - t0 };
     };
