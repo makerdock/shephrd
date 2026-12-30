@@ -1,7 +1,7 @@
 // The host contract (see README.md): window.shephrdCanvas for Swift → page calls, webkit.messageHandlers.canvas for page → Swift.
 // This entry is small: the renderer (and its .wasm files) is loaded by `ensure()` the first time the canvas has something to draw.
 import { stage, lastStage } from './stage.js';
-import { parseScene, serializeScene, SceneError, SCHEMA_VERSION } from './codec.js';
+import { parseScene, serializeScene, sceneExtras, SceneError, SCHEMA_VERSION } from './codec.js';
 
 const SAVE_DEBOUNCE_MS = 600;
 const MAX_ASSET_BASE64 = 28 * 1024 * 1024; // a 20 MB image
@@ -15,6 +15,7 @@ let saveTimer = null, baseVersion = 0, editor = null, booting = null;
 let pending = null;  // the scene the host loaded, until the editor exists (getScene answers with it)
 let theme = 'light';
 let figma = false;
+let sceneMeta = null;  // { schemaVersion, extra } of the loaded scene: saves write a v2 scene back as v2 with its pages, styles and variables
 let opsWanted = false; // the host loaded the canvas with { ops: true }: edits go out as ops (README "Edit ops")
 let ops = null;        // the OpsClient while that is running
 
@@ -102,7 +103,7 @@ async function startOps(version) {
   ops = new OpsClient({
     transport, version, committed,
     getCurrent: () => editor.scene.list,
-    onScene: (nodes, v) => { editor.load({ nodes }, { keepView: true, figma }); baseVersion = v; },
+    onScene: (nodes, v, scene) => { if (scene) sceneMeta = { schemaVersion: scene.schemaVersion, extra: sceneExtras(scene) }; editor.load({ nodes }, { keepView: true, figma }); baseVersion = v; },
     onState: (s) => {
       $('undo').disabled = !s.canUndo; $('redo').disabled = !s.canRedo;
       showNote(s.status === 'rejected' || s.status === 'failed' ? (s.status === 'failed' ? `${s.error} Click to retry.` : s.error) : '', s.status === 'failed');
@@ -116,7 +117,7 @@ $('opsnote').addEventListener('click', () => { if ($('opsnote').classList.contai
 
 function save() {
   clearTimeout(saveTimer); saveTimer = null;
-  post({ type: 'save', baseVersion, scene: serializeScene(editor.scene.list) });
+  post({ type: 'save', baseVersion, scene: serializeScene(editor.scene.list, 0, sceneMeta) });
 }
 function scheduleSave() { clearTimeout(saveTimer); saveTimer = setTimeout(save, SAVE_DEBOUNCE_MS); }
 // A pending save goes out when the page is hidden or closed.
@@ -129,6 +130,7 @@ window.shephrdCanvas = {
   load(sceneJson, version, meta) {
     try {
       const parsed = parseScene(sceneJson);
+      sceneMeta = { schemaVersion: parsed.schemaVersion, extra: parsed.extra };
       clearTimeout(saveTimer); saveTimer = null; // the host's scene wins over an unsent edit
       baseVersion = typeof version === 'number' ? version : parsed.version;
       figma = !!meta && meta.figma === true; // from the canvas's source: an imported page with no node yet is still a Figma canvas
@@ -175,7 +177,7 @@ window.shephrdCanvas = {
   /** Resolves to a base64 PNG (no data: prefix) of the selection, or null. */
   getSelectionPng() { return editor ? editor.selectionPng() : Promise.resolve(null); },
   /** The current scene as a wire object (for the host and tests). */
-  getScene() { return editor ? serializeScene(editor.scene.list, baseVersion) : pending ? serializeScene(pending.nodes, baseVersion) : { schemaVersion: SCHEMA_VERSION, nodes: [] }; },
+  getScene() { return editor ? serializeScene(editor.scene.list, baseVersion, sceneMeta) : pending ? serializeScene(pending.nodes, baseVersion, sceneMeta) : { schemaVersion: SCHEMA_VERSION, nodes: [] }; },
   /** Resolves once the renderer is running (tests, dev). */
   ready: () => ensure().then(() => true),
   _editor: null,

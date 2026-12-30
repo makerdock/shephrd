@@ -117,6 +117,20 @@ assert.ok(!types.includes('ops') && !types.includes('refetch'), `no ops traffic 
 assert.equal(st.calls.length, 0, 'the server saw nothing');
 ok('flag off: unchanged — saves and local undo, no ops or refetch messages');
 
+// 6. Flag off, a stored v2 scene: the page must never rewrite it as v1 or drop pages, styles and variables.
+const v2 = { ...scene, schemaVersion: 2, pages: [{ id: 'p1', name: 'One' }, { id: 'p2', name: 'Two' }], styles: [{ id: 's1', kind: 'FILL', name: 'Brand', value: [{ type: 'SOLID', color: '#1B7B80' }] }], variables: [{ id: 'v1', name: 'gap', type: 'NUMBER', value: 8 }] };
+await page.goto(URL0 + '?empty=1');
+await page.waitForFunction(() => window.shephrdCanvas);
+await page.evaluate((s) => { window.shephrdCanvas.load(s, 3); }, v2);
+await page.evaluate(() => window.shephrdCanvas.ready());
+await wait(200);
+await page.evaluate(() => { window.shephrdCanvas._editor.view = { x: 80, y: 120, z: 1.3 }; window.shephrdCanvas._editor.redraw(); });
+await drag(...at(80, 70), ...at(80 + 40, 70 + 20));
+await until(async () => (await log()).includes('save'), 'a save of the v2 scene');
+const saved = await page.evaluate(() => window.__lastSave.scene);
+assert.equal(saved.schemaVersion, 2); assert.deepEqual(saved.pages, v2.pages); assert.deepEqual(saved.styles, v2.styles); assert.deepEqual(saved.variables, v2.variables);
+ok('flag off, v2 scene: the save keeps schemaVersion 2, pages, styles and variables');
+
 await browser.close(); await server.close();
 assert.deepEqual(problems, [], `console problems: ${problems.join('\n')}`);
 console.log('all ops e2e checks passed');

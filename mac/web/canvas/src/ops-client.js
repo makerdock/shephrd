@@ -54,9 +54,7 @@ export function diffOps(prev, next) {
   }
   if (!ops.length && prev.length === next.length && prev.every((n, i) => n.id === next[i].id)) return ops;
   // Paint order: replay on the shared applyCanvasOps, then move what is out of place (front to back, so each move settles one slot).
-  let mid = { schemaVersion: 2, nodes: prev.map(asNode) };
-  for (let i = 0; i < ops.length; i += CANVAS_OPS_MAX) mid = applyCanvasOps(mid, ops.slice(i, i + CANVAS_OPS_MAX)).scene;
-  const order = mid.nodes.map((n) => n.id);
+  const order = applyChunked(prev.map(asNode), ops).map((n) => n.id);
   for (let i = 0; i < next.length; i++) {
     if (order[i] === next[i].id) continue;
     order.splice(order.indexOf(next[i].id), 1);
@@ -66,10 +64,18 @@ export function diffOps(prev, next) {
   return ops;
 }
 
+/** `applyCanvasOps` over a list of any length (the shared function takes at most CANVAS_OPS_MAX at a time). Returns the new node list. */
+function applyChunked(nodes, ops) {
+  let scene = { schemaVersion: 2, nodes };
+  for (let i = 0; i < ops.length; i += CANVAS_OPS_MAX) scene = applyCanvasOps(scene, ops.slice(i, i + CANVAS_OPS_MAX)).scene;
+  return scene.nodes;
+}
+
 export class OpsRejected extends Error { constructor(message) { super(message); this.name = 'OpsRejected'; } }
 export class OpsFailed extends Error { constructor(message) { super(message); this.name = 'OpsFailed'; } }
 export class OpsDisabled extends Error { constructor() { super('edit ops are not enabled on this server'); this.name = 'OpsDisabled'; } }
 
+const LOST = 'An edit you made meanwhile no longer fits and was not kept.';
 const errorText = (res, what) => `${what}: ${res.body?.error ?? `HTTP ${res.status}`}`;
 
 export class OpsClient {
@@ -79,7 +85,7 @@ export class OpsClient {
    * @param {number} o.version        the canvas version the page holds
    * @param {object[]} [o.committed]  the node list the server has, if the page may already have moved on from it
    * @param {() => object[]} o.getCurrent   the page's node list now
-   * @param {(nodes: object[], version: number) => void} o.onScene   replace the page's scene (must make `getCurrent` return it)
+   * @param {(nodes: object[], version: number, scene: object) => void} o.onScene   replace the page's scene (must make `getCurrent` return it)
    * @param {(state: object) => void} [o.onState]
    * @param {() => void} [o.onDisabled]
    */
@@ -125,26 +131,39 @@ export class OpsClient {
     if (this.disabled) return false;
     const current = this.getCurrent();
     let ops;
-    try { ops = diffOps(this.committed, current); } catch (e) { return this._resync(`that edit cannot be saved (${e.message})`); }
+    try { ops = diffOps(this.committed, current); } catch (e) { return this._resync(`that edit cannot be saved (${e.message})`, current); }
     if (!ops.length) return false;
     this._emit('saving');
     this.rebased = false;
     try {
       const inverse = await this._send(ops);
-      if (this.rebased) this._load(this._last.canvas); // someone else edited meanwhile: show the merged result
-      else this.committed = current;
-      this.undoStack.push(inverse); if (this.undoStack.length > HISTORY_LIMIT) this.undoStack.shift();
-      this.redoStack = [];
-      this._emit('saved');
+      this._record(inverse);
+      // Someone else edited meanwhile: show the merged result, keeping what was typed since this was sent. Otherwise the page is already right.
+      const kept = this.rebased ? this._load(this._last.canvas, current) : ((this.committed = current), true);
+      this._emit(kept === true ? 'saved' : 'rejected', kept === true ? null : LOST);
       return true;
-    } catch (e) { return this._fail(e); }
+    } catch (e) {
+      if (e.applied) { // a later chunk failed: the earlier ones are on the server, so they get their undo step and the baseline moves up
+        this._record(e.applied.inverse);
+        try { this.committed = applyChunked(this.committed, ops.slice(0, e.applied.count)); } catch { /* the resync below replaces the page */ }
+      }
+      return this._fail(e, current);
+    }
+  }
+  _record(inverse) {
+    this.undoStack.push(inverse); if (this.undoStack.length > HISTORY_LIMIT) this.undoStack.shift();
+    this.redoStack = [];
   }
 
   /** Sends `ops` (in chunks of the server's batch cap); resolves to the ops that undo them all, in the order to apply them. */
   async _send(ops) {
     let inverse = [];
     for (let i = 0; i < ops.length; i += CANVAS_OPS_MAX) {
-      const body = await this._post(ops.slice(i, i + CANVAS_OPS_MAX));
+      let body;
+      try { body = await this._post(ops.slice(i, i + CANVAS_OPS_MAX)); } catch (e) {
+        if (i > 0) e.applied = { inverse, count: i }; // the first `i` ops are on the server already
+        throw e;
+      }
       inverse = body.inverse.concat(inverse);
       this._last = body;
     }
@@ -172,20 +191,32 @@ export class OpsClient {
     return res.body;
   }
 
-  /** Puts the page on the server's scene (after a refusal, a stale undo or a rebase). */
-  _load(canvas) {
-    this.onScene(canvas.scene.nodes, canvas.version);
+  /**
+   * Puts the page on the server's scene (after a refusal, a stale undo or a rebase). `base` is the page's list when the request was
+   * sent: what was edited since is re-applied on top and sent next. Returns true, or false when that edit no longer fits (a node it
+   * names is gone), in which case the caller says so.
+   */
+  _load(canvas, base) {
+    let mine = [];
+    if (base) { try { mine = diffOps(base, this.getCurrent()); } catch { mine = null; } }
+    this.onScene(canvas.scene.nodes, canvas.version, canvas.scene);
     this.version = canvas.version;
     this.committed = this.getCurrent();
+    if (mine === null) return false;
+    if (!mine.length) return true;
+    try { this.onScene(applyChunked(this.committed, mine), canvas.version, canvas.scene); } catch { return false; }
+    this.edited();
+    return true;
   }
-  async _resync(message) {
-    try { this._load(await this._fetch()); } catch (e) { return this._fail(e); }
-    this._emit('rejected', message);
+  async _resync(message, base) {
+    let kept;
+    try { kept = this._load(await this._fetch(), base); } catch (e) { return this._fail(e); }
+    this._emit('rejected', kept ? message : `${message} ${LOST}`);
     return false;
   }
-  async _fail(e) {
+  async _fail(e, base) {
     if (e instanceof OpsDisabled) { this.disabled = true; this._emit('disabled', e.message); this.onDisabled?.(); return false; }
-    if (e instanceof OpsRejected) return this._resync(e.message);
+    if (e instanceof OpsRejected) return this._resync(e.message, base);
     this._emit('failed', e.message);
     return false;
   }
@@ -198,20 +229,23 @@ export class OpsClient {
     const entry = from.pop();
     if (!entry) return false;
     this._emit('saving');
+    const base = this.getCurrent();
+    this.rebased = false;
     try {
       const inverse = await this._send(entry);
       to.push(inverse);
-      this._load(this._last.canvas);
-      this._emit('saved');
+      const kept = this._load(this._last.canvas, base);
+      this._emit(kept ? 'saved' : 'rejected', kept ? null : LOST);
       return true;
     } catch (e) {
-      if (e instanceof OpsFailed || e instanceof OpsDisabled) from.push(entry); // nothing was applied: try again later
-      if (e instanceof OpsRejected) { // that step no longer fits (a node it names is gone): it is dropped
-        const msg = `Could not ${what}: ${e.message}`;
-        await this._resync(msg);
+      let rest = entry;
+      if (e.applied) { to.push(e.applied.inverse); rest = entry.slice(e.applied.count); } // part of the step is done: that part is redoable
+      if (e instanceof OpsFailed || e instanceof OpsDisabled) from.push(rest); // the rest was not applied: try again later
+      if (e instanceof OpsRejected) { // that step no longer fits (a node it names is gone): the rest is dropped
+        await this._resync(`Could not ${what}: ${e.message}`, base);
         return false;
       }
-      return this._fail(e);
+      return this._fail(e, base);
     }
   }
 }

@@ -160,3 +160,9 @@ version (up to 3 times) and then shows the merged scene. **400**: the server's s
 (an undo that no longer fits is dropped). **404** (ops off on the server): the page falls back to `save`. Unreachable: the edit stays pending and
 the note is a retry button. Without `{ops: true}` nothing changes. `npm test` covers the client; `npm run e2e:ops` drives the page in a browser
 against `standin-ops.mjs` (the real `applyCanvasOps` behind the server's compare-and-swap).
+
+Edits made while a request is in flight (an undo, a redo, a 409 retry) are kept: the page's list before and after is diffed, the result of the
+request is loaded, the edit is re-applied on top and sent next; if a node it names is gone, a note says so. A batch over 500 ops goes in
+chunks; when a later chunk fails, the chunks that landed keep an undo step (and the rest stays pending after a network failure). The save
+path keeps every v2 field: a v2 scene is written back as v2 with its `pages`, `styles` and `variables` (the codec carries them as `extra`), flag on or off.
+**Known limit:** undo/redo reloads the whole scene, so on a 5,000-node canvas it costs one ~180 ms main-thread task (a drag is ~80 ms). An incremental patch of the graph would fix it and is not part of this change.

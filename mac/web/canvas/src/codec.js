@@ -17,7 +17,15 @@ const num = (v, d, what) => {
   return v;
 };
 
-/** Parses scene JSON (a string or an object) into `{ nodes, version }`; throws `SceneError` on anything malformed. */
+const KNOWN = new Set(['schemaVersion', 'version', 'nodes']);
+/** Top-level fields beside the nodes (v2: pages, styles, variables, and anything later), kept verbatim so a save writes them back. */
+export function sceneExtras(raw) {
+  const out = {};
+  if (isObj(raw)) for (const k of Object.keys(raw)) if (!KNOWN.has(k) && k !== '__proto__') out[k] = raw[k];
+  return out;
+}
+
+/** Parses scene JSON (a string or an object) into `{ nodes, version, schemaVersion, extra }`; throws `SceneError` on anything malformed. */
 export function parseScene(input) {
   let raw = input;
   if (typeof input === 'string') {
@@ -58,14 +66,18 @@ export function parseScene(input) {
       trail.add(p.id);
     }
   }
-  return { nodes, version };
+  return { nodes, version, schemaVersion: raw.schemaVersion, extra: sceneExtras(raw) };
 }
 
-/** The wire object for a node list (key order fixed so two saves of the same scene are byte-identical). */
-export function serializeScene(nodes, version = 0) {
-  const out = { schemaVersion: SCHEMA_VERSION, nodes: nodes.map((n) => ({
+/**
+ * The wire object for a node list (key order fixed so two saves of the same scene are byte-identical). `meta` ({ schemaVersion, extra }
+ * from `parseScene`) keeps a v2 scene v2 with its pages, styles and variables: a save never downgrades a scene or drops a field.
+ */
+export function serializeScene(nodes, version = 0, meta = null) {
+  const out = { schemaVersion: meta?.schemaVersion ?? SCHEMA_VERSION, nodes: nodes.map((n) => ({
     id: n.id, type: n.type, name: n.name, x: n.x, y: n.y, w: n.w, h: n.h, parentId: n.parentId, props: n.props,
   })) };
+  if (meta?.extra) Object.assign(out, meta.extra);
   if (version) out.version = version;
   return out;
 }

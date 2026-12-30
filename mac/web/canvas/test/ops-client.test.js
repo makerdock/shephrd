@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { OpsClient, diffOps, MAX_RETRIES } from '../src/ops-client.js';
+import { parseScene, serializeScene } from '../src/codec.js';
 import { standinServer } from '../standin-ops.mjs';
 import { applyCanvasOps, CANVAS_OPS_MAX } from '../../../../packages/shared/src/canvas-ops.ts';
 
@@ -14,7 +15,7 @@ function setup(nodes = [node('f', { type: 'FRAME', w: 200, h: 200 }), node('a', 
   const states = [];
   let disabled = 0;
   const client = new OpsClient({
-    transport: { post: async (v, ops) => server.post(v, ops), fetch: async () => server.fetch() },
+    transport: { post: async (v, ops) => { if (server.latency) await new Promise((r) => setTimeout(r, server.latency)); return server.post(v, ops); }, fetch: async () => server.fetch() },
     version: 1, flushMs: 0, getCurrent: () => page.list,
     onScene: (n) => { page.list = n; page.loads++; },
     onState: (s) => states.push(s), onDisabled: () => { disabled++; }, ...opts,
@@ -217,4 +218,120 @@ test('reset (a host load) drops history and takes the new version', async () => 
   assert.equal(t.client.version, 9);
   assert.equal(t.client.canUndo, false);
   assert.equal(t.client.canRedo, false);
+});
+
+const y = (id) => (l) => l.find((n) => n.id === id).y;
+
+test('an edit made while an undo is in flight is kept: re-applied on the result and sent next', async () => {
+  const t = setup();
+  await t.edit(setX('a', 30));
+  t.server.latency = 40;
+  const undoing = t.client.undo();
+  await new Promise((r) => setTimeout(r, 10)); // the request is in the air
+  t.page.list = t.page.list.map((n) => (n.id === 'b' ? { ...n, y: 9 } : n));
+  t.client.edited();
+  await undoing;
+  await t.client.flush();
+  assert.equal(t.page.list.find((n) => n.id === 'a').x, 0, 'the undo happened');
+  assert.equal(y('b')(t.page.list), 9, 'the page still shows the edit');
+  assert.equal(y('b')(t.server.scene.nodes), 9, 'and the server has it');
+  assert.equal(t.states.at(-1).status, 'saved');
+  assert.equal(t.client.canRedo, false, 'a new edit clears redo');
+});
+
+test('an edit made while a redo is in flight is kept too', async () => {
+  const t = setup();
+  await t.edit(setX('a', 30));
+  await t.client.undo();
+  t.server.latency = 40;
+  const redoing = t.client.redo();
+  await new Promise((r) => setTimeout(r, 10));
+  t.page.list = t.page.list.map((n) => (n.id === 'b' ? { ...n, y: 9 } : n));
+  t.client.edited();
+  await redoing;
+  await t.client.flush();
+  assert.equal(t.server.scene.nodes.find((n) => n.id === 'a').x, 30);
+  assert.equal(y('b')(t.server.scene.nodes), 9);
+  assert.equal(y('b')(t.page.list), 9);
+});
+
+test('an edit made during a 409 retry is kept: the merged scene plus the new edit', async () => {
+  const t = setup();
+  t.server.foreign([{ op: 'add', node: node('theirs') }]);
+  t.server.latency = 40;
+  t.page.list = setX('a', 30)(t.page.list);
+  t.client.edited();
+  const sending = t.client.flush();
+  await new Promise((r) => setTimeout(r, 10));
+  t.page.list = t.page.list.map((n) => (n.id === 'b' ? { ...n, y: 9 } : n));
+  t.client.edited();
+  await sending;
+  await t.client.flush();
+  assert.ok(t.page.list.some((n) => n.id === 'theirs'));
+  assert.equal(t.page.list.find((n) => n.id === 'a').x, 30);
+  assert.equal(y('b')(t.page.list), 9);
+  assert.equal(y('b')(t.server.scene.nodes), 9);
+  assert.equal(t.server.scene.nodes.find((n) => n.id === 'a').x, 30);
+  assert.equal(t.states.at(-1).status, 'saved');
+});
+
+test('an edit made during an undo that removes the node it edits cannot be kept: it says so, nothing vanishes silently', async () => {
+  const t = setup();
+  await t.edit((l) => [...l, node('z')]);
+  t.server.latency = 40;
+  const undoing = t.client.undo(); // removes z
+  await new Promise((r) => setTimeout(r, 10));
+  t.page.list = t.page.list.map((n) => (n.id === 'z' ? { ...n, x: 50 } : n));
+  t.client.edited();
+  await undoing;
+  await t.client.flush();
+  assert.equal(t.states.at(-1).status, 'rejected');
+  assert.match(t.states.at(-1).error, /meanwhile/);
+  assert.ok(!t.page.list.some((n) => n.id === 'z'));
+  assert.deepEqual(t.page.list, t.server.scene.nodes);
+});
+
+test('400 midway through a chunked batch: the chunks that landed get an undo step that matches the server', async () => {
+  const t = setup([node('a')]);
+  const many = Array.from({ length: CANVAS_OPS_MAX * 2 + 100 }, (_, i) => node(`n${i}`));
+  const post = t.server.post;
+  let calls = 0;
+  t.server.post = (v, ops) => (++calls === 2 ? { status: 400, body: { error: 'op 7: nope' } } : post(v, ops));
+  await t.edit((l) => [...l, ...many]);
+  assert.equal(t.server.scene.nodes.length, 1 + CANVAS_OPS_MAX, 'chunk 1 is on the server');
+  assert.equal(t.states.at(-1).status, 'rejected');
+  assert.equal(t.client.undoStack.length, 1, 'and it can be undone');
+  assert.equal(t.page.list.length, 1 + CANVAS_OPS_MAX, 'the page shows what the server has');
+  assert.equal(await t.client.undo(), true);
+  assert.deepEqual(t.server.scene.nodes.map((n) => n.id), ['a']);
+});
+
+test('a network failure midway through chunks keeps the rest pending; retrying sends only the rest and both parts undo', async () => {
+  const t = setup([node('a')]);
+  const many = Array.from({ length: CANVAS_OPS_MAX + 100 }, (_, i) => node(`n${i}`));
+  const post = t.server.post;
+  let calls = 0;
+  t.server.post = (v, ops) => { if (++calls === 2) throw new Error('boom'); return post(v, ops); };
+  await t.edit((l) => [...l, ...many]);
+  assert.equal(t.states.at(-1).status, 'failed');
+  assert.equal(t.server.scene.nodes.length, 1 + CANVAS_OPS_MAX);
+  assert.equal(t.client.undoStack.length, 1);
+  await t.client.flush();
+  assert.equal(t.states.at(-1).status, 'saved');
+  assert.equal(t.server.scene.nodes.length, 1 + many.length);
+  assert.equal(t.server.calls.at(-1).ops.length, 100, 'only the remainder was resent');
+  assert.equal(await t.client.undo(), true);
+  assert.equal(await t.client.undo(), true);
+  assert.deepEqual(t.server.scene.nodes.map((n) => n.id), ['a']);
+});
+
+test('codec: a v2 scene keeps its pages, styles, variables and schemaVersion through a load and a save', () => {
+  const v2 = { schemaVersion: 2, version: 4, nodes: [{ id: 'e', type: 'ELLIPSE', name: 'e', x: 1, y: 2, w: 3, h: 4, parentId: null, props: { pageId: 'p2', styleRefs: { fill: 's1' } } }],
+    pages: [{ id: 'p1', name: 'One' }, { id: 'p2', name: 'Two' }], styles: [{ id: 's1', kind: 'FILL', name: 'Brand', value: [{ type: 'SOLID', color: '#1B7B80' }] }], variables: [{ id: 'v1', name: 'gap', type: 'NUMBER', value: 8 }], future: { x: 1 } };
+  const p = parseScene(JSON.stringify(v2));
+  assert.deepEqual(serializeScene(p.nodes, p.version, p), v2);
+  assert.equal(serializeScene(p.nodes, 0, null).schemaVersion, 1, 'no meta: the v1 shape, as before');
+  const v1 = { schemaVersion: 1, nodes: [] };
+  const q = parseScene(v1);
+  assert.deepEqual(serializeScene(q.nodes, 0, q), v1, 'a v1 scene stays exactly v1');
 });
