@@ -171,6 +171,20 @@ describe('release: a closed session', () => {
     assert.deepEqual([...there(a.long), ...fs.readdirSync(root).filter((n) => n.startsWith('shephrd-gone-'))], [false]);
   });
 
+  it('leaves nothing behind when a read-only folder sits beside many files', async () => {
+    // A failed delete used to be retried while its siblings were still being deleted, and left the folder behind.
+    for (let n = 0; n < 15; n++) {
+      const a = make(A);
+      for (const d of ['tasks', 'scratchpad']) {
+        fs.mkdirSync(path.join(a.long, d, 'pkg'), { recursive: true });
+        for (let i = 0; i < 200; i++) fs.writeFileSync(path.join(a.long, d, 'pkg', `f${i}`), 'x');
+      }
+      fs.chmodSync(path.join(a.long, 'scratchpad', 'pkg'), 0o555);
+      await cleaner().release([A]);
+      assert.deepEqual([...there(a.long, a.short), ...fs.readdirSync(root).filter((x) => x.startsWith('shephrd-gone-'))], [false, false]);
+    }
+  });
+
   it('never follows a symlink out', async () => {
     const outside = path.join(tmp, 'outside');
     fs.mkdirSync(path.join(outside, A), { recursive: true });

@@ -201,12 +201,11 @@ export async function removeFolder(root: string, folder: string, uid: number): P
     if (fs.realpathSync(folder) !== path.join(fs.realpathSync(root), rel)) return false;
     const gone = GONE.test(rel) ? folder : path.join(root, `shephrd-gone-${randomUUID().replace(/-/g, '').slice(0, 12)}`);
     if (gone !== folder) fs.renameSync(folder, gone);
-    const rm = () => fsp.rm(gone, { recursive: true, force: true, maxRetries: 2 });
-    await rm().catch(async (err: NodeJS.ErrnoException) => {
-      if (err.code !== 'EACCES' && err.code !== 'EPERM') throw err;
-      await unlock(gone);
-      await rm();
-    });
+    // Unlocked first, never after a failed delete: `fsp.rm` removes a folder's entries in parallel, so one that fails on a
+    // read-only folder rejects while its siblings are still being deleted, and a second delete started then races them
+    // and can leave the folder behind.
+    await unlock(gone);
+    await fsp.rm(gone, { recursive: true, force: true, maxRetries: 2 });
     return true;
   } catch (err) {
     if ((err as NodeJS.ErrnoException).code === 'ENOENT') return false;
